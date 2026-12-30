@@ -8,8 +8,10 @@ due (one after a `401` does). Their times stay as they are, so the next regular 
 
 Notices that follow each other without a pause cannot hold the other logins up for good: after `MOST_ROUNDS` rounds in a
 row that passed something over, the next one (`begin_round`, `end_round`) first makes one read or renewal that is due
-(`made`) and only then passes over the others again. The round after it passes over everything, so a login noticed
-during that one read is the next to be read; one whose own round makes up waits for that one read as well.
+(`takes`) and only then passes over the others again. The round after it passes over everything, so a login noticed
+during that one read is the next to be read; one whose own round makes up waits for that one read as well. The rounds
+that make up take turns: none makes a read or renewal a second time before each other one that is due had its turn, so
+a renewal that fails again and again holds no other login up.
 """
 
 from __future__ import annotations
@@ -31,9 +33,11 @@ class Pass:
     reading: bool = False
     """The round that reads the owners that waited is under way."""
     whole: bool = False
-    """The round under way passes over nothing until it `made` something."""
+    """The round under way makes one read or renewal that is due, whatever waits."""
     made: bool = False
-    """The round under way read a login it had read before, or renewed one that was only due."""
+    """The round under way made it."""
+    served: set[str] = field(default_factory=set)
+    """What had its turn in the rounds that made up, since each other one that was due had one."""
     passed: bool = False
     """The round under way passed something over."""
     rounds: int = 0
@@ -51,7 +55,8 @@ def of(context: Any) -> Pass:
 
 def only_new(context: Any) -> bool:
     """A new login waits for its first reading or gets it now (module docstring); never without the task that serves
-    it, so nothing is passed over for a login nobody reads."""
+    it, so nothing is passed over for a login nobody reads. False as well while the round under way still has the one
+    read or renewal to make that makes up for the ones before it: `takes` decides which."""
     found = of(context)
     if not (found.running and (found.reading or found.waiting)) or (found.whole and not found.made):
         return False
@@ -59,9 +64,18 @@ def only_new(context: Any) -> bool:
     return True
 
 
-def made(context: Any) -> None:
-    """A read of a login that was read before begins, or a renewal that is only due (module docstring)."""
-    of(context).made = True
+def takes(context: Any, name: str) -> bool:
+    """Whether the read of a login that was read before, or the renewal that is only due, is made now (module
+    docstring). `name` names it; asked directly before it is made, when nothing else holds it back."""
+    found = of(context)
+    waits = found.running and bool(found.reading or found.waiting)
+    if waits and (not found.whole or found.made or name in found.served):
+        found.passed = True
+        return False
+    found.made = True
+    if found.whole:
+        found.served.add(name)
+    return True
 
 
 def begin_round(context: Any) -> None:
@@ -71,10 +85,16 @@ def begin_round(context: Any) -> None:
 
 
 def end_round(context: Any, *, done: bool) -> None:
-    """The round ended; one that failed (not `done`) and passed nothing over makes up for nothing."""
+    """The round ended; one that failed (not `done`) and passed nothing over makes up for nothing, but its one read or
+    renewal counts, so a login noticed meanwhile goes first in the next round."""
     found = of(context)
-    if found.passed:
-        found.rounds = 1 if found.whole else found.rounds + 1
+    if found.whole and found.made and (found.passed or not done):
+        found.rounds = 1
+    elif found.passed:
+        if found.whole:
+            found.served.clear()  # each one that is due had its turn: the next round begins again
+        found.rounds += 1
     elif done:
         found.rounds = 0
+        found.served.clear()
     found.whole = False

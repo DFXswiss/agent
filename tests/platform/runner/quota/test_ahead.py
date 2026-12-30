@@ -17,8 +17,9 @@ from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
+from ..credentials.kit import ALICE
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND
-from .test_passing_renewal_failures import EVERY_LOGIN, NOW, Provider, Scene, login_of, run
+from .test_passing_renewal_failures import EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
 
 
 def begin(scene: Scene) -> ahead.Pass:
@@ -204,6 +205,100 @@ def test_a_round_that_makes_up_renews_one_login_that_is_only_due(store_dsn: str,
         assert asked == [1, 1, 2, 2]
 
     run(store_dsn, kind, ORG_A, body, login=due("0"))
+
+
+async def _both(scene: Scene, at: float) -> None:
+    """One round of both pollers of the first program: the owner's primary record, then the further ones."""
+    desired = {"quota_poll_owners": [scene.owner], "subscriptions": {"api": scene.api, "primary_renewal": True}}
+    ahead.begin_round(scene.env.context)
+    await scene.first.tick(desired, at)
+    await scene.further.tick(desired, at)
+    ahead.end_round(scene.env.context, done=True)
+
+
+def test_the_marked_record_and_a_further_one_take_turns(store_dsn: str) -> None:
+    """Review 1 of #4458: the read of the marked record uses the round up like that of any other one."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.hub.add(login_of(KIND, "1"), owner=ALICE, kind=KIND)
+        await _both(scene, NOW)
+        assert provider.reads == ["access-0", "access-1"]
+        found = ahead.of(scene.env.context)
+        found.running, found.rounds = True, ahead.MOST_ROUNDS
+        found.waiting.add("somebody else")
+        for step in range(3):
+            await _both(scene, NOW + POLL_S + step)
+        assert provider.reads[2:] == ["access-0", "access-1"]
+
+    run(store_dsn, PRIMARY, ALICE, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_renewal_that_keeps_failing_leaves_the_others_their_turn(store_dsn: str, kind: str) -> None:
+    """Review 1 of #4458: the renewals fail and are due again before each round that makes up. The one in front does not
+    take every one of these rounds, each login is read as well, and a held-back renewal uses no round up."""
+
+    def due(name: str) -> dict[str, Any]:
+        return {**login_of(kind, name), "expires_at": time_text(NOW + 60)}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused, provider.broken = set(), httpx.ConnectError
+        scene.hub.add(due("1"), owner=ORG_A, kind=kind)
+        found = ahead.of(scene.env.context)
+        await scene.tick(NOW)
+        assert (sorted(provider.reads), provider.asked) == (["access-0", "access-1"], 2)
+        found.running, found.rounds = True, ahead.MOST_ROUNDS
+        found.waiting.add("somebody else")
+        made = []
+        for step in range(1, 11):
+            before = len(provider.reads), provider.asked
+            ahead.begin_round(scene.env.context)
+            await scene.tick(NOW + step * POLL_S)
+            ahead.end_round(scene.env.context, done=True)
+            made.append((len(provider.reads) - before[0], provider.asked - before[1]))
+        assert all(sum(one) <= 1 for one in made)  # a new login waits for one of them, never for more
+        assert sorted(provider.reads[2:4]) == ["access-0", "access-1"]
+        assert provider.asked >= 4
+
+    run(store_dsn, kind, ORG_A, body, login=due("0"))
+
+
+def test_the_rounds_that_make_up_take_turns() -> None:
+    """Each of three that are always due is taken before one is taken again; the round that finds none left begins
+    again with the next one."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running, found.waiting = True, {ORG_A}
+    for _round in range(14):
+        ahead.begin_round(context)
+        took = [name for name in ("a", "b", "c") if ahead.takes(context, name)]
+        assert len(took) <= 1
+        taken += took
+        ahead.end_round(context, done=True)
+    assert taken == ["a", "b", "c", "a", "b", "c"]
+    found.waiting.clear()
+    found.rounds = ahead.MOST_ROUNDS
+    ahead.begin_round(context)
+    assert all(ahead.takes(context, name) for name in ("a", "b", "c"))
+    ahead.end_round(context, done=True)
+    assert (found.rounds, found.served) == (0, set())
+
+
+def test_a_round_that_fails_after_its_one_read_lets_a_new_login_go_first() -> None:
+    """Review 2 of #4458: a login noticed during that read waited for another one after the error."""
+    context = SimpleNamespace()
+    found = ahead.of(context)
+    found.running, found.rounds = True, ahead.MOST_ROUNDS
+    ahead.begin_round(context)
+    assert ahead.takes(context, "a")
+    found.waiting.add(ORG_A)
+    ahead.end_round(context, done=False)
+    ahead.begin_round(context)
+    assert not ahead.takes(context, "b")
+    ahead.end_round(context, done=True)
+    ahead.begin_round(context)
+    assert [name for name in ("a", "b") if ahead.takes(context, name)] == ["b"]
 
 
 def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

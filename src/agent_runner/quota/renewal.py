@@ -593,7 +593,9 @@ class Renewer:
             forced = force and current.login == item.login  # the `401` says nothing about a login that replaced it
             if expiry is None or not (forced or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(current, body, now, forced=forced)
+            # only due: a new login is read first
+            made = forced or ahead.takes(self.context, f"renewal:{current.id}")
+            return made and await self._exchange(current, body, now, forced=forced)
         finally:
             body.clear()
 
@@ -628,8 +630,6 @@ class Renewer:
         if grant is None:
             self._hold(current.id, now, current.login)  # a passing failure: nothing is known of the login
             return False
-        if not forced:
-            ahead.made(self.context)
         config = self.context.config
         request = {
             "grant_type": "refresh_token",
