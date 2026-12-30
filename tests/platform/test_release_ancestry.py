@@ -46,16 +46,17 @@ def test_the_release_source_check_runs_the_script_after_the_check_of_the_facts()
     """The head is checked out only after the check of the pull request's facts passed, so only develop or staging of
     this repository opened by the automation is checked out, at the commit that check judged (the event's head, or the
     dispatched commit); the ancestry step takes the base the first step checked and reads it fresh,
-    and only the status of a dispatched run follows it. A replaced head is only shown as not judged: neither the
-    checkout nor the script runs for it."""
-    first, outdated, checked_out, ancestry, *rest = steps("platform-release-source.yml")
+    and only the status of a dispatched run follows it. A replaced or merged head is only shown as not judged:
+    neither the checkout nor the script runs for it."""
+    first, not_judged, checked_out, ancestry, *rest = steps("platform-release-source.yml")
     assert first["name"] == "The head is the branch before the base on the release path"
-    assert outdated["name"] == "Show the replaced head as not judged"
+    assert not_judged["name"] == "Show the replaced or merged head as not judged"
     assert checked_out["uses"].startswith("actions/checkout@")
     assert ancestry["name"] == "The head has one merge base with the base branch"
     assert [step["name"] for step in rest] == ["Report the result of the dispatched run as a commit status"]
     assert "if" not in first
-    assert checked_out["if"] == ancestry["if"] == "steps.source.outputs.outdated != 'yes'"
+    judged = "steps.source.outputs.outdated != 'yes' && steps.source.outputs.merged != 'yes'"
+    assert checked_out["if"] == ancestry["if"] == judged
     checkout = checked_out["with"]
     assert checkout["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     assert ancestry["env"]["BASE_REF"] == "${{ steps.source.outputs.base }}"
