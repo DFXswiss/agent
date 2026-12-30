@@ -25,9 +25,7 @@ from agent_platform.hub import segment
 
 SETTINGS = ("review1", "inherit")
 LEVELS = (None, "pull", "task", "org")
-PULL_KEYS = frozenset(
-    {"repo", "number", "base", "merge_after", "set_by", "set_at", "task", "level", "releasable"}
-)
+PULL_KEYS = frozenset({"repo", "number", "base", "merge_after", "set_by", "set_at", "task", "level", "releasable"})
 TASK_KEYS = frozenset({"task_id", "merge_after", "set_by", "set_at"})
 RELEASE_KEYS = frozenset({"task_id", "set_by", "set_at"})
 REASONS = ("not_core", "release_pull", "release_base")

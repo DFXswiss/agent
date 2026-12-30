@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, mergereleases, mergerules, unlinked
+from agent_hub.automerge import hubdecide, mergereleases, mergerules, selfmerge, unlinked
 from agent_hub.automerge.conditions import first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
@@ -487,7 +487,7 @@ def test_a_release_taken_back_after_the_merge_leaves_the_merge_and_the_tasks_rel
 def test_the_switch_that_lets_the_hub_merge_by_itself_is_asked_as_for_the_setting(checkpoints: Checkpoints) -> None:
     waiting_for_review_2(checkpoints)
     assert save(checkpoints, path_of(checkpoints, "pull"))[0] == 200
-    hubdecide.selfmerge._BOUND[0] = False
+    selfmerge._BOUND[0] = False
     assert again(checkpoints) == 0
     assert read(checkpoints, pull_path(checkpoints))["level"] is None
 

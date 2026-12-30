@@ -137,9 +137,7 @@ def test_the_line_names_every_level() -> None:
     named = {**PULL_ANSWER, "task": {"task_id": "t", "set_by": "u", "set_at": AT}}
     assert "its task t was released" in str(mergeafter.line(named))
     setting = mergeafter.line({**PULL_ANSWER, "task": None, "level": "org"})
-    assert setting == (
-        "Merge after Review 1: the organization's setting for develop; Review 2 follows the merge"
-    )
+    assert setting == "Merge after Review 1: the organization's setting for develop; Review 2 follows the merge"
 
 
 @pytest.mark.parametrize(
