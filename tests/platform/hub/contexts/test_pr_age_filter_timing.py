@@ -80,6 +80,11 @@ def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints, rows: int 
         " AND j.epoch = l.epoch AND j.tag = l.tag ORDER BY j.at DESC, j.id DESC LIMIT 1) i ON true WHERE l.n %% 2 = 0",
         (scene.org,),
     )
+    owner.execute(  # a link's own name is the pull request it is tied to: any other one says nothing of its state
+        "UPDATE hub.pr_link_pull p SET repo = 'example-org/age-volume', number = l.n FROM involved_link l"
+        " WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag AND l.n %% 2 = 0",
+        (),
+    )
 
 
 @pytest.mark.timing
