@@ -1,7 +1,0 @@
-790353a4,2026-12-29T23:02:02.455Z,4.6,,GET /v1/orgs/{org}/pulls/open-all
-790353a4,2026-12-29T23:00:39.103Z,2.4,,GET /v1/orgs/{org}/pulls/open-counts
-790353a4,2026-12-29T23:02:37.854Z,5.0,,GET /v1/orgs/{org}/pulls/open-history
-790353a4,2026-12-29T23:01:11.087Z,5.9,,GET /v1/orgs/{org}/pulls/open-list
-790353a4,2026-12-29T23:02:53.229Z,9.0,,PUT /v1/orgs/{org}/pull-overview
-790353a4,2026-12-29T22:59:56.905Z,7.351253999985374,,WORK coordinator.next_steps
-790353a4,2026-12-29T22:59:28.517Z,6.690181999999822,,WORK pulls.open_history

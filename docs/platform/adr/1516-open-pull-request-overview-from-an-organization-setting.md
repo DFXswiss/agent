@@ -355,12 +355,15 @@ The job `coordinator.next_steps` writes the rows and figures every five seconds:
 - At the end of a pass it settles each organization: which repositories have a current count, which rows count, and every figure counted again from the rows.
 - Each of these transactions reads one snapshot of the database (`REPEATABLE READ`), so the facts of one head never stand beside the step of another.
 - The step stands in the row of the facts: a hub of the release before still writes its own into `hub.core_pull_next` during a deployment, and the lists read nothing of it.
-- An advisory lock per organization, taken before the first read, lets two hubs of a deployment write one after the other; no request takes it.
-  No statement waits for it: a hub that finds it taken ends its transaction and tries again with a new snapshot, three times, a tenth of a second apart; then the page waits for its next pass.
-  Where the other hub stored something since the snapshot, PostgreSQL refuses to write over it, and the page is read again.
-- A repository has a current count while its read is current (section 3) and a pass worked out every one of its open pull requests within the last 10 minutes.
-  So it gets its first count only once each of them has a row, and a first pass that failed is never shown as a count of the rest.
-  In a counted one a new pull request that has no row yet is missing in the list and its total alike.
+- An advisory lock per organization lets two hubs of a deployment write one after the other; no request takes it.
+  It is a lock of the session, taken before the transaction begins and given back after it ended, for a page and for the end of a pass alike.
+  So the snapshot of each writer holds what the one before it committed, also which repositories the setting names and which of them count.
+  A lock taken within the transaction would not do: the statement that asks for it already fixes the snapshot, and PostgreSQL refuses only a write to the same row.
+  No statement waits for it: a hub that finds it taken tries again three times, a tenth of a second apart; then the page waits for its next pass.
+- A repository gets a current count only from a pass that worked out every one of its open pull requests while its read is current (section 3), the first time as well as after every loss of its count.
+  So a first pass that failed is never shown as a count of the rest, nor a pass that came before the first reconciliation completed.
+  It keeps the count while its read is current and the last such pass is at most 10 minutes back.
+  In a counted one a new pull request that has no row yet is missing in the list and its total alike, and so is a reopened one until a pass worked it out again.
 - A pull request that cannot be worked out keeps its last row and hides no other: a kept row says what held when the hub last worked it out, with the age, person and state of that time.
   `counted_at` of its organization then stays where it was, so the age of the last complete check is visible, and the other organizations' moves on.
   After 10 minutes without a pass that worked out all of its repository that one has no current count any more: it is one of `uncounted`, its count is null and its rows are in no list, until a pass works out all of it again.
@@ -387,7 +390,8 @@ The chart:
   Else the job tries again until the last three minutes of the slot, and keeps a partial one then.
 - An advisory lock per organization, a different one from that of the figures, lets two hubs of a deployment write the history one after the other.
   Each transaction takes it first and none waits for it: a hub that finds it taken leaves the organization to a later pass.
-- The job `pulls.open_history` settles each slot once, as complete, partial or missing, and as the age filter shows it, and stores its points per scope.
+- The job `pulls.open_history` settles the slots also in a pass whose snapshot failed, so the chart shows the gap.
+- It settles each slot once, as complete, partial or missing, and as the age filter shows it, and stores its points per scope.
   A slot whose snapshot is still to come is no gap: one without a snapshot is settled as missing only 60 seconds after its end, because another hub of the deployment may still commit the snapshot it took, and a settled slot never changes.
 - The number of slots, of slots with a count and of gaps, the sign that the newest snapshot is old, and what the points count are stored or taken from the stored scope.
 - A person's points follow the workgroup of the scope; the sum over several workgroups of section 8 is gone.
@@ -439,6 +443,7 @@ The pages follow in a pull request of their own.
 - A second figure "Older than 24 h" beside the age filter: the owner's order replaces it with the filter.
 - Figures per set of workgroups a caller reads (section 13): there are as many sets as members, and a sum over them in the request is what E-101 forbids.
 - A total for every combination of filters (section 13): the number of figures multiplies with each filter, and a list needs no total to go on.
+- A version row that every writer of the figures raises, instead of the lock around the transaction (section 13): it needs a write of the setting's row with every page, and a proof for each statement that two writers meet there.
 - Figures kept by triggers at each write (section 13): the age class and the currency of a read change with time alone, and a trigger would add its work to every webhook.
 
 ## Consequences

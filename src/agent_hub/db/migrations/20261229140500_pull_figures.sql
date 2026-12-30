@@ -15,9 +15,10 @@
 -- `core_pull_next` stays for that hub, and for one that is rolled back.
 --
 -- `core_pull_counted`: one row per organization with a setting. `repos`: its repositories in order, each with its name,
--- the ID of its listed row, `current` and `worked_at`: when a pass last worked out every open pull request of it. It has
--- a current count while its read is current and `worked_at` is at most ten minutes back, so the last facts of a pull
--- request the hub cannot work out again are not shown as present ones for longer. `size`: how many they are;
+-- the ID of its listed row, `current` and `worked_at`: when a pass last worked out every open pull request of it. Only
+-- such a pass with a current read gives it a current count, which it keeps while its read is current and `worked_at` is
+-- at most ten minutes back, so the last facts of a pull request the hub cannot work out again are not shown as present
+-- ones for longer. `size`: how many they are;
 -- `uncounted`: how many of them have no current count; `known`: at least one has one, so the totals are known.
 -- `counted_at`: when a pass last worked out every open pull request of the repositories with a current read and checked
 -- the rows and the figures against each other, null until the first one.

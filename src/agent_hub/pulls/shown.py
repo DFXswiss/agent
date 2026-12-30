@@ -3,10 +3,10 @@ section 13, KONZEPT E-101): the facts of each row, the state of the overview set
 
 The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) writes all of it. Per page of pull requests it
 reads their facts (`facts`), works out the next step (`agent_hub.coordinator.nextstep`) and stores both (`store`) in one
-transaction of `REPEATABLE READ` that takes the organization's lock first. So `state`, `blockers`, `next`, the age class
-and the field `work` come from one snapshot of the database, and facts older than the stored ones never replace them:
-where another writer changed a row since the snapshot, PostgreSQL refuses the write and the job reads again. At the end
-of its pass it settles each organization (`settle`). The reads of `agent_hub.pulls.overview`,
+transaction of `REPEATABLE READ` that begins once the lock of their organizations is held (`held`). So `state`,
+`blockers`, `next`, the age class and the field `work` come from one snapshot of the database, that snapshot holds all
+another hub stored of the organization, and facts older than the stored ones never replace them. At the end of its pass
+it settles each organization (`settle`) under the same lock. The reads of `agent_hub.pulls.overview`,
 `agent_hub.pulls.every` and `agent_hub.pulls.history` select, sort and answer these rows and work out nothing.
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
@@ -19,15 +19,17 @@ of its pass it settles each organization (`settle`). The reads of `agent_hub.pul
 - `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether it has
   a current count (`current`), how many they are (`size`), how many of them have none (`uncounted`), and whether the
   hub counts at least one, so that its totals are known (`known`). A count is current while the read of the repository
-  is (`SETTING`) and a pass worked out every open pull request of it within `STALE_SECONDS` (`worked_at` of the entry).
-  So a first fill that failed is never shown as a count of the rest, and a row the hub cannot work out again is kept,
-  with its last facts, only that long: then its repository is one of `uncounted` until a pass works out all of it.
-  Meanwhile a new pull request without its first row is in no list and in no figure. `counted_at` is when a pass last
+  is (`SETTING`) and a pass worked out every open pull request of it: a repository gets its count only in a pass that
+  did, and `worked_at` of its entry is the time of the last such pass, null before the first one. One that has a current
+  count keeps it while later passes cannot, for `STALE_SECONDS` after `worked_at`. So a first fill that failed is never
+  shown as a count of the rest, and a row the hub cannot work out again is kept, with its last facts, only that long:
+  then its repository is one of `uncounted` until a pass works out all of it. Meanwhile a new pull request without its
+  first row, or a reopened one not worked out since, is in no list and in no figure. `counted_at` is when a pass last
   worked out every open pull request of the repositories with a current read and checked the figures against the rows.
   The first save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
-  that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every
+  that writes its rows, one such transaction at a time (`held`), so a list and its total are the same fact in every
   state of the database. A figure without a row is 0. The state `REVIEW` of a client from before the split of
   `REVIEWS` has its own figure.
 
@@ -38,7 +40,8 @@ some of them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
@@ -47,6 +50,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.db import advisory
 from agent_hub.pulls import age, derive, review_source
 
 Connection = psycopg.Connection[Any]
@@ -86,7 +90,7 @@ KINDS = ("feature", "release")
 AGES = (ALL, *age.AGES)
 OPEN, STATE, ACTOR, REPO, NO_TASK = "open", "state", "next", "repo", "no_task"
 WRITE = 1000
-"""The figures of one statement of `refigure`."""
+"""The figures of one statement of `refigure`, and the rows of one of `settle`."""
 
 _SHOWN = review_source.SHOWN
 PERSON: LiteralString = (
@@ -235,7 +239,10 @@ def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> di
 
 
 LOCK: LiteralString = (
-    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_figure:' || %s::uuid, 0))"
+    "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('core_pull_figure:' || %s::uuid, 0))"
+)
+UNLOCK: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('core_pull_figure:' || %s::uuid, 0))"
 )
 
 
@@ -243,17 +250,34 @@ class Contended(Exception):
     """Another hub writes the rows and figures of the organization."""
 
 
-def lock(connection: Connection, orgs: Iterable[UUID]) -> None:
-    """Hold the rows and figures of the organizations until the transaction ends: two hubs of a deployment write them
-    one after the other. Only the writers of this module take it, each before it reads, so no request waits for it. No
-    writer waits for it either (ADR-1191: a statement that waits for another transaction has no bound): where another
-    one holds it, `Contended`, and the caller rolls back and comes again with a new snapshot. The snapshot of the one
-    that got it is no older than its first call here; what another one committed between the two it cannot write over
-    (`REPEATABLE READ`, a serialization failure)."""
-    for org in sorted(set(orgs)):
-        row = connection.execute(LOCK, (org,)).fetchone()
-        if row is None or not row[0]:
-            raise Contended(str(org))
+@contextmanager
+def held(connection: Connection, orgs: Iterable[UUID]) -> Iterator[None]:
+    """Hold the rows and figures of the organizations for the block, whose transaction the caller opens in it on this
+    `connection`, idle until then. The one serialization point of every writer of this module: two hubs of a deployment
+    write the rows, the figures and the setting's state of an organization one after the other.
+
+    The lock is one of the session, taken in a transaction that ended before the caller's begins, and given back after
+    that one was committed or rolled back. So the snapshot of a writer is always younger than the commit of the one
+    before it; under a lock taken within the transaction of `REPEATABLE READ` it can be older, since the statement that
+    asks for the lock already sets it, and PostgreSQL refuses only a write to the same row (Review 2 of #4386). An
+    unlock that fails closes the connection, and the lock ends with it (`agent_hub.db.advisory`).
+
+    No request waits for it, as only the job takes it, and no writer does (ADR-1191: a statement that waits for another
+    transaction has no bound): where another hub holds one of them, `Contended`, and the caller comes again. The order
+    of the organizations is the same everywhere."""
+    taken: list[UUID] = []
+    try:
+        with connection.transaction():
+            for org in sorted(set(orgs)):
+                row = connection.execute(LOCK, (org,)).fetchone()
+                if row is None or not row[0]:
+                    raise Contended(str(org))
+                taken.append(org)
+        yield
+    finally:
+        for org in reversed(taken):
+            if not advisory.unlock(connection, UNLOCK, (org,), key=org, owner="pulls.shown"):
+                break  # the connection is closed, and every lock of it ended
 
 
 @dataclass(frozen=True)
@@ -311,7 +335,7 @@ def store(
     connection: Connection, found: Mapping[UUID, Facts], steps: Mapping[UUID, Step], now: datetime
 ) -> dict[UUID, UUID]:
     """Store the facts of a page with what happens next on each (`steps`), and the figures of each organization of which
-    a row changed; the caller holds `lock`. The organization of each changed pull request, by its ID."""
+    a row changed; the caller holds `held`. The organization of each changed pull request, by its ID."""
     orgs = sorted({item.org for item in found.values()})
     current = {(org, repo) for org, repo in connection.execute(CURRENT_REPOS, (orgs,)).fetchall()}
     rows = [
@@ -384,7 +408,7 @@ def figures(cells: Iterable[Sequence[Any]]) -> Counter[Key]:
 
 def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
     """Count the rows of the organization again and write each figure that changed; how many did. The caller holds
-    `lock`."""
+    `held`."""
     wanted = figures(connection.execute(CELLS, (org_id,)).fetchall())
     kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in connection.execute(STORED, (org_id,)).fetchall()}
     changed = [key for key in {**wanted, **kept} if wanted[key] != kept.get(key, 0)]
@@ -422,21 +446,29 @@ SETTING: LiteralString = (
 """The repositories of the setting with their listed row and whether its read is current: read without an error or a
 failure, its first reconciliation completed (ADR-1490), and not older than `STALE_SECONDS`."""
 OUT: LiteralString = (
-    "UPDATE hub.core_pull_shown s SET counted = false, stored_at = %(now)s FROM hub.core_pull p"
-    " WHERE p.id = s.pull_id AND s.org_id = %(org)s AND s.counted"
-    " AND (p.state <> 'open' OR p.repo_id <> ALL(%(current)s::uuid[]))"
+    "UPDATE hub.core_pull_shown u SET counted = false, stored_at = %(now)s FROM (SELECT s.pull_id"
+    " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
+    " WHERE s.org_id = %(org)s AND s.counted AND s.pull_id > %(after)s"
+    " AND (p.state <> 'open' OR p.repo_id <> ALL(%(repos)s::uuid[])) ORDER BY s.pull_id LIMIT %(limit)s) f"
+    " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
 )
+"""The rows that count no longer: ended, or of none of the repositories with a current count."""
 IN: LiteralString = (
-    "UPDATE hub.core_pull_shown s SET counted = true, stored_at = %(now)s FROM hub.core_pull p"
-    " WHERE p.id = s.pull_id AND s.org_id = %(org)s AND NOT s.counted"
-    " AND p.state = 'open' AND p.repo_id = ANY(%(current)s::uuid[])"
+    "UPDATE hub.core_pull_shown u SET counted = true, stored_at = %(now)s FROM (SELECT s.pull_id"
+    " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
+    " WHERE s.org_id = %(org)s AND NOT s.counted AND s.pull_id > %(after)s"
+    " AND p.state = 'open' AND p.repo_id = ANY(%(repos)s::uuid[]) ORDER BY s.pull_id LIMIT %(limit)s) f"
+    " WHERE u.pull_id = f.pull_id RETURNING u.pull_id"
 )
-UNCOVERED: LiteralString = (
-    "SELECT DISTINCT p.repo_id FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
-    " WHERE p.org_id = %(org)s AND p.state = 'open' AND p.repo_id = ANY(%(listed)s::uuid[]) AND s.pull_id IS NULL"
+"""The rows that count from now on: open, of a repository every open pull request of which this pass worked out. In one
+that only keeps its count, an uncounted row is the last one of a reopened pull request: `store` counts it again when it
+is worked out, and never this statement with the facts of before."""
+OPENED: LiteralString = (
+    "SELECT p.number, p.id FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.state = 'open'"
+    " AND p.number > %(after)s ORDER BY p.number LIMIT %(limit)s"
 )
-"""The repositories with an open pull request without a row: its page failed, or it came after the pass had listed the
-open ones."""
+"""One page of the open pull requests of a repository after the number `after`, by the partial index
+`core_pull_open_number`."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
@@ -461,26 +493,62 @@ def setting(connection: Connection, org_id: UUID, now: datetime) -> list[tuple[s
     return [(name, repo, fresh) for name, repo, fresh in connection.execute(SETTING, asked).fetchall()]
 
 
-def settle(connection: Connection, org_id: UUID, now: datetime, *, failed: Collection[UUID] = ()) -> bool:
+def _covered(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:
+    """Whether every open pull request of the repository is in `worked`, read `WRITE` per statement (`OPENED`). One is
+    not when its page failed or was left to another hub, or when it was opened or reopened after the pass had listed the
+    open ones."""
+    after = 0
+    while True:
+        rows = connection.execute(OPENED, {"repo": repo, "after": after, "limit": WRITE}).fetchall()
+        if any(pull not in worked for _number, pull in rows):
+            return False
+        if len(rows) < WRITE:
+            return True
+        after = rows[-1][0]
+
+
+def _flip(connection: Connection, statement: LiteralString, asked: Mapping[str, Any]) -> bool:
+    """Run `OUT` or `IN` over all of its rows, `WRITE` of them per statement; whether there was one."""
+    after, found = UUID(int=0), 0
+    while True:
+        rows = connection.execute(statement, {**asked, "after": after, "limit": WRITE}).fetchall()
+        found += len(rows)
+        if len(rows) < WRITE:
+            return found > 0
+        after = max(row[0] for row in rows)
+
+
+def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Collection[UUID]) -> bool:
     """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
-    it changed. `failed` are the repositories of the pull requests the pass could not work out: like one with an open
-    pull request without a row (`UNCOVERED`) they keep their last `worked_at`, and `counted_at` stays where it was while
-    one of them has a current read. The caller holds `lock`."""
+    it changed. `worked` are the pull requests this pass worked out and stored.
+
+    A repository gets a current count only here, with a current read and every open pull request of it in `worked`, and
+    only then its `worked_at` moves. One of which some are missing (`_covered`) keeps the count it has for
+    `STALE_SECONDS` after `worked_at`; without a current one it gets none, however young that time is. `counted_at`
+    stays where it was while a repository with a current read is behind. The caller holds `held`."""
     present = setting(connection, org_id, now)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
-    kept = {repo["id"]: repo.get("worked_at") for repo in before[0]} if before is not None else {}
-    listed = [repo for _name, repo, _fresh in present if repo is not None]
-    uncovered = connection.execute(UNCOVERED, {"org": org_id, "listed": listed}).fetchall()
-    behind = {repo for (repo,) in uncovered} | set(failed)
+    kept = {repo["id"]: repo for repo in before[0] if repo["id"] is not None} if before is not None else {}
+    done = frozenset(worked)
+    read = [repo for _name, repo, fresh in present if repo is not None and fresh]
+    behind = {repo for repo in read if not _covered(connection, repo, done)}
     since = now - timedelta(seconds=STALE_SECONDS)
     repos: list[dict[str, Any]] = []
+    whole: list[UUID] = []
     for name, repo, fresh in present:
-        worked = kept.get(_text(repo)) if repo is None or repo in behind else now.isoformat()
-        current = fresh and worked is not None and datetime.fromisoformat(worked) >= since
-        repos.append({"name": name, "id": _text(repo), "current": current, "worked_at": worked})
+        entry = kept.get(_text(repo), {})
+        last = entry.get("worked_at")
+        if repo is not None and fresh and repo not in behind:
+            whole.append(repo)
+            current, last = True, now.isoformat()
+        else:
+            current = fresh and entry.get("current") is True and datetime.fromisoformat(entry["worked_at"]) >= since
+        repos.append({"name": name, "id": _text(repo), "current": current, "worked_at": last})
     counted_now = [repo["id"] for repo in repos if repo["current"]]
-    asked = {"org": org_id, "now": now, "current": counted_now}
-    moved = [connection.execute(flip, asked).rowcount for flip in (OUT, IN)]
+    moved = [
+        _flip(connection, flip, {"org": org_id, "now": now, "repos": of})
+        for flip, of in ((OUT, counted_now), (IN, whole))
+    ]
     changed = refigure(connection, org_id, now)
     values = {
         "org": org_id,
@@ -488,7 +556,7 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, failed: Colle
         "size": len(repos),
         "uncounted": len(repos) - len(counted_now),
         "known": bool(counted_now),
-        "at": None if any(fresh and repo in behind for _name, repo, fresh in present) else now,
+        "at": None if behind else now,
     }
     connection.execute(COUNTED, values)
     return before is None or _said(before[0]) != _said(repos) or any(moved) or changed > 0

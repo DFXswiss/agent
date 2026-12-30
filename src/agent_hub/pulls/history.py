@@ -49,7 +49,7 @@ point is `absent`, and `age_since` names the first slot that holds them.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from itertools import chain
 from typing import Any, LiteralString
@@ -295,11 +295,41 @@ def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
     return False
 
 
+def _take(context: Any, org_id: UUID, now: datetime) -> bool:
+    """`snapshot` in a transaction of its own."""
+    with transaction(context.pool) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        lock(connection, org_id)
+        return snapshot(connection, org_id, now)
+
+
+def _draw(context: Any, org_id: UUID, now: datetime) -> bool:
+    """`settle` until no slot is left, each step in a transaction of its own."""
+    left = True
+    while left:
+        with transaction(context.pool) as connection:
+            lock(connection, org_id)
+            left = settle(connection, org_id, now)
+    return True
+
+
+def _apart(step: Callable[[Any, UUID, datetime], bool], context: Any, org_id: UUID, now: datetime) -> bool:
+    """What `step` answers for one organization, False where another hub has it or was faster (`snapshot`), so that a
+    later pass takes it up, and where it failed: that is logged and holds back nothing else of the pass."""
+    try:
+        return step(context, org_id, now)
+    except (shown.Contended, psycopg.errors.UniqueViolation, psycopg.errors.SerializationFailure):
+        return False
+    except Exception:
+        LOG.exception("open pull request history: the pass of organization %s failed", org_id)
+        return False
+
+
 def run_job(context: Any) -> int:
     """One pass of the job `pulls.open_history`: the row of the current slot for every organization with a setting, in
-    a transaction of REPEATABLE READ, then what the chart shows of it; the number of snapshots written. An organization
-    another hub works on is left to a later pass (`lock`). A failure of one organization (its transaction rolls back) is
-    logged and leaves the others' of the pass untouched."""
+    a transaction of REPEATABLE READ, then what the chart shows of it; the number of snapshots written. Each of the two
+    fails alone (`_apart`): without a snapshot the slots that are over are settled all the same, so the chart shows its
+    gap and that it is old."""
     with transaction(context.pool) as connection:
         orgs = [
             row[0]
@@ -310,21 +340,8 @@ def run_job(context: Any) -> int:
     written = 0
     for org_id in orgs:
         now = context.clock()
-        try:
-            with transaction(context.pool) as connection:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                lock(connection, org_id)
-                wrote = snapshot(connection, org_id, now)
-            written += wrote
-            left = True
-            while left:
-                with transaction(context.pool) as connection:
-                    lock(connection, org_id)
-                    left = settle(connection, org_id, now)
-        except (shown.Contended, psycopg.errors.UniqueViolation, psycopg.errors.SerializationFailure):
-            continue  # another hub has it or was faster (`snapshot`): the next pass takes it up
-        except Exception:
-            LOG.exception("open pull request history: the pass of organization %s failed", org_id)
+        written += _apart(_take, context, org_id, now)
+        _apart(_draw, context, org_id, now)
     if written:
         LOG.info("open pull request history: %d snapshots written", written)
     return written

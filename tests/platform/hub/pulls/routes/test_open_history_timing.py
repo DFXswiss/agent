@@ -130,13 +130,13 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE org_id = %s", (org,))
     statements = {"two jobs at once, the 30 days before": job(desk, monkeypatch, written=0, hubs=2)}
     owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE org_id = %s", (org,))
-    counted(owner, migrated_db, org, now)
+    pulls = counted(owner, migrated_db, org, now)
     quiet(migrated_db, *POINTS)
     statements["job, a new slot"] = job(desk, monkeypatch, written=1)
     desk.hub.clock.advance(history.SLOT_SECONDS)
     owner.execute("UPDATE hub.core_repo SET read_at = %s WHERE org_id = %s", (desk.hub.clock(), org))
     with owner.transaction():
-        shown.settle(owner, UUID(str(org)), desk.hub.clock())
+        shown.settle(owner, UUID(str(org)), desk.hub.clock(), worked=pulls)
     statements["two jobs at once, a new slot"] = job(desk, monkeypatch, written=1, hubs=2)
     found = owner.execute(
         "SELECT owner_id FROM hub.task WHERE org_id = %s AND wg_id = %s LIMIT 1", (org, desk.scene.wg)

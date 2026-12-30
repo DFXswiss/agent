@@ -685,6 +685,26 @@ def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypa
     assert desk.fleet.rows("SELECT org_id FROM hub.core_pull_open_snapshot") == [(UUID(str(desk.scene.org)),)]
 
 
+def test_a_snapshot_that_fails_leaves_the_chart_its_gaps(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The slots that are over are settled all the same, and the page says that its newest point is old. Red before: the
+    failure ended the pass of the organization, so the chart stood as if nothing were missing (Review 1 of #4386)."""
+    scene_of(desk)
+    assert run(desk) == 1
+
+    def broken(*_args: Any) -> bool:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(history, "snapshot", broken)
+    next_slot(desk, 4)
+    assert job(desk) == 0
+    assert "open pull request history: the pass of organization" in caplog.text
+    found = get(desk, "?days=1")
+    assert values(found) == [(4, "complete"), *[(None, "missing")] * 2]
+    assert (found["gaps"], found["stale"]) == (2, True)
+
+
 def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> None:
     scene_of(desk)
     assert run(desk) == 1

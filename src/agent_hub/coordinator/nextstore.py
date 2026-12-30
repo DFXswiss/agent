@@ -12,12 +12,12 @@ requests of a pull request, and with the time alone (a wait whose bound passed),
 of following each write.
 
 A pass goes through the pull requests in pages of `PAGE`, each in a transaction of its own, so it holds nothing a
-request needs for longer than one page (ADR-1191 section 3). The transaction is `REPEATABLE READ` and takes the lock of
-its organizations first (`_written`), so the facts and the step of a row are of one snapshot of the database: a push
-between two of its statements never gives the facts of one head and the step of another. Where another hub holds that
-lock, it waits in no statement: the transaction ends, and after `PAUSE_SECONDS` a new one tries again. Where another hub
-wrote one of its rows since the snapshot, PostgreSQL refuses the older write, and the page is read again as well. After
-`ATTEMPTS` tries the page waits for the next pass, while the other hub writes the same answers.
+request needs for longer than one page (ADR-1191 section 3). The transaction is `REPEATABLE READ`, so the facts and the
+step of a row are of one snapshot of the database: a push between two of its statements never gives the facts of one
+head and the step of another. It begins only once the lock of its organizations is held (`_written`, `shown.held`), so
+that snapshot holds everything another hub stored of them, the setting's state included. Where another hub holds that
+lock, it waits in no statement: after `PAUSE_SECONDS` it tries again. After `ATTEMPTS` tries the page waits for the next
+pass, while the other hub writes the same answers.
 
 It writes a row only when its answer changed, and tells the browsers of the organization after the commit (the frame
 `pulls`). A page that fails is taken again one pull request at a time, so one that cannot be worked out keeps its last
@@ -25,7 +25,8 @@ answer and holds back no other. A page the database refused, for example for a d
 the pages after it go on; only a lost connection ends the pass (`_lost`). An organization with a repository of its
 setting of which a pass could not work out every pull request keeps its `counted_at`, so its figures never look checked
 when they were not; the other organizations' moves on. While that lasts longer than `shown.STALE_SECONDS` the repository
-has no current count any more, so no kept answer is shown as a present one without an end (`shown.settle`). A pull
+has no current count any more, so no kept answer is shown as a present one without an end, and one without a current
+count gets it only from a pass that worked out all of it (`shown.settle`). A pull
 request that is no longer open keeps its last row, no longer counted: no page lists it, and nothing is deleted.
 """
 
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, LiteralString
@@ -57,14 +59,19 @@ ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
 """Before the next try where another hub holds the lock: longer than one page of it takes, and outside a transaction."""
-OPEN: LiteralString = "SELECT id, org_id, repo_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
+OPEN: LiteralString = "SELECT id, org_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = "SELECT org_id FROM hub.core_pull_overview ORDER BY org_id"
 
 
-def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, records: bool) -> dict[UUID, UUID]:
-    """Work out and store the answers and the facts of `pulls` as they stand at `now`; the organization of each pull
-    request of which something changed, by its ID. `records` is the switch `records_decide` (`review_source.params`).
-    The caller holds the lock of their organizations and gives one snapshot (`_written`)."""
+Kept = tuple[dict[UUID, UUID], set[UUID]]
+"""What a page stored: the organization of each pull request of which something changed, by its ID, and every pull
+request that was worked out, changed or not (`shown.settle`)."""
+
+
+def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, records: bool) -> Kept:
+    """Work out and store the answers and the facts of `pulls` as they stand at `now`; one that is no longer open is not
+    worked out. `records` is the switch `records_decide` (`review_source.params`). The caller holds the lock of their
+    organizations and gives one snapshot (`_written`)."""
     facts = shown.facts(connection, pulls, records=records)
     found = nextstep.read(connection, facts, now)
     steps = {
@@ -76,7 +83,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
         )
         for ident, item in facts.items()
     }
-    return shown.store(connection, facts, steps, now)
+    return shown.store(connection, facts, steps, now), set(facts)
 
 
 def _lost(error: Exception) -> bool:
@@ -93,55 +100,55 @@ def _pause() -> None:
 
 
 def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection], T]) -> T:
-    """`work` in one transaction that reads one snapshot and holds the figures of `orgs` (`shown.lock`) before it reads
-    anything. The snapshot is the one of its first statement, that lock: what another hub committed since then
-    PostgreSQL refuses to write over, and it runs again with a new snapshot, so older facts are never stored. While
-    another hub holds the lock it rolls back, pauses and tries again; no statement waits for that hub."""
+    """`work` in one transaction that reads one snapshot, taken while the figures of `orgs` are held (`shown.held`): it
+    holds what every other writer of them committed, and none commits before this one ended. While another hub holds
+    them it pauses and tries again, without a transaction; no statement waits for that hub. A write PostgreSQL refuses
+    for a change since the snapshot, which no writer that holds them makes, runs again with a new one."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            with transaction(context.pool) as connection:
+            with context.pool.connection() as connection, shown.held(connection, orgs), connection.transaction():
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 connection.execute(overview.NO_JIT)  # the statements probe per task, never compiled (ADR-1191 V47)
-                shown.lock(connection, orgs)
                 return work(connection)
         except (psycopg.errors.SerializationFailure, shown.Contended) as error:
             if attempt == ATTEMPTS:
                 raise
             if isinstance(error, shown.Contended):
-                _pause()  # outside the transaction: nothing is held meanwhile
+                _pause()  # nothing is held meanwhile, neither a lock nor a connection
     raise AssertionError  # every attempt returned or raised
 
 
-def _page(context: Any, pulls: Mapping[UUID, tuple[UUID, UUID]]) -> tuple[dict[UUID, UUID], set[UUID]]:
-    """One page in a transaction of its own (module docstring): `pulls` are the organization and the repository of each
-    of its pull requests, by their ID. What `keep` answers, and the repositories of the pull requests that could not be
-    worked out."""
+def _page(context: Any, pulls: Mapping[UUID, UUID]) -> Kept:
+    """One page in a transaction of its own (module docstring): `pulls` are the organization of each of its pull
+    requests, by their ID. What `keep` answers of those that could be worked out."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
-    orgs, repos, idents = {org for org, _repo in pulls.values()}, {repo for _org, repo in pulls.values()}, list(pulls)
+    idents = list(pulls)
     try:
-        return _written(context, orgs, lambda found: keep(found, idents, context.clock(), records=records)), set()
+        return _written(
+            context, set(pulls.values()), lambda found: keep(found, idents, context.clock(), records=records)
+        )
     except shown.Contended:
-        return {}, repos  # another hub writes them now: this one's figures count as checked with a later pass
+        return {}, set()  # another hub writes them now: this one's figures count as checked with a later pass
     except Exception as error:
         if _lost(error):
             raise  # the database, not a pull request: the next pass tries again
         LOG.exception("coordinator.next_steps failed for %d pull requests from %s on", len(pulls), next(iter(pulls)))
         if len(pulls) == 1 or isinstance(error, psycopg.OperationalError):
-            return {}, repos  # a lock or a time limit: the page waits for the next pass, not 50 more such statements
+            return {}, set()  # a lock or a time limit: the page waits for the next pass, not 50 more such statements
         found: dict[UUID, UUID] = {}
-        failed: set[UUID] = set()
-        for pull, places in pulls.items():
-            one, without = _page(context, {pull: places})
-            found, failed = {**found, **one}, failed | without
-        return found, failed
+        worked: set[UUID] = set()
+        for pull, org in pulls.items():
+            one, done = _page(context, {pull: org})
+            found, worked = {**found, **one}, worked | done
+        return found, worked
 
 
-def _settle(context: Any, org: UUID, failed: Collection[UUID]) -> None:
-    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `failed` are the
-    repositories of the pull requests the pass could not work out."""
+def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
+    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `worked` are its pull
+    requests the pass worked out."""
     try:
         changed = _written(
-            context, [org], lambda connection: shown.settle(connection, org, context.clock(), failed=failed)
+            context, [org], lambda connection: shown.settle(connection, org, context.clock(), worked=worked)
         )
     except shown.Contended:
         return  # the other hub settles them
@@ -160,14 +167,16 @@ def run_job(context: Any) -> int:
         pulls = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
     changed: set[UUID] = set()
-    failed: set[UUID] = set()
+    worked: defaultdict[UUID, set[UUID]] = defaultdict(set)
     for start in range(0, len(pulls), PAGE):
-        found, without = _page(context, {pull: (org, repo) for pull, org, repo in pulls[start : start + PAGE]})
+        page = dict(pulls[start : start + PAGE])
+        found, done = _page(context, page)
         frames.send(found.values())
         changed |= set(found)
-        failed |= without
+        for pull in done:
+            worked[page[pull]].add(pull)
     for org in orgs:
-        _settle(context, org, failed)
+        _settle(context, org, worked[org])
     return len(changed)
 
 

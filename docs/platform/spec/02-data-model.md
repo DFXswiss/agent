@@ -2588,7 +2588,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
   - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current, worked_at}]` in the setting's order), `size`, `uncounted`, `known`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
   - Notes: the repositories of the setting and whether each has a current count; `size` is their number, `uncounted` the number of those without one, and `known` says that at least one has one, so the totals are known.
-    A count is current while the read of the repository is and a pass worked out every open pull request of it (`worked_at`) at most 10 minutes ago.
+    A repository gets a current count from a pass that worked out every open pull request of it while its read is current; `worked_at` is the time of the last such pass, null before the first one.
+    It keeps the count while its read is current and `worked_at` is at most 10 minutes back; once lost, only such a pass gives it back.
     So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
     `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
@@ -2629,7 +2630,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
   - Columns: `id` PK, `org_id` (no FK), `slot` (the start of its 30 minutes), `at`, `repos` text[] (the setting at that time), `total` NULL, `uncounted`, `complete`, `unattributed` NULL (set exactly for a complete row); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: UNIQUE (`org_id`, `slot`)
-  - Notes: the open pull requests of the setting at one slot, copied from the stored figures (`core_pull_figure`, since `20261229140500_pull_figures`) in one transaction of REPEATABLE READ, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
+  - Notes: the open pull requests of the setting at one slot, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
+    The job counts them itself from `core_pull`, with the workgroup and person of their responsible tasks and their ages, in one transaction of REPEATABLE READ, and never copies the stored figures (`core_pull_figure`).
 - Table: `core_pull_open_person` **(new, ADR-1516 section 8)**
   - Columns: `snapshot_id` → `core_pull_open_snapshot`, `org_id`, `slot`, `person_id`, `wg_id` (no FK), `open` (above 0); PK (`snapshot_id`, `person_id`, `wg_id`); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: index (`org_id`, `person_id`, `slot`) INCLUDE (`wg_id`, `open`)

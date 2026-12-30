@@ -29,7 +29,6 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import psycopg
 import pytest
@@ -266,7 +265,7 @@ def beside_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch, whole: Callable[
     keep = nextstore.keep
     written, answered, failed = threading.Event(), threading.Event(), threading.Event()
 
-    def held(*args: Any, **named: Any) -> dict[UUID, UUID]:
+    def held(*args: Any, **named: Any) -> nextstore.Kept:
         found = keep(*args, **named)
         if not failed.is_set():  # after a failed read nobody answers any more: the pass ends at once
             written.set()

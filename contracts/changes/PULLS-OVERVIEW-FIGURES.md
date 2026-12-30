@@ -12,7 +12,9 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
 - Kind: `feature`, `release` (the head branch is `develop` or `staging`) or `all` (both).
 - Scope: the whole setting of the organization; a workgroup (`wg`: the responsible task lies in it); a workgroup and a person (`wg` and `person`: that task's responsible person).
-- Current count: a repository has one while its read is current and the hub worked out every open pull request of it within the last 10 minutes.
+- Current count: a repository gets one once its read is current and the hub worked out every open pull request of it in one pass.
+  It keeps it while its read is current and the last such pass is at most 10 minutes back.
+  After it lost the count, it gets one again only in the first way.
 - Counted: open, of a repository of the setting with a current count.
   A row a list shows and a pull request a figure counts are the same stored fact, written in one transaction.
 
@@ -57,7 +59,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 - `counted_at` (new): time or null, when the hub last checked the figures against its rows after it worked out every pull request of the organization; null until it did.
   While the job that stores the answers itself stands still, nothing else changes: the stored values stay and this time says how old they are.
 - A repository that had no current count gets one only once the hub worked out every open pull request of it; until then it stays one of `uncounted`.
-  A new pull request of a counted repository joins the list, the figures and `counted_at` with its first row, some seconds later.
+  A new pull request of a counted repository joins the list, the figures and `counted_at` with its first row, some seconds later, and a reopened one once the hub worked it out again.
   One the hub cannot work out again keeps its last row, and `counted_at` stands still; after 10 minutes its repository has no current count and is one of `uncounted` until the hub works out all of it.
 
 A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.

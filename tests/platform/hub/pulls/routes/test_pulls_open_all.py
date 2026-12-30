@@ -7,7 +7,11 @@ the hub's filters, orders and keyset pages; a route only while the feature `pull
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
@@ -18,7 +22,6 @@ from agent_hub import features
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
-from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.pulls import every, frames, history, shown
 from agent_hub.tasks import people
@@ -617,15 +620,19 @@ def test_the_facts_and_the_step_of_a_row_are_of_one_snapshot(
 def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two hubs of a deployment: this one's snapshot is older than what the other one stored meanwhile. PostgreSQL
-    refuses its write, and it reads again; the lock comes before every read of the page."""
+    """Two hubs of a deployment: the lock comes before every read of the page, and ends after its transaction. A write
+    past the lock, which no writer of the hub makes, PostgreSQL refuses to write over, and the page is read again."""
     work_world(desk, seed)
-    real, lock = shown.facts, shown.lock
+    real, held = shown.facts, shown.held
     order: list[str] = []
 
-    def locked(connection: Any, orgs: Any) -> None:
-        order.append("lock")
-        lock(connection, orgs)
+    @contextmanager
+    def locked(connection: Any, orgs: Any) -> Iterator[None]:
+        with held(connection, orgs):
+            # nothing of the lock's own transaction is left, so the snapshot of the next one is younger than the lock
+            assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            order.append("lock")
+            yield
 
     def overtaken(connection: Any, pulls: Any, *, records: bool) -> Any:
         order.append("facts")
@@ -639,7 +646,7 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
 
     # what this hub read before is a change too: without the refusal it would replace the newer row
     seed.run("UPDATE hub.core_pull SET ci = 'failure' WHERE number = 4", {})
-    monkeypatch.setattr(shown, "lock", locked)
+    monkeypatch.setattr(shown, "held", locked)
     monkeypatch.setattr(shown, "facts", overtaken)
     store(desk)
     assert order == ["lock", "facts", "lock", "facts", "lock"]  # the page twice, then the end of the pass
@@ -651,8 +658,8 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
 def test_a_hub_never_waits_in_a_statement_for_another_one(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Another hub holds the figures of the organization in an open transaction, here on the same thread: a statement
-    that waited for it would wait for ever. Red before: the lock waited for the other's whole transaction (Review 2 of
+    """Another hub holds the figures of the organization, here on the same thread: a statement that waited for it would
+    wait for ever. Red before: the lock waited for the other's whole transaction (Review 2 of
     #4386). The pass tries `ATTEMPTS` times and leaves the page to the next one; released in time, the same pass goes on
     with a snapshot of after the other's commit."""
     work_world(desk, seed)
@@ -661,21 +668,132 @@ def test_a_hub_never_waits_in_a_statement_for_another_one(
     desk.hub.clock.advance(5)
     pauses: list[int] = []
     monkeypatch.setattr(nextstore, "_pause", lambda: pauses.append(1))
-    with transaction(desk.hub.pool) as other:
-        shown.lock(other, [UUID(seed.org)])
+    with desk.hub.pool.connection() as other, shown.held(other, [UUID(seed.org)]):
         assert store(desk) == 0
         # the page and the end of the pass, each with a pause before every further try
         assert len(pauses) == 2 * (nextstore.ATTEMPTS - 1)
     assert read(desk) == before
     assert "coordinator.next_steps" not in caplog.text
     with desk.hub.pool.connection() as other:
-        other.execute("BEGIN")
-        shown.lock(other, [UUID(seed.org)])
-        other.execute("UPDATE hub.core_pull SET draft = true WHERE number = 6")
-        monkeypatch.setattr(nextstore, "_pause", lambda: other.execute("COMMIT"))
+        holding = shown.held(other, [UUID(seed.org)])
+        holding.__enter__()
+
+        def commit() -> None:
+            seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 6", {})
+            holding.__exit__(None, None, None)
+
+        monkeypatch.setattr(nextstore, "_pause", commit)
         assert store(desk) == 2
     assert sorted(numbers(read(desk, state="draft"))) == [4, 6]
     assert read(desk)["counted_at"] == format_time(desk.hub.clock())
+
+
+class Before:
+    """A pooled connection that calls `before` with the parameters of every request for a lock of the figures, ahead of
+    it; everything else goes to the real connection."""
+
+    def __init__(self, real: Any, before: Callable[[Any], None]) -> None:
+        self.real, self.before = real, before
+
+    def execute(self, query: Any, params: Any = None, **named: Any) -> Any:
+        if "_advisory_" in str(query) and "unlock" not in str(query):
+            self.before(params)
+        return self.real.execute(query, params, **named)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real, name)
+
+
+class BeforePool:
+    """The hub's pool lending its connections as `Before`."""
+
+    def __init__(self, pool: Any, before: Callable[[Any], None]) -> None:
+        self.pool, self.before = pool, before
+
+    @contextmanager
+    def connection(self) -> Iterator[Any]:
+        with self.pool.connection() as real:
+            yield Before(real, self.before)
+
+
+def test_a_repository_another_hub_took_out_while_this_one_locked_its_page_does_not_come_back(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hubs on two connections. The page of this one holds pull requests of two organizations; between its two locks
+    the other hub settles a changed setting of the second one, which no longer names `gone`, a repository with a current
+    count and no row. Red before: this hub's snapshot was of its first lock, so it stored the new pull request of `gone`
+    as counted, with its figures, and PostgreSQL refused nothing: `open-all` answered 500 (Review 2 of #4386)."""
+    now = seed.now
+    first = "00000000-0000-7000-8000-000000000001"  # its lock comes before the one of the scene's organization
+    other = seed.repo("example-org/first", org=first, read_at=now, reconciled_at=now)
+    seed.pull(other, 1, org_id=first)
+    gone, stays = (seed.repo(f"example-org/{name}", read_at=now, reconciled_at=now) for name in ("gone", "stays"))
+    seed.pull(stays, 1)
+    put(desk, ["example-org/gone", "example-org/stays"])
+    assert (read(desk)["total"], read(desk)["uncounted"]) == (1, 0)
+    seed.pull(gone, 7)
+    put(desk, ["example-org/stays"], counted=False)
+    settled: list[Any] = []
+
+    def settle_there(params: Any) -> None:
+        if settled or str(params[0]) != seed.org:
+            return
+        settled.append(params)
+        monkeypatch.setattr(nextstore, "_pause", lambda: None)
+        store(desk)  # the other hub: its page meets the lock this one holds, its settlement does not
+        # what this hub's own settlement would repair later is read before it
+        monkeypatch.setattr(nextstore, "_settle", lambda *_args: None)
+
+    hub = desk.hub.app.state.hub
+    nextstore.run_job(replace(hub, pool=cast(Any, BeforePool(hub.pool, settle_there))))
+    assert len(settled) == 1
+    found = read(desk)
+    assert (found["total"], found["uncounted"], numbers(found)) == (1, 0, [1])
+    counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+    assert (counts["total"], [entry["open"] for entry in counts["repos"]]) == (1, [1])
+    # worked out, so there is a row, and it counts nowhere
+    assert desk.fleet.rows("SELECT counted FROM hub.core_pull_shown WHERE repo_id = %s", gone) == [(False,)]
+    figure = "SELECT count(*) FROM hub.core_pull_figure WHERE name = 'repo' AND key = %s AND value > 0"
+    assert desk.fleet.rows(figure, gone) == [(0,)]
+
+
+def test_a_counted_row_outside_the_setting_never_fails_the_list(
+    desk: Desk, seed: Seed, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No writer leaves one; if one stood there, the list would answer the rows of the setting, page by page, and say so
+    in the log. Red before: 500."""
+    app, lib = (seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now) for name in ("app", "lib"))
+    for number in (1, 2, 3):
+        seed.pull(app, number, created_at=seed.now - timedelta(hours=number))
+    seed.pull(lib, 9, created_at=seed.now - timedelta(minutes=90))
+    put(desk, ["example-org/app", "example-org/lib"])
+    seed.run("UPDATE hub.core_pull_counted SET repos = repos - 1, size = 1", {})
+    first = read(desk, limit="2")
+    assert (numbers(first), first["more"]) == ([1], True)
+    second = read(desk, limit="2", after=first["next"])
+    assert (numbers(second), second["more"], second["next"]) == ([2, 3], False, None)
+    assert f"open-all of organization {seed.org} left out counted rows" in caplog.text
+
+
+FIXTURES = Path(__file__).parents[5] / "contracts/fixtures/api"
+READS = ("open-all", "open-counts", "open-list", "open-history")
+
+
+@pytest.mark.parametrize("switches", [AGE_OFF], ids=["age-off"])  # `age=week` is a value of the list's own filter
+@pytest.mark.parametrize("name", READS)
+def test_the_route_answers_every_valid_fixture_of_its_query(desk: Desk, seed: Seed, name: str) -> None:
+    """Red before: a fixture with a person and without `form` was valid by the schema and `409` by the route."""
+    states_world(seed)
+    put(desk, ["Example-Org/App"])
+    known = {"wg": str(desk.scene.wg), "person": str(desk.scene.reader.id), "after": read(desk)["pulls"][0]["id"]}
+    fixtures = sorted((FIXTURES / f"pulls-{name}.request/valid").glob("*.json"))
+    assert fixtures
+    for fixture in fixtures:
+        query = json.loads(fixture.read_text())
+        named = {key: value for key, value in known.items() if query.get(key, "").count("-") == 4}
+        url = f"/v1/orgs/{desk.scene.org}/pulls/{name}"
+        response = desk.scene.reader.browser.get(url, params={**query, **named})
+        assert response.status_code == 200, (fixture.name, response.text)
 
 
 def test_the_step_a_hub_of_the_release_before_writes_stands_beside_no_facts(desk: Desk, seed: Seed) -> None:
@@ -843,6 +961,98 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     monkeypatch.setattr(nextstep, "read", lost)
     with pytest.raises(psycopg.OperationalError):
         store(desk)
+
+
+def failing(monkeypatch: pytest.MonkeyPatch, broken: str) -> Any:
+    """The job cannot work out the pull request `broken`; what works out every one, to be set back."""
+    real = nextstep.read
+
+    def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
+        if UUID(broken) in pulls:
+            raise ValueError("invented")
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstep, "read", read_but_one)
+    return real
+
+
+@pytest.mark.parametrize("before", ["never read", "read failed", "stood empty"])
+def test_a_repository_gets_its_count_only_from_a_pass_that_worked_out_all_of_it(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, before: str
+) -> None:
+    """The setting names a repository before its first reconciliation completed, and a pass settles it meanwhile; then
+    the reader stores eight pull requests and the hub cannot work out one of them. Red before: the pass without a read
+    set `worked_at`, and the ten minutes of a repository that had a count let this one show seven of eight (Review 2 of
+    #4386). The same for one that had a count and lost it with its read; `stood empty` had none but an empty one, a real
+    count, which it keeps for these ten minutes."""
+    whole: dict[str, Any] = {} if before == "never read" else {"read_at": seed.now, "reconciled_at": seed.now}
+    app = seed.repo("example-org/app", **whole)
+    put(desk, ["example-org/app"])
+
+    def shows() -> tuple[Any, ...]:
+        found = read(desk)
+        counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+        return found["total"], found["uncounted"], len(found["pulls"]), counts["repos"][0]["open"]
+
+    dash = (None, 1, 0, None)
+    assert shows() == (dash if before == "never read" else (0, 0, 0, 0))
+    if before == "read failed":
+        seed.run("UPDATE hub.core_repo SET read_error = 'forbidden'", {})
+        store(desk)
+        assert shows() == dash
+    desk.hub.clock.advance(60)
+    pulls = [seed.pull(app, number) for number in range(1, 9)]
+    seed.run(
+        "UPDATE hub.core_repo SET read_error = NULL, read_at = %(at)s, reconciled_at = %(at)s",
+        {"at": desk.hub.clock()},
+    )
+    real = failing(monkeypatch, pulls[-1])
+    for _ in range(2):
+        store(desk)
+        assert shows() == ((7, 0, 7, 7) if before == "stood empty" else dash)
+        desk.hub.clock.advance(5)
+    monkeypatch.setattr(nextstep, "read", real)
+    store(desk)
+    assert shows() == (8, 0, 8, 8)
+
+
+def test_a_pull_request_reopened_during_the_pass_waits_for_the_next_one(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It has a row of before it was closed. Reopened after the pass had listed the open ones, it was not worked out:
+    `counted_at` stands still, and that old row counts nowhere. Red before: it counted with its old facts beside a check
+    of this moment (Review 1 of #4386)."""
+    app = seed.repo("example-org/app", read_at=seed.now, reconciled_at=seed.now)
+    for number in (1, 2):
+        seed.pull(app, number)
+    put(desk, ["example-org/app"])
+
+    def moved(state: str) -> None:
+        seed.run(
+            "UPDATE hub.core_pull SET state = %(state)s, draft = true, closed_at = %(at)s WHERE number = 2",
+            {"state": state, "at": None if state == "open" else desk.hub.clock()},
+        )
+
+    moved("closed")
+    desk.hub.clock.advance(5)
+    store(desk)
+    checked = read(desk)
+    assert (checked["total"], checked["counted_at"]) == (1, format_time(desk.hub.clock()))
+    settle = nextstore._settle
+
+    def reopened(*args: Any) -> None:
+        moved("open")
+        settle(*args)
+
+    monkeypatch.setattr(nextstore, "_settle", reopened)
+    desk.hub.clock.advance(5)
+    store(desk)
+    assert read(desk) == checked
+    monkeypatch.setattr(nextstore, "_settle", settle)
+    store(desk)
+    found = read(desk)
+    assert {item["number"]: item["state"] for item in found["pulls"]} == {1: "review_missing", 2: "draft"}
+    assert (found["total"], found["counted_at"]) == (2, format_time(desk.hub.clock()))
 
 
 def test_a_row_the_hub_cannot_work_out_again_is_shown_for_ten_minutes_only(

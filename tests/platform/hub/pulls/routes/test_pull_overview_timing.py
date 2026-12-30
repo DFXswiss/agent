@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -22,8 +23,8 @@ import psycopg
 import pytest
 
 from agent_hub import github_access
-from agent_hub.coordinator import nextstep
-from agent_hub.http import limits
+from agent_hub.coordinator import nextstep, nextstore
+from agent_hub.http import limits, timing
 from agent_hub.pulls import every, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -83,13 +84,32 @@ FACTS = ("hub.core_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
 BATCH = 1000
 
 
-def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now: datetime) -> None:
+def settled(pool: Any, org: UUID, now: datetime, worked: list[UUID]) -> float:
+    """The end of a pass of the job `coordinator.next_steps` for the organization, as the job runs it: the settlement
+    with every figure counted again. The longest of its statements in seconds, each measured at the hub
+    (`agent_hub.http.timing`)."""
+    figures = timing.Timings()
+    end = timing.owned("job", nextstore.JOB.name, shown.settle)
+    context: Any = SimpleNamespace(pool=pool)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(timing, "TIMINGS", figures)
+        nextstore._written(context, [org], lambda connection: end(connection, org, now, worked=worked))
+    found = figures.snapshot()
+    assert found.failures == 0
+    kept = sorted(found.statements, key=lambda one: one.largest, reverse=True)
+    for one in kept[:3]:
+        print(f"  settle: {one.largest * 1000:5.1f} ms of {one.count}: {one.shape.text[:90]!r}")
+    return kept[0].largest
+
+
+def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now: datetime) -> list[UUID]:
     """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
     `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor:
-    the job itself is measured at its own volume (`test_pulls_open_all_timing.py`)."""
+    the job itself is measured at its own volume (`test_pulls_open_all_timing.py`), its end at this one
+    (`test_every_statement_of_the_end_of_a_pass_stays_below_100_ms`).
+    The open pull requests."""
     ident = UUID(str(org))
     with owner.transaction():
-        shown.lock(owner, [ident])
         opened = "SELECT id FROM hub.core_pull WHERE org_id = %s AND state = 'open' ORDER BY id"
         pulls = [row[0] for row in owner.execute(opened, (org,)).fetchall()]
         for start in range(0, len(pulls), BATCH):
@@ -97,8 +117,9 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
             work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
             step = shown.Step(actor="author", work=work, outside=work, wgs=())
             shown.store(owner, facts, dict.fromkeys(facts, step), now)
-        shown.settle(owner, ident, now)
+        shown.settle(owner, ident, now, worked=pulls)
     quiet(database, *FACTS)
+    return pulls
 
 
 def measure(request: Callable[[], httpx.Response]) -> list[float]:
@@ -134,12 +155,8 @@ def statements(desk: Desk) -> dict[str, list[float]]:
     return found
 
 
-@pytest.mark.timing
-def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
-    now = desk.hub.clock()
+def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) -> dict[str, str]:
+    """The volume of the module docstring; the IDs of the two tasks, of the workgroup and of their owners."""
     tasks = {
         "mine": "abcdef01-0000-7000-8000-000000000001",
         "theirs": "abcdef02-0000-7000-8000-000000000002",
@@ -149,8 +166,54 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
     }
     for statement in (SEED + CLAIMS).split(";"):
         if statement.strip():
-            owner.execute(statement, {"org": desk.scene.org, "now": now, **tasks})
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+            owner.execute(statement, {"org": desk.scene.org, "now": desk.hub.clock(), **tasks})
+    quiet(database, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return tasks
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_end_of_a_pass_stays_below_100_ms(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
+    changed, at the first count, which counts each row, and after the setting lost its last repository and got it
+    back."""
+    now, org = desk.hub.clock(), desk.scene.org
+    seeded(desk, owner, migrated_db)
+    saved = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING})
+    assert saved.status_code == 200, saved.text
+    pulls = counted(owner, migrated_db, org, now)
+    assert len(pulls) == REPOS * (PULLS - PULLS // 10)
+    pool, ident = desk.hub.pool, UUID(str(org))
+    took = {"no change": settled(pool, ident, now, pulls)}
+    for change, setup in {
+        "the first count": (
+            "UPDATE hub.core_pull_shown SET counted = false",
+            "UPDATE hub.core_pull_figure SET value = 0",
+            "UPDATE hub.core_pull_counted SET repos = '[]'",
+        ),
+        "a repository less": ("UPDATE hub.core_pull_overview SET repos = repos[1:49]",),
+        "a repository more": ("UPDATE hub.core_pull_overview SET repos = repos || 'example-org/repo-50'::text",),
+    }.items():
+        for statement in setup:
+            owner.execute(statement)
+        quiet(migrated_db, *FACTS)
+        took[change] = settled(pool, ident, now, pulls)
+    [(rows,)] = owner.execute("SELECT count(*) FROM hub.core_pull_shown WHERE counted").fetchall()
+    assert rows == len(pulls)
+    maxima = {name: round(seconds * 1000, 1) for name, seconds in took.items()}
+    print("the longest statement of a settlement in ms:", maxima)
+    job_summary(f"`routes/test_pull_overview_timing.py` (end of a pass), the longest statement in ms: {maxima}")
+    assert max(took.values()) < LIMIT_SECONDS, took
+
+
+@pytest.mark.timing
+def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
+    now = desk.hub.clock()
+    tasks = seeded(desk, owner, migrated_db)
     org = desk.scene.org
     setting, counts = f"/v1/orgs/{org}/pull-overview", f"/v1/orgs/{org}/pulls/open-counts"
     admin, reader = desk.scene.admin.browser, desk.scene.reader.browser

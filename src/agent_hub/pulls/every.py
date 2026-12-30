@@ -47,6 +47,7 @@ request.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, LiteralString
@@ -59,6 +60,7 @@ from agent_hub.errors import HubError
 from agent_hub.pulls import age, overview, shown
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger(__name__)
 
 OPEN_ALL_MAX = 50
 """The rows of one page."""
@@ -266,7 +268,10 @@ def open_all(
     if total is None and found.former:
         total = 0  # as before: nothing of what is asked for is counted, and `uncounted` says so
     names = {one["id"]: one["name"] for one in counted.repos}
-    page = [_row(row, names, frozenset(wgs)) for row in rows[:size]]
+    inside = [row for row in rows[:size] if str(row[1]) in names]
+    if len(inside) < len(rows[:size]):  # no writer leaves such a row (`shown.held`): an error, but the page answers
+        LOG.error("open-all of organization %s left out counted rows of repositories outside its setting", org_id)
+    page = [_row(row, names, frozenset(wgs)) for row in inside]
     if found.former:
         page = [_former(row) for row in page]
     more = len(rows) > size
@@ -275,6 +280,6 @@ def open_all(
         "uncounted": counted.uncounted,
         "pulls": page,
         "more": more,
-        "next": page[-1]["id"] if more else None,
+        "next": str(rows[size - 1][0]) if more else None,
         "counted_at": overview.time_of(counted.counted_at),
     }
