@@ -92,9 +92,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   checks the head again under the current one) or what did not read. A pending or failed one of the controller counts
   like every status. Before, only the run of the required workflow that never came kept such a head from merging
   before its light checks had begun. The build judges one consistent state (Review 2 of #3884): the definition at
-  the base's SHA of the build's own answer of the pull request (`_definition`), never by the base's name; GitHub's
-  list of the head's statuses newest first, page by page only until the controller's newest one, each page asked
-  only after the one before it was answered (no page after the first is warmed, `_ahead`) and the order checked
+  the tip of the base branch, whose SHA the build reads itself (`_tip`, `_definition`), as the controller does, not at
+  GitHub's `base.sha` of the pull request, which does not follow the branch (#4579), and never by the base's name;
+  GitHub's list of the head's statuses newest first, page by page only until the controller's newest one, each page
+  asked only after the one before it was answered (no page after the first is warmed, `_ahead`) and the order checked
   (`_newest_own`); and that list only where its newest status of the context is the one the head's combined status,
   or the mirror in its place, shows (`_agrees`). Where they disagree nothing counts better than the worst of them and
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
@@ -103,8 +104,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
   notice or the aggregate reads it at GitHub whatever the deliveries prove (`_last_read`), compares GitHub's figures of
-  the files as well, and raises `Moved` where the base moved to a commit whose definition differs
-  (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
+  the files as well, and raises `Moved` where the base branch, whose tip it reads again, moved to a commit whose
+  definition differs (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy
+  `develop` starves none.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
@@ -216,6 +218,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, LiteralString, cast
+from urllib.parse import quote
 from uuid import UUID
 
 import psycopg
@@ -1625,9 +1628,26 @@ class Aggregate:
         return [*kept, {"context": platform_light.STATUS, "state": self.state, "id": self.ident}]
 
 
+async def _tip(read: Any, repo: str, base_ref: str) -> str | None:
+    """The commit the base branch points to now (`GET …/git/ref/heads/{base}`), None where GitHub names none or it does
+    not read. The CI controller stamps the aggregate with the definition at this tip (`agent_runner.ci.controller`,
+    by the base's name). GitHub's `base.sha` of a pull request is not it: that one stays where the base stood at the
+    last change of the pull request, so after a change of the definition the hub judged by the old one and held every
+    open head for ever (#4579). Always asked of GitHub (`AppRead.fresh`; a read of another form, a test's, answers with
+    `get`): an answer another build of the pass read may be of before a push."""
+    path = f"/repos/{repo}/git/ref/heads/{quote(base_ref, safe='/')}"
+    try:
+        found = _obj(await getattr(read, "fresh", read.get)(path))
+    except GitHubAppError as error:
+        _swallow(error)
+        return None
+    sha = _obj(found.get("object")).get("sha")
+    return sha if isinstance(sha, str) and _SHA_IN.fullmatch(sha) is not None else None
+
+
 async def _definition(read: Any, repo: str, sha: object) -> str | None:
-    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`
-    that GitHub's answer of the pull request names as its base, None where `sha` is no SHA or the file does not read.
+    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`,
+    the tip of the base branch (`_tip`), None where `sha` is no SHA or the file does not read.
     Read at that SHA, never by the base's name: an answer about a branch's files is shared by the builds of a pass for
     up to `MEMO_S`, so after a push to the base a build could judge the previous definition (finding 2 of Review 2 of
     #3884). A file at a SHA never changes, so the read is kept in `SETTLED` and costs one request per base SHA."""
@@ -1639,6 +1659,16 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
         _swallow(error)
         return None
     return gate.version_of(None if text is None else text.encode("utf-8"))
+
+
+async def _at_tip(read: Any, repo: str, base_ref: str) -> tuple[str | None, str | None]:
+    """The tip of the base branch (`_tip`) and the digest of the definition of the checks at exactly it
+    (`_definition`), each None where it does not read; nothing is read for a repository whose light checks the platform
+    does not run."""
+    if not platform_light.platform_runs(repo):
+        return None, None
+    tip = await _tip(read, repo, base_ref)
+    return tip, await _definition(read, repo, tip)
 
 
 Newest = tuple[dict[str, Any] | None, dict[str, Any] | None]
@@ -1718,8 +1748,8 @@ async def _aggregate(
     read: Any, repo: str, head: str, definition: str | None, combined: list[dict[str, Any]]
 ) -> Aggregate:
     """The aggregate of the head (`Aggregate`), judged on one consistent state: the controller's account
-    (`light.controller`), the digest of the base's `.agent/ci.json` at the base's SHA of the build's answer of the pull
-    request (`definition`, `_definition`; None: it did not read), and GitHub's list of the head's statuses newest first
+    (`light.controller`), the digest of the base's `.agent/ci.json` at the tip of the base branch
+    (`definition`, `_tip`, `_definition`; None: it did not read), and GitHub's list of the head's statuses newest first
     up to the controller's newest one (`_newest_own`; the hub's rows of a head keep no description, so the query keeps
     them from answering it, `heldchecks.Head.answer`, and a later due time renews the build while the mirror proves the
     head's statuses unchanged, `_stamped`). The list must agree with the head's combined status (`combined`, `_agrees`):
@@ -1778,7 +1808,7 @@ async def _platform_lists(
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
 ) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
     """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
-    statuses (`_aggregate`, `definition` its digest at the base's SHA), and that aggregate, where the platform runs the
+    statuses (`_aggregate`, `definition` its digest at the base's tip), and that aggregate, where the platform runs the
     repository's light checks; else unchanged and none (module docstring)."""
     if lists is None or not platform_light.platform_runs(repo):
         return lists, None
@@ -2204,7 +2234,7 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "login-form-full-pages"
+EVIDENCE_VERSION = "definition-at-base-tip"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
 holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
@@ -2220,7 +2250,9 @@ type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file
 change is now cut) took `login-form-type-changes`, together with the old name that is the file's own name of Review 2
 of #4264 (`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`); the
 comparison page of `COMPARE_FILES` or more entries, which proves no completeness whatever it holds, since such a page
-may be cut, even between the two entries of a pair (Reviews 2 of #4277 and 1 of #4289), took this one."""
+may be cut, even between the two entries of a pair (Reviews 2 of #4277 and 1 of #4289), took `login-form-full-pages`;
+the definition at the tip of the base branch in place of GitHub's `base.sha` of the pull request (#4579) took this one,
+so the heads held under an old definition, and those that passed under one, are judged anew after the deployment."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2397,21 +2429,21 @@ async def _last_read(read: Any, path: str, *, whole: bool) -> dict[str, Any]:
     return _obj(await (fresh(path, whole=True) if whole else fresh(path)))
 
 
-async def _definition_moved(
-    read: Any, repo: str, base_sha: object, again: Mapping[str, Any], definition: str | None
-) -> bool:
-    """Whether the base of a build that judged the aggregate under `definition`, its digest at `base_sha`, moved during
-    the build to a commit whose definition differs (finding 2 of Review 2 of #3884). A base that moved with the same
-    definition keeps the build: `develop` moves often, and a build that waited for a base standing still could wait for
-    ever, while the aggregate judged under the same definition is the same at the new SHA; the files of the pull request
-    are compared by GitHub's figures of the same last read (`_moved`, `_judged_moved`). So a moving base costs one read
-    of the definition at each new SHA (kept in `SETTLED`) and rejects a build only when its definition changed: then
-    the controller ends the head's checks (`new_definition`) and the next build reads the new one. A definition that
-    did not read held the head already and is not compared."""
-    moved = _obj(again.get("base")).get("sha")
-    if definition is None or moved == base_sha:
+async def _definition_moved(read: Any, repo: str, base_ref: str, tip: str | None, definition: str | None) -> bool:
+    """Whether the base branch of a build that judged the aggregate under `definition`, its digest at `tip`, moved
+    during the build to a commit whose definition differs (finding 2 of Review 2 of #3884). The tip is read again
+    (`_tip`), since GitHub's `base.sha` of the pull request does not follow the branch (#4579). A base that moved with
+    the same definition keeps the build: `develop` moves often, and a build that waited for a base standing still could
+    wait for ever, while the aggregate judged under the same definition is the same at the new tip; the files of the
+    pull request are compared by GitHub's figures of the same last read (`_moved`, `_judged_moved`). So a moving base
+    costs one read of the definition at each new tip (kept in `SETTLED`) and rejects a build only when its definition
+    changed: then the controller ends the head's checks (`new_definition`) and the next build reads the new one. A tip
+    or a definition that does not read now proves nothing and rejects it as well. A definition that did not read at
+    first held the head already and is not compared."""
+    if definition is None:
         return False
-    return await _definition(read, repo, moved) != definition
+    now = await _tip(read, repo, base_ref)
+    return now != tip and await _definition(read, repo, now) != definition
 
 
 NOTICED_FILE = ("filename", "previous_filename", "status")
@@ -2629,8 +2661,9 @@ async def build(
     facts[REVIEW2_MODEL_READ] = model_read
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
-    # the definition of the aggregate at the base's SHA of this very answer, never by the base's name (ADR-3826)
-    definition = await _definition(read, repo, base.get("sha")) if platform_light.platform_runs(repo) else None
+    # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
+    # which does not follow the branch, and never by the base's name (ADR-3826)
+    tip, definition = await _at_tip(read, repo, base_ref)
     judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
@@ -2674,7 +2707,7 @@ async def build(
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
     await _still(
-        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition,
+        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
         files=judged_files,
     )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
@@ -2682,7 +2715,7 @@ async def build(
 
 async def _still(
     read: Any, repo: str, number: int, pull: Mapping[str, Any], *, head: str, base_ref: str,
-    noticing: Collection[str], definition: str | None, files: list[dict[str, Any]] | None = None,
+    noticing: Collection[str], tip: str | None, definition: str | None, files: list[dict[str, Any]] | None = None,
 ) -> None:  # fmt: skip
     """The last read of a build (module docstring, "The last read"): `Moved` where it shows another head, text, base or
     number of changed files than the build began with (`_moved`), and for a build that judged the notice (`noticing`)
@@ -2695,7 +2728,7 @@ async def _still(
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
     if _moved(pull, again, head=head, base_ref=base_ref) or (judged and _judged_moved(pull, again)):
         raise Moved
-    if platform and await _definition_moved(read, repo, _obj(pull.get("base")).get("sha"), again, definition):
+    if platform and await _definition_moved(read, repo, base_ref, tip, definition):
         raise Moved
     if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
         raise Moved
@@ -3670,7 +3703,7 @@ def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dic
         return {} if read.for_good(path) else None
     of_pull = (f"{root}/pulls/{held.number}", f"{root}/pulls/{held.number}/files", f"{root}/activity")
     of_repo = (root, f"{root}/rules/branches/{base}")
-    if _defined(held, path, query):  # the aggregate's definition at the base's SHA (`_definition`)
+    if _defined(held, path, query):  # the aggregate's definition at the base's tip (`_definition`)
         ref = dict(query)["ref"]
         return {base: ref} if job.tips.get(base) == ref else None
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
@@ -3687,7 +3720,8 @@ def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
     """Whether a read is the aggregate's definition at a SHA (`_definition`) in a repository whose light checks the
     platform runs: it stands on the base only where that SHA is the base's proven tip (`_covers`), so a build that
     judged the definition of an older or newer commit than the proven one is not remembered, and one whose base moved
-    since is built again (`unchanged.Seen.same` compares the tips)."""
+    since is built again (`unchanged.Seen.same` compares the tips). The read of the tip itself (`_tip`) is no read a
+    build stands on: it only names this SHA."""
     ref = dict(query).get("ref")
     return (
         platform_light.platform_runs(held.repo)

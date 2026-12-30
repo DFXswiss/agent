@@ -87,6 +87,8 @@ class FakeHub:
     # the hub's session state named in the result of a rejected item (HOT-44), None: not named
     hub_state: Callable[[dict[str, Any]], str | None] = lambda item: None
     device_state: dict[str, Any] | None = None
+    # the most new items one push stores (the hub runs only some parts of a push), None: all of them
+    stores: int | None = None
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
@@ -270,6 +272,8 @@ class FakeHub:
                 continue
             if seq != last + 1:
                 return 409, {"error": "origin_seq_gap", "detail": {"expected": last + 1}}
+            if len(staged) == self.stores:
+                break
             if item["item_kind"] == "event":
                 header = verify_event(item["body"]["event"], self.device_public)
                 current = self.epochs.get(str(header["scope_id"]), 1)

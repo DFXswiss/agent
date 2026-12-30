@@ -8,7 +8,8 @@
     python3 scripts/heavy_tests.py <run>      the commands that start the run, from the repository
 
 A run (`runs`) has a fixed name, the paths of its tests and a kind (`kinds`), which holds the start commands and the
-suite (`suites`) whose workflow sets up what the tests need. A heavy test belongs to the run with the longest path that
+suite (`suites`) it belongs to. No workflow runs a suite (ADR-4554): the runs start outside the CI, in the hub's nightly
+measuring run and with `due_tests.py run` beside this file. A heavy test belongs to the run with the longest path that
 fits, so to exactly one. A path that ends with `/` is a directory, one that ends with `*` the start of a name, any other
 one is exactly that file or that test (`<file>::<test>`).
 
@@ -23,8 +24,8 @@ hold, or no entry of `code` names, is a central file and touches no run.
 The commands write their reports to `{out}`. `needs` of a kind is what its runs cannot start without: a variable of the
 environment (upper case), a path of the checkout (with a `/`) or a program. `alone` says what a run would share with the
 others of the same text, so that they never run at once on one machine (`due_tests.py` beside this file). A kind with a
-`job` has no tests but a check without a report (the build and the lint, a coverage gate): the result of its run is the
-one of that job of the workflow, by the name GitHub shows.
+`job` has no tests but a check without a report (the build and the lint, a coverage gate): the result of its run is
+whether all of its commands passed; `job` is the name of that check within its suite.
 
 The light tests (`light`: path prefixes, and the tests of `tests/platform/light-consistency.json`) belong to no run. The
 tests below the paths of `outside` neither, because no heavy suite runs them (`make platform-e2e` runs those of the
@@ -90,12 +91,6 @@ class SourceError(ValueError):
 
 class Suite(NamedTuple):
     name: str
-    workflow: str
-    """The file below `.github/workflows/` that runs the suite."""
-    called_by: str | None
-    """The suite whose workflow runs this one as well."""
-    check: str | None
-    """The heavy check of `.agent/ci.json` for the same tests."""
 
 
 class Kind(NamedTuple):
@@ -104,7 +99,7 @@ class Kind(NamedTuple):
     discovery: str | None
     """The kind of `Definition.discovery` that finds its tests, None for a job."""
     job: str | None
-    """The job of the workflow that is the run, None for a run of tests."""
+    """The name of a check without a report, None for a run of tests."""
     directory: str
     """Where the commands start, below the repository."""
     commands: tuple[str, ...]
@@ -206,6 +201,10 @@ def reasons(entries: Any, key: str) -> dict[str, str]:
     return found
 
 
+FORMER = ("workflow", "called_by", "check")
+"""Keys of a suite that named what the CI ran of it. Nothing runs a suite there any more (ADR-4554), so each is null;
+they stand in the definition because the release gate of a commit from before that reads it with its own copy of this
+module, which asks for them."""
 KEYS = {
     "the definition": {
         "schema",
@@ -219,7 +218,7 @@ KEYS = {
         "skipped",
         "code",
     },
-    "a suite": {"name", "workflow", "called_by", "check"},
+    "a suite": {"name", *FORMER},
     "a kind": {"name", "suite", "discovery", "job", "directory", "commands", "needs", "alone"},
     "a run": {"name", "kind", "paths"},
     "a discovery": {"root", "files"},
@@ -266,12 +265,12 @@ def load(root: Path) -> Definition:
         if data["schema"] != SCHEMA:
             raise DefinitionError(f"{DEFINITION}: schema {data['schema']!r} is not {SCHEMA!r}")
         known_keys(data)
+        if named := [suite["name"] for suite in data["suites"] for key in FORMER if suite.get(key) is not None]:
+            raise DefinitionError(f"{DEFINITION}: {named[0]}: no workflow and no check of the CI runs a heavy suite")
         light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
             max_age_hours=whole(data, "max_age_hours"),
-            suites=tuple(
-                Suite(suite["name"], suite["workflow"], suite["called_by"], suite["check"]) for suite in data["suites"]
-            ),
+            suites=tuple(Suite(suite["name"]) for suite in data["suites"]),
             kinds={
                 kind["name"]: Kind(
                     name=kind["name"],

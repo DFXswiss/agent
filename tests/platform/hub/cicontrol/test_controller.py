@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import psycopg
 import pytest
 
 from agent_hub.capacity import ci_retry
@@ -211,6 +212,72 @@ def test_a_start_waits_when_another_pass_ended_its_head(scene: Scene) -> None:
         store.end_head(connection, head.id, "definition", now)
         assert store.take(connection, order, head, found, cleared=True, now=now) is None
     assert scene.ended(start)[0] == "open"
+
+
+def test_a_pass_takes_nothing_new_once_a_controller_asked_meanwhile(scene: Scene) -> None:
+    """The controller comes back while the pass reads the definitions: the pass still ends what the hub took."""
+    scene.review()
+    behind = jobs.Pass(scene.context)
+    scene.asks()
+    behind.heads(led=True)
+    assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+
+    scene.silent()
+    jobs.plan(scene.context)
+    start = scene.start("checks", rerun=True)
+    behind = jobs.Pass(scene.context)
+    scene.asks()
+    behind.starts()
+    assert scene.ended(start)[0] == "open"
+    behind.bearers = {}
+    behind.starts()  # nor is it refused
+    assert scene.ended(start)[0] == "open"
+    scene.set(head_sha="d" * 40)
+    jobs.Pass(scene.context).heads(led=True)
+    heads = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
+    assert [tuple(row) for row in heads] == [(HEAD, "ended")]
+
+
+def test_the_question_of_a_controller_waits_for_what_the_hub_takes(scene: Scene) -> None:
+    with scene.hub.pool.connection() as connection:
+        assert lead.holds(connection)
+        with scene.hub.pool.connection() as other:
+            other.execute("SET LOCAL lock_timeout = '50ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                other.execute("UPDATE hub.ci_controller SET leads = false WHERE id = 1")
+            other.rollback()
+    scene.asks()
+    with scene.hub.pool.connection() as connection:
+        assert not lead.holds(connection)
+
+
+def test_a_start_another_pass_ended_runs_no_check_again(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    start = scene.start("checks", rerun=True)
+    now, found = scene.hub.clock(), scene.github.at("", "", "")
+    assert found is not None
+    with scene.hub.pool.connection() as connection:
+        [head], [order] = store.open_heads(connection), store.open_starts(connection, now)
+        assert store.take(connection, order, head, found, cleared=True, now=now) == []
+    done = scene.ended(start)
+    assert (done[0], scene.checks()["checks"]) == ("taken", ("queued", None, 2))
+    with scene.hub.pool.connection() as connection:
+        assert store.take(connection, order, head, found, cleared=True, now=now) is None
+    assert (scene.ended(start), scene.checks()["checks"]) == (done, ("queued", None, 2))
+
+
+def test_a_start_for_an_older_commit_is_left_alone(scene: Scene) -> None:
+    scene.review()
+    start = scene.start("checks", rerun=True)  # for `HEAD`
+    scene.set(head_sha="d" * 40)
+    behind = jobs.Pass(scene.context)
+    behind.heads(led=True)
+    behind.starts()
+    assert scene.ended(start)[0] == "open"
+    assert scene.checks()["checks"][2] == 1
 
 
 def test_every_device_that_carries_a_check_of_a_run_writes_its_page(scene: Scene) -> None:

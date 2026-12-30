@@ -1,0 +1,6 @@
+{
+  "summary": "workvm_sync brings the kept result files of an earlier test run into the workspace (direction from_run, run_id).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

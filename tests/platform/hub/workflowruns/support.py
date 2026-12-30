@@ -14,7 +14,7 @@ from uuid import UUID
 
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.ghmirror.projector import ADVANCE_CHECKS
-from agent_hub.workflowruns import jobs, store, target
+from agent_hub.workflowruns import catalog, jobs, store, target
 from agent_hub.workflowruns.sender import Sender
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -29,7 +29,24 @@ IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
 """The head of develop, staging and main."""
-SUITE = "platform-web.yml"
+SUITE, SECOND, THIRD, NAMED = "listed.yml", "listed-second.yml", "listed-third.yml", "listed-named.yml"
+"""Workflows of `LISTED`, no files of this repository; `NAMED` takes an input."""
+LISTED = {
+    **catalog.WORKFLOWS,
+    AGENT: (
+        *(
+            catalog.Workflow(file, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS, plain=True)
+            for file in (SUITE, SECOND, THIRD)
+        ),
+        catalog.Workflow(NAMED, catalog.ARTEFACT, catalog.LEADS, catalog.LEADS, {"ref": "{branch}"}),
+        *catalog.WORKFLOWS[AGENT],
+    ),
+}
+"""The reviewed list with workflows that start on develop, staging and main and hold the slot of their branch. The
+real one has none since the heavy suites left it (ADR-4554); the rules of a start there stay and are tested with
+these."""
+REMOVED = "platform-web.yml"
+"""A heavy suite the list held before: its runs and the requests for it stay in the database."""
 ON = store.Switches(records=True, mirror=True)
 _runs = itertools.count(1000)
 _keys = itertools.count(1)

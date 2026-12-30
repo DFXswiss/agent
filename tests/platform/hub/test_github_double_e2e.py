@@ -41,7 +41,7 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.installation import ORG_A, ORG_B
 from tests.platform.runner.credentials.kit import github_port
 
-ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"), ())
+ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"))
 _PORTS = itertools.count()
 
 

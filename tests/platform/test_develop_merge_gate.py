@@ -432,8 +432,8 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
     assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
-    # and the release build check of the web client left the push run; a heavy suite started by hand runs them
-    # (ADR-2559).
+    # and the release build check of the web client left the push run; the heavy test runs hold them
+    # (ADR-2559, ADR-4554).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",
@@ -446,7 +446,7 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     # a feature pull request keeps them in its part `web`
     assert moved <= dispatched
     # the check of the launcher and the guard of its build left every automatic run (ADR-1998, amendment on runners of
-    # their own): the job `e2e static` of platform-web.yml, started by hand, runs them
+    # their own): the heavy test run `web/static checks of the end-to-end tests` holds them
     launcher = {"launcher-check", "scripts/light_consistency.py launcher"}
     assert (pushed | dispatched) & launcher == set()
 
@@ -456,7 +456,7 @@ def test_a_dispatch_on_staging_runs_what_its_push_runs_and_one_on_develop_or_mai
     tmp_path: Path, branch: str, every_part: bool
 ) -> None:
     """ADR-1998, amendment of 2026-12-24: a person's dispatch on staging runs exactly the checks the push run of
-    staging runs, since the release gate requires the jobs of platform-web.yml at that head
+    staging runs, since the release gate requires fresh rows of the heavy test runs at that head
     (tests/platform/test_release_gate.py). No gate requires them at a head of develop or main, so a dispatch there
     still runs the web checks and the release build check."""
     ref = f"refs/heads/{branch}"

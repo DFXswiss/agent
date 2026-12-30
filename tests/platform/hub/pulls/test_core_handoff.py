@@ -17,6 +17,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
+from agent_hub.coordinator import light
 from agent_hub.pulls import device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
@@ -25,7 +26,7 @@ from agent_hub.webhooks import store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 
 ORG = "01a274bd-0000-7000-8000-0000000000aa"
-CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"), ())
+CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"))
 NO_ALIASES: Mapping[str, str] = MappingProxyType({})
 HEAD = "a" * 40
 NEW_HEAD = "c" * 40
@@ -822,6 +823,37 @@ def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_
     }
     kept = writer.execute(device_pull._PULL, (12, ORG, "invented-org/core")).fetchone()
     assert device_pull._why(kept, pushed, merge=False) == "stale"
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_second_push_to_the_base_outdates_the_facts_where_the_platform_runs_the_light_checks(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """The definition of the checks may change with any push to the base (#4579). A push while the merge state is not
+    current changes no column, so facts built since the push before stayed fresh and could merge under the old
+    definition until the queued read. Where the platform runs the light checks `changed_at` moves now, for open pull
+    requests into that base alone; the marks of the last read stay, and any other repository is as before."""
+    asked: list[str] = []
+
+    def runs(repo: str) -> bool:
+        asked.append(repo.lower())
+        return platform
+
+    monkeypatch.setattr(light, "platform_runs", runs)
+    listed(writer)
+    opened(writer)
+    opened(writer, 13, seq=2, base="staging")
+    assert row(writer)["mergeable_current"] is False
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 3, at=60)
+    moved = FIXED_NOW + timedelta(seconds=60, microseconds=1)
+    assert row(writer, columns="mergeable_current, read_at, delivery_seq, changed_at") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "delivery_seq": 1,
+        "changed_at": moved if platform else FIXED_NOW,
+    }
+    assert row(writer, 13)["changed_at"] == FIXED_NOW
+    assert asked == ["invented-org/core"]
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

@@ -1524,7 +1524,7 @@ packages that add them.
 - Code: `run_active`
   - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
   - Class: `technical`
-  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: one run at a time holds the slot of the branch, and for a heavy suite one heavy run; `run_id` or `request` names what holds it
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: one run at a time holds the slot of the branch, and for a workflow that is no light check one such run; `run_id` or `request` names what holds it
   - Handling: the step the platform starts (E-05): nothing is sent; the agent asks again once the named run or request has ended
   - Started by: agent
 - Code: `run_held`
