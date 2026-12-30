@@ -35,7 +35,10 @@ Beyond that each fact has its own condition:
   draft events alone, the only ones a rule reads (`rules.draft_hold`), with the time of the pull request in their
   delivery and the delivery's number as the event's ID; two of them in one second are GitHub's to order.
 - **Check runs and statuses of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the
-  reader stored.
+  reader stored, and GitHub lists no delivery of checks that was lost (`_lost`). A loss the ledger has not looked for
+  yet does not count: it proves a commit only `PROVEN_S` after its newest delivery, so every build of a head whose
+  checks just ended would ask GitHub. Until then a failed run that was lost and that a newer pass of its name hides is
+  not seen on a head that carries the hub's own entry; without one GitHub is asked for the runs (`Mirrored._entered`).
 - **What the head does not have** (`heldchecks.Head.flows`): its workflow runs, which the reader's state and counts
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
@@ -88,10 +91,11 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.automerge import buildhours, heldchecks
+from agent_hub.automerge.rules import checks as rules
 from agent_hub.deliveryledger import ledger
 from agent_hub.deliveryledger import store as ledger_store
 from agent_hub.dfx_app import display
-from agent_hub.ghmirror import ci, sessionread
+from agent_hub.ghmirror import ci, losses, sessionread
 from agent_hub.pulls import derive
 
 RECONCILED_S = heldchecks.RECONCILED_S
@@ -516,6 +520,39 @@ def _doubts(
     return True, broken or (buildhours.BEHIND if reached < newest else None)
 
 
+def _holds(checks: ci.HeadChecks) -> bool:
+    """Whether a row itself keeps the head from passing: a run or a status that did not succeed, by the merge's own rule
+    (`rules.checks.ran_state`). Which workflows the lifecycle ignores is not known here, so their runs count too."""
+    newest: dict[str, str] = {}
+    for status in checks.statuses:  # newest first
+        newest.setdefault(status.context, status.state)
+    state = rules.ran_state(
+        [
+            {"name": run.name, "suite": run.suite_id, "status": run.status, "conclusion": run.conclusion}
+            for run in checks.runs
+            if not display.shown(run.app_id, run.app_slug, run.name)
+        ],
+        [{"context": name, "state": word} for name, word in newest.items() if name not in rules.HUB_STATUSES],
+        frozenset(),
+    )
+    return state != "success"
+
+
+def _lost(connection: Any, repository: int, checks: ci.HeadChecks, opened_at: datetime | None) -> bool:
+    """Whether GitHub is asked for the head's checks because a delivery of checks was lost (`losses.lost`, as
+    `heldchecks.head_of` and `ghmirror.sessionchecks` ask): a failed run whose delivery is lost shows in no row, and a
+    newer pass of its name hides it in the reader's state too. Looked for from `BEFORE_S` before the opening, or before
+    the oldest row where that is older, since the lost run may be older than every row.
+
+    No row that holds the head is given up for GitHub's lists, which other rules read (`_holds`). A check that is only
+    missing in the rows may be in them."""
+    if _holds(checks):
+        return False
+    assert checks.since is not None  # the rows that passed
+    since = min(checks.since, opened_at or checks.since) - timedelta(seconds=BEFORE_S)
+    return losses.lost(connection, repository, losses.CHECK_EVENTS, since)
+
+
 def _unseen(row: Sequence[Any] | None) -> str:
     """The reason of a pull request `SCENE` has no row of, from its row of `UNSEEN`."""
     if row is None or not row[0]:
@@ -611,7 +648,8 @@ def load(
     flows = doubt is None
     head = None
     none_yet = flows and _bare(checks, newest) and checks_state == derive.rollup([])[0]
-    if none_yet or (checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)):
+    same = checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)
+    if none_yet or (same and (flows or not _lost(connection, github_id, checks, opened_at))):
         head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened), flows=flows)
     rows = (
         bytes(digests[0]),

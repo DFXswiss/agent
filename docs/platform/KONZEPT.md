@@ -5233,6 +5233,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
     Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
     Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub; einen fehlenden Workflow-Lauf ohne eigene Prüfung zeigen diese Zahlen nicht.
+    Diese Zahlen zeigen auch keine fehlgeschlagene Prüfung, die eine neuere bestandene gleichen Namens verdeckt; ging ihre Meldung verloren, fragt der Bau GitHub, sobald das Meldungsbuch sie aufgegeben hat (`mirrored._lost`, #4451).
+    Bevor das Meldungsbuch danach gesehen hat, bleibt sie an einem Head mit dem Eintrag der leichten Prüfungen unbemerkt.
     Ebenso unbemerkt bleibt ein Workflow-Lauf des Heads, dessen Meldung mehr als drei Tage vor dem Öffnen des Pull Requests verloren ging (`mirrored.BEFORE_S`).
     Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie unbemerkt, bis ein Bau GitHub fragt.
   - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
