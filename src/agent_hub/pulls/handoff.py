@@ -67,7 +67,9 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
 - `push` to any branch: every open pull request with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
-`workflow_run` and `ping` hand nothing over. Any error of the hand-off - of the database or of the code - rolls back the
+`workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
+not roll back, every delivery that names a listed core repository keeps its signs of the default branch's ancestry
+(`signs`, `heads.doubted`). Any error of the hand-off - of the database or of the code - rolls back the
 hand-off only (a savepoint), is logged and counted (`hub.github_delivery_count` outcome `handoff_failed` by event, the
 textfile's `agent_hub_github_handoff_failures_total`, rule `agent-hub-github-handoff-failed`): the delivery is stored
 all the same, and the reconciliation corrects the state within 60 seconds. A text field that PostgreSQL cannot store (a
@@ -768,20 +770,34 @@ second hook's copy of the newest push changes nothing. It is a chain of its own 
 moves without a push."""
 
 
+def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> None:
+    """The signs a delivery gives of the default branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of
+    2026-12-30, `heads.doubted`), for every listed core repository it names, before anything else of the delivery and
+    whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
+    too), and a push of a branch that is no plain forward push (forced, deleted, created), which counts where the branch
+    is the default branch. A tag push or an event the reader does not take still compares the ID."""
+    from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
+    full_name = repo_of(payload)
+    github_id = _int(_obj(payload.get("repository")).get("id"), GITHUB_ID_MAX)
+    if full_name is None or (github_id is None and event != "push"):
+        return
+    ref, branch = payload.get("ref"), None
+    if event == "push" and isinstance(ref, str) and ref.startswith("refs/heads/"):
+        branch = _text(ref[11:], BRANCH_MAX)
+    after, before = _sha(payload.get("after")), _sha(payload.get("before"))
+    forward = event != "push" or (payload.get("forced") is False and before is not None and after is not None)
+    for repo in listed_repos(connection, full_name):
+        heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now)
+
+
 def _push(hand: Hand) -> list[Read]:
     connection, repo = hand.connection, hand.repo
     ref = hand.payload.get("ref")
     if not isinstance(ref, str) or not ref.startswith("refs/heads/") or _text(ref[11:], BRANCH_MAX) is None:
-        return []
-    from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
-
+        return []  # its signs are kept before (`signs`)
     branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
-    # a step back of the default branch, or another repository under the name, suspends GitHub's answers of the default
-    # branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of 2026-12-30); a plain forward push does not
-    forward = hand.payload.get("forced") is False and before is not None and after is not None
-    github_id = _int(_obj(hand.payload.get("repository")).get("id"), GITHUB_ID_MAX)
-    heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=hand.now)
     reads: list[Read] = []
     if branch in repo.branches:
         plain = hand.payload.get("forced") is False and after is not None
@@ -886,7 +902,10 @@ def hand_off_safely(
 ) -> list[Read]:
     """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring). The
     reads carry the hand-off's live frames (`Reads`), which `enqueue` sends after the caller's commit; a rolled back
-    hand-off carries none."""
+    hand-off carries none. The delivery's signs (`signs`) come first in a savepoint of their own, which an error of the
+    hand-off does not roll back; an error of theirs fails the caller's step, so no sign is lost."""
+    with connection.transaction():
+        signs(connection, event, payload, now)
     try:
         with connection.transaction():
             frames = Effects()
