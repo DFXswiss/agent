@@ -380,6 +380,39 @@ def test_a_session_that_requested_an_operation_since_is_not_stalled(desk: Desk, 
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
+def test_a_state_is_judged_only_as_far_as_the_reports_of_its_device_reach(desk: Desk) -> None:
+    """2026-12-30: the reports of every device ran minutes behind, and the hub ended starts whose next transition was
+    still on its way. A device whose newest report reached the hub 300 s late is judged 300 s later."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    late = timedelta(seconds=300)
+    desk.transition(first, "vm_ready", device=device, at=context(desk).clock() - late)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.report_lag(connection, UUID(str(device.id))) == late
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_ready"] + 299)
+    keep_online(desk)
+    assert run(desk) == 0  # the hub holds the device's reports only up to 300 s ago
+    assert desk.session(first)["state"] == "vm_ready"
+    assert audit_rows(desk, "session.failed") == []
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) -> None:
+    _task, first = desk.started()
+    device = placed_on(desk, first)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.report_lag(connection, UUID(str(device.id))) == timedelta(0)  # nothing reported yet
+    on_time = timedelta(seconds=watchdog.ON_TIME_SECONDS)
+    desk.transition(first, "vm_assigning", device=device, at=context(desk).clock() - on_time)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.report_lag(connection, UUID(str(device.id))) == timedelta(0)
+        since = context(desk).clock()
+        assert watchdog.judged_since(connection, UUID(first), UUID(str(device.id)), "idle", since) == since
+
+
 def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:
     task, first = desk.started()
     requests_an_operation(desk, first)  # at the moment it was placed: not after it

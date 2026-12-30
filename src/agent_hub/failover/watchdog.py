@@ -82,6 +82,13 @@ every hub process) ends a session that stays longer:
   the age of the state counts from the newest such operation (`worked_since`). A session whose transitions never
   arrive and that requests nothing any more is still ended, `MAX_SECONDS` after its last operation; `stopping` and
   the waiting states are judged as before (a session that stops may still request operations).
+- **Judged only as far as the reports of its device reach** (the same day: the failures began in the ten minutes in
+  which the delay of the reports passed `PLACE_SECONDS['requested']`, and every false end placed one more session).
+  What ends a transitional state is a transition of the device, and it reaches the hub as late as the device's outbox
+  runs behind. The hub knows that delay from the newest transition the device reported for one of its open sessions:
+  its hub time less its device time (`report_lag`; up to `ON_TIME_SECONDS` a report is on time). The age of every
+  transitional state counts later by that delay (`judged_since`), so a limit runs out only once the hub holds the
+  device's reports up to its end. A device that reports nothing has no delay and is judged by the hub's clock alone.
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -163,7 +170,7 @@ HOLDS_SQL = (
 """SQL over `hub.session s`: the session holds its prompts on purpose (module docstring); a session suspended for model
 quota whose wait was lifted holds them only while its org's credit is used up, which `_due` reads."""
 _WATCHED = (
-    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE (s.state = ANY(%s)"
+    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth, s.device_id FROM hub.session s WHERE (s.state = ANY(%s)"
     f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {HOLDS_SQL} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
@@ -228,6 +235,52 @@ def worked_since(connection: Connection, session_id: UUID, state: str, since: da
         return since
     found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
     return since if found is None else cast(datetime, found[0])
+
+
+LAG_SQL = (
+    "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
+    " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
+    " ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " ORDER BY t.received_at DESC LIMIT 1"
+)
+"""How late the newest transition the device reported for one of its open sessions reached the hub: its hub time less
+its device time. The open sessions of the device by the index `session_device_open`, the newest report of each by the
+primary key of its transitions."""
+
+
+ON_TIME_SECONDS = 10
+"""A report that reached the hub at most this long after its device time is on time: a push leaves within 100 ms
+(`agent_runner.sync.push`), and the clocks of a device and the hub differ by less. Only a longer delay is a lag."""
+
+
+def report_lag(connection: Connection, device_id: UUID) -> timedelta:
+    """How far the reports of the device run behind (module docstring, "the reports of its device"): the delay of the
+    newest transition it reported; none without a report of an open session, and none for a device whose clock runs
+    ahead."""
+    found = connection.execute(LAG_SQL, (device_id,)).fetchone()
+    lag = timedelta(0) if found is None else cast(timedelta, found[0])
+    return lag if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
+
+
+def judged_since(connection: Connection, session_id: UUID, device_id: UUID, state: str, since: datetime) -> datetime:
+    """Since when the age of a transitional state counts for the hub's judgment (module docstring): from the newest
+    operation of a session that works (`worked_since`), and later by what the reports of its device run behind
+    (`report_lag`) - the hub judges a state only once it holds the device's reports up to the end of the state's limit.
+    A state that is not transitional keeps `since`."""
+    if state not in MAX_SECONDS:
+        return since
+    return worked_since(connection, session_id, state, since) + report_lag(connection, device_id)
+
+
+def _evidence(connection: Connection, session_id: UUID) -> tuple[UUID, str, datetime, datetime] | None:
+    """The device, state and `since` of a session on a device as read without a lock (`PLACED_SQL`), with the moment
+    its state is judged from (`judged_since`); None for a session without a device. `handle` reads it before the audit
+    lock, so no statement of it runs under that lock, and uses it only when the locked row still shows the same."""
+    row = connection.execute(PLACED_SQL, (session_id,)).fetchone()
+    if row is None or row[0] is None:
+        return None
+    device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
+    return device, state, since, judged_since(connection, session_id, device, state, since)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -394,6 +447,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     """End one stalled session (module docstring); whether it ended."""
     # what may be read before the locks: the room of a session without a VM on another device, and of the next session
     # of one a move released (ADR-631, `prompts.move_plan`)
+    judged = _evidence(connection, session_id)
     beside = _elsewhere(connection, task_id, session_id, now)
     planned = prompts.move_plan(connection, session_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -401,8 +455,10 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if locked is None:
         return False
     task, found = locked
-    # read again under the lock: an operation the session requested meanwhile proves that it works
-    found = replace(found, since=worked_since(connection, found.id, found.state, found.since))
+    if judged is not None:
+        if (found.device_id, found.state, found.since) != judged[:3]:
+            return False  # it moved on since the evidence was read: the next pass judges it anew
+        found = replace(found, since=judged[3])
     if _again(connection, task, found, now, effects, room_beside=beside, move=planned):
         return True
     if not _due(connection, task, found, now):
@@ -446,11 +502,11 @@ def run(context: Any) -> int:
         ).fetchall()
         waits = {
             session_id: undelivered_since(connection, task_id, session_id)
-            for session_id, task_id, state, _since, depth in found
+            for session_id, task_id, state, _since, depth, _device in found
             if state in WAITING or (state == PROMPT_DELIVERING and depth == 0)
         }
     ended = 0
-    for session_id, task_id, state, since, depth in found:
+    for session_id, task_id, state, since, depth, device_id in found:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
         elif state == RESUMING and depth == 0 and overdue(state, since, now):
@@ -460,10 +516,11 @@ def run(context: Any) -> int:
             waited = waits.get(session_id)
             late = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
             due = late or unplaced(state, since, now)
-        if due and state in PROVED_BY_WORK:
-            # before any lock: a session that requested an operation since then works, whatever its transitions say
+        if due and state in MAX_SECONDS:
+            # before any lock: a session that requested an operation works, and a device whose reports run behind is
+            # judged only as far as they reach
             with transaction(context.pool) as connection:
-                proved = worked_since(connection, session_id, state, since)
+                proved = judged_since(connection, session_id, device_id, state, since)
             if proved != since:
                 waited = waits.get(session_id)
                 late = overdue(state, delivering_since(proved, waited), now) and not at_terminal(state, depth, waited)
