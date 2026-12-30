@@ -607,9 +607,9 @@ person's act (`agent_hub.personacts.settle`, `FOR UPDATE SKIP LOCKED`) skips it,
 the insert, and the rollout wrote a second `merged` record (follow-up of #4452, point 1). The one lock order: an
 advisory lock of the pull request or its base first, then the rows of merge requests, the global audit lock last -
 every writer of a merge request takes the advisory lock, if at all, before its row lock, and its audit row after
-them (the rollout keeps its rows back until then, `agent_hub.release.approvals.approve`), so no wait closes a circle.
-With the request's pinned head: a live one of the rollout's head is the one candidate for its record. The unique key
-`merge_request_live`, at most one row."""
+them (the release approval keeps its rows back until then, also those of the device requests its own request expires
+or replaces, `agent_hub.release.approvals.approve`), so no wait closes a circle. With the request's pinned head: a live
+one of the rollout's head is the one candidate for its record. The unique key `merge_request_live`, at most one row."""
 _MERGED_AT = (
     f"SELECT {COLUMNS} FROM hub.merge_request WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
     " AND state = 'merged' ORDER BY created_at, id LIMIT 1"

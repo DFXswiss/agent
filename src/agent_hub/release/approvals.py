@@ -696,7 +696,8 @@ def approve(
     # of the second analysis: the rollout held the audit lock from its first row and then waited for that row)
     with held(connection):
         # the device request before the first audit row, as every other path locks them (`review`, module
-        # docstring); its own audit row is kept back as well (`requests.store.create_request`)
+        # docstring); its own audit row is kept back as well (`requests.store.create_request`), and so are those of the
+        # device requests it expires or replaces (`requests.store.audit_state`, Review 1 of #4464)
         released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
         gesture = (
             UUID(uuid7(int(now.timestamp() * 1000))),

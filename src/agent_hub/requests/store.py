@@ -92,7 +92,7 @@ import psycopg.errors
 
 from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
-from agent_hub.audit.chain import AuditRow, append_audit, hold
+from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.config import LIMITS
@@ -369,8 +369,11 @@ def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
 def audit_state(
     connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
 ) -> None:
-    """The audit row `device_request.<state>` of a transition of `row` (every transition is audited)."""
-    append_audit(
+    """The audit row `device_request.<state>` of a transition of `row` (every transition is audited): kept back inside a
+    caller's `held` block on `connection` - the release approval, whose request may expire or replace older ones before
+    its order locks the merge request, so the global audit lock still comes last -, appended at once everywhere else
+    (`audit.chain.hold`)."""
+    hold(
         connection,
         AuditRow(
             at=now,

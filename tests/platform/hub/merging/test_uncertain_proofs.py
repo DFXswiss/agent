@@ -35,7 +35,11 @@ point 3 are driven through every live state in Part E of `test_uncertain_table.p
 2. The rollout held the global audit lock from its first audit row and then waited for the row of the waiting request,
    which a settlement held while it waited for the audit lock: a deadlock.
 3. The page named `request_ordered` for ever once a text rolled a merge out, also after that text expired.
-4. A cancel during a retry whose writer answered `scope_unknown`: the request went back and never ended."""
+4. A cancel during a retry whose writer answered `scope_unknown`: the request went back and never ended.
+
+Review 1 of #4464 added one test per branch in which the approval's device request ends an older one - expired, or the
+unwritten one it replaces -, each red at 44f624b1 with the same deadlock as point 2, and a guard that no way of
+approving holds the audit lock when its order reaches the rows of merge requests."""
 
 from __future__ import annotations
 
@@ -61,6 +65,7 @@ from agent_hub.merging import executor, requests
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.personacts import settle
+from agent_hub.release import gate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
@@ -69,6 +74,7 @@ from tests.platform.hub.merging.test_uncertain_table import CONFIRM_SECONDS, UNC
 from tests.platform.hub.personacts.support import mirrored, reason, right, settled_meanwhile
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, OTHER, Release
 from tests.platform.hub.release.support import HEAD, NUMBER, release_pull, release_text
+from tests.platform.hub.release.test_release_review import Release as Reviewed
 
 Connection = psycopg.Connection[Any]
 MIGRATION = Path(__file__).parents[4] / "src/agent_hub/db/migrations/20261230080000_release_gesture.sql"
@@ -486,6 +492,80 @@ def _waits_for_a_lock(release: Release, backend: int) -> bool:
     return found == [("Lock",)]
 
 
+_HOLDS_AUDIT_LOCK = (
+    "SELECT count(*) FROM pg_catalog.pg_locks WHERE pid = pg_catalog.pg_backend_pid() AND locktype = 'advisory'"
+    " AND granted AND classid::bigint = 0 AND objid::bigint = %s AND objsubid = 1"
+)
+"""Whether the transaction of the connection holds the global audit lock (`chain.AUDIT_LOCK`, a key of one bigint)."""
+
+
+def _audit_lock_at_the_row_lock(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Per merge request an approval inserts, whether its transaction already holds the global audit lock when it
+    reaches the rows of merge requests (`requests._insert`, before `_LIVE_LOCK` and the insert): the one lock order
+    wants the audit lock last, so it must be False for every way of approving."""
+    held: list[bool] = []
+    original = requests._insert
+
+    def insert(connection: Connection, **named: Any) -> tuple[Any, ...]:
+        [(count,)] = connection.execute(_HOLDS_AUDIT_LOCK, (chain.AUDIT_LOCK,)).fetchall()
+        held.append(count > 0)
+        return original(connection, **named)
+
+    monkeypatch.setattr(requests, "_insert", insert)
+    return held
+
+
+@dataclass
+class Meanwhile:
+    """What a settlement found that ran while the approval was about to lock the live request: the rows it locked, its
+    failures, and per insert of the approval whether that one held the audit lock already."""
+
+    locked: list[int]
+    failed: list[Exception]
+    audit_locked: list[bool]
+    workers: list[threading.Thread]
+
+    def seen(self) -> tuple[list[int], list[Exception], list[bool]]:
+        """Once the settlement ended: its locked rows, its failures and the approval's audit lock at the row lock."""
+        for worker in self.workers:
+            worker.join(10)
+        return self.locked, self.failed, self.audit_locked
+
+
+def _settled_meanwhile(release: Release, live: str, monkeypatch: pytest.MonkeyPatch) -> Meanwhile:
+    """Right before the approval's order locks the live request `live`, a settlement in a transaction of its own locks
+    that request's row and then waits for the global audit lock, as every settlement does (`personacts.settle`,
+    `executor._settle_tried`); the order goes on once the settlement ended or waits for a lock."""
+    found = Meanwhile([], [], _audit_lock_at_the_row_lock(monkeypatch), [])
+    backend: list[int] = []
+    workers = found.workers
+    original = requests.insert_release
+
+    def settlement() -> None:
+        try:
+            with transaction(release.hub.pool) as other:
+                backend.append(other.info.backend_pid)
+                row = "SELECT id FROM hub.merge_request WHERE id = %s FOR UPDATE SKIP LOCKED"
+                found.locked.append(len(other.execute(row, (live,)).fetchall()))
+                chain.wait_audit_lock(other)  # what its audit row takes next
+        except Exception as failure:  # reported to the test's own thread
+            found.failed.append(failure)
+
+    def insert_release(connection: Connection, **named: Any) -> tuple[Any, ...]:
+        worker = threading.Thread(target=settlement)
+        workers.append(worker)
+        worker.start()
+        until = time.monotonic() + 5
+        while worker.is_alive() and time.monotonic() < until:  # it ended, or it waits for a lock this one holds
+            if backend and _waits_for_a_lock(release, backend[0]):
+                break
+            time.sleep(0.02)
+        return original(connection, **named)
+
+    monkeypatch.setattr(requests, "insert_release", insert_release)
+    return found
+
+
 def test_a_settlement_that_holds_the_request_while_the_rollout_audits_closes_no_circle(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,40 +580,107 @@ def test_a_settlement_that_holds_the_request_while_the_rollout_audits_closes_no_
     _stopped(release)
     mine, _device = _refused_order(release, release.key.approve(release.text))
     release.merged_on_github()
-    locked: list[int] = []
-    failed: list[Exception] = []
-    backend: list[int] = []
-    workers: list[threading.Thread] = []
-    original = requests.insert_release
-
-    def settlement() -> None:
-        try:
-            with transaction(release.hub.pool) as other:
-                backend.append(other.info.backend_pid)
-                row = "SELECT id FROM hub.merge_request WHERE id = %s FOR UPDATE SKIP LOCKED"
-                locked.append(len(other.execute(row, (mine,)).fetchall()))
-                chain.wait_audit_lock(other)  # what its audit row takes next
-        except Exception as failure:  # reported to the test's own thread
-            failed.append(failure)
-
-    def insert_release(connection: Connection, **named: Any) -> tuple[Any, ...]:
-        worker = threading.Thread(target=settlement)
-        workers.append(worker)
-        worker.start()
-        until = time.monotonic() + 5
-        while worker.is_alive() and time.monotonic() < until:  # it ended, or it waits for a lock this one holds
-            if backend and _waits_for_a_lock(release, backend[0]):
-                break
-            time.sleep(0.02)
-        return original(connection, **named)
-
-    monkeypatch.setattr(requests, "insert_release", insert_release)
+    meanwhile = _settled_meanwhile(release, mine, monkeypatch)
     status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
-    for worker in workers:
-        worker.join(10)
-    assert (locked, failed) == ([1], [])  # the settlement held the request's row, and no wait closed a circle
+    assert meanwhile.seen() == ([1], [], [False])  # the settlement held the request's row, no wait closed a circle
     assert (status, body["merge_request"]["id"], body["merge_request"]["state"]) == (200, mine, "merged"), body
     assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+def _cancelled_before_its_write(release: Release) -> tuple[str, str, list[str]]:
+    """The person's own order, whose request carries the uncertainty of the stopped one, cancelled before its write: the
+    request gives way to the person's next order (`requests.gives_way`), and its device request stays pending and
+    unwritten. The request, the device request and the conditions the person passed over."""
+    _stopped(release)
+    before = set(_rows(release))
+    envelope = release.sealed()
+    over = list(release.own()["conditions"])
+    status, body = release.approve(*over, sealed=envelope, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "queued"), body
+    [mine] = set(_rows(release)) - before
+    cancel = f"/v1/workgroups/{release.checkpoints.scene.wg}/merge-requests/{mine}/cancel"
+    status, body = error(release.writer.browser.post(cancel, json={}))
+    assert (status, body["state"], body["cancel_requested"]) == (200, "queued", True), body
+    device = str(envelope["header"]["id"])
+    assert release.desk.rows("SELECT state FROM hub.device_request WHERE id = %s", device) == [("pending",)]
+    return mine, device, over
+
+
+_APPROVAL_ACTIONS = ("device_request.%", "pr.release_approval", "pr.merge_request", "pr.person_act")
+
+
+def _audited_since(release: Release, seq: int) -> list[tuple[Any, ...]]:
+    """`(action, target_id, event, xmin)` of the approval's audit rows after `seq`, in their order; rows of the same
+    transaction share their `xmin`."""
+    return release.desk.rows(
+        "SELECT action, target_id, detail->>'event', xmin::text FROM hub.audit WHERE seq > %s"
+        " AND (action LIKE %s OR action = ANY(%s)) ORDER BY seq",
+        seq,
+        _APPROVAL_ACTIONS[0],
+        list(_APPROVAL_ACTIONS[1:]),
+    )
+
+
+def _last_seq(release: Release) -> int:
+    return int(release.desk.rows("SELECT coalesce(max(seq), 0) FROM hub.audit")[0][0])
+
+
+@pytest.mark.parametrize("ending", ["expired", "failed"])
+def test_a_device_request_the_approval_ends_closes_no_circle(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Review 1 of #4464: the person's next own order stores its device request inside the approval's `held` block, and
+    that store ends an older device request of the person first - one past its expiry (`expired`,
+    `requests.store.expire_due`) or the unwritten one of the order it replaces (`failed`, the open root of the same
+    device, kind and release). A settlement holds the live request's row and waits for the global audit lock. The rows
+    of the ended request are kept back with every other row of the approval until its order took the row locks, so the
+    settlement gets the audit lock, the order ends the cancelled request `superseded` and queues the new one, and every
+    row is appended once, in the approval's transaction. Red at 44f624b1: those rows were appended at once
+    (`requests.store.audit_state`), the approval held the audit lock and waited for the row - a deadlock."""
+    release = Release(checkpoints)
+    mine, device, over = _cancelled_before_its_write(release)
+    if ending == "expired":
+        now = release.hub.clock()
+        moved = "UPDATE hub.device_request SET created_at = %s, expires_at = %s WHERE id = %s"
+        release.desk.execute(moved, now - timedelta(minutes=2), now - timedelta(minutes=1), device)
+    envelope, signature = release.sealed(), release.key.approve(release.text)
+    meanwhile = _settled_meanwhile(release, mine, monkeypatch)
+    since = _last_seq(release)
+    assert release.desk.rows("SELECT state FROM hub.device_request WHERE id = %s", device) == [("pending",)]
+    status, body = release.approve(*over, sealed=envelope, signature=signature)  # no job runs in between
+    assert meanwhile.seen() == ([1], [], [False])
+    assert (status, body["merge_request"]["state"]) == (200, "queued"), body
+    assert _rows(release)[mine] == ("cancelled", "superseded", True, None)
+    assert release.desk.rows("SELECT state FROM hub.device_request WHERE id = %s", device) == [(ending,)]
+    audited = _audited_since(release, since)
+    new = str(envelope["header"]["id"])
+    for action, target in ((f"device_request.{ending}", device), ("device_request.pending", new)):
+        assert [row[:2] for row in audited].count((action, target)) == 1, audited
+    assert len({row[3] for row in audited}) == 1, audited  # one transaction
+    assert len(set(audited)) == len(audited), audited  # no row twice
+
+
+@pytest.mark.parametrize("way", ["own", "rollout", "app"])
+def test_no_way_of_approving_holds_the_audit_lock_at_the_row_lock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """Review 1 of #4464, the guard: the release approval keeps every audit row back until its order reached the rows
+    of merge requests - the person's own order, the rollout of a merge made on GitHub, and the order the App writes
+    under a grant with the review of a central executor. The tests above add the own order that ends an older device
+    request and the rollout while a settlement holds the waiting request."""
+    held = _audit_lock_at_the_row_lock(monkeypatch)
+    if way == "app":
+        Reviewed(checkpoints).ordered(gate.REQUIRED)
+    else:
+        release = Release(checkpoints)
+        signature = release.key.approve(release.text)
+        if way == "rollout":
+            release.merged_on_github()
+            status, body = release.approve("merged_on_github", rollout=True, signature=signature)
+        else:
+            status, body = release.approve(*release.own()["conditions"], signature=signature)
+        assert (status, body["state"]) == (200, "ordered"), body
+    assert held == [False]
 
 
 def test_the_page_offers_the_rollout_again_once_the_text_that_ordered_it_expired(checkpoints: Checkpoints) -> None:
