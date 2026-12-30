@@ -1,0 +1,77 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["title", "text"],
+    ["author", "text"],
+    ["draft", "boolean"],
+    ["labels", "ARRAY"],
+    ["state", "text"],
+    ["base", "text"],
+    ["head", "text"],
+    ["head_sha", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["updated_at", "timestamp with time zone"],
+    ["merged_at", "timestamp with time zone"],
+    ["closed_at", "timestamp with time zone"],
+    ["mergeable", "text"],
+    ["mergeable_current", "boolean"],
+    ["ci", "text"],
+    ["rollup", "text"],
+    ["comments", "integer"],
+    ["review1_result", "text"],
+    ["review1_head_sha", "text"],
+    ["review1_on_head", "boolean"],
+    ["review2_result", "text"],
+    ["review2_head_sha", "text"],
+    ["review2_on_head", "boolean"],
+    ["merge_ready", "boolean"],
+    ["release", "boolean"],
+    ["responsible_task", "uuid"],
+    ["changed_at", "timestamp with time zone"],
+    ["read_at", "timestamp with time zone"],
+    ["asked_at", "timestamp with time zone"],
+    ["due_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "repo_id, number"
+  ],
+  "indexes": [
+    "(repo_id, number) WHERE (state = 'open'::text)",
+    "(org_id, due_at, id) WHERE ((state = 'open'::text) AND (due_at IS NOT NULL))",
+    "(repo_id, head_sha) WHERE (state = 'open'::text)"
+  ],
+  "closed": [
+    ["state", ["open", "merged", "closed"]],
+    ["ci", ["success", "failure", "pending", "none"]]
+  ],
+  "defaults": [
+    ["mergeable_current", "false"],
+    ["ci", "'none'::text"],
+    ["comments", "0"],
+    ["merge_ready", "false"],
+    ["release", "false"]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "title",
+    "comments",
+    "review1_result",
+    "review2_result",
+    "labels"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the display state of one pull request of a covered repository, with the columns of hub.core_pull a list reads",
+      "(ADR-4518, migration 20261230120622_covered_pulls)"
+    ],
+    "plaintext_allowed": [
+      "the pull requests of the covered repositories, in the clear as those of the core repositories: the title (300",
+      "characters at most), the labels, the number of comments and the results of the reviews, never a comment's text",
+      "(ADR-4518, migration 20261230120622_covered_pulls)"
+    ]
+  }
+}

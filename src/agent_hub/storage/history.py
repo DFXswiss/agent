@@ -916,6 +916,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
             ),
         ),
+        # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane and
+        # its next time alone keep nothing, nor does the responsible task, which is worked out from other tables
+        "covered_repo": (
+            Kept(ORG, ("id",), bumped=("read_at", "reconciled_at", "interval_seconds", "due_at")),
+        ),
+        "covered_pull": (
+            Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
@@ -1390,6 +1398,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
+        ),
+        "covered_pull_shown": (
+            "3c",
+            "what a list shows of an open pull request of a covered repository, replaced as core_pull_shown"
+            " (20261230120622_covered_pulls); derived from covered_pull, which keeps its own history",
+        ),
+        "covered_cursor": (
+            "cursor",
+            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518)",
         ),
         "core_pull_counted": (
             "3c",

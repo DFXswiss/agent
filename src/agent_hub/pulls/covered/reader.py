@@ -1,0 +1,343 @@
+"""The reader of the covered repositories (ADR-4518): the only part that asks GitHub for them.
+
+The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read client of its own
+(`agent_hub.github_access.covered_client_for`). A pass
+
+1. reconciles the repositories that are due: the pages of open pull requests, compared with the stored ones. A stored one
+   that differs, or that GitHub no longer lists, is due for a full read; one the hub does not hold is read in full before
+   the reconciliation counts as complete (`Waiting`), so a repository never has a count that lacks a pull request;
+2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`).
+
+**The lanes** (`lane`), the time from one reconciliation of a repository to the next. Webhook deliveries bring every
+change at once; the reconciliation finds what they missed.
+
+- `FAST` 60 s: a pull request changed within the last hour, on an installation without a core repository;
+- `STEADY` 300 s: every other repository with open pull requests;
+- `QUIET` 1,800 s: no open pull request, or refused by GitHub.
+
+**The budget** (`Budget`). GitHub counts per installation. On an installation that reads a core repository this reader
+stops below `CORE_FLOOR` remaining GraphQL points, far above the 1,000 at which the core reader slows down and the 200
+at which it stops (`agent_hub.pulls.github_app`), so the core reader is never held by it. On every installation it stops
+while the rate guard holds. An installation that waits holds no other. A pass ends after `PASS_LIMIT_SECONDS`; what is
+left stays due.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub import github_access
+from agent_hub.db.pool import transaction
+from agent_hub.pulls.covered import repos as covered
+from agent_hub.pulls.covered import store
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
+from agent_hub.pulls.graphql import (
+    GUARD_FILE,
+    PULL_QUERY,
+    AnswerInvalid,
+    Check,
+    Comment,
+    Listed,
+    Page,
+    Pull,
+    parse_page,
+    parse_pull,
+    pull_of,
+    reconcile_query,
+    repository_error,
+    variables,
+)
+
+LOG = logging.getLogger("agent_hub.pulls")
+PASS_SECONDS = 5.0
+PASS_LIMIT_SECONDS = 20.0
+RECONCILE_MAX = 20
+"""Repositories a pass reconciles at most."""
+DUE_MAX = 30
+"""Known pull requests a pass reads at most."""
+NEW_MAX = 30
+"""Pull requests the hub does not hold yet a pass reads at most."""
+FAST, STEADY, QUIET = 60, 300, 1800
+ACTIVE = timedelta(hours=1)
+CORE_FLOOR = 2000
+"""The remaining GraphQL points of an installation with core repositories below which this reader stops."""
+HOLDING = frozenset({"throttled", "rate_limited"})
+
+
+def lane(newest: datetime | None, *, core: bool, now: datetime) -> int:
+    """The seconds to the next reconciliation (module docstring); `newest` is the last change of an open pull request,
+    None without an open one."""
+    if newest is None:
+        return QUIET
+    return FAST if not core and now - newest < ACTIVE else STEADY
+
+
+def held(error: GitHubAppError) -> bool:
+    """Whether the budget refused the request: nothing is wrong with the repository. A further installation says so in
+    its message (`dfx_app.reader_app`)."""
+    if error.code in HOLDING:
+        return True
+    return error.code == "unavailable" and str(error.message or "") in {f"dfx_app {code}" for code in HOLDING}
+
+
+@dataclass(frozen=True)
+class Budget:
+    """Which installations this pass may ask."""
+
+    app: GitHubApp
+    core: tuple[RateGuard, ...]
+    """The guards of the installations that read a core repository."""
+
+    @classmethod
+    def of(cls, app: GitHubApp, listed: Iterable[str]) -> Budget:
+        guards = {id(guard): guard for guard in (app.guard_on(name) for name in listed)}
+        return cls(app, tuple(guards.values()))
+
+    def serves_core(self, repo: str) -> bool:
+        guard = self.app.guard_on(repo)
+        return any(guard is found for found in self.core)
+
+    def admits(self, repo: str, now: datetime) -> bool:
+        guard, at = self.app.guard_on(repo), now.timestamp()
+        if not guard.admits(at):
+            return False
+        return not (self.serves_core(repo) and guard.reading("graphql", at).below(CORE_FLOOR, at))
+
+
+class Refused(Exception):
+    """GitHub does not show the repository; its argument is the read error (`graphql.repository_error`)."""
+
+
+@dataclass
+class Waiting:
+    """A reconciliation whose pages were answered and that still lacks these pull requests."""
+
+    started: datetime
+    interval: int
+    numbers: set[int]
+
+
+def differs(stored: store.Open, listed: Listed) -> bool:
+    """Whether the stored pull request is not what GitHub lists. A merge state GitHub is still working out says
+    nothing."""
+    merge = store.MERGE_STATES.get(listed.mergeable)
+    return (
+        not stored.read
+        or stored.updated_at != listed.updated_at
+        or stored.head_sha != listed.head_sha
+        or stored.comments != listed.comments
+        or stored.rollup != store.rollup_of(listed.rollup)
+        or (merge is not None and (merge != stored.mergeable or not stored.mergeable_current))
+    )
+
+
+@dataclass
+class Reader:
+    """The reader of one hub process."""
+
+    app: GitHubApp
+    scope: github_access.Scope
+    waiting: dict[UUID, Waiting] = field(default_factory=dict)
+    monotonic: Any = time.monotonic
+
+    async def run(self, context: Any) -> int:
+        """One pass (module docstring); how many requests of it GitHub answered in full."""
+        ends = self.monotonic() + PASS_LIMIT_SECONDS
+        self.scope.refresh_installed()  # GitHub's word on the installations, outside every transaction (ADR-1778)
+        with transaction(context.pool) as connection:
+            repos = store.readable(connection, self.scope.org_id)
+            listed = [str(row[0]) for row in connection.execute(covered.LISTED, (self.scope.org_id,)).fetchall()]
+        budget = Budget.of(self.app, listed)
+        core = frozenset(listed)
+        repos = [repo for repo in repos if repo.full_name not in core and self.scope.reaches(repo.full_name)]
+        by_id = {repo.id: repo for repo in repos}
+        self.waiting = {repo: found for repo, found in self.waiting.items() if repo in by_id}
+        done = 0
+
+        def goes(repo: store.Repo) -> bool:
+            return self.monotonic() < ends and budget.admits(repo.full_name, context.clock())
+
+        now = context.clock()
+        ready = [repo for repo in repos if repo.due_at is not None and repo.due_at <= now]
+        ready = [repo for repo in ready if repo.id not in self.waiting and budget.admits(repo.full_name, now)]
+        for repo in ready[:RECONCILE_MAX]:
+            if goes(repo):
+                done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
+        done += await self._read_due(context, by_id, goes)
+        return done + await self._read_new(context, by_id, goes)
+
+    async def _read_due(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
+        allowed = [repo.id for repo in repos.values() if goes(repo)]
+        with transaction(context.pool) as connection:
+            due = store.due(connection, self.scope.org_id, allowed, context.clock(), DUE_MAX)
+        return await self._read_all(context, [(repos[repo], number) for repo, number in due], goes)
+
+    async def _read_new(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
+        new = [(repos[repo], number) for repo, found in self.waiting.items() for number in sorted(found.numbers)]
+        return await self._read_all(context, new[:NEW_MAX], goes)
+
+    async def _read_all(self, context: Any, pulls: Collection[tuple[store.Repo, int]], goes: Any) -> int:
+        done = 0
+        for repo, number in pulls:
+            if goes(repo):
+                done += await self._guarded(context, repo, self.read_pull(context, repo, number))
+        return done
+
+    async def _guarded(self, context: Any, repo: store.Repo, work: Any) -> int:
+        """Run one read; 1 when it ran to its end. A hold of the budget leaves everything due as it was; any other
+        failure is recorded on the repository, which then has no current count."""
+        try:
+            await work
+            return 1
+        except Refused as refusal:
+            self.waiting.pop(repo.id, None)
+            with transaction(context.pool) as connection:
+                store.write_refused(connection, repo, str(refusal), context.clock())
+            return 0
+        except GitHubAppError as error:
+            if held(error):
+                return 0
+            code = error.code
+        except AnswerInvalid:
+            code = "invalid_answer"
+        LOG.warning("pulls.covered repo=%s failed: %s", repo.id, code)
+        self.waiting.pop(repo.id, None)
+        with transaction(context.pool) as connection:
+            store.write_failed(connection, repo, code, context.clock())
+        return 0
+
+    async def reconcile(self, context: Any, repo: store.Repo, budget: Budget) -> None:
+        """Compare every open pull request GitHub lists with the stored ones (module docstring)."""
+        started = context.clock()
+        with transaction(context.pool) as connection:
+            stored = store.open_pulls(connection, repo)
+        page = facts = await self._page(repo, None)
+        listed = {pull.number: pull for pull in page.pulls}
+        while page.cursor is not None:
+            page = await self._page(repo, page.cursor)
+            listed |= {pull.number: pull for pull in page.pulls}
+        new = {number for number in listed if number not in stored}
+        changed = {number for number, pull in stored.items() if number not in listed or differs(pull, listed[number])}
+        newest = max((pull.updated_at for pull in listed.values()), default=None)
+        interval = lane(newest, core=budget.serves_core(repo.full_name), now=started)
+        with transaction(context.pool) as connection:
+            store.write_listed(
+                connection,
+                repo,
+                github_id=facts.github_id,
+                private=facts.private,
+                default_branch=facts.default_branch,
+                now=context.clock(),
+            )
+            store.mark(connection, repo, changed, started)
+            if not new:
+                store.write_reconciled(connection, repo, started, interval)
+        if new:
+            self.waiting[repo.id] = Waiting(started, interval, new)
+
+    async def _page(self, repo: store.Repo, cursor: str | None) -> Page:
+        """One page of the repository's open pull requests, the first one with the facts of the repository."""
+        first = cursor is None
+        answer = await self.app.graphql(
+            reconcile_query(0),
+            variables(*_named(repo), cursor=cursor, first=first, guard=False, guardPath=f"HEAD:{GUARD_FILE}"),
+        )
+        error = repository_error(answer)
+        if error is not None:
+            raise Refused(error)
+        return parse_page(answer, first=first, guard=False, branches=())
+
+    async def read_pull(self, context: Any, repo: store.Repo, number: int) -> None:
+        """Read one pull request in full and store it."""
+        asked = context.clock()
+        with transaction(context.pool) as connection:
+            again = store.claim(connection, repo, number, asked)
+        pull = await self._pull(repo, number)
+        with transaction(context.pool) as connection:
+            if pull is None:
+                store.write_gone(connection, repo, number, context.clock())
+            else:
+                store.write_read(connection, repo, pull, asked, again, context.clock())
+            self._written(connection, repo, number)
+
+    def _written(self, connection: Any, repo: store.Repo, number: int) -> None:
+        """A pull request a reconciliation lacked is stored; with the last one the reconciliation is complete."""
+        found = self.waiting.get(repo.id)
+        if found is None:
+            return
+        found.numbers.discard(number)
+        if not found.numbers:
+            store.write_reconciled(connection, repo, found.started, found.interval)
+            del self.waiting[repo.id]
+
+    async def _pull(self, repo: store.Repo, number: int) -> Pull | None:
+        """The whole pull request over every page of its comments and checks; None for one GitHub does not have."""
+        pull: Pull | None = None
+        comments: list[Comment] = []
+        checks: list[Check] = []
+        cursors: dict[str, str | None] = {"comments": None, "contexts": None}
+        wanted = {"comments": True, "contexts": True}
+        while wanted["comments"] or wanted["contexts"]:
+            answer = await self.app.graphql(
+                PULL_QUERY,
+                variables(
+                    *_named(repo),
+                    number=number,
+                    **cursors,
+                    withComments=wanted["comments"],
+                    withContexts=wanted["contexts"],
+                ),
+            )
+            error = repository_error(answer)
+            if error is not None:
+                raise Refused(error)
+            node = pull_of(answer)
+            if node is None:
+                return None
+            page = parse_pull(node, comments=wanted["comments"], contexts=wanted["contexts"])
+            pull = pull or page
+            comments.extend(page.comments)
+            checks.extend(page.checks)
+            cursors = {"comments": page.comments_cursor, "contexts": page.checks_cursor}
+            wanted = {name: cursor is not None for name, cursor in cursors.items()}
+        assert pull is not None
+        return replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
+
+
+def _named(repo: store.Repo) -> tuple[str, str]:
+    owner, _, name = repo.full_name.partition("/")
+    return owner, name
+
+
+@dataclass
+class _State:
+    """The reader and the event loop of this hub process (the client's token and lock belong to one loop)."""
+
+    reader: Reader | None = None
+    loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
+
+
+STATE = _State()
+
+
+def reader_of(context: Any) -> Reader | None:
+    """The reader of this process, made with the first client there is: none without an installation, or while the one
+    App's key has not arrived."""
+    if STATE.reader is None:
+        app, scope = github_access.covered_client_for(context.config), github_access.scope_of(context)
+        if app is not None and scope is not None:
+            STATE.reader = Reader(app, scope)
+    return STATE.reader
+
+
+def run_job(context: Any) -> int:
+    """The job `pulls.covered_read`: one pass."""
+    reader = reader_of(context)
+    return 0 if reader is None else STATE.loop.run_until_complete(reader.run(context))

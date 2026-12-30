@@ -1111,6 +1111,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_pull",
         "core_check",
         "core_review",
+        # ADR-4518: a re-read, its next time or another responsible task (20261230120622_covered_pulls)
+        "covered_repo",
+        "covered_pull",
         # ADR-2784: a request for the changed lists changes only when it was asked (20261226090000_core_lists)
         "core_list",
         # ADR-3234: a read of the skipped tests that only started (20261227094500_core_skips)
