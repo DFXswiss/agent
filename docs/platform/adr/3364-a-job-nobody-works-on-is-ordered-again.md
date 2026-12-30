@@ -2,10 +2,12 @@
 
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3 (the steps `conflict`, `fixing` and `asked`) and [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9 (the job `ask`).
+Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: the job `fix_checks` for the rows of the heavy runs is ordered again only while the head waits for these rows alone (decisions 2 and 3).
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
 - Summary: While the hub leads a pull request, a delivered conflict, fix or `ask` job without a new head is ordered again as soon as nobody works on it, without an end.
+  Since ADR-3478 the job for the rows of the heavy runs is the exception: it comes again only while the head waits for these rows alone.
   The step `asked` is no last step any more.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -28,6 +30,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    A job given within 15 minutes of the newest one counts as the newest too ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
+   One job is an exception since [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: `fix_checks` for the rows of the heavy runs is not ordered again while a light check of the head runs or is red, or the verdict on the rows does not read.
    It comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.
    This growing time starts again with the last turn of a session or subagent the hub ties to this pull request, and with the end of its last check run.
    An operation and the other work of decision 1 do not start it again: they hold the job only until 15 minutes after their end.
@@ -35,6 +38,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    A conflict or fix job never becomes the job `ask` for a missing head while the hub leads.
    Only the job of the current step comes again, not one from before auto-fix took the conflict.
 3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
+   At that time a head whose job for the rows may not come again (decision 2) goes to the step `checks` instead and waits for its checks there; the job returns with the open rows, in the same round.
    Two things hold it longer:
    - an open turn of the session on this pull request: the job is ordered when that turn ends;
    - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends.

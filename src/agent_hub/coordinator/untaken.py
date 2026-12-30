@@ -12,16 +12,16 @@ No session is replaced that
 - has been resting for less than the bound, counted from the end of its newest turn (`_RESTED`), so a resume that fails
   again and again does not restart it: a device that is away only briefly keeps its session, and one that is away
   for longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
-- could not take the job for `DELIVERY_BOUND` without a break (`Order.able_since`, `able`). The time starts again
-  after everything that kept the job from it: a model-quota wait, a credit or budget stop (`_holds`), a runner below the
+- could not take the job for `DELIVERY_BOUND` without a break (`Order.able_since`, `able`). The time starts again after
+  everything that kept the job from it: a model-quota wait, a credit or budget stop (`_holds`), a runner below the
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
   `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
-  (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, or none saw the outage, so the hub cannot tell
-  whether the session could take the job. Only a device back less than `DELIVERY_BOUND` after that contact, and
-  at most `DELIVERY_BOUND` ago, keeps the time, also when it was lost again since: its outage was shorter, whenever
-  the pass runs (`_watched`). So a session always gets this time to take the job in place, also when the order is hours
-  old. A resume alone keeps the time (`resuming`), however long it takes and however often it fails; everything that
-  starts the time again in rest does so during it as well;
+  (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, none saw the outage, or stale facts hid the job that
+  long (`machine.hidden`), so the hub cannot tell whether the session could take the job. Only a device back less than
+  `DELIVERY_BOUND` after that contact, and at most `DELIVERY_BOUND` ago, keeps the time, also when it was lost again
+  since: its outage was shorter, whenever the pass runs (`_watched`). So a session always gets this time to take the job
+  in place, also when the order is hours old. A resume alone keeps the time (`resuming`), however long it takes and
+  however often it fails; everything that starts the time again in rest does so during it as well;
 - rests on a device that is offline or connected less than `DELIVERY_BOUND` ago: a runner that restarts fetches the job
   by itself soon after its connection. A connection that keeps breaking while the passes watch it holds the session no
   longer than `outdated.GRACE` and `DELIVERY_BOUND` after `able_since` (`_steady`), so no job rests without an end;

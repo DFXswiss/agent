@@ -3000,6 +3000,66 @@ def test_the_job_for_the_rows_keeps_its_round_whenever_it_returns() -> None:
     assert not step(replace(open_, head="d" * 40), back, now).rows_got  # a new head starts anew
 
 
+@pytest.mark.parametrize("leads", [False, True])
+def test_stale_facts_keep_the_waiting_job_for_the_rows_with_its_times(leads: bool) -> None:
+    """Review 1 of #4539: each push to the base branch makes the facts stale, and each time the job came back as a new
+    one: the hour of ADR-3370 and the growing waits between two starts and two hints began again."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=leads)
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, mergeable="unknown")
+    first = step(open_, State())
+    woken = replace(
+        cast(machine.Order, first.order),
+        woken=UUID(int=9),
+        starts=2,
+        able_since=NOW,
+        able_seen=NOW + timedelta(hours=1),
+    )
+    queued = replace(first, order=woken)
+    minute = timedelta(minutes=1)
+    for later in (minute, 20 * minute, 50 * minute, 110 * minute):
+        hidden = step(stale, State.of(json.loads(json.dumps(queued.json(NOW)))), later)
+        assert machine.hidden(stale, hidden)
+        assert (hidden.step, hidden.rounds) == (first.step, 1)
+        queued = step(open_, hidden, later + minute)
+        order = cast(machine.Order, queued.order)
+        assert not machine.hidden(open_, queued)
+        assert replace(order, overdue=False, told=0) == woken  # its ID, its time and what `store.wake` keeps on it
+        assert order == machine.retold(order, NOW + later + minute)
+        assert machine.start_wait(order) == machine.growing(3)
+    assert (order.overdue, order.told) == (True, 2)  # the hints went on: after 15, 45 and 105 minutes
+    fresh = step(replace(stale, checks_stale=False), queued, 120 * minute)
+    assert (fresh.order, fresh.step, fresh.rounds) == (None, "checks", 0)  # a light check that runs again does end it
+
+
+def test_stale_facts_offer_no_delivered_job_for_the_rows_again() -> None:
+    """Only a job no session got yet is kept as it is: one whose session is gone waits for fresh facts (ADR-3478)."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=True)
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, gone=True)
+    given = delivered(step(open_, State()))
+    assert not machine.hidden(stale, given)
+    assert step(stale, given, timedelta(minutes=20)).order == given.order
+    again = step(replace(open_, gone=True), given, timedelta(minutes=20))
+    assert cast(machine.Order, again.order).id != cast(machine.Order, given.order).id
+
+
+def test_a_write_given_back_after_the_job_for_the_rows_counts_no_second_round() -> None:
+    """Review 1 of #4539: the job `write_back` takes the place of a job for the rows a session got, and the state forgot
+    that one, so its return counted a round more."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), hub_writes=True)
+    given = delivered(step(open_, State()))
+    assert (cast(machine.Order, given.order).reason, given.rounds) == (machine.ROWS_OPEN, 1)
+    refused = machine.Write(UUID(int=3), machine.CLOSING_COMMENT, HEAD, NOW, claimed_at=NOW, outcome="refused:http_403")
+    waits = replace(given, step="checks", writes=(refused,))
+    pending = replace(open_, ci="pending", wait=(machine.CHECKS_PENDING, None, ()))
+    minute = timedelta(minutes=1)
+    back = step(pending, waits, minute)
+    order = cast(machine.Order, back.order)
+    assert (order.kind, back.rows_got) == (machine.WRITE_BACK, True)
+    handed = replace(back, order=replace(order, delivered_at=NOW + minute, session_id=UUID(int=7)))
+    again = step(open_, handed, 2 * minute)
+    assert (cast(machine.Order, again.order).reason, again.rounds) == (machine.ROWS_OPEN, 1)
+
+
 def test_a_job_for_the_rows_after_the_result_of_review_1_ends_no_review() -> None:
     """Review 1 of #4351: the light check failed while Review 1 ran, so its job ended that review. Review 1 got its
     result all the same, and the job for the rows still told the session to end it and that a new one follows."""

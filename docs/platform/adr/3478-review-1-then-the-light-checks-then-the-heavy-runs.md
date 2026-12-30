@@ -108,6 +108,9 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      One job is not one delivery: while the hub leads and nobody works on the job, it offers the same job again without an end, with a new ID and in the same round ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)).
      The job stands only while the head waits for these rows alone.
      When a light check runs again or goes red, or the verdict does not read, the hub withdraws a job no session got yet, hands none to a device and offers none again.
+     Stale facts prove none of this, and a push to the base branch alone makes them stale: until the next build the hub only hides such a job from the device and starts no session for it.
+     It stays the same job, so the hour of [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) and the growing waits between two starts and two hints go on.
+     Only a resting session that was not shown the job for more than 15 minutes gets 15 minutes again to take it before it is replaced.
      Once the light checks are green again and the rows still open, it comes again in the same round.
      The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.
      That job names the hub's own verdict as its reason and sends the session to the whole report of the script, whatever GitHub shows: nobody waits for a commit status, since there is none while a run is open.
@@ -191,7 +194,9 @@ And the design: «der entsprechende check sollte halt nur anlaufen wenn es über
 - The build of the facts reads the annotations of one ended job more per head in the ordinary case.
   At worst it asks once more for all attempts and once for the workflow file, and reads the annotations of 21 jobs: the last one, up to ten earlier attempts it may be a copy of, and up to ten jobs of other runs.
   With more jobs of other runs than that, it calls the head not judged.
-  Beside these it reads the jobs of the latest attempt, once for each run in a later attempt than its first and for each run that ended without the job.
+  Where it asks for all attempts, it also reads the list of the jobs of a run's latest attempt.
+  It does so once for each run in a later attempt than its first.
+  For a run in its first attempt it does so only where the list of all attempts names no job of it and the run was neither cancelled nor skipped, nor stopped before it started.
   For jobs in a check suite of no run it read, it asks for the run of up to ten suites for each of the two lists of jobs, and calls the head not judged with more.
   The annotations of an ended job never change, so they are read once; all of it happens in the background, never in a request.
 

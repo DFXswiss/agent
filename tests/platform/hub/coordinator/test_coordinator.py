@@ -1744,6 +1744,44 @@ def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Op
     assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
 
 
+@pytest.mark.parametrize("cause", ["push", "age", "failure"])
+def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
+    """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes
+    meanwhile keep the job no session got yet, and the device gets the same one again with fresh facts."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+
+    def built(failure: str | None = None) -> None:
+        more = {"heavy_rows_v2": "open", "light_alone": {"red": False, "checks": "success"}}
+        _checks(ops, repo, "pending", built=_now(ops), failure=failure, more=more)
+
+    built()
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert machine.rows_job(order)
+    rows = len(audit_rows(ops.desk, "task.mode_driver"))
+    if cause == "push":
+        _set(ops, repo, mergeable_current=False)
+        ops.desk.execute("UPDATE hub.core_pull SET changed_at = clock_timestamp() WHERE repo_id = %s", repo)
+    elif cause == "age":
+        ops.desk.execute(
+            "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo
+        )
+    else:
+        built("github_unreachable")
+    for _ in range(2):
+        _sweep(ops, _now(ops))
+        assert (_state(ops, task).order, _jobs(ops)) == (order, [])
+    built()
+    _sweep(ops, _now(ops))
+    assert _state(ops, task).order == order
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    assert len(audit_rows(ops.desk, "task.mode_driver")) == rows
+
+
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
     re-run still goes is pending, one without is held (Review 2 of #1944)."""
