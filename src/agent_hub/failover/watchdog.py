@@ -479,9 +479,7 @@ def _again(
         attempt = child_retry.planned(connection, task, found.id, now, reason=reason)
         if attempt is None:
             return False
-        record(
-            connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False
-        )
+        record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         child_retry.start(connection, task, attempt, now, effects)
     elif found.depth == 0 and (early or late) and found.state in PLACE_SECONDS:
         # a session without a prompt to carry over (started for a terminal) gets no attempt of a refusal
@@ -492,9 +490,7 @@ def _again(
             if plan is None:
                 return False
         reason = STALLED if refused is None else retry.REASON
-        record(
-            connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False
-        )
+        record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         if refused is not None:
             retry.start(connection, task, refused, effects)
         elif plan is not None:
