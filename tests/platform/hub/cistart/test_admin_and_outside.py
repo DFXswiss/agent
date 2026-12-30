@@ -205,7 +205,7 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     wg = _elsewhere(checkpoints)
     desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", wg, task)
     path = f"/v1/workgroups/{wg}/ci-starts"
-    body = {"repo": "dfxswiss/agent", "number": 48, "head_sha": HEAD, "checks": []}
+    body = {"repo": "dfxswiss/agent", "number": 48, "head_sha": HEAD, "checks": ["unit"]}
     query = {"repo": "dfxswiss/agent", "number": "48"}
     clock = checkpoints.outbox.hub.clock
     clock.advance(1)

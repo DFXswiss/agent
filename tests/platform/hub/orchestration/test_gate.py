@@ -313,7 +313,7 @@ def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_befo
     else:
         pull(crew.checkpoints, NUMBER)
         path, action, reason = f"/v1/workgroups/{desk.wg}/ci-starts", "pr.ci_start", "review1_missing"
-        body = {"number": NUMBER, "head_sha": HEAD, "checks": []}
+        body = {"number": NUMBER, "head_sha": HEAD, "checks": ["unit"]}
     target = Target.pull("dfxswiss/agent", NUMBER)
     led = {"repo": "DFXswiss/agent", "number": NUMBER}
     assert crew.main.lead("set", led, until=crew.later(hours=1))[0] == 200

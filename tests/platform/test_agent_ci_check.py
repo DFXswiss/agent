@@ -113,22 +113,17 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 # --- the definition -------------------------------------------------------------------------------------------------
 
 
-def test_the_definition_runs_every_suite_once_through_the_script() -> None:
+def test_the_definition_runs_the_light_suite_alone_through_the_script() -> None:
+    """ADR-4552: the CI runs light checks only, so the definition names none of the script's heavy suites."""
     checks = parse((ROOT / ".agent/ci.json").read_bytes())
-    assert [check.name for check in checks] == list(ci.SUITES)
+    assert [(check.name, check.heavy) for check in checks] == [("static", False)]
+    assert {check.name for check in checks} <= set(ci.SUITES)
     for check in checks:
         assert check.command == f"python3 -I scripts/agent_ci_check.py {check.name}"
         assert check.cwd == "."
-    sizes = {check.name: (check.size, check.cpus, check.timeout_seconds) for check in checks}
-    # ADR-1085: the checks name their cores, no former size name, and each a size every device class offers
-    # (E-78: runner devices are interchangeable); the platform suite takes 8, the largest size both classes offer:
-    # its 1,100 test files and the coverage gate in one VM
-    assert sizes == {
-        "platform": (None, 8, 3600),
-        "legacy": (None, 8, 2400),
-        "static": (None, 4, 1800),
-        "web": (None, 8, 1800),
-    }
+    # ADR-1085: a check names its cores, no former size name, and a size every device class offers (E-78: runner
+    # devices are interchangeable)
+    assert [(check.size, check.cpus, check.timeout_seconds) for check in checks] == [(None, 4, 1800)]
 
 
 # --- the scope: the same rules as the workflows ---------------------------------------------------------------------

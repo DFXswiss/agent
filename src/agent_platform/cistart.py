@@ -86,11 +86,11 @@ TOLD = {
     " CI, its result comes from a row of the recorded heavy runs: take the names of kind light from `checks` of that"
     " file: pr ci-start {pull} --head <sha> --check <check>",
     ELSEWHERE: "the checks are borne by the workgroup whose session created the pull request: pr ci-start {pull}"
-    " --head <sha> --wg <wg_id>",
+    " --head <sha> --check <check> --wg <wg_id>",
     "not_from_session": f"no session of the platform created the pull request, so nobody bears its checks: {GITHUB}",
     "pull_request_left": "the pull request closed or got another head before the CI controller took the start, which"
     " ends what it passed over also when that head is back: start it again with pr ci-start {pull} --head <sha>"
-    " --past-review, or without it once the head has its Review 1",
+    " --check <check> --past-review, or without --past-review once the head has its Review 1",
     "head_not_synced": "the CI controller does not follow this draft, and a start does not make it: the label ci, Ready"
     " for review or a clean Review 1 record of the head does, and the start then goes on by itself; without one of them"
     " it expires within an hour",
