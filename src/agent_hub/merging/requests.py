@@ -485,6 +485,11 @@ def _insert(
         merged,
         None if merged is None else now,
     )
+    proven = None if act is None else _end_proven(connection, org, repo, number, now=now)
+    if proven is not None:  # the hub's facts already prove the waiting request merged: exactly one record of it
+        if merged is not None and proven[6] == head:
+            return proven
+        raise HubError("conflict", detail={"reason": "not_open"})
     # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
     hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)
     row = connection.execute(_INSERT, values).fetchone()
@@ -531,13 +536,17 @@ _PERSON_WAITING = (
 hub's facts: GitHub refused its write, or a cancel marked it before any write (`cancel`, `_WRITTEN`; Review 2 of #4445
 at 3f45d4e5, finding 3)."""
 _REFUSED_WAITING = (
-    f"SELECT m.id, a.outcome IN ({_WROTE_NOTHING}), a.outcome, m.unconfirmed_at FROM hub.merge_request m"
+    f"SELECT m.id, a.outcome IN ({_WROTE_NOTHING}) AND NOT (m.cancel_requested AND a.written_at IS NULL), a.outcome,"
+    " m.unconfirmed_at FROM hub.merge_request m"
     " JOIN hub.person_act a ON a.id = m.person_act"
     " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued'"
     f" AND {_PERSON_WAITING} FOR UPDATE OF m"
 )
 """The person's request of a pull request that only waits for the hub's facts (`_PERSON_WAITING`,
-`agent_hub.personacts.settle`): the unique key `merge_request_live` and the primary key of the act, at most one row."""
+`agent_hub.personacts.settle`), and whether it ends `refused`: GitHub refused its write, unless a cancel marked it before
+any write - an outcome the executor reported after that cancel (`act_stale`, ...) wrote nothing either, so the request
+ends `cancelled` with `superseded` as the table says (Review 2 of #4452, finding 5). The unique key
+`merge_request_live` and the primary key of the act, at most one row."""
 _GIVES_WAY = (
     "SELECT 1 FROM hub.merge_request m LEFT JOIN hub.person_act a ON a.id = m.person_act WHERE m.id = %s"
     f" AND m.state = 'queued' AND (({_STOPPED_WAITING}) OR (m.person_act IS NOT NULL AND {_PERSON_WAITING}))"
@@ -555,9 +564,43 @@ _SUPERSEDED_NOW = (
 )
 """End a person's request a cancel marked before its write for the person's next own merge (`_end_refused`): the
 primary key."""
+_PROVEN_WAITING = (
+    "SELECT m.id, g.merge_sha FROM hub.merge_request m LEFT JOIN hub.person_act a ON a.id = m.person_act"
+    " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number AND p.state = 'merged'"
+    " AND p.head_sha = m.head_sha"
+    " JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = m.number AND g.merged"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = m.head_sha AND g.merge_sha IS NOT NULL"
+    " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued'"
+    f" AND (({_STOPPED_WAITING}) OR (m.person_act IS NOT NULL AND {_PERSON_WAITING})) FOR UPDATE OF m"
+)
+"""The live request of a pull request that only waits for the hub's facts (`_GIVES_WAY`) where those facts already
+prove its merge: the reader keeps the pull request merged at exactly its pinned head and the mirror names the merge
+commit for that head (`executor._MERGED_KNOWN`, `agent_hub.personacts.settle.DUE` alike). The unique key
+`merge_request_live`, the unique names of `hub.core_repo`, `hub.core_pull` and `hub.gh_pull`, at most one row."""
+_PROVEN_NOW = (
+    "UPDATE hub.merge_request SET state = 'merged', reason = NULL, merge_sha = %s, updated_at = %s, ended_at = %s"
+    f" WHERE id = %s RETURNING {COLUMNS}"
+)
 _HIDES = f"UPDATE hub.merge_request SET unconfirmed_at = %s WHERE id = %s RETURNING {COLUMNS}"
 """Mark the person's new request as one that may hide the merge of the request it replaced: its refusal waits for the
 hub's facts first (`agent_hub.personacts.settle.refusal`); the primary key."""
+
+
+def _end_proven(connection: Connection, org: UUID, repo: str, number: int, *, now: datetime) -> tuple[Any, ...] | None:
+    """Settle the waiting request of the pull request by the hub's facts before a person's own act takes its place
+    (`_PROVEN_WAITING`): where they already prove its merge at its pinned head, it ends `merged` with that commit now,
+    audited for the hub as its settlement would (`executor._settle_waiting`, `agent_hub.personacts.settle`), and the
+    caller inserts no second request - the rollout of that merge is answered with this record, an order is refused
+    `not_open`. Before, the renewal of a merge whose proof arrived before the settlement inserted a `merged`
+    replacement, and the stopped request later ended `merged` as well: two records of one merge (Review 2 of #4452,
+    finding 2). None where no waiting request is proven merged."""
+    found = connection.execute(_PROVEN_WAITING, (org, repo, number)).fetchone()
+    if found is None:
+        return None
+    row = cast(tuple[Any, ...], connection.execute(_PROVEN_NOW, (found[1], now, now, found[0])).fetchone())
+    audit(connection, row, "merged", now=now, actor=None)
+    return row
 
 
 def _end_stopped(
@@ -1159,6 +1202,24 @@ def _marks_only(row: tuple[Any, ...]) -> bool:
     return row[14] == "running" or row[24] is not None or row[15] in UNCONFIRMED_WAITING
 
 
+_STOP_TRIED = (
+    "UPDATE hub.merge_request SET cancel_requested = true, reason = 'merge_unconfirmed',"
+    " unconfirmed_at = coalesce(unconfirmed_at, %s), updated_at = %s WHERE id = %s"
+    f" RETURNING {COLUMNS}"
+)
+"""Stop a queued request of the executor an earlier write of which may have merged (`_tried`): it waits for the hub's
+facts as one a cancel stopped after a refusal that may hide a merge (`executor.WAITING`, `_STOPPED_WAITING`), so it
+ends `merged` with them, else `cancelled` after `executor.CONFIRM_SECONDS`, also without a writer; the primary key."""
+
+
+def _tried(row: tuple[Any, ...]) -> bool:
+    """A queued request of the executor an earlier write of which may have merged (`executor._hides`): an attempt
+    before - an unclear answer, a read that failed after one, or a lease that ran out while a worker held it, which may
+    have crashed after GitHub merged and before the record (Review 2 of #4452, finding 3) - and it does not wait in the
+    merge queue nor for the hub's facts already. A cancel then only stops it (`_STOP_TRIED`), never ends it at once."""
+    return row[14] == "queued" and int(row[17]) > 0 and row[24] is None and row[15] not in UNCONFIRMED_WAITING
+
+
 def _settled(row: tuple[Any, ...]) -> bool:
     """A cancel changes nothing of the request `row`: it ended, or it is marked `cancel_requested` already where a mark
     is all a cancel writes (`_marks_only`)."""
@@ -1202,7 +1263,9 @@ def cancel(
         unchanged()  # ended or marked between the read and the lock
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
-    if not _marks_only(row) and not written:
+    if _tried(row):  # an earlier write may have merged: the cancel stops it, the hub's facts settle it
+        changed = connection.execute(_STOP_TRIED, (now, now, request)).fetchone()
+    elif not _marks_only(row) and not written:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",
