@@ -145,16 +145,20 @@ and by the reads its background synchronizer makes anyway (`_outside_head`, `_co
   pull request and when it accepted it (`outside.READ`); the head is the word of the device, as the head of a registered
   push is. An accepted verdict takes it into the row by the rule of every read (`outside.seen`), and the hub's next read
   corrects it. This is the way for a repository the hub's App may not read.
+- A read that named the head the row keeps already moves nothing. An accepted verdict keeps its time
+  (`outside.confirm`), so an older read another verdict brings later, also one of another task, never moves the row
+  back.
 - `stale_head` answers a verdict only when an observation of the hub's own that began after the verdict first came
   names another head: its read of the row (`head_read_at`), or a completed reconciliation of the core repository
   (`hub.core_repo.reconciled_at`).
 - Until there is one the registration is `503 unavailable` with `Retry-After` (`Decision.again`): nothing of it is
   stored but when it first came (`agent_hub.records.awaited`, a row by its operation, so neither a restart nor other
   verdicts move the end of the wait), nothing waits inside the request, and the runner sends it again.
-- `head_not_seen` answers it `WAIT` after it first came, and at once where neither the hub reads the row nor the
-  registration names a read that may still count: nobody the hub can rely on has named the head, which says nothing
-  about it being outdated. Nothing is stored and no dedupe slot is held, so the same verdict given again is decided
-  anew; with a read of the pull request that began `outside.GRACE` after the last registration it is taken.
+- `head_not_seen` answers the first repetition at or after `WAIT` since it first came, and at once where neither the hub
+  reads the row nor the registration names a read that may still count: nobody the hub can rely on has named the head,
+  which says nothing about it being outdated. Nothing is stored and no dedupe slot is held, so the same verdict given
+  again is decided anew; with a read of the pull request that began `outside.GRACE` after the last registration it is
+  taken.
 - Both name the head the hub keeps, to a runner that reads it (`details`).
 
 The waiting and the moved head are decided after the authorization and the dedupe slot (`refusal`): a refused verdict
@@ -293,10 +297,13 @@ RECONCILED = "SELECT reconciled_at FROM hub.core_repo WHERE id = %s"
 """When the newest completed reconciliation of the core repository began (`agent_hub.pulls.reader`, primary key): every
 open pull request GitHub listed with another head than the kept one was read and written since."""
 WAIT = timedelta(minutes=3)
-"""How long a verdict waits for an observation the hub makes anyway: an active row is read every minute and a repository
-reconciled every one or five, well within the 10 minutes a runner sends one registration again."""
+"""How long a verdict waits at least for an observation the hub makes anyway: an active row is read every minute and a
+repository reconciled every one or five. It is no maximum of the elapsed time: nothing runs at the hub when it ends, and
+the first repetition of the registration at or after it is decided. The runner takes the longer of `AGAIN_S` and its own
+backoff (`agent_runner.operations.register.Registrar`, up to 30 s and a jitter of a fifth), so the decision comes up to
+36 s later - after 196 s without jitter -, well within the 10 minutes it sends one registration again."""
 AGAIN_S = 15
-"""`Retry-After` of such a verdict in seconds."""
+"""`Retry-After` of such a verdict in seconds, the shortest time to its next repetition."""
 
 _NAME = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 _UUID7 = Annotated[
@@ -491,6 +498,9 @@ class Decision:
     moved: tuple[str, datetime] | None = None
     """The head the row leaves for that of the record, and when the hub accepted the session's read that named the
     new one (`record`)."""
+    confirmed: datetime | None = None
+    """When the hub accepted the session's read that named the head of the record while the row kept it already, later
+    than every read and registration the row knows it by (`record`); None without one."""
 
     def notes(self) -> dict[str, str]:
         """What the audit row keeps beside the outcome (`NOTES`), so a repetition answers the same."""
@@ -871,7 +881,19 @@ def _decide_outside(
         kept_task=None if given.admin is None else pull.task,
         by_admin=given.admin,
         moved=None if head.began is None else (pull.head, head.began),
+        confirmed=None if head.began is not None else _confirmed(connection, pull, facts, org=org, task=task),
     )
+
+
+def _confirmed(
+    connection: Connection, pull: outside.Held, facts: RecordFacts, *, org: UUID, task: UUID
+) -> datetime | None:
+    """The time of the session's read that named the head of `facts` the row keeps already (`outside.confirming`), when
+    it is newer than what the row knows; no statement for a verdict without such a read."""
+    if facts.read is None or facts.read.head_sha != pull.head:
+        return None
+    began = outside.confirming(connection, pull.id, facts.read.operation_id, org=org, task=task)
+    return began if began is not None and began > pull.newest else None
 
 
 def _outside_refused(
@@ -894,8 +916,8 @@ def _outside_head(connection: Connection, pull: outside.Held, facts: RecordFacts
     """What the hub knows of the head `facts` names while the row keeps another one (module docstring, "A head the hub
     does not keep"); nothing is written. `stale_head` once a read of the hub that began after the verdict first came
     named the row's head, or the hub read the pull request as merged at another one. Taken with a session's read that
-    moves the row. Else it waits, up to `WAIT`, while the hub reads the row or the read the registration names may still
-    end, and then it is `head_not_seen`."""
+    moves the row. Else it waits, until the first repetition at or after `WAIT`, while the hub reads the row or the read
+    the registration names may still end, and then it is `head_not_seen`."""
     since = asked.since(connection)
     if pull.named != facts.head_sha and (
         pull.state == "merged" or (pull.head_read_at is not None and pull.head_read_at >= since)
@@ -918,7 +940,7 @@ def _outside_head(connection: Connection, pull: outside.Held, facts: RecordFacts
 def _core_head(connection: Connection, repo: UUID, asked: _Asked) -> _Head:
     """What the hub knows of a head that is not the one the row of the core pull request keeps (module docstring, "A
     head the hub does not keep"): `stale_head` once a reconciliation that began after the verdict first came left the
-    row at its head, `head_not_seen` after `WAIT`."""
+    row at its head, `head_not_seen` at the first repetition at or after `WAIT`."""
     since = asked.since(connection)
     row = connection.execute(RECONCILED, (repo,)).fetchone()
     if row is not None and row[0] is not None and row[0] >= since:
@@ -1014,6 +1036,9 @@ def record(
         # the row takes the head of the session's read before the record is stored there, so its counts are the row's
         given = decision.record
         outside.seen(connection, given.repo, given.head, began=decision.moved[1])
+    elif decision.confirmed is not None:
+        # the row keeps this head already: only how late a session's read named it, so no older read moves it back
+        outside.confirm(connection, decision.record.repo, decision.record.head, began=decision.confirmed)
     # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
     # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the
     # findings with their `reopens`; off neither, and the statements are those of before the switches

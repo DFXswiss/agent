@@ -15,6 +15,8 @@ through the device API on a real PostgreSQL:
   answers every other task `other_task` with the task it belongs to;
 - a core pull request waits for the reader's next reconciliation the same way;
 - neither a restart nor other verdicts move the end of a wait;
+- a read that named the head the row keeps already is kept with its accepted verdict, so no older read - of another
+  task, another session or the hub - moves the row back, and it makes nothing due;
 - a registration that arrives after the hub read its head still gives the row its task, also on a row from before the
   migration and one the previous hub code wrote.
 
@@ -37,7 +39,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import review_records
 from agent_hub.pulls import handoff, review_carry
 from agent_hub.pulls.queue import DirtyQueue
-from agent_hub.records import awaited, outside, outside_read
+from agent_hub.records import awaited, outside, outside_light, outside_merge, outside_read
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
@@ -564,6 +566,201 @@ def test_a_registration_that_arrives_after_the_hub_read_its_head_still_gives_the
     assert told(ops.register(theirs).json())[2] == {"refused": "other_task", "task_id": other}
     assert told(ops.register(verdict(ops, pusher, **{**PULL, "run": 2}, head_sha=NEWER)).json()) == ACCEPTED
     assert ops.desk.rows("SELECT task_id::text FROM hub.pull_record WHERE run = 2") == [(other,)]
+
+
+def confirmed(ops: Ops) -> Any:
+    """When the newest session's read named the head the row kept already."""
+    [(at,)] = ops.desk.rows("SELECT head_confirmed_at FROM hub.pull_record_pull")
+    return at
+
+
+def accepted(ops: Ops, read: dict[str, Any]) -> Any:
+    """When the hub accepted the read a verdict names; the runner asks GitHub only after it."""
+    [(at,)] = ops.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", read["operation_id"])
+    return at
+
+
+@pytest.mark.parametrize("first", ["the restored head", "the temporary head"])
+def test_the_delayed_verdict_of_another_task_never_brings_a_left_head_back(ops: Ops, first: str) -> None:
+    """The hub cannot read the repository. An admin's task reads the head of a push outside the platform, another such
+    push restores the head before, and the task of the row reads and reviews that one. Whichever verdict comes first,
+    the row and the device's facts end at the restored head. Red on the old state with the restored head first: its read
+    was dropped, since it moved nothing, and the older read moved the row back."""
+    task, session = created(ops, read=False)
+    other, stranger = ops.session()
+    by_admin(ops, other)
+    ops.hub.clock.advance(GRACE_S)
+    temporary = seen(ops, stranger, NEWER)
+    ops.hub.clock.advance(60)
+    restored = seen(ops, session, HEAD)
+    ops.hub.clock.advance(1)
+    ours = verdict(ops, session, **PULL, read=restored, details=True)
+    theirs = verdict(ops, stranger, **PULL, head_sha=NEWER, read=temporary, details=True)
+    if first == "the restored head":
+        assert told(ops.register(ours).json()) == ACCEPTED
+        assert told(ops.register(theirs).json()) == not_seen()
+        assert ops.desk.rows("SELECT head_sha FROM hub.pull_record") == [(HEAD,)]
+    else:
+        assert told(ops.register(theirs).json()) == ACCEPTED
+        assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+        assert told(ops.register(ours).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{HEAD}?number=544")
+    assert answer.json()["pull"] == {"number": 544, "head_sha": HEAD}
+    assert answer.json()["review1"]["counts"] is True
+
+
+@pytest.mark.parametrize(
+    "by", ["another session of the task", "an admin's task", "a read not yet registered", "older row"]
+)
+def test_whoever_confirms_the_kept_head_no_older_read_moves_it(ops: Ops, by: str) -> None:
+    """The older read is one of the row's task here. A newer one still moves the row."""
+    if by == "older row":
+        task, session = ops.session()
+        previous(ops, session, HEAD, ops.hub.clock())
+    else:
+        task, session = created(ops, read=False)
+    other, second = ops.session()
+    if by == "another session of the task":
+        ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE id = %s", task, second)
+        ops.scene.sessions[second] = ops.scene.sessions[session]
+    else:
+        by_admin(ops, other)
+    ops.hub.clock.advance(GRACE_S)
+    older = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER), details=True)
+    ops.hub.clock.advance(60)
+    if by == "a read not yet registered":
+        named = {"operation_id": ops.decide(second, READ)[0], "head_sha": HEAD}
+    else:
+        named = seen(ops, second, HEAD)
+    assert told(ops.register(verdict(ops, second, **PULL, read=named)).json()) == ACCEPTED
+    assert confirmed(ops) == accepted(ops, named)
+    ops.hub.clock.advance(1)
+    assert told(ops.register(older).json()) == not_seen()
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    newer = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+    assert told(ops.register(newer).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+
+
+@pytest.mark.parametrize("wrong", ["another pull request", "another task", "another head", "failed", "no read"])
+def test_only_a_read_of_this_pull_request_by_the_task_confirms_its_head(ops: Ops, wrong: str) -> None:
+    """The verdict is stored all the same: the hub keeps its head."""
+    _task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    named: dict[str, Any] = {}
+    if wrong == "failed":
+        operation = ops.decide(session, READ)[0]
+        ops.finish(operation, "failed")
+        named = {"read": {"operation_id": operation, "head_sha": HEAD}}
+    elif wrong != "no read":
+        reader = ops.session()[1] if wrong == "another task" else session
+        tag = OTHER if wrong == "another pull request" else TAG
+        named = {"read": seen(ops, reader, NEWER if wrong == "another head" else HEAD, tag=tag)}
+    assert told(ops.register(verdict(ops, session, **PULL, **named)).json()) == ACCEPTED
+    assert confirmed(ops) is None
+
+
+def test_a_refused_or_repeated_verdict_confirms_nothing(ops: Ops) -> None:
+    _task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    first = verdict(ops, session, dedupe="one", **PULL, read=seen(ops, session, HEAD))
+    assert told(ops.register(first).json()) == ACCEPTED
+    kept = ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p")
+    assert confirmed(ops) is not None
+    ops.hub.clock.advance(60)
+    read = seen(ops, session, HEAD)
+    assert told(ops.register(verdict(ops, session, **PULL, read=read)).json()) == refused("review_recorded")
+    assert ops.register(verdict(ops, session, dedupe="one", **PULL, read=read)).json()["state"] == "duplicate"
+    assert told(ops.register(first).json()) == (*ACCEPTED[:3], True)
+    assert ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p") == kept
+
+
+def test_the_hubs_own_read_from_before_a_confirmation_moves_nothing_and_its_next_one_does(ops: Ops) -> None:
+    """The same order with the hub's own read: it began before the session's and is written after its verdict."""
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    began = ops.hub.clock()
+    ops.hub.clock.advance(60)
+    assert told(ops.register(verdict(ops, session, **PULL, read=seen(ops, session, HEAD))).json()) == ACCEPTED
+    ops.hub.clock.advance(1)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    row, facts = (pull, REPO.lower(), 544, None, None), {"head_sha": NEWER}
+    late = outside_read.write_params(row, "open", facts, ops.hub.clock(), began=began)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(outside_read.WRITE, late)
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    due(ops)
+    assert reads(ops, NEWER) == 1
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+
+
+def test_a_late_registration_of_a_left_head_takes_the_task_and_not_the_confirmed_head(ops: Ops) -> None:
+    """Another task pushes, a push outside the platform restores the head before, the row's task reads and reviews it,
+    and only then the first push is registered."""
+    _task, session = created(ops)
+    ops.hub.clock.advance(10)
+    other, pusher = ops.session()
+    push = done(ops, pusher, "github.push")
+    ops.hub.clock.advance(GRACE_S)
+    assert told(ops.register(verdict(ops, session, **PULL, read=seen(ops, session, HEAD))).json()) == ACCEPTED
+    pull = {"repo": REPO, "number": 544, "head_sha": NEWER}
+    assert involve(ops, pusher, push, "pushed", pull=pull) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, other, 0, 0)]
+
+
+def test_a_registration_of_the_previous_hub_after_a_confirmation_names_the_head(ops: Ops) -> None:
+    """A rollback: the previous hub code takes a push and leaves the time of the confirmation. After the upgrade a read
+    from before the push moves nothing, one after its grace does."""
+    task, session = created(ops, read=False)
+    ops.hub.clock.advance(GRACE_S)
+    assert told(ops.register(verdict(ops, session, **PULL, read=seen(ops, session, HEAD))).json()) == ACCEPTED
+    left_head = seen(ops, session, HEAD)
+    ops.hub.clock.advance(60)
+    previous(ops, session, NEWER, ops.hub.clock())
+    ops.hub.clock.advance(GRACE_S)
+    late = verdict(ops, session, **{**PULL, "run": 2}, read=left_head, details=True)
+    assert told(ops.register(late).json()) == not_seen(NEWER)
+    body = verdict(ops, session, **PULL, head_sha="7" * 40, read=seen(ops, session, "7" * 40))
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, "7" * 40, task, 0, 0)]
+
+
+def test_a_confirmation_alone_makes_no_read_and_no_comparison_due(ops: Ops) -> None:
+    """KONZEPT E-93, asked of the statements that choose what the hub reads, where a comparison waits for the hub's own
+    read: a session's read moved the row past two reviews. Neither the write alone nor a verdict that carries one makes
+    it due, and the write changes no other column and keeps no version of the row."""
+    _task, session = created(ops)
+    for run in (1, 2):
+        assert told(ops.register(verdict(ops, session, **{**PULL, "run": run})).json()) == ACCEPTED
+    ops.hub.clock.advance(GRACE_S)
+    moved = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+    assert told(ops.register(moved).json()) == ACCEPTED
+    now = ops.hub.clock()
+    later = now + timedelta(minutes=30)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET read_at = %s, read_due_at = %s", now, later)
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert chosen(ops) == ([], [])
+    kept = (
+        "SELECT to_jsonb(p) - 'head_confirmed_at', (SELECT count(*) FROM hub.row_history) FROM hub.pull_record_pull p"
+    )
+    before = ops.desk.rows(kept)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        outside.confirm(connection, pull, NEWER, began=ops.hub.clock())
+    assert confirmed(ops) == ops.hub.clock()
+    assert ops.desk.rows(kept) == before
+    assert chosen(ops) == ([], [])
+    for selector in (outside_read.DUE, review_carry.DUE_OUTSIDE, outside_merge.BUILD_DUE, outside_light.PENDING):
+        assert "head_confirmed_at" not in selector
+    marks = "SELECT head_at, head_read_at, head_seen_at, head_moved_at, read_at, read_due_at FROM hub.pull_record_pull"
+    times = ops.desk.rows(marks)
+    ops.hub.clock.advance(1)
+    read = seen(ops, session, NEWER)
+    second = verdict(ops, session, **{**PULL, "run": 2}, head_sha=NEWER, read=read)
+    assert told(ops.register(second).json()) == ACCEPTED
+    assert confirmed(ops) == accepted(ops, read)
+    assert (ops.desk.rows(marks), chosen(ops)[1]) == (times, [])
 
 
 def test_a_registration_of_the_previous_hub_is_the_newest_one_after_the_upgrade(ops: Ops) -> None:

@@ -8316,10 +8316,11 @@ Two tags are comparable only within one workgroup and key epoch; where the row's
 Its time is the hub's own time of accepting it; `created_at` of the device counts for nothing.
 The hub does not verify `head_sha` of `read`: it is the word of the device, as the head of a registered push is, it never counts as an observation of the hub, and the hub's next read corrects it.
 An accepted verdict moves the row to it, in its own transaction and after every other check, when the read began after every read and registration the row keeps and at least five minutes after the last registration; the audit row then names the head the row left (`review_record_moved`).
+When `read` names the head the row keeps already, an accepted verdict moves nothing and keeps the time of that read (`head_confirmed_at`), and no read older than it moves the row any more.
 Else the hub answers `503 unavailable` with `Retry-After` (15 seconds); the runner sends the registration again.
 It stores nothing of the registration, only when it first came (`hub.pull_record_wait`, by the operation's ID), so neither a restart of the hub nor other verdicts move the end of the wait.
 `stale_head` answers once an observation the hub's synchronizer made on its own schedule and began after the verdict first came names another head: a read of the row, or a completed reconciliation of the core repository.
-`head_not_seen` answers after 3 minutes without one, and at once where the hub does not read the pull request and `read` cannot move the row: the hub does not know the head, which says nothing about it being outdated.
+`head_not_seen` answers the first repetition at or after 180 s without one, which with the runner's backoff comes after 196 s without jitter, and at once where the hub does not read the pull request and `read` cannot move the row: the hub does not know the head, which says nothing about it being outdated.
 Nothing is stored then and no dedupe slot is held, so the same verdict given again is decided anew, with the session's newer read.
 Both name the head the hub keeps: `head_sha` of the answer to a registration with `details`, `review_record_head` of the audit row.
 `no_change_yet` also refuses a head the row does not keep yet, when the hub's newest read named it and found no changed file.

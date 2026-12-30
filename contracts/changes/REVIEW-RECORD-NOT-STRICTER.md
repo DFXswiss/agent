@@ -23,12 +23,12 @@ Producer: the runner (`agent_runner.operations.review_record`, `agent_runner.ope
   - Added: the optional `review_record_head`: the head the hub kept when it refused.
 
 The result of `review.verdict` keeps its form `{refused, message}`; the message names the task or the head and the next step.
-A registration whose verdict waits for an observation of the hub is answered `503 unavailable` with `Retry-After`, which every runner sends again.
+A registration whose verdict waits for an observation of the hub is answered `503 unavailable` with `Retry-After`, which every runner sends again; the first one at or after 180 s is decided.
 
 Hub:
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_moved_at` and `noted_by` to `hub.pull_record_pull`.
-  They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when the hub's own read moved the row to its head, and the operation of the newest registration.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at` and `noted_by` to `hub.pull_record_pull`.
+  They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when it accepted the newest one that named the head the row kept already, when the hub's own read moved the row to its head, and the operation of the newest registration.
   `head_at` stays the time of the newest registration, so a registration that arrives after a read of its head still gives the row its task.
 - Migration `20261229224200_pull_record_wait` adds the table `hub.pull_record_wait`: when a waiting verdict first came.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.

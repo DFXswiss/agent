@@ -6,6 +6,9 @@
 -- - `head_seen_at`: when the hub accepted the session's read that moved the row to its head; null without one. It is
 --   apart from `head_at`, which makes the row due for a read of the hub (`pull_record_pull_changed`): the read a verdict
 --   names moves no row's turn.
+-- - `head_confirmed_at`: when the hub accepted the newest session's read that named the head the row kept already; null
+--   without one. A read older than it moves no row, so a verdict that comes late never brings an older head back. It is
+--   apart from `head_seen_at`, for it moved nothing, and makes no row due for a read or a comparison.
 -- - `head_moved_at`: the start of the hub's own read that moved the row to its head, or confirmed one a session's read
 --   had moved it to; null while a registration named the head. `head_at` stays the time of the newest operation of the
 --   platform that registered the row (created, adopted, pushed, rebased), as before: no read writes it, so a
@@ -16,12 +19,13 @@
 -- - `pull_record_pull_head_named`: the rows by the time a registration or the hub's own read named their head, for the
 --   comparison of new heads (ADR-2930). `pull_record_pull_head_at` stays for the previous hub code.
 --
--- Nullable columns without a default rewrite no row, and the previous hub code writes and reads as before. The history trigger is made anew so a read that only confirms the head keeps no
+-- Nullable columns without a default rewrite no row, and the previous hub code writes and reads as before. The history trigger is made anew so a read that only confirms the head, the hub's or a session's, keeps no
 -- version, as for `read_at`; nothing is deleted.
 
 ALTER TABLE hub.pull_record_pull
   ADD COLUMN head_read_at timestamptz NULL,
   ADD COLUMN head_seen_at timestamptz NULL,
+  ADD COLUMN head_confirmed_at timestamptz NULL,
   ADD COLUMN head_moved_at timestamptz NULL,
   ADD COLUMN noted_by uuid NULL;
 
@@ -30,4 +34,4 @@ CREATE INDEX pull_record_pull_head_named ON hub.pull_record_pull (org_id, (GREAT
 DROP TRIGGER pull_record_pull_history ON hub.pull_record_pull;
 CREATE TRIGGER pull_record_pull_history AFTER UPDATE OR DELETE ON hub.pull_record_pull
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '',
-    'updated_at,read_at,read_due_at,merge_head,merge_base,merge_facts,merge_failure,merge_built_at,merge_asked,head_read_at');
+    'updated_at,read_at,read_due_at,merge_head,merge_base,merge_facts,merge_failure,merge_built_at,merge_asked,head_read_at,head_confirmed_at');

@@ -4,7 +4,8 @@ Nothing is put into the hub's tables by the tests: the runner's store holds the 
 pipeline leaves them, and everything the hub learns of the pull request comes from the production code of the runner -
 the registrations of who took part (`agent_runner.contexts.involvement.round`) and the field `review_record` of a
 verdict (`agent_runner.operations.review_record.field`, `register._read_field`), registered again while the hub answers
-`503` - over the device API of the hub on a real PostgreSQL. Stubbed is the workgroup key of the runner.
+`503`, with the runner's own backoff (`register.Registrar`, without its jitter) - over the device API of the hub on a
+real PostgreSQL. Stubbed is the workgroup key of the runner.
 
 A verdict given on a read within five minutes of the push is refused, and exactly what its message names makes the same
 verdict count: a later read of the same head by the same session, under the same dedupe tag.
@@ -21,6 +22,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
@@ -64,12 +66,34 @@ class DeviceHub:
 
 
 @dataclass
+class Sender:
+    """The hub client of one registration: the hub's answers with the seconds since its first request."""
+
+    ops: Ops
+    sent: list[tuple[float, httpx.Response]] = field(default_factory=list)
+    began: float = 0.0
+
+    async def request(self, _method: str, _target: str, body: dict[str, Any]) -> dict[str, object]:
+        now = self.ops.hub.clock().timestamp()
+        self.began = self.began or now
+        answer = self.ops.register(body)
+        self.sent.append((now - self.began, answer))
+        if answer.status_code >= 400:
+            after = answer.headers.get("Retry-After")
+            code = str(answer.json()["error"])
+            raise HubRefusal(answer.status_code, code, retry_after=None if after is None else int(after))
+        return dict(answer.json())
+
+
+@dataclass
 class Runner:
     """The device of `ops` with its own store."""
 
     ops: Ops
     dsn: str
     lines: list[str] = field(default_factory=list)
+    times: list[int] = field(default_factory=list)
+    """When the last verdict was sent, in seconds since it first was."""
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[psycopg.AsyncConnection[Any]]:
@@ -131,13 +155,20 @@ class Runner:
 
         self.ops.hub.clock.advance(1)
         body = verdict(self.ops, session, dedupe="verdict") | asyncio.run(named())
-        answer = self.ops.register(body)
-        for _ in range(int(review_records.WAIT.total_seconds()) // review_records.AGAIN_S + 1):
-            if answer.status_code != 503:
-                break
-            self.ops.hub.clock.advance(int(answer.headers["Retry-After"]))
-            answer = self.ops.register(body)
-        return told(answer.json())
+        sender = Sender(self.ops)
+        client: Any = sender
+
+        async def sleep(seconds: float) -> None:
+            self.ops.hub.clock.advance(seconds)
+
+        def clock() -> float:
+            return float(self.ops.hub.clock().timestamp())
+
+        registrar = register.Registrar(client, clock=clock, sleep=sleep, random=lambda: 0.5, log=self.lines.append)
+        decided = asyncio.run(registrar.send(str(body["operation_id"]), body, clock() + 600))
+        assert decided is not None
+        self.times = [round(at) for at, _answer in sender.sent]
+        return told(sender.sent[-1][1].json())
 
 
 @pytest.fixture
@@ -173,6 +204,9 @@ def test_what_the_refusal_names_makes_the_same_verdict_count(ops: Ops, runner: R
     runner.read(session, PUSHED)
     refused = ("rejected", "params_invalid", {"refused": "head_not_seen", "head_sha": SHA}, False)
     assert runner.verdict(session, PUSHED) == refused
+    # the wait ends after 180 s, and the first repetition after it is decided (`review_records.WAIT`)
+    assert runner.times == [0, 15, 30, 45, 60, 76, 106, 136, 166, 196]
+    assert review_records.WAIT.total_seconds() == 180
     # the same verdict at once: its read is as early as the first one
     assert runner.verdict(session, PUSHED) == refused
     assert rows(ops) == [(REPO, NUMBER, SHA, task, 0, 0)]

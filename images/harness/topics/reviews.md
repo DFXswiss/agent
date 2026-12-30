@@ -51,7 +51,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
 - A refused record stores nothing, and its reason names what to correct and the next step.
-- After `head_not_seen` read the pull request again as its `message` says; the same verdict is then decided anew.
+- A verdict at an unknown head waits about 200 s; after `head_not_seen` read again as `message` says and repeat it.
 - `models` of the record holds the model number each lane really ran with.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->

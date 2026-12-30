@@ -703,7 +703,7 @@ From RA-06 on only bound reviews take a place:
     Without one the reason is `not_core`: the verdict is accepted without a record and the review stays a comment.
     For a session of another task than the row's it is `other_task`: the verdict is accepted without a record and names the row's task, and no comment takes its place.
     A task an admin of the organization owns gives the record of the row all the same ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
-    A verdict that names another head than the row's is taken when a proven read of its session named that head; else it waits up to three minutes for a read the hub makes anyway.
+    A verdict that names another head than the row's is taken when a proven read of its session named that head; else it waits for a read the hub makes anyway, until its first repetition at or after three minutes.
     It is refused with `stale_head` when that read names another head, and with `head_not_seen` when nothing named the verdict's.
     `not_kept` and `not_reviewer` stay reasons of the core repositories only.
 - The insert names exactly the columns and the condition of its index as conflict target, and the lookups for a duplicate and for the counts of a head use the same condition.

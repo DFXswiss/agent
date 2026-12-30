@@ -163,8 +163,10 @@ A record has two halves.
   Outside the core repositories an accepted verdict takes the head from the session's own finished `github.get_pull_request` of the same pull request, which the runner names with the record.
   Without one the runner sends the registration again until an observation the hub makes on its own schedule names a head.
   When that is another one, the verdict is refused `stale_head`: the session reads the pull request, and gives the verdict once more only when GitHub still names its head.
-  The 3 minutes of that wait run from the first time the verdict came, by a row the hub keeps (`hub.pull_record_wait`).
-  After them, and at once where nobody could name the head, the verdict is refused `head_not_seen` and nothing is stored: the hub keeps another head and does not know whether the verdict's is newer.
+  A read that named the kept head already moves nothing; the accepted verdict keeps its time, so an older read a later verdict names never brings back a head GitHub has left.
+  The 180 s of that wait run from the first time the verdict came, by a row the hub keeps (`hub.pull_record_wait`).
+  They are no maximum of the elapsed time: the first repetition of the runner at or after them is decided, which without jitter comes after 196 s.
+  Then, and at once where nobody could name the head, the verdict is refused `head_not_seen` and nothing is stored: the hub keeps another head and does not know whether the verdict's is newer.
   The session then reads the pull request again, at least five minutes after its last push through the platform, and gives the same verdict again, which is decided anew.
   Both refusals name the kept head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two only while `records_decide` is on, which is turned on in the one activation, so a review is never counted from a record and from a comment.

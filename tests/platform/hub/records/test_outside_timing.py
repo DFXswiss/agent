@@ -199,8 +199,8 @@ def _calls(
 def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
     """The verdicts of ADR-4405, `ROUNDS` times each: one of a head the hub does not keep, which waits for its read
     (`503`) and is refused after the wait (`head_not_seen`), the same head with the session's own read of
-    GitHub, which moves the row, one of another task (`other_task`), and one of another task of an admin, which
-    stores the record."""
+    GitHub, which moves the row, one of another task (`other_task`), and one of another task of an admin with a
+    later read of the kept head, which stores the record and the time of that read."""
     other, stranger = ops.session()
     # a row the hub reads, so a verdict of another head waits for that read
     owner.execute(
@@ -231,9 +231,20 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
         assert told(refused.json())[2] == {"refused": "other_task"}
         took.setdefault("record of another task", []).append(ms)
         by_admin(ops, other)
-        stored, ms = _timed(partial(ops.register, verdict(ops, stranger, **named, run=2)))
+        # with a later read of the head the row keeps now, whose time it keeps (`outside.CONFIRMING`, `outside.CONFIRM`)
+        ops.hub.clock.advance(1)
+        again = done(ops, stranger, "github.get_pull_request")
+        assert involve(ops, stranger, again, "read") == (200, {"replayed": False})
+        body = verdict(ops, stranger, **named, run=2, read={**read, "operation_id": again}, details=True)
+        stored, ms = _timed(partial(ops.register, body))
         assert told(stored.json()) == ACCEPTED
         took.setdefault("record of an admin's other task", []).append(ms)
+        [(kept, accepted)] = owner.execute(
+            "SELECT p.head_confirmed_at, o.decided_at FROM hub.pull_record_pull p, hub.operation o"
+            " WHERE p.org_id = %s AND p.repo = %s AND p.number = 1 AND o.id = %s",
+            (ops.desk.org, REPO, again),
+        ).fetchall()
+        assert kept == accepted
 
 
 def _vacuumed(database: HubDatabase, *tables: str) -> None:
