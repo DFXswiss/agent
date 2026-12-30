@@ -22,8 +22,9 @@ One run measures one endpoint and depends on no other run:
 - Its last line of standard output is the hub's own line of the measurement. A test VM keeps no file, so the checkout
   that commits the row takes that line: `python3 scripts/response_times.py` reads it from standard input.
 
-A value over 100 ms is entered and named. When the deciding test fails, for example because its bound is broken, the
-value is entered as well, since the answer was real; no other test is tried in its place. Every test that failed on the
+A value over the maximum of its row is entered and named. When the deciding test fails, for example because its bound is
+broken, the value is entered as well, since the answer was real; no other test is tried in its
+place. Every test that failed on the
 way is named and the run ends with 1, so none hides it. Exit code: 0 measured, 1 measured and a test failed, 2 not
 measured, with the reason; the file is unchanged then. `--dry-run` only names the tests. The scenes of `VOLUME` are
 never among the tests of one endpoint: they need the machine alone and run only as follows.
@@ -75,7 +76,6 @@ POSTGRES = "AGENT_HUB_TEST_POSTGRES"
 RECORDER = "response_times_recorder"
 WORK = "docs/platform/measurements/measured-work.csv"
 """Where the measured work is named, beside the response-time file (`scripts/response_times.py`, `WORK_FILE`)."""
-BOUND_MS = 100.0
 SEGMENT = "x"
 """What stands for a value a test puts into a path."""
 Named = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -297,7 +297,8 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
             replaced, added, *_ = times.update(file, [line], [endpoint])
             if not replaced + added:
                 raise Unmeasured("the file already holds a measurement as new: is the clock of this machine right?")
-            over = f", over {BOUND_MS:.0f} ms" if float(row.duration_ms) > BOUND_MS else ""
+            judged = times.limited(row, times.file_rows(file).get(endpoint))
+            over = "" if times.within(judged) else f", over its maximum of {judged.maximum:g} ms"
             print(f"{endpoint}: {row.duration_ms} ms{over}, measured {times.written(row.measured_at)} in {test}")
             print(line)
             return failed
@@ -343,7 +344,7 @@ def measure_volume(scenes: Sequence[str], file: Path) -> int:
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)
     for text in over:
-        print(f"over {BOUND_MS:.0f} ms: {text}", file=sys.stderr)
+        print(f"over {text}", file=sys.stderr)
     if code:
         print(f"the scenes failed (pytest ended with {code}): their output names why and each overrun", file=sys.stderr)
     print("\n".join(slowest(lines)))
