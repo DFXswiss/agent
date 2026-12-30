@@ -65,22 +65,25 @@ OUTSIDE_PULL = (
     " FROM hub.pr_link_pull k WHERE k.repo = p.repo AND k.number = p.number AND k.org_id = p.org_id"
     " AND k.state = 'merged') OR EXISTS (SELECT 1 FROM hub.pr_involvement n"
     " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag"
-    " LEFT JOIN hub.pr_link_pull k ON k.wg_id = l.wg_id AND k.epoch = l.epoch AND k.tag = l.tag"
-    " WHERE n.id = p.noted_by AND l.outcome = 'merged' AND l.same_tag IS NULL AND NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link s WHERE s.wg_id = l.wg_id AND s.same_epoch = l.epoch AND s.same_tag = l.tag) AND (k.tag IS NULL"
-    " OR (k.source = 'device' AND k.repo = p.repo AND k.number = p.number)))"
+    " WHERE n.id = p.noted_by AND l.outcome = 'merged' AND (EXISTS (SELECT 1 FROM hub.audit a"
+    " WHERE a.task_id = l.task_id AND a.target_id = l.tag AND a.action = 'pr.outcome' AND a.actor_kind = 'device'"
+    " AND a.wg_id = l.wg_id AND (a.detail ->> 'epoch')::int = l.epoch AND a.detail ->> 'outcome' = 'merged')"
+    " OR EXISTS (SELECT 1 FROM hub.merge_review f WHERE f.wg_id = l.wg_id AND f.epoch = l.epoch AND f.tag = l.tag"
+    " AND f.review1 IS NOT NULL)))"
     " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request outside the core repositories by its key (`pull_record_pull_key`): its ID, head, task and
 repository, and whether it is merged, all of one snapshot (`_outside_pull`). It is merged when a read of the hub says
 so: that of the row (only while the hub acts outside the core repositories), or that of the pull request by its name
 for the links it keeps by name (`hub.pr_link_pull.state`, one range of `pr_link_pull_number`), whoever named them and
-whatever key epoch of the workgroup they have. Else when its link has the outcome `merged`: the link carries the opaque
-tag of the row's newest registration (`noted_by`), each read by primary key. The hub books an outcome also from its
-read of the pull request a link is named by, and from the links marked as the same pull request
-(`hub.pr_link.same_tag`, index `pr_link_same`), which a member may mark. So a link a member named, one named by another
-pull request and one of several marked as the same say nothing here; nor does the link's watch, which those reads
-settle as well."""
+whatever key epoch of the workgroup they have. Else when its link has the outcome `merged` and a device reported that
+merge: the link carries the opaque tag of the row's newest registration (`noted_by`), each read by primary key. The
+hub books an outcome also from its read of the pull request a link is named by and from the links marked as the same
+pull request, and a member may name, mark and remove links; such a booking stays when the name or the mark is gone. So
+the outcome alone says nothing here, nor does the link's watch, which those reads settle as well. A device's report
+does, whatever a member did to the link: its audit row (`pr.outcome` with the device as actor, one range of
+`audit_link_outcome`) or, when the hub had booked the merge before the report, the review facts the device read at the
+merged head (`hub.merge_review`, by its key; the hub's own first row there has no words)."""
 MERGED = "merged"
 LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""
