@@ -178,6 +178,8 @@ class Relay:
 
     async def run_pass(self, desired: Mapping[str, Any] | None) -> None:
         self.desired = desired
+        if self.runs is not None:
+            self.runs.told(desired)
         if not books.present(desired):
             # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
             await self.flush()

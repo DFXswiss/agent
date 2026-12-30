@@ -540,6 +540,19 @@ def subscription(scene: Moves, owner: str, kind: str, *, primary: bool = False, 
     return record
 
 
+def test_a_run_usage_item_names_a_record_or_leaves_the_field_out(scene: Moves) -> None:
+    """Review 2 of #4450: the contract has no `null` for it."""
+    central = executor(scene)
+    session, answer = accepted(scene)
+    report(scene, answer, "alive", run_key=KEY)
+    scene.desk.online(central, ROOMY)
+    post(scene, central, grant(answer))
+    before = booked(scene, session)
+    assert push(scene, central, 1, used(answer, scene, subscription_id=None)) == ("rejected", "request_invalid")
+    assert booked(scene, session) == before
+    assert push(scene, central, 2, used(answer, scene)) == ("ok", None)
+
+
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 def test_what_a_run_used_counts_for_the_subscription_that_served_it(scene: Moves, kind: str) -> None:
     """Review 2 of #3329: once per item, under the run's session and its owner, and only for a record that may serve

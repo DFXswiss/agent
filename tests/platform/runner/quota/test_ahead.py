@@ -6,12 +6,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
 
 from agent_runner.credentials import subscriptions
-from agent_runner.quota import after_limit, after_login, ahead
+from agent_runner.quota import after_limit, after_login, ahead, tasks
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
@@ -122,3 +123,57 @@ def test_nothing_waits_for_a_login_nobody_serves() -> None:
     assert ahead.only_new(context)
     found.waiting.clear()
     assert not ahead.only_new(context)
+
+
+@EVERY_LOGIN
+def test_notices_without_a_pause_do_not_keep_a_login_unread(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Review 2 of #4450: a new login waits in every round, so the ones read before were never read or renewed again."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        at = [NOW]
+
+        async def tick(*_args: Any) -> None:
+            await scene.tick(at[0])
+
+        monkeypatch.setattr(tasks, "tick", tick)
+        rounds = tasks.Round(scene.env.context, cast(Any, None), None)
+        await rounds.run()
+        found = ahead.of(scene.env.context)
+        found.running = True
+        found.waiting.add("somebody else")
+        read = []
+        for _round in range(7):
+            at[0] += POLL_S
+            before = len(provider.reads)
+            await rounds.run()
+            read.append(len(provider.reads) - before)
+        assert read == [0, 0, 1, 0, 0, 1, 0]
+
+    run(store_dsn, kind, owner, body)
+
+
+def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    context, asked, fails = SimpleNamespace(), list[bool](), [True]
+
+    async def tick(*_args: Any) -> None:
+        if fails[0] and ahead.of(context).whole:
+            raise OSError("the store is away")
+        asked.append(ahead.only_new(context))
+
+    async def main() -> None:
+        monkeypatch.setattr(tasks, "tick", tick)
+        rounds, found = tasks.Round(context, cast(Any, None), None), ahead.of(context)
+        found.running, found.waiting = True, {ORG_A}
+        await rounds.run()
+        await rounds.run()
+        with pytest.raises(OSError, match="store"):
+            await rounds.run()
+        fails[0] = False
+        await rounds.run()
+        await rounds.run()
+        assert asked == [True, True, False, True]
+
+    asyncio.run(main())

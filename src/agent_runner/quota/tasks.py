@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import addresses, after_limit, program_quota, program_renewal, renewal, unopened
+from agent_runner.quota import addresses, after_limit, ahead, program_quota, program_renewal, renewal, unopened
 from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
@@ -61,9 +61,15 @@ class Round:
     async def run(self, begun: Callable[[], None] | None = None) -> None:
         """One round; `begun` is called when it starts, after the round before it ended (`after_login`)."""
         async with self.lock:
+            ahead.begin_round(self.context)
             if begun is not None:
                 begun()
-            await tick(self.context, self.subscriptions, self.wall)
+            done = False
+            try:
+                await tick(self.context, self.subscriptions, self.wall)
+                done = True
+            finally:
+                ahead.end_round(self.context, done=done)
 
 
 async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> None:

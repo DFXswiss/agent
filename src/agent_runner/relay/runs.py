@@ -171,7 +171,7 @@ def listed(desired: Mapping[str, Any] | None) -> dict[str, Listed]:
 @dataclass(frozen=True)
 class Access:
     """The access a request was sent on: the kind of the order, whose it is (`origin_of`) and the subscription record
-    that served it, None without one and towards a hub that does not take it (`served.takes_run_records`)."""
+    that served it, None without one."""
 
     kind: str
     origin: str
@@ -512,6 +512,13 @@ class Runs:
     (`end_withdrawn`, `_settle`); None: there was no list since. A stored grant of any other attempt was withdrawn
     meanwhile and ends, also when the newest list names its attempt again. Kept as what stayed, not as what went, so it
     also holds for grants stored before a restart."""
+    names_records: bool = False
+    """The hub of the newest desired state takes the record in `run_usage` (`served.takes_run_records`). Asked when an
+    item is written, not when its access was resolved: the hub may have changed between."""
+
+    def told(self, desired: Mapping[str, Any] | None) -> None:
+        """A pass begins with `desired`, also one without a list of the hub."""
+        self.names_records = takes_run_records(desired)
 
     def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
         """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
@@ -559,8 +566,9 @@ class Runs:
             served = await resolve(run.session, grant.grant_id)
             found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
             # without the order's number: what an answer says of the access is reported by the session's own requests
-            record = _record_id(served.record_id) if takes_run_records(desired) else None
-            access = Access(str(run.session.kind), origin_of(run.session.access, served.secret), record)
+            access = Access(
+                str(run.session.kind), origin_of(run.session.access, served.secret), _record_id(served.record_id)
+            )
             # nor with the record: a run's program calls the relay itself, without a gateway that would keep it back;
             # the hub learns it from the item `run_usage` alone
             found[1][KEY + placement] = replace(served, seq=None, record_id=None, run=meter, run_access=access)
@@ -692,4 +700,4 @@ class Runs:
             "access_origin": access.origin,
             "at": used.at,
         }
-        return body if access.record is None else {**body, "subscription_id": access.record}
+        return {**body, "subscription_id": access.record} if access.record and self.names_records else body

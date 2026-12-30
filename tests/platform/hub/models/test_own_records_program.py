@@ -310,6 +310,20 @@ def test_the_reviewer_runs_on_a_further_own_record_once_a_device_takes_it(
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)
 
 
+def _judged_with_the_platform_state(monkeypatch: pytest.MonkeyPatch, record: str) -> None:
+    """The hub has a platform state for the reviewer's request, and with it `record` does not verify."""
+    judge, state = verdict.of_records, SimpleNamespace(operator_subscribed=lambda _org: False)
+
+    def judged(connection: Any, held: Any, platform: Any, **options: Any) -> dict[UUID, str]:
+        found = judge(connection, held, None if platform is state else platform, **options)
+        if platform is state and UUID(record) in found:
+            found = {**found, UUID(record): verdict.UNVERIFIABLE}
+        return found
+
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
+    monkeypatch.setattr(verdict, "of_records", judged)
+
+
 def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platform_devices(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -318,17 +332,27 @@ def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platfo
     keys.bill.platform(keys.device)
     keys.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", keys.org, keys.issuer.id)
     own = _used(keys, SECOND, 0)
-    judge, state = verdict.of_records, SimpleNamespace(operator_subscribed=lambda _org: False)
-
-    def judged(connection: Any, held: Any, platform: Any, **options: Any) -> dict[UUID, str]:
-        found = judge(connection, held, None if platform is state else platform, **options)
-        return found if platform is not state else {**found, UUID(own): verdict.UNVERIFIABLE}
-
-    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
-    monkeypatch.setattr(verdict, "of_records", judged)
+    _judged_with_the_platform_state(monkeypatch, own)
     child = _child(keys, ops, session)
     assert _model(keys, child) == ASTRA
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)
+
+
+def test_a_used_up_own_record_leaves_the_reviewer_the_platform_devices_it_does_not_verify_on(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4450: both devices take own records, so the kind of the device alone tells them apart. On the
+    platform device the used-up record is no own access, and the organization's serves there."""
+    _task, session, ops = _reviewer(keys, monkeypatch)
+    keys.bill.platform(keys.issuer)
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", OWN_RECORDS)
+    own, shared_one = _used(keys, SECOND, 0), _shared(keys, SECOND, 0)
+    _mark(keys, own)
+    assert _model(keys, _child(keys, ops, session)) == FABLE
+    _judged_with_the_platform_state(monkeypatch, own)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == ASTRA
+    assert _order(keys, child)[:3] == ("subscription", SHARED, shared_one)
 
 
 def test_the_further_own_record_of_another_person_starts_no_reviewer(
