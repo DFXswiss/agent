@@ -2280,19 +2280,24 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    same poll (`superseded`, step 6).
    A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
    A release starts one check under one key, once, and never moves; `controller.Exemption` states the rule and its three places.
-   The ledger keeps the release (`controller.Controller.past_review`) with its head, its workgroup, the version of the definition it was given for, the checks whose order still waits, and per check the one run it belongs to.
+   A release that was not spent lives only in the memory of the controller (`controller.Controller.past_review`), with its head, its workgroup and the version of the definition it was given for.
+   The ledger names its checks as ended, so a restart ends it: the check waits, its status says why, and an admin starts it again (`Controller.cut`).
    Before the start of that run goes to the runner the ledger, its file and its directory on the disk, says that the release is spent on its key (`Controller._spend`); while the ledger cannot be written the check waits (`ledger`) and nothing starts.
    While the runner's answer is missing the controller asks for the check under that key alone (op `joined`), also after a restart, and never sends `check` for it again; the answer ends the release.
    Where the runner knows none, it closes the key and the release is lost (`ci.release_lost`): the check ends `error` `runner_restarted`.
    A head that left and came back may use the closed key again; the runner refuses it (`key_closed`), and the check takes the next one (`Controller._reopen`).
    Every new key of the check has none: the hub's own retry, a rerun and any later start need Review 1 or a new start of an admin; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
-   A start past the review rule whose pull request closed, or got another head, before the hub's confirmation came releases nothing any more (`Controller._leave_starts`): one not taken ends `pull_request_left`.
+   A start past the review rule is live only in the memory of the controller that read it (`controller.StartIntent`); the ledger holds it as revoked from the first note on.
+   `Controller._revoke` alone revokes one: its pull request closed or got another head, the definition changed while the hub's answer was missing, or the hub refused its `taken`.
+   A revoked start releases nothing any more and is ended `pull_request_left` at the hub, also by a restarted controller.
+   It stays noted for two hours, also while the hub's page does not show it (`BYPASS_KEEP_S`).
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
    While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
    On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
+   Such a check looks for no room and asks GitHub for no download link, and one that a release alone lets start gets the link only after the release was spent (`Controller._start`).
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).

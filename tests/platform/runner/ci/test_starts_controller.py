@@ -31,7 +31,6 @@ from agent_runner.ci.controller import (
     LEDGER,
     LEFT_KEEP_S,
     PULL_LEFT,
-    RESTARTED,
     Controller,
     Exemption,
     StartIntent,
@@ -1903,7 +1902,7 @@ def test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs(t
     assert again.past_review == {}
     assert len(_lint_keys(link)) == (0 if when == "before the run" else 1)
     if when == "before the run":
-        assert _statuses(github, "agent/lint")[-1] == ("pending", f"{HELD}; {RESTARTED}")
+        assert _statuses(github, "agent/lint")[-1] == ("pending", f"{HELD}; {controller_module.RESTARTED}")
         assert _pass_over(again, link, clock, past_start(FOURTH)) == ("taken", None)
         assert _started(link) == [(7, SHA, "lint")]
         assert _statuses(github, "agent/lint")[-1] == ("pending", "running")

@@ -269,11 +269,11 @@ has left out yet, by comment ID with head and names; `pending`: those not applie
 began since, `served`; an admin's start past the review rule always as revoked, `StartIntent`), what of an admin's
 releases was spent (`past_review`, `Exemption`), what only starts of ADR-4463 asked for (`poll_only`), the queued
 checks whose start got no answer (`unsure` of a head) and, for `LEFT_KEEP_S`, the last run of each check of a head or
-definition it left (`left`: key, attempt, end and when; `left_runs`). A restarted controller reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent
-again, its handled commands are never applied again, its pending ones wait for their head again, the end of its starts
-is asked again, its heads become orphans, and each poll decides on the orphans of a
-repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's
-checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by a newer
+definition it left (`left`: key, attempt, end and when; `left_runs`). A restarted controller reads it at its first poll
+or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never applied again, its pending ones
+wait for their head again, the end of its starts is asked again, its heads become orphans, and each poll decides on the
+orphans of a repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the
+orphan's checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by a newer
 head" (or by a changed definition) under the orphan's digest on the contexts of its open checks and the aggregate,
 again until GitHub takes it, like the last word of a superseded head; a head refused now cancels them and posts
 `error` "stopped: the head is no longer checked" the same way; a head this start follows again under the same

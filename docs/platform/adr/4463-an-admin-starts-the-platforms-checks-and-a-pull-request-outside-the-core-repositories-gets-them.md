@@ -41,8 +41,12 @@ The hub does not know which repositories a controller serves.
    A name a member gave by hand proves no creation.
    Where the hub knows no creation it is the workgroup of the row's task, so one always exists.
 3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
+   The controller compares it with the one that bears the head's run and ends another one `other_workgroup`, whoever gave the start.
+   The hub only believes to know the bearing workgroup there, so an admin's start is compared like a member's.
    The same list holds the starts an admin gave in a workgroup of a listed repository without a grant in it (`by_admin`).
-   The controller compares it with the one that bears the head's run and ends another one `other_workgroup`.
+   There the hub knows the workgroup itself, as for every member's start, so the controller compares nothing.
+   Each entry says which of the two it is (`outside`), and `by_admin` is false for every start outside.
+   Without the word the controller compares, so the unknown case fails closed.
    It ends the start `not_from_session` when no session of the platform created the pull request, because nobody bears its checks then.
 4. A controller that does not serve the repository reports `repository_not_served` on its next poll.
    That ends nothing, because another controller may serve it.
@@ -69,7 +73,7 @@ The hub does not know which repositories a controller serves.
     The release belongs to the head, the definition and the bearing workgroup it was given for, and ends when one of them changes.
     A check that waits already takes the release when its run begins, whether or not the poll has applied the start by then.
     A retry of the platform, a rerun and any other start of the same check wait for the Review 1 again.
-    A start that ends a release still waiting says so in the log (`ci.release_dropped`) and in the check's status.
+    A start or a controller restart that ends a release still waiting says so in the log (`ci.release_dropped`) and in the check's status.
     Once the head has its Review 1 the check starts by that, and the release is over without a write.
 11. The release is written to the ledger as spent before the check goes to the runner, and the write counts only once the file and its directory are on the disk.
     While that fails nothing starts, and the status names it (`ledger`).
@@ -82,11 +86,22 @@ The hub does not know which repositories a controller serves.
 12. The ledger keeps for each ordered check the workgroup it was ordered for.
     When the head is attributed to another workgroup later, only that check waits, and a start of a different check does not release it.
 
-13. A closed pull request, or another head, ends every start past the review rule at every stage before its check began.
-    A start the controller has not taken ends `pull_request_left` at the hub, whatever the hub's own records say by then.
-    One whose `taken` was asked is marked in the ledger, and the late answer releases nothing.
-    The same head may come back: it then needs its Review 1 or a new start.
-14. `taken` is asked only after the ledger holds the start with that end.
+13. **One rule says whether a start past the review rule still stands.**
+    It is live only in the memory of the controller process that read it, and there only until something speaks against it.
+    In every other case it is revoked: it releases nothing, and the controller ends it `pull_request_left` at the hub at the next chance.
+    That end is final whatever the hub's own records say, so the same head that comes back needs its Review 1 or a new start.
+    One function revokes (`Controller._revoke`), and three things call it:
+    - The pull request is closed or has another head, at every stage before the check began (`_revoke_left`, first in every poll).
+    - The definition of the base changed while the answer to `taken` was missing.
+    - The hub refused `taken`: it may keep the row open and list it again later.
+
+    The ledger never says that such a start or a release that waits is live.
+    It names both as revoked from the first note on, so no write that fails later can lose a revocation.
+    A restarted controller, an older one and a ledger of an older form therefore all find them revoked.
+    Only a spent release outlives a restart, because it asks for `joined` alone.
+14. `taken` is asked only after the ledger holds the note of the start.
+    A start whose head was seen stays noted for two hours, also while the hub's page does not show it.
+    Nothing is asked or started for it until the page shows it again, except the end of a revoked one.
 
 ### What the start causes at GitHub
 
@@ -105,7 +120,9 @@ The hub does not know which repositories a controller serves.
     Row B-059 of the [inventory](../github-request-inventory/runner-background.md) has none.
     [E-102](../KONZEPT.md#e-102) admits the start; once admitted, its check causes exactly the transfer the check of an ordinary start causes on `develop`.
     The poll fetches the code when a check of a followed head is queued and the head has none, and it goes when every check ended.
-    The download link is asked for only when the check goes to another device with room.
+    The download link is asked for only when the check goes to another device with room and nothing else holds it.
+    A check ordered for another workgroup than the one that bears the run looks for no room and asks for no link.
+    One that a release alone lets start gets the link after the release was spent, and a link GitHub does not give returns the release.
     The hub's operation causes no call, none is made ahead, and nothing is kept for a start that may come.
     Under the literal words of E-93 this transfer on a device is part of the same open deviation, for every start alike.
 19. A comment and a start the hub took before cause what they cause on `develop`.
@@ -119,7 +136,7 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 | `commands` | every poll while the hub does not offer the action | the same |
 | `definition` | a head the poll follows; a draft a command or a start follows | never; it follows no draft |
 | `archive` (content) | the poll, once a check of a followed head is queued and it has no code | the same; a draft nobody follows gets none |
-| `archive_url` (content) | a check without room here that another device has room for | the same |
+| `archive_url` (content) | a check without room here that another device has room for | the same, once the check may start |
 | `first_review` in the tick | a head with a held check, once per poll | never; another held check of the head may |
 | `first_review` in the gate | a head whose light checks may start, once per poll | the same |
 | `first_review_at`, `light_workflows`, `light_started` | the gate of such a head | the same |
@@ -138,10 +155,12 @@ The facts read are those without the start, and the transfers those of an ordina
 
 20. Such a start may wait for an hour, so it holds up nothing the hub took before this decision.
     A member's start or rerun with write rights is a `duplicate` only of another one given so, and both are served.
-    The controller starts each check of a head once, whoever ordered it, and each start keeps its own end and audit.
+    Orders that wait together for one check are fulfilled by one run of it, whoever gave them, and each start keeps its own end and audit.
+    An order that comes after that run ended is a new one: it starts a failed check again, as every later start does.
 21. The hub orders its own start of the light checks ([ADR-3419](3419-the-hub-starts-the-light-checks-a-controller-owes.md)) beside an open or ended one.
 22. On the page the device reads, the members' starts come first.
     The hub's own keep half of the places left, at least one, and take all of them that such starts do not need.
+    The statement reads at most 100 rows of each of the three kinds, so many of one kind never keep another one from the page.
 
 ### What a refusal says
 
@@ -170,52 +189,76 @@ A session's `ci.rerun` stays as it was: its task's own pull requests alone conce
 
 A start past the review rule lives at the controller as a noted start, and from the hub's confirmation on as a release.
 Each cell names what happens; the last column names the tests that hold the row, listed below the tables.
+"Revoked" is point 13: nothing is released, and the hub gets `pull_request_left`.
+Every row but S8, S9, S11, S15, S20, R11 and the missing download link is also an event of the random courses (T).
 
 The start (`StartIntent`):
 
 | Event | Noted, no end asked | `taken` asked, answer missing | Tests |
 | --- | --- | --- | --- |
-| answer lost | nothing was asked | the same end is asked again; nothing starts before the answer | S1 |
-| controller restart | read from the ledger or the hub's list, judged again | the same end is asked again | S2 |
+| the answer is lost | nothing was asked | the same end is asked again; nothing starts before the answer | S1 |
+| the request never arrives | nothing was asked | the same; the hub takes it when it arrives | S1, S13 |
+| the page leaves the start out | stays noted; nothing is asked or started until it is listed again | the same end is asked again | S14 |
+| controller restart | revoked; a start the ledger never held is new to it | revoked | S2 |
 | runner restart | the next poll reads the list again | the same end is asked again; the runner keeps nothing of it | S1 |
-| an hour passes | the hub ends it `expired`; dropped | the hub took it before, or refuses the end; then dropped | S3 |
-| ledger not writable | `taken` is not asked; judged again next poll | written before it was asked | S4 |
-| pull request closed or another head | ends `pull_request_left`, for good | marked `over`: the answer releases nothing | S5 |
-| the same head comes back | ended already; nothing starts | marked already; nothing starts | S5 |
-| bearing workgroup changed | refused `other_workgroup` | taken; the release is of the named workgroup alone | S6 |
-| definition changed | judged by the new one | taken; releases nothing, since it was judged by the old one | S7 |
+| an hour passes | the hub ends it `expired`; the note goes after two hours | the hub took it before, or refuses the end | S3, S15 |
+| the ledger takes no write | `taken` is not asked; judged again on the next poll | written before it was asked | S4 |
+| a revocation is not written | the ledger names the start as revoked already | the same | S16 |
+| pull request closed or another head | revoked | revoked; a `taken` the hub has stays its end | S5, S13 |
+| the same head comes back | revoked before; nothing starts | the same | S5, S13, S14 |
+| the hub refuses `taken` | not reached | revoked: the hub may keep the row open | S17 |
+| the hub refuses `pull_request_left` | `ended` is its last word; after any other refusal it stays revoked for two hours | the same | S15 |
+| bearing workgroup changed | refused `other_workgroup` | only after a restart, so revoked | S6 |
+| definition changed | judged by the new one | revoked, also when the old one comes back | S7, S18 |
 | a member's rerun | a start of its own, held for the Review 1 | the same | R9 |
-| a second controller | the hub ends a start once; the other one drops it | its end is refused; dropped | S8 |
-| an older runner or controller | reads neither list; the start expires | after a rollback an ordinary order: held for the Review 1 | S9 |
+| a second start of an admin | both are noted, taken and ended each | the same | S19 |
+| a second controller | the hub ends a start once; the other one drops it | its end is refused; revoked and ended | S8, S17 |
+| an older controller's ledger | revoked | revoked | S20 |
+| an older runner or controller | reads neither list; the start expires | after a rollback it reads a revoked start | S9, S20 |
+| an older hub | lists no such start | not reached | S9 |
 | head not followed | waits and is reported; nobody follows it for the start | asked only on a followed head | S10 |
 | the code cannot be fetched | not reached | taken; its order waits for the next poll's fetch | S11 |
-| a member's start of the head | both are stored and served; a check runs once | the same | S12 |
+| a member's start of the head | both are stored and served; a check they wait for together runs once | the same | S12 |
+
+A start outside the core repositories without `past_review` passes nothing over, so it has no revocation.
+Its workgroup is compared before `taken` is asked, whoever gave it (S21), and once more before its check starts (R7).
 
 The release (`Exemption`), from the hub's confirmation to the runner's answer, which ends it:
 
 | Event | Ordered or bound to the waiting run | Sent, answer missing | Tests |
 | --- | --- | --- | --- |
-| answer lost | nothing was sent | `joined` finds the check: it is followed, never started again | R1 |
+| the answer is lost | nothing was sent | `joined` finds the check: it is followed, never started again | R1 |
+| the `check` never arrives | nothing was sent | `joined` finds none: the release is lost, nothing starts | R3, T |
 | the start never left | the release waits again | not reached: the socket was never open | R2 |
-| controller restart | kept with its key and workgroup | `joined` alone, under the same key | R1, R3 |
+| the page leaves the start out | not touched: the hub ended the start | not touched | T |
+| controller restart | revoked; the check waits and its status says why | `joined` alone, under the same key | R1, R3 |
 | runner restart | not touched | `joined` finds none: the release is lost, the check ends `runner_restarted` | R1 |
 | the check ended over an hour ago | not reached | the same as a runner restart | R1 |
 | the `check` arrives after `joined` | not reached | refused `key_closed` | R4 |
 | the closed key is asked for again | goes to the next key and starts there | never sent again | R12 |
-| ledger not writable | nothing starts; the status says so | written before it was sent | R5 |
+| the ledger takes no write | nothing starts and no link is asked for; the status says so | written before it was sent | R5, R13 |
+| a revocation is not written | the ledger names the release as ended already | `joined` alone, which starts nothing | S16 |
+| GitHub gives no download link | the release waits again | not reached | R13 |
 | another head | dropped | dropped; the run under it ends `superseded` | R6 |
 | closed, and opened again | dropped; the check waits for the Review 1 | dropped; a later order gets no release | R6 |
-| bearing workgroup changed | releases nothing for the other one | asked for only while it is the named one | R7 |
+| bearing workgroup changed | only after a restart, so revoked | asked for only while it is the named one | R7 |
 | definition changed | dropped | dropped; the new definition's check waits | S7 |
 | the platform's retry | not reached | a new key without a release | R8 |
 | a member's rerun or start | a new key drops it and says so; else the check runs once | the key stays; the later run waits | R9 |
+| a second start of an admin | one release: the next run spends both | `joined` first; the first release starts nothing again | S19, T |
 | the Review 1 comes | starts by that, without a write | `joined` first, then by the Review 1 | R10 |
+| an older controller's ledger | revoked, as after a restart | `joined` alone | S20 |
+| an older controller after a rollback | finds it empty and releases nothing | knows the key as spent | S20 |
 | an older runner | not touched | `joined` is unknown: the release is lost, nothing starts | R11 |
 
-The tests are in `tests/platform/runner/ci/test_starts_controller.py` and `test_start_lifecycle.py`:
+The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `test_start_lifecycle.py` and `test_bypass_rule.py`:
 
+- T: `test_no_course_of_events_runs_a_check_nobody_released` (`test_bypass_random.py`).
+  It drives the controller beside the runner's real area and a fake of the hub's endpoints through seeded random courses of these events.
+  After every event it checks that nothing ran without a live, unspent release and that GitHub was asked nothing more.
 - S1: `test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again`, `test_a_failed_end_keeps_the_intent`
-- S2: `test_a_restart_asks_the_end_again_and_never_takes_the_start_twice`
+- S2: `test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left`,
+  `test_an_uncertain_taken_ends_for_good_once_the_pull_request_left`, `test_the_ledger_never_says_that_an_admins_start_is_live`
 - S3: `test_a_start_that_expired_while_the_read_failed_is_dropped`, `test_a_refusal_drops_the_intent_and_starts_nothing`
 - S4: `test_taken_is_asked_only_once_the_ledger_holds_the_intent`
 - S5: `test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left`,
@@ -230,16 +273,27 @@ The tests are in `tests/platform/runner/ci/test_starts_controller.py` and `test_
   `test_the_code_is_fetched_when_a_check_is_queued_and_dropped_when_all_ended`
 - S12: `test_an_ordinary_start_beside_it_follows_the_draft_as_before`,
   `test_a_start_the_hub_refused_before_holds_up_no_member` (`test_admin_and_outside.py`)
+- S13: `test_an_uncertain_taken_ends_for_good_once_the_pull_request_left`
+- S14: `test_a_start_displaced_from_the_page_stays_known`
+- S15: `test_a_revoked_start_the_hub_does_not_find_stays_revoked`, `test_a_note_of_a_revoked_start_is_kept_from_a_time_that_can_be`,
+  `test_a_full_memory_never_forgets_a_revocation`
+- S16: `test_a_revocation_no_ledger_took_holds_after_a_restart`
+- S17: `test_a_taken_the_hub_refuses_without_an_end_is_ended`
+- S18: `test_a_definition_that_changed_and_came_back_ends_an_uncertain_start`
+- S19: `test_the_admin_s_starts_that_wait_for_one_check_are_one_release`
+- S20: `test_what_an_older_controller_wrote_as_live_is_revoked`, `test_the_ledger_never_says_that_an_admins_start_is_live`
+- S21: `test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workgroup_that_bears_the_run`,
+  `test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgroup`
 - R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
 - R2: `test_a_start_that_never_left_keeps_its_release`
-- R3: `test_a_restart_keeps_the_exemption_of_the_run_it_was_given_for`,
+- R3: `test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs`,
   `test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_rerun`
 - R4: `test_a_check_that_arrives_after_the_runner_said_there_is_none_starts_nothing`
 - R5: `test_a_release_the_ledger_does_not_take_starts_nothing`
 - R6: `test_a_spent_release_ends_with_the_pull_request`, `test_a_pull_request_closed_during_a_restart_takes_the_release_along`,
   `test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_a_review_1`
 - R7: `test_an_admins_start_counts_only_for_the_workgroup_that_bears_the_run`,
-  `test_a_taken_start_never_goes_to_another_workgroup_after_a_restart`
+  `test_a_taken_start_never_goes_to_another_workgroup_after_a_restart`, `test_a_check_of_another_workgroup_asks_github_for_nothing`
 - R8: `test_the_hub_s_retry_of_a_released_run_waits_for_the_review_1`
 - R9: `test_a_released_start_without_an_answer_is_only_asked_for_under_its_key`,
   `test_a_release_that_ends_while_it_waits_is_said`
@@ -247,6 +301,7 @@ The tests are in `tests/platform/runner/ci/test_starts_controller.py` and `test_
 - R11: `test_a_runner_that_cannot_say_starts_nothing`
 - R12: `test_a_release_spent_on_a_closed_key_goes_to_the_next_one`,
   `test_a_head_that_came_back_after_a_lost_release_starts_its_light_check`
+- R13: `test_a_release_asks_for_the_link_only_once_it_is_spent`
 
 ## Mixed versions and rollback
 
@@ -267,8 +322,14 @@ The previous hub shows a start by the admin role alone among the ordinary ones, 
 
 An older runner or controller ignores the two new lists, so such a start expires after an hour and never runs unchecked.
 An older runner does not know `joined`: a spent release whose answer was lost is then lost, and nothing starts.
-The previous controller on this controller's ledger ignores the marks and releases.
+The previous controller on this controller's ledger finds every start past the review rule with the end `pull_request_left`.
+It finds every waiting release empty, so it releases nothing and ends the starts at the hub.
 Every unreviewed check then waits for its Review 1, and an order still pending is followed as an ordinary one.
+This controller reads what the previous one wrote as live in the same way: revoked.
+A controller from before `outside` compares no workgroup of a start marked `by_admin`, so this hub marks no start outside that way.
+A hub from before `outside` does not say it, so this controller compares the workgroup of every such start.
+An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
+`pull_request_left` stands for a revocation after a restart as well: a reason of its own needs a migration, and an older hub refuses it.
 An older hub refuses the field `past_review` and the new reasons with `400 request_invalid`.
 The controller then ends the start with the reason that hub knows.
 
@@ -284,8 +345,14 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 
 - A draft the poll does not follow gets no check of such a start, while GitHub starts a workflow there on a dispatch.
   [E-102](../KONZEPT.md#e-102) asks for the start and E-93 forbids the read, so the start waits and names what brings the head.
-- A pull request that closes and opens again between two polls, or while the controller is down, was never seen closed.
+- A pull request that closes and opens again between two polls was never seen closed.
   What then runs is what the admin ordered at that same head, once.
+- A controller restart ends every start past the review rule that waits, also where nothing had left.
+  The status of the check says so, and the admin gives it again.
+- A start is noted only once the ledger holds the note.
+  When every write failed and every call of the hub as well, a restarted controller knows neither the start nor a closure its predecessor saw.
+  Nothing was asked for such a start, so it runs at most once, at the head the hub still shows as open.
+- The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
 - An `unserved` start is only known after a controller's poll; with no controller in the workgroup at all the start expires after an hour.
@@ -304,6 +371,10 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
 - Count the code as a triggered read and let the start wait for it: then nothing fetches it for a head without a light check.
   An admitted start would be held where an ordinary one runs, which E-102 forbids.
 - Drop the noted starts of a closed pull request at the controller alone: the hub lists them again when it is back.
+- Mark a revocation in the ledger when it happens, as #4470 did: the mark is lost when that one write fails.
+  The record that then stands on the disk says that the start is live.
+- Hand waiting releases over at a clean stop of the controller: the mark has to be taken back by a write as well.
+  Where that write fails, a later restart finds a release that is over.
 - Store a start of a head the hub does not keep and let it wait: it was built first and removed.
   An admin's bypass at such a head became an ordinary start, and every reader had to know a start that may not start yet.
 - Keep the creating workgroup in a column of the row: a second truth beside the links, which name it already.
