@@ -593,7 +593,7 @@ covers that.
     names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
     runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
     mutations).
-  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), [the reviews Ready needs](../a38.md#which-reviews-ready-and-a-merge-need) of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
 - ID: RG-02
