@@ -19,14 +19,19 @@ from agent_hub import vm_size
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
+from agent_hub.ciplace import store as ciplace
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.device.features import RUN_PLACED
 from agent_hub.measuring import place, rules, settings, store
 from agent_hub.scheduler import occupancy
+from agent_runner.ci import measuring
+from agent_runner.ci.central_build import WITHDRAWN, Built
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.tasks.support import Desk
 
 HEAD = "a" * 40
@@ -323,15 +328,84 @@ def test_the_vms_of_another_organization_count_on_the_device_alone(scene: Moves)
     assert running(scene) == [[1, 1], [1, 1]]
 
 
-def test_a_vm_with_more_cores_than_a_device_may_give_is_alone_and_the_only_one(scene: Moves) -> None:
+def serves(scene: Moves, *devices: Actor) -> None:
+    """These devices take the CI checks and the test runs the hub places."""
+    scene.desk.execute(
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = ANY(%s::uuid[])",
+        [ciplace.FEATURE, RUN_PLACED],
+        [device.id for device in devices],
+    )
+
+
+def further(scene: Moves) -> Actor:
+    """One more device of the platform, like the two of the scene."""
+    device = scene.device()
+    scene.desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6', features = ARRAY[%s]::text[]"
+        " WHERE id = %s",
+        place.FEATURE,
+        device.id,
+    )
+    return device
+
+
+def empty(scene: Moves, *devices: Actor) -> None:
+    """The devices hold no VM, so that one may be taken whole."""
+    for device in devices:
+        scene.desk.online(device, {**ROOM, "vm_memory_used_mib": 0})
+
+
+def test_a_vm_with_more_cores_than_a_device_may_give_is_alone_on_its_device(scene: Moves) -> None:
     bound(scene)
+    serves(scene, scene.short, scene.room)
     run_of(scene, *vms(2, 8, seconds=300), *vms(3, 1))
     assert placed(scene) == 3
-    assert running(scene) == [[8], [1, 1]]  # no second one, and nothing joins it
+    assert running(scene) == [[8], [1, 1]]  # nothing joins it, and a second one would leave the CI no device
     [large] = [device for device in (scene.short, scene.room) if len(listed(scene, device)) == 1]
     finish(scene, large)
     assert placed(scene) == 1
     assert running(scene) == [[8], [1, 1]]
+
+
+@pytest.mark.parametrize(("more", "for_the_ci", "large"), [(1, 1, 2), (1, 0, 1), (2, 2, 2)])
+def test_large_vms_run_on_two_devices_while_another_one_stays_for_the_ci(
+    scene: Moves, more: int, for_the_ci: int, large: int
+) -> None:
+    """`for_the_ci` of the further devices take CI checks; the bound of all cores alone would let three VMs run."""
+    bound(scene)
+    devices = [further(scene) for _ in range(more)]
+    serves(scene, *devices[:for_the_ci])
+    if for_the_ci:
+        serves(scene, scene.short, scene.room)
+    run_of(scene, *vms(4, 8))
+    assert (placed(scene), placed(scene)) == (large, 0)
+    assert running(scene) == [[8]] * large
+    finish(scene, scene.short, scene.room, *devices)
+    assert (placed(scene), placed(scene)) == (large, 0)
+
+
+def test_the_only_device_of_the_ci_is_never_taken_whole(scene: Moves) -> None:
+    """While the other one is offline, a large VM that leaves a part of the device still runs there."""
+    bound(scene)
+    serves(scene, scene.short, scene.room)
+    empty(scene, scene.short, scene.room)
+    scene.desk.offline(scene.short)
+    run_of(scene, *vms(1, 12, seconds=300), *vms(1, 8))
+    assert (placed(scene), running(scene)) == (1, [[8]])
+    finish(scene, scene.room)
+    assert placed(scene) == 0
+    empty(scene, scene.short, scene.room)
+    assert (placed(scene), running(scene)) == (1, [[12]])
+
+
+def test_a_device_that_takes_no_ci_check_does_not_stay_for_the_ci(scene: Moves) -> None:
+    bound(scene)
+    empty(scene, scene.short, scene.room)
+    run_of(scene, *vms(1, 12))
+    assert placed(scene) == 0
+    serves(scene, scene.short)
+    assert placed(scene) == 1
+    assert host(scene)[0] is scene.room
 
 
 def test_a_vm_with_more_cores_than_the_bound_in_all_goes_alone(scene: Moves) -> None:
@@ -375,7 +449,8 @@ def test_the_memory_of_a_vm_is_that_of_its_class(
     capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
     candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=disk.NONE)]
     setting = settings.Setting(UUID(uuid7()), free)
-    assert place._admits(job, setting, {}, {"a": size[1]})(candidates, {}) == (candidates if admitted else [])
+    admits = place._admits(job, setting, {}, {"a": size[1]}, frozenset({"another"}))
+    assert admits(candidates, {}) == (candidates if admitted else [])
 
 
 @pytest.mark.parametrize(
@@ -392,18 +467,22 @@ def test_memory_promised_since_the_last_report_is_no_free_share(
     reserved = disk.Reserved(work_memory_mib=promised)
     candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=reserved)]
     setting = settings.Setting(UUID(uuid7()), 50, settings.Bounds(device_cores=8))
-    assert place._admits(job, setting, hosted, {"a": "M5"})(candidates, {}) == (candidates if admitted else [])
+    admits = place._admits(job, setting, hosted, {"a": "M5"}, frozenset())
+    assert admits(candidates, {}) == (candidates if admitted else [])
 
 
 def test_at_most_one_device_is_taken_whole(scene: Moves) -> None:
+    """Although a third one stays for the CI."""
+    devices = scene.short, scene.room, further(scene)
+    serves(scene, *devices)
     run_of(scene, vm(12, UNIT), vm(12, OTHER), vm(2, ("test-results", "small")))
     assert placed(scene) == 1  # the small one; each device holds a VM
-    for device in (scene.short, scene.room):
+    for device in devices:
         for job in listed(scene, device):
             assert not end(scene, device, job)  # it never started
             assert start(scene, device, job) is not None
             assert end(scene, device, job)
-        scene.desk.online(device, {**ROOM, "vm_memory_used_mib": 0})
+    empty(scene, *devices)
     assert placed(scene) == 1
     assert sorted(state for _kind, state, _reason in jobs(scene)) == ["done", "placed", "waiting"]
 
@@ -490,7 +569,8 @@ def test_a_vm_nobody_starts_or_ends_is_not_waited_for(scene: Moves) -> None:
     assert jobs(scene) == [("test", "waiting", "device_lost")]
     online(scene)
     assert placed(scene) == 1
-    device, job = host(scene)
+    lost, (device, job) = device, host(scene)
+    assert device is not lost  # it may still run the first VM
     assert start(scene, device, job) is not None
     later(scene, rules.SILENT)
     online(scene)
@@ -591,6 +671,53 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
     assert told == [UUID(device.id)]
     assert listed(scene, device) == []
     assert not end(scene, device, job, rows=[line(UNIT)])
+
+
+def stopped(scene: Moves) -> tuple[Actor, dict[str, Any], Any]:
+    """A run whose only VM its device started, stopped by hand: the device, the job and the order of its VM."""
+    run = run_of(scene, vm(4, UNIT))
+    assert placed(scene) == 1
+    device, job = host(scene)
+    order = start(scene, device, job)
+    person, org = UUID(str(scene.desk.scene.writer.id)), UUID(scene.desk.org)
+    assert written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=org))
+    return device, job, order
+
+
+def test_a_vm_the_hub_gave_up_counts_until_its_device_has_ended_it(scene: Moves) -> None:
+    """The end is the audit row the device writes after it deleted the VM, as the runner makes it."""
+    bound(scene)
+    device, job, order = stopped(scene)
+    run_of(scene, *vms(2, 4), name="invented-org/second")
+    assert (placed(scene), placed(scene)) == (1, 0)
+    assert host(scene)[0] is not device
+
+    def report(number: int) -> None:
+        key = job["job_id"], number
+        row = measuring.job_item(key, order, Built("failed", reason=WITHDRAWN), 1)
+        [(_seq, status, _error)] = scene.outbox.statuses(
+            item(scene.outbox.position(device) + 1, "audit", row), device=device
+        )
+        assert status == "ok"
+
+    report(job["placement"] + 1)  # the end of another placement says nothing of this one
+    assert placed(scene) == 0
+    report(job["placement"])
+    assert placed(scene) == 1
+    assert running(scene) == [[4], [4]]
+
+
+def test_a_vm_the_hub_gave_up_counts_in_all_and_no_longer_than_a_vm_lives(scene: Moves) -> None:
+    """Its device may never say that it ended: a runner that restarts loses the VM without a word."""
+    bound(scene, total_vms=1)
+    stopped(scene)
+    run_of(scene, *vms(1, 1), name="invented-org/second")
+    assert placed(scene) == 0
+    later(scene, rules.SILENT - timedelta(seconds=1))
+    online(scene)
+    assert placed(scene) == 0
+    later(scene, timedelta(seconds=1))
+    assert placed(scene) == 1
 
 
 def change(row: tuple[str, str]) -> dict[str, str]:

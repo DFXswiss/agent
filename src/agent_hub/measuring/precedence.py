@@ -1,13 +1,13 @@
-"""CI checks and test runs go before the measuring runs (ADR-2852): while one of them waits for a device, no measuring VM
-is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement).
+"""CI checks and test runs go before the measuring runs (ADR-2852): while one of them waits for a device, no measuring
+VM is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement).
 
 What waits, and which devices it holds:
 
 - **A CI check no device has room for** (`hub.ci_wait`) stays with the CI controller of its device, which asks the hub
   for room again every few seconds (`agent_hub.ciplace.store.room`). It waits for `WAIT_LEASE` after the hub last
   answered no, and holds the controller's device and every device that could take it.
-- **A CI check handed to the hub** (`hub.ci_placement`, `requested`) holds every device that could take it, without those
-  that refused it.
+- **A CI check handed to the hub** (`hub.ci_placement`, `requested`) holds every device that could take it, without
+  those that refused it.
 - **The VM of a CI check on its device** (`hub.work_start`, kind `ci`) holds that device. The hub does not tell which CI
   VM such a start is for, so one of a measuring VM would count too: its device gets no second one before it has room.
 - **The VM of a `test.run`** (`hub.work_start`) holds every device that could take it: of kind `run` until it is placed,
@@ -16,9 +16,9 @@ What waits, and which devices it holds:
   (`ineligible`) and one that needs an own device (`vault_items`, a caller that is one) hold nothing: the measuring VMs
   run on the platform's devices only.
 
-A device could take a VM when it serves its workgroup, announced the feature of such a placement and its class offers the
-cores. Whether it has room now does not matter, because the VM waits for exactly that. An organization without credit
-holds nothing: no platform device runs a VM of it.
+A device could take a VM when it serves its workgroup, announced the feature of such a placement and its class offers
+the cores. Whether it has room now does not matter, because the VM waits for exactly that. An organization without
+credit holds nothing: no platform device runs a VM of it.
 """
 
 from __future__ import annotations

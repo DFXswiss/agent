@@ -881,6 +881,7 @@ mac_booking_holder: operations | id:uuid booking_id:uuid seq:number session_id:u
   assigned_by:uuid assigned_at:time unassigned_at:time reason:code release_operation_id:uuid
 mailbox_write: credentials | credential_id:uuid owner_id:uuid business:flag confirm:flag set_at:time
 measuring_job: measuring | id:uuid org_id:uuid run_id:uuid kind:code state:code attempts:number cores:number
+  left_device_id:uuid left_placement:number left_started_at:time
   seconds:number device_id:uuid reason:code placed_at:time ended_at:time losses:number refused:uuids refused_at:time
   claim:uuid started_at:time session_id:uuid waits_since:time
 measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:uuid report:clear verdict:code at:time

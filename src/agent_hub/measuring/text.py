@@ -9,16 +9,24 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from agent_hub.measuring import rules
 
 MAX_ROWS = 50
 """The most rows of one table; the number of the others stands below it. GitHub takes a text of 65,536 characters."""
 MAX_NAME = 160
+WHY = {
+    rules.NO_DEVICE: f"no device had room within {rules.NO_ROOM // timedelta(hours=1)} hours",
+    rules.TOO_LATE: f"not measured within {rules.MEASURED_WITHIN // timedelta(hours=1)} hours after the start",
+}
+"""What the text says of a row whose VM the hub no longer waited for, by the reason of its job."""
 
 
 @dataclass(frozen=True)
 class Row:
-    """A row of the run. `value` is what the text shows of it: the duration of an endpoint, else nothing."""
+    """A row of the run. `value` is what the text shows of it: the duration of an endpoint, why the hub ended the wait
+    for its VM (`WHY`), else nothing."""
 
     entry: str
     value: str = ""
@@ -57,12 +65,12 @@ def _name(entry: str) -> str:
     return "`" + " ".join(short.replace("`", "'").replace("|", "/").split()) + "`"
 
 
-def _table(heading: str, why: str, rows: Sequence[Row]) -> Iterable[str]:
+def _table(heading: str, why: str, rows: Sequence[Row], column: str = "Measured") -> Iterable[str]:
     if not rows:
         return
     yield f"\n**{heading}: {len(rows)}**\n\n{why}\n"
     valued = any(row.value for row in rows)
-    yield "| Row | Measured |\n| --- | --- |" if valued else "| Row |\n| --- |"
+    yield f"| Row | {column} |\n| --- | --- |" if valued else "| Row |\n| --- |"
     for row in rows[:MAX_ROWS]:
         yield f"| {_name(row.entry)} | {row.value} |" if valued else f"| {_name(row.entry)} |"
     if len(rows) > MAX_ROWS:
@@ -117,7 +125,10 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
             facts.kept,
         ),
         *_table(
-            "Not finished", "The platform gave no result or could not enter it: the row is as before.", facts.unfinished
+            "Not finished",
+            "The platform gave no result or could not enter it: the row is as before.",
+            facts.unfinished,
+            "Why",
         ),
         *_table(
             "Newer on develop",

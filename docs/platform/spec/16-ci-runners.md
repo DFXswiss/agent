@@ -2588,7 +2588,7 @@ From 04:45 on a night without them gets its run all the same, which ends with th
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
-   A VM that gets the whole memory of its device goes only to a device that holds no VM, and at most one such device is taken at a time.
+   A VM that gets the whole memory of its device goes only to a device that holds no VM.
    A VM that measures endpoints goes only to a device with a load score of at most 50 and without another measuring VM, and no other one joins it there.
    People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
    The bounds of the setting hold for every kind of measuring VM and at every hour, by day as by night:
@@ -2600,7 +2600,10 @@ From 04:45 on a night without them gets its run all the same, which ends with th
    | `total_vms` | the measuring VMs of the organization on all devices | 8 | 1 to 32 |
    | `total_cores` | their cores | 24 | 1 to 64 |
 
-   A VM with more cores than `device_cores` goes only to a device without another measuring VM, on at most one device of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
+   A VM with more cores than `device_cores`, a large one, goes only to a device without another measuring VM, on at most two devices of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
+   A device stays for the CI: the second large VM, and every VM of the largest size of its device's class, is placed only while a further online device that serves the workgroup and announced `ci.placed_check` and `run.placed` hosts no large measuring VM.
+   At most one VM of the largest size of its device's class runs at a time.
+   A started VM the hub gave up, by a stop or because its device was offline, counts within these bounds until the device's `ci.job` row `ended` of that placement is there, at most 2 hours after its start.
    One with more cores than `total_cores` goes only while the organization has no other measuring VM.
    CI checks and test runs go first (`agent_hub.measuring.precedence`): in the transaction of every placement the hub reads what waits, and a device that could run it gets no measuring VM, whatever room it has now.
    A device could run it when it serves its workgroup, announced the feature of such a placement, has a class that offers the cores and did not refuse it.
@@ -2623,9 +2626,11 @@ From 04:45 on a night without them gets its run all the same, which ends with th
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
    A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
    A VM whose time limit cut a command is lost with the reason `time_up`: the cut row has no result, and entering that was cut names no change.
-   A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
-4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
-   The last one holds only when no VM of the organization was placed within the same 12 hours: a VM that waits for its turn within the bounds of point 1 is not given up.
+   A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`; until that row the hub counts the VM (point 1).
+4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished (`no_room`).
+   The last one holds only when no device started a VM of the organization within the same 12 hours: a VM that waits for its turn within the bounds of point 1 is not given up, and a refused or never started placement keeps none waiting.
+   From the start of its run a VM that measures waits at most 20 hours and one that enters results at most 24, whatever else goes on; then it stays not finished (`too_late`).
+   The pull request names the reason beside each row of such a VM.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.

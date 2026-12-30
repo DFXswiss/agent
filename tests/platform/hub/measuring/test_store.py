@@ -310,18 +310,62 @@ def test_a_job_without_room_ends_and_its_run_goes_on(writer: psycopg.Connection[
     assert state(writer, run_id) == ("entering", None)
 
 
-def test_a_job_waits_on_while_vms_of_its_organization_are_placed(writer: psycopg.Connection[Any], repo: UUID) -> None:
+def begun(writer: psycopg.Connection[Any], at: datetime) -> store.Placement:
+    """The next waiting job, placed and started at this time."""
+    placed = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, at, SESSION)
+    assert placed is not None
+    assert store.claim(writer, placed, UUID(uuid7()), at) == "first"
+    return placed
+
+
+def test_a_job_waits_on_while_vms_of_its_organization_start(writer: psycopg.Connection[Any], repo: UUID) -> None:
     """The bounds let a long run place its VMs one after the other: waiting for its turn is no lack of room."""
     run_id = begin(writer, repo).run_id
     assert plan(writer, run_id)
-    placed_at = NOW + timedelta(hours=11)
-    assert store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, placed_at, SESSION) is not None
+    placed_at = NOW + timedelta(hours=5)
+    begun(writer, placed_at)
     assert store.give_up(writer, NOW + rules.NO_ROOM) == 0
     writer.execute("UPDATE hub.measuring_job SET org_id = %s WHERE state = 'placed'", (OTHER,))
     assert store.give_up(writer, NOW + rules.NO_ROOM) == 2  # another organization's VM is no turn of its own
     writer.execute("UPDATE hub.measuring_job SET state = 'waiting', ended_at = NULL WHERE state = 'unfinished'")
     writer.execute("UPDATE hub.measuring_job SET org_id = %s", (ORG,))
     assert store.give_up(writer, placed_at + rules.NO_ROOM) == 2
+
+
+def test_a_placement_without_a_started_vm_keeps_no_job_waiting(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """Neither one a device refuses, before its start or after it, nor one that is only placed."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    for hour in range(1, 12):
+        at = NOW + timedelta(hours=hour)
+        refuses = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, at, SESSION)
+        assert refuses is not None
+        if hour % 2:
+            assert store.claim(writer, refuses, UUID(uuid7()), at) == "first"
+        assert store.refused(writer, refuses, "no_capacity", at)
+        assert store.give_up(writer, at) == 0
+    assert store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, NOW + timedelta(hours=11), SESSION) is not None
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 2
+    ended = writer.execute("SELECT DISTINCT reason FROM hub.measuring_job WHERE state = 'unfinished'").fetchall()
+    assert ended == [(rules.NO_DEVICE,)]
+
+
+def test_the_last_limit_ends_what_still_waits_whatever_else_starts(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    assert store.finished(writer, take(writer), [report(PULLS)], NOW)
+    second = begun(writer, NOW + rules.MEASURED_WITHIN - timedelta(hours=1))
+    [last] = store.waiting(writer, 5)
+    assert store.give_up(writer, NOW + rules.MEASURED_WITHIN - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, NOW + rules.MEASURED_WITHIN) == 1  # the VM that runs goes on
+    assert job(writer, last.id, "state, reason") == ("unfinished", rules.TOO_LATE)
+    assert store.finished(writer, second, [report(TASKS)], NOW)
+    assert state(writer, run_id) == ("entering", None)
+    [enter] = store.waiting(writer, 5)
+    assert store.give_up(writer, NOW + rules.ENTERED_WITHIN - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, NOW + rules.ENTERED_WITHIN) == 1
+    assert job(writer, enter.id, "kind, state, reason") == ("enter", "unfinished", rules.TOO_LATE)
+    assert state(writer, run_id) == ("failed", "enter_unfinished")
 
 
 def test_results_are_entered_before_the_tests_of_another_run(writer: psycopg.Connection[Any], repo: UUID) -> None:
@@ -374,6 +418,9 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
     assert store.waiting(writer, 5) == []
     assert store.place(writer, waits.job_id, DEVICE, NOW, SESSION) is None
     tasks = jobs["tasks"]
+    left = "left_device_id, left_placement, left_started_at"  # its device may still run the one the hub took back
+    assert job(writer, tasks.job_id, left) == (DEVICE, 1, NOW)
+    assert job(writer, waits.job_id, left) == (None, None, None)
     assert not store.claim(writer, tasks, UUID(uuid7()), NOW)
     assert not store.finished(writer, tasks, [report(TASKS)], NOW)
     assert not store.lost(writer, tasks, "vm_lost", NOW)

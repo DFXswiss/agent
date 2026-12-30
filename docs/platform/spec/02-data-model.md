@@ -1776,7 +1776,10 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
-    index (`org_id`, `placed_at`) WHERE `placed_at` IS NOT NULL (`measuring_job_placed`, since `20261230110000_measuring_capacity_bound`): whether an organization got a VM placed lately
+    index (`org_id`, `started_at`) WHERE `started_at` IS NOT NULL (`measuring_job_begun`, since `20261230110000_measuring_capacity_bound`): whether a device started a VM of an organization lately
+    index (`left_started_at`) WHERE `left_started_at` IS NOT NULL (`measuring_job_given_up`, since the same migration): the VMs the hub gave up lately
+  - Given-up VM (since the same migration): `left_device_id`, `left_placement` and `left_started_at` (all three or none) name the started VM the hub gave up last, by a stop or because its device was offline.
+    It counts within the bounds until the device's `ci.job` row says that it ended, at most 2 hours after its start (spec 16 §18.1b).
   - Notes: one VM of a run; `attempts` numbers its placements and `losses` counts the VMs the platform lost: the first is repeated, after the second the job is `unfinished`.
     A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
     `claim` is the ID the device gave its start: another one is a runner that restarted, so its VM is lost.
