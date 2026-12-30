@@ -82,10 +82,10 @@ of `core_review_number` per pull request, over every open one for the summary's 
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
 `overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
 PREPARE = False
-"""The statement of `summary` and of `pulls` is never prepared (as `overview._prepare`): PostgreSQL plans it with its
-parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the generic
-plan after some calls: at 50 repositories of 1,000 open pull requests the list with `task=none` then took 17.5 ms where
-the plan for its parameters takes 5.2 ms (ADR-1191)."""
+"""The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it
+with its parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the
+generic plan after some calls: at 50 repositories of 1,000 open pull requests the list with `task=none` then took
+17.5 ms where the plan for its parameters takes 5.2 ms (ADR-1191)."""
 
 _SHOWN = review_source.SHOWN
 """The review columns, `merge_ready` and the class as a page answers them (`review_source.SHOWN` over the join
@@ -227,8 +227,8 @@ PULL_WHERE: LiteralString = (
 PULL: LiteralString = PULL_SELECT + PULL_FROM + PULL_WHERE
 
 DECISION_COLUMNS: LiteralString = (
-    "d.repo_id IS NOT NULL, d.head_sha, d.assessed_sha, d.verdict, d.blockers, d.rule_version, d.assessed_at,"
-    " d.facts_built_at, d.source_changed_at"
+    "d.repo_id IS NOT NULL, d.head_sha, d.assessed_sha, d.verdict, d.blockers, d.blockers_total, d.rule_version,"
+    " d.assessed_at, d.facts_built_at, d.source_changed_at"
 )
 """The stored decision of `p` (`hub.core_pull_decision`, ADR-1869 part 1), in the order `_decision` reads them; the
 first says whether a row exists."""
@@ -649,8 +649,9 @@ def _decision(row: Sequence[Any], head_sha: str, first: int | None) -> dict[str,
     that the stored head is the head the same answer names, so a decision of an older head is never shown as one of
     this head; it says nothing about how fresh the decision is: `evaluation.decide` assesses at most 100 open pull
     requests per pass of 60 s, so a complete cycle can take several passes, and `assessed_at` gives the time of the
-    assessment. With `first` it holds only so many blockers and says how many are stored (`blockers_total`)."""
-    found, decided_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, built_at, changed_at = row
+    assessment. With `first` it holds only so many blockers and says how many are stored (`blockers_total`, kept by a
+    trigger: KONZEPT E-101, migration `20261229125830_decision_blockers_total`)."""
+    found, decided_sha, assessed_sha, verdict, blockers, total, rule_version, assessed_at, built_at, changed_at = row
     if not found:
         return None
     return {
@@ -658,7 +659,7 @@ def _decision(row: Sequence[Any], head_sha: str, first: int | None) -> dict[str,
         "assessed_sha": assessed_sha,
         "verdict": verdict,
         "blockers": list(blockers[:first]),
-        **({} if first is None else {"blockers_total": len(blockers)}),
+        **({} if first is None else {"blockers_total": total}),
         "rule_version": rule_version,
         "assessed_at": _time(assessed_at),
         "facts_built_at": _time(built_at),

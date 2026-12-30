@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints added by LISTS-VIEWS: the searches of three lists, whose text stands in the body so that no address holds it; 03-api.md sections 4.1, 4.2 and 4.5.",
+  "rights": [
+    "platform:inviter",
+    "user",
+    "wg:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/logs/search",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/search",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/invites/search",
+      "rights": [
+        "platform:inviter"
+      ],
+      "section": "4.2"
+    }
+  ]
+}

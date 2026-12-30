@@ -12,7 +12,8 @@ consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their ne
 indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
 record of kind `delivery` names; one commit (`RECORDS_SHA`) that `RECORDS` such records name;
 and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
-settled GitHub Actions runs with their workflow run held and `ci.MAX_ROWS` statuses, in two shapes - every run of its
+settled GitHub Actions runs with their workflow run held in `ROLLUP_ATTEMPTS` attempts of one suite and
+`ci.MAX_ROWS` statuses, in two shapes - every run of its
 own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Every row is
 bound to its owner (ADR-2032 S3b): the consumer reads for `OWNER`, and another owner (`OTHER`) holds rows of the same
 IDs and commits around the middle commit and on the worst one, every third reason, and the only record of kind
@@ -39,7 +40,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, projector, rebuild, runs, store
+from agent_hub.ghmirror import checkstore, ci, displays, projector, rebuild, runs, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import (
@@ -175,10 +176,10 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 1,"
-            " %s, 1, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256('rollup'::bytea), 1, %s, %s,"
-            " 'delivery', %s)",
-            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER),
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT %s, 1, %s,"
+            " n, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(1, %s) n",
+            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER, ROLLUP_ATTEMPTS),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
@@ -222,6 +223,9 @@ ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
 all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+ROLLUP_ATTEMPTS = 51
+"""The attempts of the one workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
+re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone."""
 FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS)
 """The volume the timed test measures at (module docstring)."""
 SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000)
@@ -282,6 +286,7 @@ def test_every_statement_of_s4_reads_by_its_index_and_answers_for_its_owner(
     _store_plans(writer, SMALL)
     _consumer_plans(writer, MIDDLE_REPO, MIDDLE_SHA)
     _consumer_plans(writer, 1, f"{WORST:040x}")
+    _displays_plans(writer)
     _unheld_answers(writer)
     with writer.transaction(force_rollback=True):
         _rollup_answers(writer)
@@ -300,6 +305,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _store(writer)
     _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
     _consumer(writer, 1, f"{WORST:040x}", "worst")
+    _displays(writer)
     _unheld(writer)
     _rollup(writer)
     _pull_runs(writer)
@@ -432,6 +438,33 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
         _each_call(f"{_name(ci, statement)} {label}", functools.partial(_fetch, writer, statement, params))
     checks = functools.partial(ci.head_checks, writer, repository_id, OWNER, sha, NOW, enabled=True)
     _each_call(f"ci.head_checks {label}", checks)
+
+
+def _displays_plans(writer: psycopg.Connection[Any]) -> dict[str, dict[str, Any]]:
+    """`displays.HEAD`, which the answer of one pull request reads (ADR-3794), by its indexes on the middle and the
+    worst commit; the parameters of each. On the worst it reads its bound of runs and of statuses."""
+    asked = {}
+    for label, repository_id, sha in (("middle", MIDDLE_REPO, MIDDLE_SHA), ("worst", 1, f"{WORST:040x}")):
+        named = "SELECT full_name FROM hub.gh_repo WHERE id = %s AND owner = %s"
+        row = writer.execute(named, (repository_id, OWNER)).fetchone()
+        assert row is not None
+        params = {"name": row[0], "sha": sha, "limit": displays.MAX_ROWS + 1}
+        indexes = ("gh_position_pkey", "gh_repo_full_name", "gh_sync_reason_head", "gh_check_run_head", "gh_status_sha")
+        _uses(writer, displays.HEAD, params, *indexes)
+        found = writer.execute(displays.HEAD, params).fetchone()
+        assert found is not None
+        assert (len(found[3]) > displays.MAX_ROWS) is (label == "worst")
+        assert max(len(found[3]), len(found[4])) <= displays.MAX_ROWS + 1
+        asked[label] = params
+    return asked
+
+
+def _displays(writer: psycopg.Connection[Any]) -> None:
+    """The statement and the whole read timed on both commits."""
+    for label, params in _displays_plans(writer).items():
+        _each_call(f"displays.HEAD {label}", functools.partial(_fetch, writer, displays.HEAD, params))
+        whole = functools.partial(displays.of_head, writer, params["name"], params["sha"], (), CURRENT)
+        _each_call(f"displays.of_head {label}", whole)
 
 
 def _unheld_of(writer: psycopg.Connection[Any], params: tuple[int, str, str]) -> object:

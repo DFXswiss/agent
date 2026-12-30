@@ -6,5 +6,15 @@
     ["unassigned_seq", "integer"]
   ],
   "primary_key": ["wg_id", "device_id"],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["wg_device_list_totals", "A", ["row", "update"], "list_total_mark"],
+    ["wg_device_list_totals_gone", "A", ["row", "delete"], "list_total_mark"],
+    ["wg_device_list_totals_new", "A", ["row", "insert"], "list_total_mark"]
+  ],
+  "notes": {
+    "triggers": [
+      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)"
+    ]
+  }
 }

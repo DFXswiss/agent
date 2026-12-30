@@ -115,16 +115,47 @@ def proof(checkpoints: Checkpoints, person: str, *, number: int = NUMBER) -> str
             desk.wg,
             person,
         )
+    base = on_line(checkpoints, number=number)
     desk.execute(
         "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
-        " boundaries, at)"
-        " SELECT %s, %s, %s, repo_id, head, head_sha, true, '{}', created_at FROM hub.core_pull WHERE number = %s",
+        " boundaries, base_sha, at)"
+        " SELECT %s, %s, %s, repo_id, head, head_sha, true, '{}', %s, created_at FROM hub.core_pull WHERE number = %s",
         str(uuid7()),
         desk.org,
         task,
+        base,
         number,
     )
     return task
+
+
+BASE = "b" * 40
+"""The head of the scene's default branch the walks of the proofs passed over (`base_sha`)."""
+
+
+def on_line(checkpoints: Checkpoints, *, number: int = NUMBER, sha: str = BASE, rewritten: bool = False) -> str:
+    """The scene's repository has a default branch (`main` unless it names one) whose line left `sha` on the current
+    line (`hub.core_default_head`) as a head the hub's read counted (`read`, `checked` its own row): a new line when
+    `rewritten` or when there is none yet, else the current one goes on; the row's time is the hub's clock; `sha`."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "UPDATE hub.core_repo SET default_branch = 'main' WHERE default_branch IS NULL"
+        " AND id = (SELECT repo_id FROM hub.core_pull WHERE number = %s)",
+        number,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, checked, clean, at)"
+        " SELECT n.id, r.org_id, r.id, r.default_branch, %s, k.line, true, n.id, true, %s"
+        " FROM hub.core_repo r CROSS JOIN (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
+        " CROSS JOIN LATERAL (SELECT CASE WHEN %s THEN n.id ELSE COALESCE((SELECT d.line FROM hub.core_default_head d"
+        "   WHERE d.repo_id = r.id AND d.branch = r.default_branch ORDER BY d.id DESC LIMIT 1), n.id) END AS line) k"
+        " WHERE r.id = (SELECT repo_id FROM hub.core_pull WHERE number = %s)",
+        sha,
+        desk.hub.clock(),
+        rewritten,
+        number,
+    )
+    return sha
 
 
 def again() -> None:

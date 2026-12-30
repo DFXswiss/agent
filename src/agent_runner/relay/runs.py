@@ -29,7 +29,8 @@ grants of the sessions (`grants`, `loop`) and never touches them:
 - **The usage** (`Runs.flush`): every request that was sent becomes part of the outbox item `run_usage`, one per model
   and access, with what its answer said it used. Its list price is taken at its end (`Meter.finish`), before it is
   summed with others, because a model's price can rise with the length of one request (`long_context_price`); an item
-  that cannot be written keeps the sum.
+  that cannot be written keeps the sum. The item names the subscription record that served the requests
+  (`subscription_id`), so the hub counts them in the use of that subscription; the run itself is never told it.
 - **The restart** (`Runs._reserve`, `Runs.close`): the store holds a run's whole limit as used before its grant is
   served, so a request needs no write of its own and none waits for the store. Only a daemon that stops in order writes
   what was really used, and only for a run without a request under way. After any other end - a crash, a request that
@@ -53,6 +54,7 @@ from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
+from agent_runner.model.served import takes_run_records
 from agent_runner.model.usage import COST_BASIS
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, wires
@@ -89,13 +91,14 @@ METERED = {
 """The counters of an answer and those of the outbox item."""
 
 
-def origin_of(access: Mapping[str, Any] | None) -> str:
+def origin_of(access: Mapping[str, Any] | None, secret: families.Secret | None = None) -> str:
     """Whose access a request used, as the usage of a session names it (`agent_runner.billing.state.origin`): the
-    platform key, the owner's own record, else a subscription the organization serves (`operator`)."""
+    platform key, the owner's own record - also a further one that person uses for the own sessions, which its opened
+    `secret` says (`families.Secret.own`) -, else a subscription the organization serves (`operator`)."""
     found = access or {}
     if found.get("kind") == "platform":
         return "platform"
-    return "own" if found.get("source") == "own" else "operator"
+    return "own" if found.get("source") == "own" or (secret is not None and secret.own) else "operator"
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,11 @@ class Listed:
     session: books.Listed
     """The run's session as the resolver of the credentials reads it (`loop.Resolver`): owner, organization, family and
     current access order."""
+
+
+def _record_id(value: str | None) -> str | None:
+    """The subscription record that serves an access, None for none (`books.Served.record_id`)."""
+    return value if value is not None and books.UUID_RE.fullmatch(value) else None
 
 
 def _ask(value: object) -> tuple[tuple[str, ...], int] | None:
@@ -162,10 +170,12 @@ def listed(desired: Mapping[str, Any] | None) -> dict[str, Listed]:
 
 @dataclass(frozen=True)
 class Access:
-    """The access a request was sent on: the kind of the order and whose it is (`origin_of`)."""
+    """The access a request was sent on: the kind of the order, whose it is (`origin_of`) and the subscription record
+    that served it, None without one."""
 
     kind: str
     origin: str
+    record: str | None = None
 
 
 @dataclass
@@ -502,6 +512,9 @@ class Runs:
     (`end_withdrawn`, `_settle`); None: there was no list since. A stored grant of any other attempt was withdrawn
     meanwhile and ends, also when the newest list names its attempt again. Kept as what stayed, not as what went, so it
     also holds for grants stored before a restart."""
+    newest: Callable[[], Mapping[str, Any] | None] = lambda: None
+    """The desired state the runner holds now (`loop.Relay.state`): whether its hub takes the record in `run_usage`
+    (`served.takes_run_records`) is asked when an item is written, not when its access was resolved or a pass began."""
 
     def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
         """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
@@ -549,8 +562,11 @@ class Runs:
             served = await resolve(run.session, grant.grant_id)
             found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
             # without the order's number: what an answer says of the access is reported by the session's own requests
-            access = Access(str(run.session.kind), origin_of(run.session.access))
-            # nor with the record: a run's program calls the relay itself, without a gateway that would keep it back
+            access = Access(
+                str(run.session.kind), origin_of(run.session.access, served.secret), _record_id(served.record_id)
+            )
+            # nor with the record: a run's program calls the relay itself, without a gateway that would keep it back;
+            # the hub learns it from the item `run_usage` alone
             found[1][KEY + placement] = replace(served, seq=None, record_id=None, run=meter, run_access=access)
         live = {placement for placement, grant in held.items() if not grant.ended}
         self.meters = {key: meter for key, meter in self.meters.items() if key in live or not meter.idle}
@@ -672,7 +688,7 @@ class Runs:
     def _body(self, placement: str, model: str, access: Access, used: Used) -> dict[str, Any]:
         basis = COST_BASIS[access.kind]
         cost = round(used.provider_cost * 1_000_000) if basis == "provider" else used.list_cost
-        return {
+        body = {
             "placement_id": placement,
             "model": model,
             "delta": {"requests": used.requests, **used.counts, "cost_micro_usd": cost},
@@ -680,3 +696,6 @@ class Runs:
             "access_origin": access.origin,
             "at": used.at,
         }
+        if access.record is None or not takes_run_records(self.newest()):
+            return body
+        return {**body, "subscription_id": access.record}

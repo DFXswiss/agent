@@ -211,7 +211,7 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 # - ci-after-review-1.yml, 20 runs 50159819488 to 50167785138: it looks for earlier dispatches, posts commit statuses
 #   and dispatches platform-static for every change (ADR-1921, ADR-2111);
 # - platform-guest-linux.yml, 12 runs 49248113468 to 49448085324: the job linux-root is new;
-# - platform-pr-check.yml, 20 runs 50142602244 to 50164548369: three jobs instead of one, and the static checks run in
+# - platform-pr-check.yml, 20 runs 50142602244 to 50164548369: four jobs instead of one, and the static checks run in
 #   it (ADR-1998, ADR-2775);
 # - platform-release-gate.yml, 20 runs 50104689569 to 50164277637: 17 of them started by schedule or workflow_run, which
 #   start it no more, and the 3 of pull_request without its checkout and the two lists it judges (ADR-2559);
@@ -335,13 +335,13 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
     # the volume run of the hub (ADR-1191 section 7): by hand only
     "platform-hub-volume.yml": {**OFF, "digest": "d8ce750a43efe883"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "718e02cb970d7365"},
     "platform-release-gate.yml": {
         **_cells("release PR", "CI dispatch", NONE),
         "digest": "1cb0e25a439f9a91",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-runner.yml": {**SUITE, "digest": "0a5335d7701b8b7f"},
+    "platform-runner.yml": {**SUITE, "digest": "09411ec1a6e30d62"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
     "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
     "platform-web.yml": {**SUITE, "digest": "bef5403e4d5dc3f9"},

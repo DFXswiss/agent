@@ -47,6 +47,7 @@ from agent_runner.github.client import (
     TOKEN_RE,
     GitHubClient,
     GitHubError,
+    GitHubResponse,
     HubMismatchRefused,
     ReadyRefused,
     TextRefused,
@@ -488,6 +489,34 @@ def integer(value: object, maximum: int = MAX_GITHUB_ID) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= maximum:
         raise invalid()
     return value
+
+
+def repo_id(repository: object) -> int | None:
+    """GitHub's immutable ID of a repository object of an answer (`id`), None where the answer names none: a name can
+    change, the ID never (`contexts.store.pull_of_branch`)."""
+    found = repository.get("id") if isinstance(repository, dict) else None
+    if not isinstance(found, int) or isinstance(found, bool) or not 1 <= found <= MAX_GITHUB_ID:
+        return None
+    return found
+
+
+KEPT_ID = "id_kept"
+"""The mark `confirmed` sets on a repository answer whose `id` the response cache gave without asking GitHub."""
+
+
+def confirmed(answer: GitHubResponse) -> dict[str, Any]:
+    """A repository answer (`GET /repos/{r}`), marked `KEPT_ID` where the response cache gave its `id` without asking
+    GitHub (`GitHubResponse.kept`): the repository may have been deleted and made anew under its name since, with
+    another ID (Review 2 of #4439). A write keeps such an ID as `head_repo_id` with `head_repo_id_kept`: it confirms a
+    row of the same ID and never excludes one of another (Review 1 of #4448, `contexts.store.pull_of_branch`); no
+    further request is sent for it."""
+    found = obj(answer.data)
+    return {**found, KEPT_ID: True} if answer.kept and repo_id(found) is not None else found
+
+
+def kept_id(repository: object) -> bool:
+    """`repository` is an answer whose `id` came from the response cache (`confirmed`)."""
+    return isinstance(repository, Mapping) and repository.get(KEPT_ID) is True
 
 
 def obj(value: object) -> dict[str, Any]:

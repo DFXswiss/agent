@@ -50,11 +50,13 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from agent_hub.auth.fields import not_null
 from agent_hub.central import build_rules, minted, relay, renewals, runs, secrets, store, transfers
 from agent_hub.db.pool import transaction
+from agent_hub.device.features import RENEWAL_HEADER, renewal_abilities
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -352,9 +354,12 @@ async def get_device_secrets(context: Context, principal: ActiveDevice) -> dict[
 
 
 @router.post("/v1/device/renewal-handovers", auth="device", right="device", max_body=EVENT_BATCH_BYTES)
-async def post_handover(context: Context, principal: ActiveDevice, body: HandoverRequest) -> dict[str, Any]:
+async def post_handover(
+    request: Request, context: Context, principal: ActiveDevice, body: HandoverRequest
+) -> dict[str, Any]:
     device, now, root = device_id(principal), context.clock(), context.config.platform_root_key
     items = [item.model_dump() for item in body.items]
+    named = renewal_abilities(request.headers.get(RENEWAL_HEADER))
     answer = await _run(
         context,
         lambda connection: renewals.hand_over(
@@ -366,6 +371,7 @@ async def post_handover(context: Context, principal: ActiveDevice, body: Handove
             base_version=body.base_version,
             generation=body.generation,
             items=items,
+            named=named,
             now=now,
         ),
     )

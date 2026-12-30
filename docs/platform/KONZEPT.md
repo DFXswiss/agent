@@ -2383,6 +2383,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag (Entscheid des Owners vom 2026-12-22):** „diese merge verweigerung darf nicht nochmals passieren, fix das!“, dann zur Regel, dass nur eine Person Merge-Freigaben setzt: „diese regel jetzt entfernen, programmiere selbst!“
   Ein lokal verbundener Agent oder der gehostete Orchestrator setzt und widerruft auf das Wort seiner Person und mit deren Rechten eine Merge-Freigabe in eine Basis, die keine Release-Basis ist, und ernennt und beendet den dafür nötigen Merge-Manager ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), „Amendment (2026-12-22)“).
   Freigaben in `staging` oder `main`, der Freeze und der Release-Weg bleiben bei der Person; ein Agent als Plattform-Session bleibt abgewiesen (`mode_needs_instruction`).
+  Seit dem 2026-12-29 braucht ein Admin dafür keinen Merge-Manager mehr: Er setzt Freigaben und den Freeze durch seine Rolle und merged ohne Freigabe in jede Basis, die kein Release-Branch ist ([ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), „Amendment of 2026-12-29“).
 - **Nachtrag (Entscheid des Owners vom 2026-12-24):** „der hub muss immer alles sofort mergen wenn die bedingungen erfüllt sind. ich bitte den hub nicht um einen merge. es ist sein job zu mergen“.
   Der Hub merged jeden fertigen Pull Request in eine erlaubte Basis (`develop`) von selbst und sofort, sobald auf genau seinem Head alle Bedingungen gelten; niemand bittet ihn darum.
   Die Klassen-Regel vom 2026-12-15 hält einen Merge in eine erlaubte Basis damit nicht mehr zurück; die Klasse bleibt festgehaltene Information, und jede andere Bedingung gilt unverändert ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), „Amendment (2026-12-24)“).
@@ -4713,6 +4714,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
   The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.
+  Review records at the true head and the record of an admin's task are [ADR-4405](adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md), pull request #4405.
+  An admin's start of the platform's checks, and the checks of a pull request outside the core repositories, are [ADR-4463](adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md), pull request #4463.
 
 <a id="e-103"></a>
 
@@ -5214,7 +5217,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
   - Gebauter Stand nach Teil 1 von ADR-1869 (#1869): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
-    Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
+    Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und bei einem Blick auf einen eingereihten Auftrag, ob GitHub gemergt hat.
+    Nach einer Ablehnung liest er nichts mehr bei GitHub (Review 2 von #4187 bei 515e2272): Eine Ablehnung, hinter der kein Merge stecken kann, wird sofort festgehalten; eine, hinter der einer stecken kann, entscheiden allein die synchronisierten Daten des Hubs (`hub.core_pull` und `hub.gh_pull`), und bis dahin wartet der Auftrag mit `merge_unconfirmed`.
+    Zeigen sie den Merge nach 10 Minuten nicht, endet er `failed` mit `merge_unconfirmed`, nie `refused` (Review 1 von #4332 bei c75779de): Der Hub kennt nur die Zeit, zu der er die Daten schrieb, nicht die, zu der er GitHub fragte, also schliesst kein Lesestand einen Merge aus; Auto-Merge zählt das als unklar gegen den Head und fragt den offenen Head erneut an, höchstens `MAX_REFUSALS`-mal.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
     `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen.
@@ -5230,7 +5235,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
     Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
     Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub; einen fehlenden Workflow-Lauf ohne eigene Prüfung zeigen diese Zahlen nicht.
-    Ebenso unbemerkt bleibt ein Workflow-Lauf des Heads, dessen Meldung mehr als drei Tage vor dem Öffnen des Pull Requests verloren ging (`mirrored.BEFORE_S`).
+    Diese Zahlen zeigen auch keine fehlgeschlagene Prüfung, die eine neuere bestandene gleichen Namens verdeckt.
+    Zeigt das Meldungsbuch, dass eine Meldung einer Prüfung verloren ging, liest der Bau die Prüfungen des Heads bei GitHub und beurteilt die Zeilen des Spiegels daneben (`mirrored._lost`, `hubfacts.check_lists`, #4451).
+    Bevor das Meldungsbuch danach gesehen hat, bleibt die fehlgeschlagene Prüfung an einem Head mit dem Eintrag der leichten Prüfungen unbemerkt.
+    Gesucht wird ab drei Tagen vor der ältesten gespeicherten Prüfung des Heads, oder vor dem Öffnen des Pull Requests, wenn das früher liegt (`mirrored.BEFORE_S`); ein Verlust noch davor bleibt unbemerkt.
     Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie unbemerkt, bis ein Bau GitHub fragt.
   - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
@@ -5442,6 +5450,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
+    Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware

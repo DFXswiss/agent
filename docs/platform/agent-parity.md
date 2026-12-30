@@ -348,7 +348,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-use
   - Screen: settings/subscription-logins (use per subscription: only measured, organizations, the operator's pool; ADR-090 §3)
-  - Command: `subscriptions use --id --measure --pool --org`
+  - Command: `subscriptions use --id --measure --own --no-own --pool --org`
   - State: done
 - Action: subscriptions-remove
   - Screen: settings/subscription-logins (remove a subscription and its readings)
@@ -1054,7 +1054,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
 - Action: pr-auto-fix
-  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access, its switch on or off, ADR-1088 sections 7 and 10)
+  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access or an admin of the organization while the workgroup is not archived, its switch on or off, ADR-1088 sections 7 and 10)
   - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
   - State: done
 - Action: pr-assignee
@@ -1091,7 +1091,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: ci-start
   - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
-  - Command: `pr ci-start --head --check --wg --rerun`
+  - Command: `pr ci-start --head --check --wg --rerun --past-review`
   - State: done
 - Action: ci-rerun
   - Screen: – (agent only: the failed or aborted checks of a platform CI run again on the same head, ADR-889, amendment of 2026-12-29; `--rerun` of `pr ci-start` asks the same by name)
@@ -1118,7 +1118,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `merge freeze --org --on|--off`
   - State: done
 - Action: merge-managers
-  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze, a dedicated right; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decision of 2026-12-18 amending ADR-1660)
+  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze beside its admins; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decisions of 2026-12-18 and 2026-12-29 amending ADR-1660)
   - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
   - State: done
 - Action: whiteboard-list
@@ -1782,6 +1782,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: recovery-new, step-confirmations-confirm
 - Route: `GET /v1/me/step-confirmations`
   - Actions: step-confirmations-list
+- Route: `POST /v1/me/step-confirmations/search`
+  - Actions: step-confirmations-list
 - Route: `POST /v1/me/step-confirmations/{confirmation}/confirm`
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
@@ -2190,6 +2192,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-invites
 - Route: `POST /v1/platform/invites`
   - Actions: platform-invites
+- Route: `POST /v1/platform/invites/search`
+  - Actions: platform-invites
 - Route: `POST /v1/platform/invites/{invite}/revoke`
   - Actions: platform-invites
 - Route: `GET /v1/platform/log`
@@ -2313,6 +2317,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `PUT /v1/workgroups/{wg}/placement`
   - Actions: wg-placement
 - Route: `GET /v1/workgroups/{wg}/logs`
+  - Actions: wg-logs
+- Route: `POST /v1/workgroups/{wg}/logs/search`
   - Actions: wg-logs
 - Route: `PUT /v1/workgroups/{wg}/logs`
   - Actions: wg-logs
@@ -2610,6 +2616,9 @@ persons.
 - Step: next:ci_start_action_off
   - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
   - Kind: outside
+- Step: next:ci_start_session
+  - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)
+  - Kind: built
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

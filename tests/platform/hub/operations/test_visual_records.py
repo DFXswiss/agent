@@ -36,6 +36,7 @@ from tests.platform.hub.operations.test_review_records import (
     TYPE,
     count_files,
     facts,
+    reconciled_after,
     refused,
     seed,
     stored_none,
@@ -273,6 +274,8 @@ def test_a_visual_record_out_of_the_rules_is_refused_with_its_reason(
     task, session = ops.session()
     seed(ops, task)
     body = visual_verdict(ops, session, **change)
+    if reason == "stale_head":
+        reconciled_after(ops, body)
     assert told(ops.register(body).json()) == refused(reason)
     assert told(ops.register(body).json()) == (*refused(reason)[:3], True)
     assert stored(ops) == []

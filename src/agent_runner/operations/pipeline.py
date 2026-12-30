@@ -1485,11 +1485,12 @@ class Pipeline:
             core = await involvement.core_known(self.client, self.line)
         at, event_id = self.env.at(), uuid7()
         connection = _connection_of(op)
+        shown = None if result is None else records.stripped(result)  # device-only keys: the plain column alone
         if failure is None:
-            assert result is not None
+            assert shown is not None
             # the event carries the result's stored form, without file contents; the session's answer below and the
             # sealed row keep the whole result on this device (`contentfree.result`, owner decision of 2026-12-12)
-            kept = contentfree.result(op.type, result)
+            kept = contentfree.result(op.type, shown)
             draft = self._result_draft(
                 op, event_id, {"operation_id": op.id, "status": "succeeded", **connection, "result": kept}, at
             )
@@ -1499,8 +1500,9 @@ class Pipeline:
                 failure = OperationFailed("size_exceeded", message="The result is too large.")
         if failure is None:
             assert result is not None
+            assert shown is not None
             status = "duplicate" if result.get("existing") is True else "succeeded"
-            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": result}
+            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": shown}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}
             head = involvement.written(op.type, op.org_id, op.params, result, core)
             if head is not None:  # the head a write of a branch published (ADR-695 addendum of 2026-12-29)
@@ -1603,8 +1605,9 @@ class Pipeline:
                 "operation_id": op.id,
                 "status": "duplicate",
                 "duplicate_of": op.duplicate_of,
-                # an original of another device is known by its stored form only (`contentfree.answer`)
-                "result": contentfree.answer(op.type, outcome.result or {}),
+                # an original of another device is known by its stored form only (`contentfree.answer`); never a
+                # device-only key, whatever form the original is known by (`records.DEVICE_ONLY`)
+                "result": contentfree.answer(op.type, records.stripped(outcome.result or {})),
             }
         assert outcome.error is not None
         return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error, refused=False)}

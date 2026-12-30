@@ -10,8 +10,8 @@
 //   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again every half
 //   minute while the pull request is open and the page is visible, since the hub starts the merge by itself.
 // - The approval of a person is a condition of a release into `main` only. For DFXswiss/agent the page's production
-//   release gives it (ADR-1821), so the card only points there; for another repository a person with write access gives
-//   it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
+//   release gives it (ADR-1821), so the card only points there; for another repository a person with write access,
+//   or an admin, gives it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
 //   moved head reads the target again; a lost answer keeps its idempotency key, so a repeated approval is the same one.
 // - It never offers a GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's
 //   role there.
@@ -67,6 +67,9 @@ const SHORT = 12;
 const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
 /** The ended states at the shown head: the line says the reason and what happens next. */
 const ENDED: readonly Line[] = ['refused', 'failed', 'cancelled'];
+/** The reasons of a merge that waits after a refusal that may hide it (`executor.UNCONFIRMED_WAITING`): a stop of it
+ * lets the hub's facts decide first, so it ends merged where they show the merge. */
+const UNCONFIRMED: readonly string[] = ['merge_unconfirmed', 'merge_unconfirmed_workflows'];
 /** A label of the target's lines (the design's field label). */
 const TERM = 'text-xs font-medium text-gray-600';
 
@@ -216,7 +219,12 @@ function Current({
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">
-              {t('merge.state.cancel_requested')}
+              {/* a merge that waits after a refusal that may hide it: the hub's facts decide before the stop */}
+              {t(
+                request.reason !== null && UNCONFIRMED.includes(request.reason)
+                  ? 'merge.state.cancel_requested_unconfirmed'
+                  : 'merge.state.cancel_requested',
+              )}
             </span>
           )}
         </p>
@@ -269,8 +277,9 @@ export function MergeRequestSection({
   const visible = useVisible();
   const { state: log, userId } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
-  const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
+  // whom the hub lets ask here: write access, or an admin while the workgroup is not archived (`grants.may_ask`)
+  const asker = log !== null && userId !== null && (log.canWriteWg(userId, wg) || (admin && log.writable(wg)));
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
   const [tree, setTree] = useState<Load<Tree>>({ kind: 'loading' });
   const [current, setCurrent] = useState<MergeRequest | null>(null);
@@ -542,7 +551,7 @@ export function MergeRequestSection({
           {t('merge.approve.elsewhere')}
         </p>
       )}
-      {release !== null && !elsewhere && writer && !liveRequest && (
+      {release !== null && !elsewhere && asker && !liveRequest && (
         <InfoRow
           info={
             <Info topic={t('merge.condition.approval')} testId="merge.approve.info">

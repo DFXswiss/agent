@@ -121,5 +121,12 @@ Nothing in the platform checks the streams of the providers: a run then works, b
 - After a restart a run goes on with what it had left only if the executor stopped in order and no request of that run was under way.
   Otherwise its limit is used up and its next request is refused (403): after a crash this holds for every run, also for one that had sent nothing.
 - What a run used in the last two seconds before a crash, and what a request used that was under way when the executor stopped, counts against the limit but is not reported to the session's figures.
-- The use of a subscription by a run is in the session's figures, not in the record of that subscription's use per session.
+- What a run used counts for the session and, since the amendment of 2026-12-29, for the subscription that served it; an executor or a hub from before counts it for the session alone.
 - A run is served on the wire of the first agent program; sessions of other programs get no model access for their runs.
+
+## Amendment of 2026-12-29: the use of a run counts for its subscription
+
+- The executor names the subscription record that served the requests in `run_usage.subscription_id`, whoever owns it and whichever program it belongs to, towards a hub that takes it (`subscriptions.run_usage_records`).
+- The hub adds them to the use of that subscription per session by the rule of the item `usage`: only a record that may serve the run's session counts, and nobody but the session's owner is named for them.
+- The run itself is still never told the record: its program calls the relay without a gateway that would keep it back.
+- A hub from before refuses the field; the executor then sends the same item once more without it, so the session's figures stay whole.

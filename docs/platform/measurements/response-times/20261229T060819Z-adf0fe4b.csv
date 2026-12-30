@@ -1,5 +1,0 @@
-adf0fe4b,2026-12-29T06:03:41.822Z,20.2,,GET /v1/device/workgroups/{wg}/audit
-adf0fe4b,2026-12-29T06:03:53.309Z,14.6,,GET /v1/device/workgroups/{wg}/metrics
-adf0fe4b,2026-12-29T06:03:31.552Z,20.1,,GET /v1/device/workgroups/{wg}/operations
-adf0fe4b,2026-12-29T06:04:03.522Z,26.2,,GET /v1/device/workgroups/{wg}/usage
-adf0fe4b,2026-12-29T06:08:03.707Z,7.8,,POST /v1/device/work-start

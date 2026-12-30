@@ -3,8 +3,8 @@
 // (`/github/:owner/:repo/pull/:number/all?list=tasks&org=`), of every workgroup of the organization the user reads, or
 // with `without=` of all but that one, whose own list (`InvolvedAll.tsx`) names its tasks with what they did.
 //
-// The same rows in the hub's order, the task that took part last first, read page by page while the reader scrolls: no
-// other order, for the browser holds only the pages read so far. The search looks through those, over the number and the
+// The same rows, read page by page while the reader scrolls: the task that took part last first, or the other way round
+// (`?sort=oldest`), both the hub's (`taken.ts`). The search looks through the pages read, over the number and the
 // title. While the browser holds no key of the organization yet the page says so and reads nothing.
 import '../../core/i18n/lazy/pulls';
 import { useMemo } from 'react';
@@ -22,12 +22,14 @@ import { ListState } from '../merges/parts';
 import { useAppEnv } from '../shell/context';
 import { InvolvedNotes } from './Involved';
 import { taskAttributes, taskKey, TaskRow } from './Responsible';
+import { atLastPlace, useTakenOrder } from './taken';
 
 export function OthersAll({ pull }: { readonly pull: PullRef }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [org] = useQueryParam('org');
   const [without] = useQueryParam(WITHOUT_KEY);
+  const { oldest, sorts } = useTakenOrder<ResponsibleTask>();
   const known = isUuid(org) && (without === '' || isUuid(without));
   // the verified log names the workgroups and their keys open the rows: a new one may open further rows
   const held = useStore((state) => {
@@ -36,11 +38,18 @@ export function OthersAll({ pull }: { readonly pull: PullRef }) {
   }, app.store);
   const on = held > 0;
   const read = useHubPages<OthersPage>(
-    `tasks ${org} ${without} ${pullKey(pull)} ${held}`,
-    on ? (before) => readOthers(app.tasks, org, pull, without === '' ? null : without, before) : null,
+    `tasks ${org} ${without} ${pullKey(pull)} ${held} ${oldest}`,
+    on ? (before) => readOthers(app.tasks, org, pull, without === '' ? null : without, before, oldest) : null,
   );
   const { pages } = read;
-  const items = useMemo(() => pages.flatMap(({ tasks }) => tasks), [pages]);
+  const items = useMemo(
+    () =>
+      atLastPlace(
+        pages.flatMap(({ tasks }) => tasks),
+        taskKey,
+      ),
+    [pages],
+  );
   const notes = {
     unverified: pages.reduce((sum, page) => sum + page.unverified, 0),
     truncated: pages.some((page) => page.truncated),
@@ -58,6 +67,7 @@ export function OthersAll({ pull }: { readonly pull: PullRef }) {
       text={(task) => `${task.number === null ? '' : `#${task.number} `}${task.title ?? ''}`}
       searchLabel={t('pulls.involved.all.search')}
       searchPlaceholder={t('pulls.involved.all.search')}
+      sorts={sorts}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
       // the oldest epochs are left out, which the notes say

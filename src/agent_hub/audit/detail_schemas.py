@@ -2004,7 +2004,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
-            "review_record": [{"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept"]}],
+            "review_record": [
+                {"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept", "other_task"]}
+            ],
+            "review_record_task": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "review_record_admin": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "review_record_moved": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
             "local_ci_record": [
                 {
                     "type": "string",
@@ -2538,6 +2547,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "finding",
                         "visual_facts",
                         "stale_head",
+                        "head_not_seen",
                         "not_reviewer",
                         "no_change_yet",
                         "review_recorded",
@@ -2547,6 +2557,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "review_record_head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
             "local_ci_record": [
                 {"type": "string", "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"]}
             ],
@@ -3314,11 +3325,28 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "not_ended", "unknown_check"],
+                    "enum": [
+                        "not_coordinated",
+                        "no_task",
+                        "other_workgroup",
+                        "not_open",
+                        "not_the_head",
+                        "review1_missing",
+                        "duplicate",
+                        "not_ended",
+                        "unknown_check",
+                        "not_from_session",
+                        "pull_request_left",
+                        "repository_not_served",
+                        "head_not_synced",
+                        "archive_not_synced",
+                    ],
                 },
                 {"type": "null"},
             ],
             "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
+            "passed_over": [{"type": "string", "enum": ["review1_missing"]}],
+            "by_admin": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["event", "state", "reason", "checks"],
     },
@@ -3426,6 +3454,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],
+            "github_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
+            "github_cause": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "workflows",
+                        "queue",
+                        "draft",
+                        "head_moved",
+                        "base_moved",
+                        "review_required",
+                        "required_check",
+                        "merge_method",
+                        "not_mergeable",
+                        "forbidden",
+                        "not_found",
+                        "silent",
+                        "other",
+                    ],
+                }
+            ],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },

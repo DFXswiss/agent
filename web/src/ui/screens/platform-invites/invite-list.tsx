@@ -14,8 +14,10 @@ import { ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { InviteErrors } from '../members/InviteErrors';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 
 /** The ring of an invitation's state (the prototype's `inviteRing`). */
@@ -110,19 +112,31 @@ const NO_ROWS: readonly PlatformInviteRow[] = [];
 export interface PlatformInviteList {
   readonly list: PagedList<PlatformInviteRow>;
   readonly rows: readonly PlatformInviteRow[];
-  /** The code of the last failed revocation or read. */
-  readonly code: string | null;
+  /** The code of the last failed revocation; the one of a failed read is the list's (`InviteErrors`). */
+  readonly failed: string | null;
   readonly columns: readonly Column<PlatformInviteRow>[];
 }
 
 /** The hub's list, at most `limit` a page; the loaded range is read again after a creation (`version`) or a revocation
- *  and nothing is read while `active` is false. */
-export function usePlatformInvites(version: number, limit?: number, active = true): PlatformInviteList {
+ *  and nothing is read while `active` is false; `asked`: the view of the list page. */
+export function usePlatformInvites(
+  version: number,
+  limit?: number,
+  active = true,
+  asked?: AskedView,
+): PlatformInviteList {
+  const { view, took } = asked ?? {};
   const { app } = useAppEnv();
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
-  const read = useCallback((before: string | null) => listPlatformInvites(app.client, before, limit), [app, limit]);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await listPlatformInvites(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const list = usePagedList(read, inviteKey, `${version}/${reload}`, active);
   const revoke = useCallback(
     (id: string) => {
@@ -138,24 +152,15 @@ export function usePlatformInvites(version: number, limit?: number, active = tru
     [app],
   );
   const columns = useInviteColumns(busy, revoke);
-  return { list, rows: list.rows ?? NO_ROWS, code: failed ?? list.code, columns };
+  return { list, rows: list.rows ?? NO_ROWS, failed, columns };
 }
 
-/** Why the invitations could not be read or revoked, and that an old hub cut its list. */
-export function PlatformInviteNotes({ code, list }: Pick<PlatformInviteList, 'code' | 'list'>) {
-  const { t, error } = useI18n();
+/** Why the invitations could not be read, with "Try again", or revoked, and that an old hub cut its list. */
+export function PlatformInviteNotes({ failed, list }: Pick<PlatformInviteList, 'failed' | 'list'>) {
+  const { t } = useI18n();
   return (
     <>
-      {code !== null && (
-        <p
-          role="alert"
-          className="px-4 pb-2 text-sm text-red-800"
-          data-testid="platform-invites.list.error"
-          data-code={code}
-        >
-          {error(code).title}
-        </p>
-      )}
+      <InviteErrors failed={failed} list={list} testId="platform-invites.list" />
       {list.truncated && (
         <p className="px-4 pb-2 text-sm text-gray-700" role="note" data-testid="platform-invites.list.truncated">
           {t('platform-invites.list.truncated')}

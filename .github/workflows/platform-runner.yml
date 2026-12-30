@@ -159,7 +159,7 @@ jobs:
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: cancelled() && (steps.branch.outcome == 'success' || inputs.commit != '') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -618,9 +618,10 @@ jobs:
           exit 1
 
   guest-linux:
-    # runs unless `plan` answered `false` (a failed `plan` answers nothing, and then it runs)
+    # runs unless `plan` answered `false` (a failed `plan` answers nothing, and then it runs) or refused the branch: this
+    # job would ask again and could take the earlier result off, while `combine` posts none for a refused start (ADR-3794)
     needs: [plan]
-    if: ${{ !cancelled() && needs.plan.outputs.guest_linux != 'false' }}
+    if: ${{ !cancelled() && needs.plan.outputs.branch != 'failure' && needs.plan.outputs.guest_linux != 'false' }}
     # the called suite posts its own commit status (ADR-2111); a called workflow gets no more than its caller
     permissions:
       contents: read
@@ -648,7 +649,7 @@ jobs:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
       - name: An earlier result counts no longer while this run goes
-        if: github.run_attempt > 1 && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: github.run_attempt > 1 && needs.plan.outputs.branch != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXTS: platform-runner (workflow_dispatch)
@@ -750,7 +751,7 @@ jobs:
   # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
   cancelled:
     name: cancelled run
-    needs: [combine]
+    needs: [plan, combine]
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
@@ -759,7 +760,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && needs.plan.outputs.branch != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

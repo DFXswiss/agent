@@ -7,11 +7,15 @@
     ["severity", "text"],
     ["fetched_at", "timestamp with time zone"],
     ["device_id", "uuid"],
-    ["whole_at", "timestamp with time zone"]
+    ["whole_at", "timestamp with time zone"],
+    ["mark", "text"]
   ],
   "primary_key": ["owner_id", "window"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
-    "columns": ["whole_at: the newest complete reading of the owner (migration 20261229114500_quota_whole_at)"]
+    "columns": [
+      "whole_at: the newest complete reading of the owner (migration 20261229114500_quota_whole_at)",
+      "mark: the state the rows were written with (migration 20261229131500_quota_mark)"
+    ]
   }
 }

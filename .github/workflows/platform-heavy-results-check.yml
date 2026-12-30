@@ -63,10 +63,18 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          # three tries two seconds apart; it fails when GitHub took none of them
           post() {
-            gh api -X POST "repos/$REPO/statuses/$head" -f state="$1" -f context="heavy results check" \
-              -f description="$2" -f target_url="$RUN_URL" > /dev/null
-            echo "posted $1 on $head"
+            local try
+            for try in 1 2 3; do
+              if gh api -X POST "repos/$REPO/statuses/$head" -f state="$1" -f context="heavy results check" \
+                -f description="$2" -f target_url="$RUN_URL" > /dev/null; then
+                echo "posted $1 on $head"
+                return 0
+              fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+            return 1
           }
           head=$(gh api "repos/$REPO/pulls?state=open&base=staging&head=${REPO%%/*}:develop" --jq '.[] | select(
             .base.ref == "staging" and .head.ref == "develop" and .head.repo.full_name == $ENV.REPO) | .head.sha')
@@ -76,11 +84,19 @@ jobs:
           fi
           echo "head=$head" >> "$GITHUB_OUTPUT"
           # ADR-3794 point 6: only where an earlier verdict stands; a read or a post that fails never stops the check
-          earlier=$(gh api --paginate "repos/$REPO/commits/$head/status?per_page=100" --jq '.statuses[]
-            | select(.context == "heavy results check" and .state != "pending") | .state') || earlier=""
+          earlier=""
+          for try in 1 2 3; do
+            if earlier=$(gh api --paginate "repos/$REPO/commits/$head/status?per_page=100" --jq '.statuses[]
+              | select(.context == "heavy results check" and .state != "pending") | .state'); then break; fi
+            earlier=""
+            if [ "$try" = 3 ]; then
+              echo "::warning::the statuses of $head were not read; an earlier verdict may stand until this one"
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
           if [ -n "$earlier" ]; then
             post pending "judged again; the earlier verdict no longer counts" ||
-              echo "::warning::the earlier verdict still stands"
+              echo "::warning::GitHub did not take the status pending; the earlier verdict stands until this one"
           fi
           code=0
           # below the limit of the job, so that the verdict or the error is still posted
@@ -98,7 +114,10 @@ jobs:
             "1 failed") state=failure ;;
             *) state=error ;;
           esac
-          post "$state" "$message"
+          if ! post "$state" "$message"; then
+            echo "::error::the verdict $state was not posted on $head"
+            exit 1
+          fi
           echo "posted=yes" >> "$GITHUB_OUTPUT"
           [ "$state" = success ]
       - name: Say on the same head that no verdict came

@@ -408,8 +408,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "was stored."
     ),
     ("hub_refused", "renewal_running"): (
-        "A device renews the login of this subscription right now, and a change of its use would lose the new login. "
-        "Nothing was changed: run the command again in 15 minutes at the latest, or as soon as the renewal is done."
+        "A device may still store a renewed login of this subscription, and this change would lose it. Nothing was "
+        "changed: run the command again once the renewal is stored; until then the subscription serves as before."
     ),
     ("hub_refused", "address_key_missing"): (
         "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
@@ -1101,12 +1101,75 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "workflow-run list --repo <owner>/<name>` shows what it permits where."
     ),
     ("hub_refused", "ci_start_not_kept"): (
-        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
-        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
+        "The hub keeps no such pull request, neither of a repository it coordinates for your organizations nor of one "
+        "a task of them worked on; nothing was sent. Check the reference. A pull request in another repository is kept "
+        "once a session of a task creates it, pushes to its branch or takes it over; run the command again then. Until "
+        "then start the repository's own GitHub workflows at GitHub."
+    ),
+    ("hub_refused", "ci_start_no_access"): (
+        "The pull request belongs to a task of a workgroup you may not read; nothing was sent. An admin of the "
+        "organization runs the command again with `--wg <wg_id>` of that workgroup (`agent-platform wg list --org "
+        "<org_id>`): the hub names the right one when it is another. Everybody else asks a member who writes there."
+    ),
+    ("hub_refused", "ci_start_unknown"): (
+        "The hub knows no such workgroup, or keeps no such pull request for its organization; nothing was started. "
+        "Check `--wg` (`agent-platform wg list --org <org_id>`) and the reference, or leave `--wg` out: the command "
+        "then finds the workgroup of the pull request's task. A pull request in a repository the hub does not "
+        "coordinate is kept once a session of a task creates it, pushes to its branch or takes it over."
+    ),
+    ("hub_refused", "ci_start_not_coordinated"): (
+        "The hub reads this repository for its overview only, so the platform runs no checks of its pull requests; "
+        "nothing was started. Start the repository's own GitHub workflows on the pull request's page or at GitHub, or "
+        "run one again with `agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account`."
+    ),
+    ("hub_refused", "ci_start_other_workgroup"): (
+        "The checks of this pull request belong to another workgroup, that of its task or of the session that created "
+        "it; nothing was started. Run the command again with `--wg` of that workgroup: `wg_id` names it where you may "
+        "read it, `agent-platform wg list --org <org_id>` shows yours."
+    ),
+    ("hub_refused", "ci_start_not_open"): (
+        "The pull request is closed or merged, so its checks start no more; nothing was started. Reopen it, or start "
+        "the checks on the open pull request that replaced it."
+    ),
+    ("hub_refused", "ci_start_not_the_head"): (
+        "This commit is not the head the hub keeps: the head moved, or the hub has not read the newest one yet; "
+        "nothing was started. Run the command again with the pull request's current head (`agent-platform pr show "
+        "<pull>`); when that is the one you named, run it again in a few minutes."
+    ),
+    ("hub_refused", "ci_start_review1_missing"): (
+        "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
+        "and its verdict recorded (`review.verdict` of a session), then run the command again. An admin of the "
+        "organization starts the checks without it with `agent-platform pr ci-start <pull> --head <sha> "
+        "--past-review`; the audit names that."
+    ),
+    ("hub_refused", "ci_start_duplicate"): (
+        "A start of this head waits for the CI controller already; nothing was started. It is taken on the "
+        "controller's next poll or expires within an hour, and then the command may be run again. "
+        "Where this answer has a `wg_id`, `agent-platform pr ci-starts <pull> --wg <wg_id>` shows the start."
+    ),
+    ("hub_refused", "ci_start_session"): (
+        "An agent acting as a session of a task starts no checks here; nothing was started. A session runs ended "
+        "checks again with its operation `ci.rerun`. A start is ordered by the user, their local agent or their hosted "
+        "orchestrator with this command, and by those of an admin past a missing Review 1 with `--past-review`."
+    ),
+    ("hub_refused", "ci_start_wg_write"): (
+        "You have no write access to this workgroup and are no admin of its organization; nothing was started. A "
+        "member who writes there or an admin runs the same command, or one of them gives you write access."
+    ),
+    ("hub_refused", "ci_start_org_admin"): (
+        "Only an admin of the organization starts checks past a missing Review 1; nothing was started. Run the command "
+        "without `--past-review` once the head has its Review 1, or an admin runs this one."
+    ),
+    ("hub_refused", "ci_start_wg_archived"): (
+        "The workgroup is archived, so nothing starts in it; nothing was started. Start the repository's own GitHub "
+        "workflows on the pull request's page or at GitHub, or have a session of a task in a live workgroup open the "
+        "branch as a new pull request."
     ),
     ("hub_refused", "ci_start_no_task"): (
-        "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "
-        "workgroup with `--wg`."
+        "The hub links the pull request to no task, so no workgroup bears its checks; nothing was started. A session "
+        "of a task takes it over (its push or its rebase links it), then run the command again. A release of the "
+        "repository's own branches runs its ended checks again with `--rerun --check <check> --wg <wg_id>`. The "
+        "repository's own GitHub workflows start on the pull request's page or at GitHub."
     ),
     ("hub_refused", "auto_fix_conflicts_off"): (
         "The auto-fix of merge conflicts is switched off on this hub, or the hub does not have it yet; nothing was "

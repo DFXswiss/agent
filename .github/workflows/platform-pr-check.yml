@@ -6,7 +6,7 @@
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
 # (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes. Lint, format and
 # types of the platform's Python (`make platform-types platform-lint`) run in its part `platform tests` with the same
-# setup (ADR-2775), which also posts the commit status `platform-static / static (workflow_dispatch)` of a dispatch;
+# setup (ADR-2775); its job `check` posts their status `platform-static / static (workflow_dispatch)` of a dispatch;
 # platform-static.yml, the second required check (ADR-1921), keeps its triggers and its job `static`, which ends within
 # seconds. The web and E2E static
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
@@ -33,7 +33,9 @@
 # runner with one setup and one `npm ci`) start at the same time, and the job `check` after them is the required check:
 # it is green only when every part is green. No part stands skipped, since the release gate judges every job of the
 # run: on a push and a dispatch on staging the part `web` decides in its second step that the run does not need its
-# work and ends green within seconds. A run holds at most two runners at once.
+# work and ends green within seconds. The job `begin` starts with the parts and takes an earlier result of the same
+# commit off within seconds. Only `begin` and `check` have a token that writes, and neither runs anything of the branch.
+# A run holds at most three runners at once, in its first seconds, and then two.
 #
 # The default CI budget (CONTRIBUTING.md): all automatic CI of one push or one pull request update uses at most 10
 # runner-minutes in total, the running time of every job of every workflow summed. tests/platform/test_ci_budget.py
@@ -99,31 +101,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
-  # and the fast consistency tests of the platform (tests/platform/light-consistency.json,
-  # scripts/light_consistency.py): they check repository files and need no PostgreSQL, browser, Docker or internet.
-  # Every run has this part, a push and a dispatch on staging this part alone. The static checks run here since
-  # ADR-2775, on every event platform-static.yml runs for, with one checkout, one Python and one environment; a failure
-  # of them fails this part and so `check`, and on a dispatch this part posts their commit status
-  # `platform-static / static (workflow_dispatch)` itself, their result as its last step.
-  platform:
-    name: platform tests
-    # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
-    # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
-    # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
-    # would count as passed); that costs seconds of a runner, only in that race.
+  # Takes the earlier results of this commit off while a run repeats it (ADR-3794 point 6), beside the parts. It is a
+  # job of its own because its token writes: no job with such a token checks anything out, installs anything or uses an
+  # action, and no job that runs code of the branch has one (tests/platform/test_ci_token_apart.py). A step after such
+  # code cannot be made safe: GITHUB_ENV and GITHUB_PATH of the same job decide what its shell and its commands are.
+  begin:
+    name: earlier results
+    # the condition of the light jobs (the job `platform`)
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    # statuses: the commit status of the static checks of a dispatched run (ADR-2111, ADR-2775), of which a push or
-    # merge queue run posts none, the statuses of the two lists of the release gate and, on a branch, a final one of
-    # the check `heavy test rows`, which is no light check (ADR-3478)
+    # statuses: `pending` over an earlier result of a dispatched run (ADR-3794) and of a head of develop (ADR-957)
     permissions:
-      actions: read
-      checks: read
       contents: read
       statuses: write
     timeout-minutes: 10
@@ -236,6 +228,74 @@ jobs:
               if [ "$try" -lt 3 ]; then sleep 2; fi
             done
           done <<< "$CONTEXTS"
+
+  # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
+  # and the fast consistency tests of the platform (tests/platform/light-consistency.json,
+  # scripts/light_consistency.py): they check repository files and need no PostgreSQL, browser, Docker or internet.
+  # Every run has this part, a push and a dispatch on staging this part alone. The static checks run here since
+  # ADR-2775, on every event platform-static.yml runs for, with one checkout, one Python and one environment; a failure
+  # of them fails this part and so `check`, and on a dispatch the job `check` posts their commit status
+  # `platform-static / static (workflow_dispatch)`. This part runs code of the branch, so its token only reads: what is
+  # posted leaves it as outputs, which are data and no code (ADR-2559, amendment of 2026-12-27, point 3).
+  platform:
+    name: platform tests
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main, the dispatch of the gate (or a person), or
+    # the merge queue of develop (ADR-1458, ADR-1921; both light workflows name the event merge_group). A
+    # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
+    # would count as passed); that costs seconds of a runner, only in that race.
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
+      github.ref == 'refs/heads/main')) ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    # what the job `check` posts: the outcome of the static checks, the verdicts on the two lists, one a line, the check
+    # run of this part and the attempt it ran in, which a repeat of other jobs alone leaves behind
+    outputs:
+      static: ${{ steps.static.outcome }}
+      judged: ${{ steps.lists.outputs.judged }}
+      job: ${{ job.check_run_id }}
+      attempt: ${{ github.run_attempt }}
+    steps:
+      - name: The event, branch and head are the ones this job may run for
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_INPUT: ${{ inputs.head }}
+          BRANCH_TIP: ${{ github.sha }}
+          REF: ${{ github.ref }}
+        run: |
+          # GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case
+          case "$EVENT" in
+            workflow_dispatch)
+              if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
+                echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); the new head needs its own dispatch"
+                exit 1
+              fi
+              ;;
+            push)
+              if [ "$REF" != "refs/heads/develop" ] && [ "$REF" != "refs/heads/staging" ] && [ "$REF" != "refs/heads/main" ]; then
+                echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
+                exit 1
+              fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge queue branch of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *)
+              echo "::error title=ci after review 1::unexpected event ${EVENT}"
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -350,7 +410,8 @@ jobs:
           echo "$venv/bin" >> "$GITHUB_PATH"
       # login: mypy also checks the tests of the login automation, which import playwright
       - run: python3 -m pip install -q -e ".[platform,platform-test,login]"
-      # The static checks first (ADR-2775): the step `static` decides the commit status of their dispatch, and a step
+      # The static checks first (ADR-2775): the step `static` decides the commit status of their dispatch (`success`
+      # also when a later step fails or the part is cancelled after it), and a step
       # after a failed one does not run (ADR-902), so their status always reports a run of them. Their command is the
       # one of platform-static.yml before, on every event.
       - name: Static checks for this branch
@@ -389,13 +450,12 @@ jobs:
       # no later run its cache. Staging and main have the release gate itself. It runs after a failed consistency test
       # as well, so that both statuses show then too; the failure stays. The static checks must have passed, so it
       # never runs after a failed head check (ADR-902); the guards of the consistency step fetched develop's history
-      # before the tests.
+      # before the tests. This step runs the branch's own script and only judges; the job `check` posts.
       - name: The two lists of the release gate
+        id: lists
         if: ${{ !cancelled() && steps.static.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
-          COMMIT: ${{ github.sha }}
         run: |
           # values come through env; bash compares the ref with case, as the first step does
           case "$REF" in
@@ -424,39 +484,13 @@ jobs:
             echo "::error title=lists of the release gate::the entries of the lists do not read"
             exit 1
           fi
-          rows=missing
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          judged=""
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
             if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
-            # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
-            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then
-              rows=open
-              continue
-            fi
-            for try in 1 2 3; do
-              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
-                -f description="$description" -f target_url="$url" > /dev/null; then
-                if [ "$context" = "heavy test rows" ]; then rows=posted; fi
-                break
-              fi
-              if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
-                # nothing on the page of the pull request says that the rows are missing, so the part fails without it
-                rows=refused
-                echo "::error::the commit status ${context} (${state}) was not posted"
-                if [ "$code" = 0 ]; then code=1; fi
-              elif [ "$try" = 3 ]; then
-                echo "::warning::the commit status ${context} (${state}) was not posted"
-              else
-                sleep 2
-              fi
-            done
+            judged+="$context"$'\t'"$state"$'\t'"${description:0:140}"$'\n'
           done < "$out.tsv"
-          # the branch of a pull request owes the verdict on its rows: green without it would say that none is missing
-          if [ "${hold[*]}" = "own --rows" ] && [ "$rows" = missing ]; then
-            echo "::error::the lists have no verdict heavy test rows"
-            if [ "$code" = 0 ]; then code=1; fi
-          fi
+          printf 'judged<<LISTS\n%sLISTS\n' "$judged" >> "$GITHUB_OUTPUT"
           exit "$code"
       - name: The time of this part
         env:
@@ -470,86 +504,6 @@ jobs:
           if [ "$took" -gt 420 ]; then
             echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
           fi
-      # The result of the static checks as their commit status (ADR-2775): `success` when the step `static` passed,
-      # also when a later step of this part fails or the part is cancelled after it; `cancelled` when the part was
-      # cancelled before it passed; else `failure`, also when a step before it failed.
-      - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-static / static (workflow_dispatch)
-          RESULT: >-
-            ${{ steps.static.outcome == 'success' && 'success' || job.status == 'cancelled' && 'cancelled' ||
-            'failure' }}
-          HEAD_INPUT: ${{ inputs.head }}
-          COMMIT: ${{ github.sha }}
-          BRANCH: ${{ github.ref_name }}
-          OWN_JOB: ${{ job.check_run_id }}
-        run: |
-          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          api="repos/$GITHUB_REPOSITORY"
-          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          now=$(date -u +%s)
-          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
-          # (`job.check_run_id`, the ID the jobs API lists for this job)
-          read -r start ids < <(gh api "$jobs" \
-            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
-              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
-            2> /dev/null || true) || true
-          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
-          job="${OWN_JOB:-}"
-          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
-          case "$RESULT" in
-            success)
-              state=success description=passed
-              if [ -n "$start" ]; then
-                took=$((now - start))
-                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
-              fi
-              ;;
-            failure)
-              state=failure description=failed
-              part="${FAILED_PART:-}"
-              if [ -z "$part" ] && [ -n "$job" ]; then
-                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
-                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
-              fi
-              if [ -n "$part" ]; then description="failed: $part"; fi
-              ;;
-            cancelled)
-              state=error description=cancelled
-              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
-              limit=""
-              read -ra list <<< "${ids:-}" || true
-              for one in "${list[@]}"; do
-                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
-                  count=$(gh api "$api/check-runs/$one/annotations" \
-                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
-                    2> /dev/null || true)
-                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
-                fi
-              done
-              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
-                description="cancelled by a newer commit"
-              elif [ -n "$limit" ]; then
-                description="cancelled by the time limit"
-              fi
-              ;;
-            *) state=error description="unknown result" ;;
-          esac
-          description="${description:0:140}"
-          for try in 1 2 3; do
-            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
-          exit 1
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests, then
   # the release build checks of the web client, on one runner with one checkout, one Python and one Node setup and one
@@ -595,10 +549,9 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
     runs-on: ubuntu-latest
-    # statuses: a repeat of the failed jobs alone takes the earlier result off the commit (ADR-3794)
+    # code of the branch runs here, so the token only reads (the job `begin`)
     permissions:
       contents: read
-      statuses: write
     timeout-minutes: 10
     steps:
       - name: The event, branch and head are the ones this job may run for
@@ -656,78 +609,6 @@ jobs:
           else
             echo "needed=yes" >> "$GITHUB_OUTPUT"
           fi
-      - name: An earlier result counts no longer while this run goes
-        if: steps.need.outputs.needed == 'yes' && github.run_attempt > 1 && github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXTS: platform-pr-check / check (workflow_dispatch)
-          HEAD_INPUT: ${{ inputs.head }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
-          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
-          # fails never stops the run
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          api="repos/$GITHUB_REPOSITORY"
-          standing=""
-          for try in 1 2 3; do
-            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
-              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
-            standing=""
-            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          while IFS= read -r context; do
-            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
-            for try in 1 2 3; do
-              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
-                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
-                echo "the earlier result of ${context} no longer counts"
-                break
-              fi
-              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
-              if [ "$try" -lt 3 ]; then sleep 2; fi
-            done
-          done <<< "$CONTEXTS"
-      - name: An earlier light result of this head of develop counts no longer while this run goes
-        if: >-
-          steps.need.outputs.needed == 'yes' && github.run_attempt > 1 && github.ref == 'refs/heads/develop'
-          && (github.event_name == 'push' || inputs.head == github.sha)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXTS: light checks of develop
-          HEAD_INPUT: ${{ inputs.head }}
-          COMMIT: ${{ github.sha }}
-        run: |
-          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
-          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
-          # fails never stops the run
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          api="repos/$GITHUB_REPOSITORY"
-          standing=""
-          for try in 1 2 3; do
-            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
-              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
-            standing=""
-            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          while IFS= read -r context; do
-            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
-            for try in 1 2 3; do
-              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
-                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
-                echo "the earlier result of ${context} no longer counts"
-                break
-              fi
-              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
-              if [ "$try" -lt 3 ]; then sleep 2; fi
-            done
-          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.need.outputs.needed == 'yes'
         with:
@@ -915,17 +796,20 @@ jobs:
   # The required check `check` (.github/pr-guard.json, the rulesets of staging and main, .github/a38.json, the release
   # gate and the hub read this name): it starts when every part ended, also a failed or cancelled one (`always()`, so it
   # never stands skipped), and is green only when every part is green. Every part runs on every run and decides itself
-  # whether the run needs its work, so a part that is missing, skipped, failed or cancelled makes it red. Its last step
-  # posts the result of a dispatched run as the commit status of the run.
+  # whether the run needs its work, so a part that is missing, skipped, failed or cancelled makes it red. It checks out,
+  # installs and runs nothing of the branch, so it holds the token that posts: the verdicts on the two lists, the result
+  # of the static checks, the light result of a head of develop and, in its last step, the result of a dispatched run.
   check:
-    needs: [platform, web]
+    needs: [begin, platform, web]
     if: >-
       always() && ((github.event_name == 'push' && (github.ref == 'refs/heads/develop' ||
       github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')) ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')))
     runs-on: ubuntu-latest
-    # statuses: the commit status of a dispatched run (ADR-2111) and the light result of a head of develop (ADR-957)
+    # statuses: the commit statuses of a dispatched run and of its static checks (ADR-2111, ADR-2775), of which a push
+    # or merge queue run posts none, the light result of a head of develop (ADR-957), the two lists of the release gate
+    # (ADR-2559) and, on a branch, a final verdict of the check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -969,10 +853,85 @@ jobs:
               exit 1
               ;;
           esac
+      # a repeat of this job, alone or after failed parts: the job `begin`, which takes the earlier result off, does not
+      # run again (ADR-3794 point 6)
+      - name: An earlier result counts no longer while this run goes
+        if: github.run_attempt > 1 && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-pr-check / check (workflow_dispatch)
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
+      - name: An earlier light result of this head of develop counts no longer while this run goes
+        if: >-
+          github.run_attempt > 1 && github.ref == 'refs/heads/develop'
+          && (github.event_name == 'push' || inputs.head == github.sha)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: light checks of develop
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - name: Every part that had to run passed
         env:
           PLATFORM: ${{ needs.platform.result }}
           WEB: ${{ needs.web.result }}
+          BEGIN: ${{ needs.begin.result }}
         run: |
           # Every part runs on every run of the light check: a part whose work this run does not need (a push, a
           # dispatch on staging) decides so itself and ends green within seconds, since the release gate judges every
@@ -998,11 +957,171 @@ jobs:
           }
           verdict "platform tests" "$PLATFORM"
           verdict "web checks and release build" "$WEB"
+          verdict "earlier results" "$BEGIN"
           if [ -n "$failed" ]; then
             # the part's name, fixed words, for the description of the commit status of the last step
             echo "FAILED_PART=$failed" >> "$GITHUB_ENV"
             exit 1
           fi
+      # The statuses of the two lists (ADR-2559, amendment of 2026-12-27, point 3). The part `platform` judged them with
+      # a script of the branch, so its output is untrusted data: the ref says which verdicts are owed, the contexts are
+      # fixed, a state counts only out of the known words, and a description is one line of at most 140 characters. It
+      # runs after a failed part as well, and only when the static checks passed, so never after a failed head check.
+      - name: Post the verdicts on the two lists of the release gate
+        if: ${{ !cancelled() && needs.platform.result != 'cancelled' && needs.platform.outputs.static == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+          JUDGED: ${{ needs.platform.outputs.judged }}
+          JUDGED_IN: ${{ needs.platform.outputs.attempt }}
+        run: |
+          contexts=("heavy results check" "response times check")
+          case "$REF" in
+            refs/heads/staging | refs/heads/main) exit 0 ;;
+            refs/heads/develop | refs/heads/gh-readonly-queue/*) ;;
+            # the branch of a pull request owes the verdict on its rows as well (ADR-3478)
+            *) contexts+=("heavy test rows") ;;
+          esac
+          code=0
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          if [ "$JUDGED_IN" != "$GITHUB_RUN_ATTEMPT" ]; then
+            # a repeat without that part judged nothing again: a verdict that stands may be newer than its one
+            for try in 1 2 3; do
+              if standing=$(gh api --paginate "$api/commits/$COMMIT/status?per_page=100" \
+                --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+              if [ "$try" = 3 ]; then
+                echo "::error::the statuses of ${COMMIT} were not read, so no earlier verdict is posted over them"
+                exit 1
+              fi
+              sleep 2
+            done
+          fi
+          for context in "${contexts[@]}"; do
+            if grep -qxF -- "$context" <<< "$standing"; then
+              echo "the verdict ${context} of this commit stands"
+              continue
+            fi
+            state="" description=""
+            while IFS=$'\t' read -r name word text; do
+              if [ "$name" = "$context" ]; then state="$word" description="$text"; break; fi
+            done <<< "$JUDGED"
+            # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
+            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then continue; fi
+            case "$state" in
+              success | failure | error) ;;
+              *)
+                # none, or a state nobody knows; green without the verdict on the rows would say that none is missing
+                if [ "$context" = "heavy test rows" ]; then
+                  echo "::error::the lists have no verdict ${context}"
+                  code=1
+                else
+                  echo "::warning::the lists have no verdict ${context}"
+                fi
+                continue
+                ;;
+            esac
+            description="${description//[[:cntrl:]]/ }"
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$COMMIT" -f state="$state" -f context="$context" \
+                -f description="${description:0:140}" -f target_url="$url" > /dev/null; then
+                break
+              fi
+              if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
+                # nothing on the page of the pull request says that the rows are missing, so this job fails without it
+                echo "::error::the commit status ${context} (${state}) was not posted"
+                code=1
+              elif [ "$try" = 3 ]; then
+                echo "::warning::the commit status ${context} (${state}) was not posted"
+              else
+                sleep 2
+              fi
+            done
+          done
+          exit "$code"
+      # The result of the static checks as their commit status (ADR-2775): `success` when the step `static` of the part
+      # `platform` passed, also when a later step of it failed or it was cancelled after that; `cancelled` when it was
+      # cancelled before; else `failure`, also when a step before it failed. `FAILED_PART` names a part, so it is empty.
+      - name: Report the result of the static checks as a commit status
+        if: always() && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: platform-static / static (workflow_dispatch)
+          RESULT: >-
+            ${{ needs.platform.outputs.static == 'success' && 'success' || needs.platform.result == 'cancelled' &&
+            'cancelled' || 'failure' }}
+          HEAD_INPUT: ${{ inputs.head }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          OWN_JOB: ${{ needs.platform.outputs.job }}
+          FAILED_PART: ""
+        run: |
+          # ADR-2111: values come through env or a read of the run; a failed read only shortens the text
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          jobs="$api/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+          now=$(date -u +%s)
+          # the earliest start of the attempt's jobs that ran and the IDs of all its jobs; this job's ID is `OWN_JOB`
+          # (`job.check_run_id`, the ID the jobs API lists for this job)
+          read -r start ids < <(gh api "$jobs" \
+            --jq '([.jobs[] | select(.conclusion != "skipped") | .started_at // empty | fromdate] | min // "none") as $s
+              | "\($s) \([.jobs[].id | tostring] | join(" "))"' \
+            2> /dev/null || true) || true
+          if ! [[ "$start" =~ ^[0-9]+$ ]] || [ "$start" -gt "$now" ]; then start=""; fi
+          job="${OWN_JOB:-}"
+          if ! [[ "$job" =~ ^[0-9]+$ ]]; then job=""; fi
+          case "$RESULT" in
+            success)
+              state=success description=passed
+              if [ -n "$start" ]; then
+                took=$((now - start))
+                description="passed in $((took / 60)):$(printf %02d $((took % 60)))"
+              fi
+              ;;
+            failure)
+              state=failure description=failed
+              part="${FAILED_PART:-}"
+              if [ -z "$part" ] && [ -n "$job" ]; then
+                part=$(JOB_ID="$job" gh api "$jobs" --jq '[.jobs[] | select((.id | tostring) == $ENV.JOB_ID) | .steps[]?
+                  | select(.conclusion == "failure") | .name][0] // empty' 2> /dev/null || true)
+              fi
+              if [ -n "$part" ]; then description="failed: $part"; fi
+              ;;
+            cancelled)
+              state=error description=cancelled
+              tip=$(gh api "$api/git/ref/heads/$BRANCH" --jq .object.sha 2> /dev/null || true)
+              limit=""
+              read -ra list <<< "${ids:-}" || true
+              for one in "${list[@]}"; do
+                if [[ "$one" =~ ^[0-9]+$ ]] && [ -z "$limit" ]; then
+                  count=$(gh api "$api/check-runs/$one/annotations" \
+                    --jq '[.[] | select(.message | contains("exceeded the maximum execution time"))] | length' \
+                    2> /dev/null || true)
+                  if [[ "$count" =~ ^[1-9][0-9]*$ ]]; then limit=yes; fi
+                fi
+              done
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]] && [ "$tip" != "$sha" ]; then
+                description="cancelled by a newer commit"
+              elif [ -n "$limit" ]; then
+                description="cancelled by the time limit"
+              fi
+              ;;
+            *) state=error description="unknown result" ;;
+          esac
+          description="${description:0:140}"
+          for try in 1 2 3; do
+            if gh api -X POST "$api/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+              -f description="$description" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
+          exit 1
       # The result of a head of develop as the commit status `light checks of develop`, which auto-release-pr.yaml
       # posted `pending` on it (ADR-957, addendum "Every head of develop gets its light result"): the pull request
       # develop -> staging shows it, so a head without a finished run does not read as passed; that addendum names the

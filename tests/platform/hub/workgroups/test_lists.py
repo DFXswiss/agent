@@ -18,7 +18,7 @@ from agent_hub.events import paging
 from agent_hub.events.paging import encode_cursor
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS as MEASUREMENT_KEYS
-from agent_hub.workgroups import read
+from agent_hub.workgroups import read, totals
 from tests.platform.hub.conftest import CURRENT_RUNNER_VERSION
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
@@ -411,6 +411,7 @@ def test_every_page_of_org_devices_names_the_total(desk: Desk, monkeypatch: pyte
     hub counts at most one device more than `DEVICES_TOTAL_MAX`."""
     admin = desk.scene.admin.browser
     url = f"/v1/orgs/{desk.org}/devices"
+    totals.count(desk.hub.pool)
     assert "total" not in admin.get(url).json()
     first = admin.get(url, params={"limit": "1"}).json()
     rest = admin.get(url, params={"limit": "1", "before": first["next_before"]}).json()
@@ -431,6 +432,7 @@ def test_org_devices_with_and_without_the_retired_ones(desk: Desk) -> None:
     kept, gone = desk.scene.device.id, desk.scene.other_device.id
 
     def found(**params: str) -> tuple[set[str], int | None]:
+        totals.count(desk.hub.pool)
         body = admin.get(url, params=params).json()
         return {item["device_id"] for item in body["devices"]}, body.get("total")
 
@@ -458,6 +460,7 @@ def test_org_devices_of_a_kind_and_one_device_alone(world: World, fleet: Fleet) 
     url = f"/v1/orgs/{draft.id}/devices"
 
     def found(**params: str) -> tuple[list[str], int | None]:
+        totals.count(desk.hub.pool)
         body = browser.get(url, params=params).json()
         return [item["device_id"] for item in body["devices"]], body.get("total")
 
@@ -581,6 +584,7 @@ def test_every_page_of_the_candidates_names_the_total(
         platform_ready(fleet, desk)
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+    totals.count(desk.hub.pool)
     assert "total" not in founder.get(url).json()
     first = founder.get(url, params={"limit": "2"}).json()
     rest = founder.get(url, params={"limit": "2", "before": first["next_before"]}).json()

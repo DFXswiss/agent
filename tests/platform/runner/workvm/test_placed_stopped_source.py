@@ -22,7 +22,7 @@ from agent_runner.workvm import placed_source, records, remote
 from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, CallFailed, WorkVms
 
 from .kit import SESSION, START, World, session
-from .test_placed_source import ID, OTHER, HubSide, answer, live_session, recorded, rows, wire, world
+from .test_placed_source import ID, OTHER, HubSide, answer, live_session, older_hub, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT, B
 
 __all__ = ["world"]
@@ -366,6 +366,28 @@ def test_a_resume_goes_on_while_the_hub_gives_no_word(world: World) -> None:
         assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
         assert (len(hub.asked) - asked, hub.told) == (3, ["stop", "resume"])
         assert rows(world) == [("running", None, PLACEMENT, True)]
+
+    world.run(body)
+
+
+def test_a_resume_hears_that_its_vm_runs_through_a_hub_rolled_back(world: World) -> None:
+    """Review 2 of #4367 at 1b3c5a18: the polls of a resume named the scope past the fallback, so a hub rolled back to
+    before `work_start_scope` refused each of them, its word counted as none, and the resume ran into its time
+    (`RESUME_SECONDS`) and stopped the VM again. Each poll is sent once more without the scope
+    (`service.HubLink.start_request`), so the resume hears at once that its VM runs."""
+
+    async def body(vms: WorkVms) -> Keeping:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        placed.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        asked = len(hub.asked)
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert hub.told == ["stop", "resume"]
+        assert [(body["action"], body.get("scope")) for body in hub.asked[asked:]] == [("poll", "task"), ("poll", None)]
+        assert rows(world) == [("running", None, PLACEMENT, True)]
+        return hub
 
     world.run(body)
 

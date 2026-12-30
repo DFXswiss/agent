@@ -146,8 +146,11 @@ def poll(
     device: Actor | None = None,
     action: str = "poll",
     cpus: int = 1,
+    scope: str | None = "task",
 ) -> Any:
-    return scene.fleet.client(device or scene.short).post(PATH, json=sized(session, ticket, cpus, action=action)).json()
+    """One request of the session's work start; `scope` what the source names its VM for (None: none named)."""
+    body = sized(session, ticket, cpus, action=action, scope=scope)
+    return scene.fleet.client(device or scene.short).post(PATH, json=body).json()
 
 
 def report(scene: Moves, device: Actor, placement: str, event: str, reason: str | None = None) -> Any:
@@ -421,16 +424,105 @@ def cores(scene: Moves, session: str) -> list[tuple[Any, ...]]:
 @pytest.mark.parametrize("switches", [CAPPED], indirect=True)
 def test_a_larger_test_vm_is_placed_and_an_ordinary_larger_work_vm_nowhere(scene: Moves) -> None:
     """The state of `stg` and `prd` with #4319 (13-work-vm.md sections 12.0b and 12.2d): an ordinary work start above
-    one core is refused with the rule and placed nowhere; the test VM of a running `test.run` of the same size is
-    placed with its cores, which its target takes since #4329."""
+    one core is refused with the rule and placed nowhere; the test VM of a running `test.run` of the same size, named
+    so by its source (`scope` `run`), is placed with its cores, which its target takes since #4329."""
     _, session = scene.task(state="working")
     scene.desk.online(scene.short, FULL)
     assert poll(scene, session, cpus=4) == work_cap.start_refused(4, 1)
     assert placements(scene, session) == []
     operation(scene, session)
-    answer = poll(scene, session, 2, cpus=4)
+    answer = poll(scene, session, 2, cpus=4, scope="run")
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     assert cores(scene, session) == [(scene.room.id, 4)]
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+@pytest.mark.parametrize("scope", ["task", "session", "browser"])
+def test_an_ordinary_larger_work_vm_stays_refused_while_a_test_run_runs(scene: Moves, scope: str) -> None:
+    """The defect of #4329: a running `test.run` of the session lifted the rule for every start of the session, so an
+    ordinary work VM above one core was placed. Its source names what the VM is for: only the test VM (`run`) is
+    spared, an ordinary scope is refused with the rule and placed nowhere."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    operation(scene, session)
+    assert poll(scene, session, cpus=4, scope=scope) == work_cap.start_refused(4, 1)
+    assert placements(scene, session) == []
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+def test_a_test_vm_without_a_scope_is_judged_as_before_and_never_placed(scene: Moves) -> None:
+    """A runner of `KEPT_DISK_VERSION` that still holds the device state of an older hub names no scope (a rollback or
+    a new upgrade of the hub). Its test VM above the cap is judged by the running `test.run` alone, as an older
+    runner's, and granted on its own device - never placed, neither on `B` with room nor on `A` itself; without the
+    `test.run` the same start is refused with the rule."""
+    _, session = scene.task(state="working")
+    assert poll(scene, session, cpus=4, scope=None) == work_cap.start_refused(4, 1)
+    operation(scene, session)
+    busy(scene, scene.short, 1)  # `B` is the less occupied device: a placement would go there
+    assert poll(scene, session, 2, cpus=4, scope=None)["state"] in ("grant", "waiting", "moving")
+    assert placements(scene, session) == []
+
+
+def test_an_unscoped_poll_of_a_placed_ticket_withdraws_the_unstarted_placement(scene: Moves) -> None:
+    """A start placed while its source named its scope and polled without it afterwards (its runner read the device
+    state of another hub version meanwhile) is settled as the poll of a caller without `work.placed`: its unstarted
+    placement ends `withdrawn`, the ticket is judged anew on the caller's own device, and nothing new is placed."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, FULL)
+    answer = poll(scene, sub)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert poll(scene, sub, scope=None) == {"state": "waiting"}
+    assert placements(scene, sub) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
+    assert report(scene, scene.room, answer["placement_id"], "accepted").json() == {"state": "cancelled"}
+    assert poll(scene, sub, scope=None)["state"] == "waiting"  # judged anew on `A`, nothing placed
+    assert placements(scene, sub) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+def test_a_test_vm_without_its_test_run_is_refused(scene: Moves) -> None:
+    """The word of the source alone lifts nothing: `run` without a running `test.run` of the session is refused."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    assert poll(scene, session, cpus=2, scope="run") == work_cap.start_refused(2, 1)
+    assert placements(scene, session) == []
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+@pytest.mark.parametrize("cpus", [2, 4])
+def test_the_placement_keeps_the_scope_for_its_target(scene: Moves, cpus: int) -> None:
+    """A placed test VM keeps the word of its source, and the target's order names it (`work_placements`, `scope`)."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    operation(scene, session)
+    answer = poll(scene, session, cpus=cpus, scope="run")
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert scene.desk.rows("SELECT scope, cpus FROM hub.work_placement WHERE session_id = %s", session) == [
+        ("run", cpus)
+    ]
+    orders = scene.fleet.client(scene.room).get(STATE).json()["work_placements"]
+    assert [(item["placement_id"], item["scope"]) for item in orders] == [(answer["placement_id"], "run")]
+
+
+@pytest.mark.parametrize("scope", ["task", "session", "browser"])
+def test_an_ordinary_placement_names_its_scope(scene: Moves, scope: str) -> None:
+    """An ordinary placed VM keeps its scope too, and its target's order names it."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    answer = poll(scene, session, scope=scope)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    state = scene.fleet.client(scene.room).get(STATE).json()
+    assert state["work_start_scope"] is True
+    [order] = state["work_placements"]
+    assert order["scope"] == scope
+
+
+def test_a_scope_belongs_to_a_work_start_only(scene: Moves) -> None:
+    """`scope` names what a work VM is for; on another kind it is no valid request."""
+    _, session = scene.task(state="working")
+    body = {**sized(session, 1, 1, kind="ci"), "scope": "run"}
+    response = scene.fleet.client(scene.short).post(PATH, json=body, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 @pytest.mark.parametrize("switches", [CAPPED], indirect=True)
@@ -444,7 +536,7 @@ def test_a_runner_before_the_repair_starts_its_larger_test_vm_on_its_own_device(
     operation(scene, session)
     runs(scene, scene.short, version)
     scene.desk.offline(scene.room)
-    assert poll(scene, session, cpus=4) == {"state": "grant"}
+    assert poll(scene, session, cpus=4, scope=None) == {"state": "grant"}
     assert placements(scene, session) == []
 
 
@@ -456,13 +548,13 @@ def test_a_target_before_the_repair_gets_no_larger_test_vm(scene: Moves) -> None
     operation(scene, session)
     runs(scene, scene.room, BEFORE_REPAIR)
     scene.desk.online(scene.short, FULL)
-    assert waits(poll(scene, session, cpus=4)) == ("waiting", starts.DISK)
+    assert waits(poll(scene, session, cpus=4, scope="run")) == ("waiting", starts.DISK)
     assert placements(scene, session) == []
     runs(scene, scene.room, KEPT_DISK_VERSION)
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
-    answer = poll(scene, session, cpus=4)
+    answer = poll(scene, session, cpus=4, scope="run")
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     assert cores(scene, session) == [(scene.room.id, 4)]
 

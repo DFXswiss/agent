@@ -16,8 +16,11 @@ The merge conditions stay as they are: a refusal of the same head orders nothing
 
 from __future__ import annotations
 
+import bisect
+import contextlib
 import inspect
 import itertools
+import math
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -26,7 +29,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, store
+from agent_hub.automerge import hubdecide, hubfacts, store, unlinked
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
@@ -556,8 +559,10 @@ def test_a_pass_takes_at_most_scan_limit_due_ones_in_their_place(monkeypatch: py
 def test_a_wake_keeps_the_order_in_which_the_woken_ones_were_due(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #4209 at 75dffb98, merge blocker 1: a write (`again`) makes the pull requests it concerns due now in
     the order they were due before - the longest due first -, behind one never decided, so it never puts a woken one
-    behind one that stood after it."""
+    behind one that stood after it. The turns of the process start after those written here, as when the test is the
+    first of its worker."""
     monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
+    monkeypatch.setattr(hubdecide, "_TURNS", itertools.count(5))
     now = parse_time("2026-12-28T10:00:00.000Z")
     second = timedelta(seconds=1)
     never, waiting, longer, due_again = ((uuid4(), number) for number in range(4))
@@ -1121,15 +1126,28 @@ def test_a_new_build_of_a_due_pull_request_skips_none_of_its_links() -> None:
 
 
 OLD_BUILD, NEW_BUILD = NOW - timedelta(minutes=10), NOW - timedelta(minutes=5)
-OUTCOMES = ("ordered", "live", "waiting", "split", "not reached", "ended")
-"""What one pass did with the pull request: handed an attempt over; went through it and saw a live attempt; went
-through it (it waits); decided one of its two links; took it and reached none; took the outcome of an attempt."""
-BUILDS = ((OLD_BUILD, OLD_BUILD), (OLD_BUILD, NEW_BUILD), (NEW_BUILD, NEW_BUILD))
-"""The builds the older and the newer pass read: a newer snapshot never reads an older build."""
+OUTCOMES = ("ordered", "live", "waiting", "refused", "split", "not reached", "ended", "removed")
+"""What one pass did with the pull request of the links `FIRST` and `SECOND`: handed the attempt of `SECOND` over; went
+through it and saw a live attempt (of `SECOND`); went through it without an order (it waits); went through it and the
+executor's queue refused the hand-over of `SECOND` (rolled back, `_unhanded_order`); decided `FIRST`, then a lock at
+`SECOND` ended it (or `DECIDE_PER_PASS`, its share of `HAND_OVERS_PER_PASS`); a lock at `FIRST` ended it before any
+link; took the outcome of `FIRST` and the queue refused the hand-over of `SECOND` (Review 2 of #4320, finding 2); read
+it no longer finished (a pull request merged, closed or pushed over)."""
+LOWER_NEWER = (NEW_BUILD, OLD_BUILD)
+BUILDS = ((OLD_BUILD, OLD_BUILD), (OLD_BUILD, NEW_BUILD), (NEW_BUILD, NEW_BUILD), LOWER_NEWER)
+"""The builds the pass of the lower and the pass of the higher mark read. A pass takes its mark before its snapshot
+begins, so the lower mark may read the newer build (`LOWER_NEWER`): its snapshot began after the build's commit, and
+then the build's own pass takes a mark above both (`Waiting` rule 1), the third pass of `THIRD`."""
+THIRD = ("first", "between", "last")
+"""Where the third pass of `LOWER_NEWER` settles among the other two: the build's own pass of the newer build, which a
+lock ended before its first link (`not reached`, the outcome that writes least)."""
 STARTS = ("none", "due now", "due again")
+NAMED = ("none", "older", "newer")
+"""Which pass is a build's own pass (`Read.named`, `decide_finished` with `pulls`): its build may carry facts under the
+same build time (`hubfacts._carry` after the hub's Ready), so on the same build it is a carried Ready."""
 
 
-def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Any], set[Any], set[Any]]:
+def one_pass(pull: Any, outcome: str, built: Any, *, named: bool) -> tuple[Any, set[Any], set[Any], set[Any]]:
     """The read, the links decided, the pull requests ordered and those whose outcome was taken of one pass."""
     found = [(FIRST, built, pull), (SECOND, built, pull)]
     decided = {FIRST, SECOND}
@@ -1138,7 +1156,13 @@ def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Any], set[An
     elif outcome == "not reached":
         decided = set()
     live = {pull} if outcome == "live" else set()
-    read = hubdecide.Read(taken=[pull], pulled={pull: built}, found=found, examined={pull: {FIRST, SECOND}}, live=live)
+    # develop before Review 2 of #4320 has no `named`: there every pass reads as a sweep
+    extra: dict[str, Any] = {"named": named} if "named" in hubdecide.Read.__dataclass_fields__ else {}
+    if outcome == "removed":
+        read = hubdecide.Read(taken=[pull], **extra)
+    else:
+        examined = {pull: {FIRST, SECOND}}
+        read = hubdecide.Read(taken=[pull], pulled={pull: built}, found=found, examined=examined, live=live, **extra)
     return read, decided, {pull} if outcome == "ordered" else set(), {pull} if outcome == "ended" else set()
 
 
@@ -1153,78 +1177,150 @@ def kind(entry: Any) -> str:
     return "due again" if entry.until <= NOW else "waits"
 
 
-def interleaved(start: str, older: str, newer: str, builds: Any, *, older_first: bool) -> tuple[Any, Any]:
-    """Two passes that overlap - both marks before both settlings - settled in one order: the entry before and after."""
+def marked(pull: Any, *, named: bool) -> int:
+    """The mark a pass takes before its snapshot (`_mark`); a build's own pass names its pull request, whose skipped
+    links its mark voids (`Waiting` rule 7, the carry revision; develop before it names none)."""
+    if named and "carried" in inspect.signature(hubdecide._mark).parameters:
+        return hubdecide._mark([pull])
+    return hubdecide._mark()
+
+
+def interleaved(
+    start: str, older: str, newer: str, builds: Any, *, older_first: bool, named: str = "none", third: str | None = None
+) -> tuple[Any, Any, bool]:
+    """Two passes that overlap - both marks before both settlings - settled in one order, and the third pass of
+    `THIRD` where `third` says where it settles: the entry before and after, and whether a pass whose mark is below a
+    build's own pass wrote skipped links on the way, which a sweep reading at that moment would skip although the build
+    may carry new facts under the same build time (`Waiting` rules 7 and 8, Review 2 of #4426)."""
     hubdecide.WAITING.clear()
+    hubdecide._GONE.clear()
     pull = (uuid4(), 1)
     if start != "none":
         due_again: dict[str, Any] = {"again": True, "until": NOW - timedelta(seconds=1)} if start == "due again" else {}
         hubdecide.WAITING[pull] = hubdecide.Waiting(OLD_BUILD, next(hubdecide._TURNS), **due_again)
     before = hubdecide.WAITING.get(pull)
     generation = hubdecide._generation()
-    first = (one_pass(pull, older, builds[0]), hubdecide._mark())
-    passes = [first, (one_pass(pull, newer, builds[1]), hubdecide._mark())]
+    first = (one_pass(pull, older, builds[0], named=named == "older"), marked(pull, named=named == "older"))
+    second = (one_pass(pull, newer, builds[1], named=named == "newer"), marked(pull, named=named == "newer"))
+    passes = [first, second] if older_first else [second, first]
+    if third is not None:  # the build's own pass of the newer build, its mark above both
+        carried = (one_pass(pull, "not reached", NEW_BUILD, named=True), marked(pull, named=True))
+        passes.insert(THIRD.index(third), carried)
+    carries = [mark for (read, *_rest), mark in passes if read.named]
     with_ended = "ended" in inspect.signature(hubdecide._settle).parameters  # develop has no `ended`
-    for (read, decided, ordered, ended), mark in passes if older_first else passes[::-1]:
+    stale = False
+    for (read, decided, ordered, ended), mark in passes:
         extra: dict[str, Any] = {"ended": ended} if with_ended else {}
+        cached: frozenset[Any] = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
         hubdecide._settle(read, decided, ordered, NOW, generation, mark=mark, **extra)
-    return before, hubdecide.WAITING.get(pull)
+        written: frozenset[Any] = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
+        stale = stale or (bool(written) and written != cached and any(mark < carry for carry in carries))
+    return before, hubdecide.WAITING.get(pull), stale
 
 
-def broken(start: str, older: str, newer: str, builds: Any, *, before: Any, entry: Any) -> list[str]:
-    """The invariants the entry breaks after both passes."""
-    found, top = kind(entry), max(builds)
+def broken(
+    start: str, older: str, newer: str, builds: Any, *, before: Any, entry: Any, named: str, third: str | None = None
+) -> list[str]:
+    """The invariants the entry breaks after the passes and in the sweep after them (`next_sweep`)."""
+    passes = ((older, builds[0]), (newer, builds[1]), *((("not reached", NEW_BUILD),) if third else ()))
+    read = [built for outcome, built in passes if outcome != "removed"]
+    top = max(read) if read else OLD_BUILD
+    attempt = "ordered" in (older, newer) or newer == "live"
+    if entry is None:
+        # only the newest read may find it no longer finished, and never while an attempt handed over is live
+        return [] if newer == "removed" and older != "ordered" and third is None else ["disappeared"]
+    found = kind(entry)
     held = {"live", "due now"}
     out: list[str] = []
-    if entry is None:
-        return ["disappeared"]
-    if ("ordered" in (older, newer) or newer == "live") and found not in held:
+    if attempt and found not in held:
         out.append("live attempt forgotten")
     if newer == "split" and found not in held:
         out.append("newer result lost")
     if not entry.live and entry.built < top:
         out.append("older build written back")
-    newly = start == "none" or top > OLD_BUILD
+    newly = start == "none" or top > OLD_BUILD or named == "newer"
     if newer in ("split", "not reached") and newly and found not in held:
         out.append("newly built one not due now")
+    if named == "newer" and newer in ("split", "not reached") and found == "waits":
+        out.append("carried Ready made to wait")  # Review 2 of #4320, finding 3
     if older == "split" and newer == "not reached" and builds[0] == builds[1] and found not in held:
         out.append("split not due now")
     # a link the next sweep skips was decided by a pass on the entry's build
-    passes = ((older, builds[0]), (newer, builds[1]))
     allowed = {key for outcome, built in passes if built == entry.built for key in links(outcome)}
     if not entry.decided <= allowed:
         out.append("decided on another build")
-    unreached = older == newer == "not reached" and builds == (OLD_BUILD, OLD_BUILD)
+    unreached = older == newer == "not reached" and builds == (OLD_BUILD, OLD_BUILD) and named == "none"
     if unreached and before is not None and (found, entry.turn) != (kind(before), before.turn):
         out.append("not reached but moved")
+    if attempt:
+        out += next_sweep(entry, top)
+    return out
+
+
+def next_sweep(entry: Any, top: Any) -> list[str]:
+    """The sweep after both passes, once the attempt of `SECOND` ended (Review 2 of #4320, finding 2): `_asked_live`
+    makes a live entry due now, so the sweep must take it and read `SECOND`, which `_candidates` skips while the entry
+    names it decided on the build it reads (`top`) in the same generation (`Waiting.decided`)."""
+    if entry.live:
+        entry = entry._replace(live=False, turn=next(hubdecide._TURNS))  # `_asked_live`: the attempt ended
+    out: list[str] = []
+    if not hubdecide._due(entry, NOW):
+        out.append("ended attempt waits")
+    same = (entry.generation, entry.built) == (hubdecide._generation(), top)
+    if same and SECOND in entry.decided:
+        out.append("ended attempt skipped")
     return out
 
 
 def links(outcome: str) -> set[Any]:
     """The links a pass with this outcome decided (`one_pass`)."""
-    return {"split": {FIRST}, "not reached": set()}.get(outcome, {FIRST, SECOND})
+    return {"split": {FIRST}, "not reached": set(), "removed": set()}.get(outcome, {FIRST, SECOND})
+
+
+def overlaps() -> Iterator[tuple[str, str, str, Any, bool, str, str | None]]:
+    """Every scene of `test_two_overlapping_passes_keep_every_invariant`: start, outcomes, builds, order, named pass and
+    the place of the third pass, which comes only where the lower mark read the newer build (`LOWER_NEWER`). The lower
+    mark may be a build's own pass there too: the pass of the older build takes its mark after that build's commit, and
+    its snapshot may begin after the newer build's commit, while the higher mark's began before it (Review 1 and 2 of
+    #4426)."""
+    for start, older, newer, builds, older_first, named in itertools.product(
+        STARTS, OUTCOMES, OUTCOMES, BUILDS, (True, False), NAMED
+    ):
+        for third in THIRD if builds == LOWER_NEWER else (None,):
+            yield start, older, newer, builds, older_first, named, third
 
 
 @pytest.mark.usefixtures("woken")
 def test_two_overlapping_passes_keep_every_invariant() -> None:
-    """Review 1 of #4320 at 2fed9df8: every order of two passes that overlap for one pull request - each with an
-    outcome of `OUTCOMES` on the same or a newer build (`BUILDS`), from no entry, one due now or one due again - keeps
-    the invariants: a live attempt is never forgotten, a newer snapshot's result is never lost to an older one, a newer
-    build is never replaced by an older one, a split or newly built one is due now, nothing disappears, and a pass that
-    reached nothing moves nothing. Red at 3eb9e02f (a newer split lost, not reached but moved) and at 2fed9df8 (an
-    attempt handed over forgotten, an older build written back). Prints both orders from one due now on one build."""
+    """Review 1 of #4320 at 2fed9df8 and Review 2 of #4320: every order of two passes that overlap for one pull request
+    - each with an outcome of `OUTCOMES` (locks at each of its two places, refused hand-overs, an outcome taken, a pull
+    request removed) on the same or a newer build (`BUILDS`), either of them a build's own pass (`NAMED`, on the same
+    build a carried Ready), from no entry, one due now or one due again - and the sweep after them (`next_sweep`) keep
+    the invariants: a live attempt is never forgotten and its end is neither skipped nor left to wait, a newer
+    snapshot's result is never lost to an older one, a newer build is never replaced by an older one, a split or newly
+    built one is due now, a carried Ready never waits, nothing disappears that the newer read found, and a sweep that
+    reached nothing moves nothing. Red at 3eb9e02f (a newer split lost, not reached but moved), at 2fed9df8 (an attempt
+    handed over forgotten, an older build written back) and at b1ad6ace (an ended attempt skipped, a carried Ready made
+    to wait, an entry an older read removed). Where the lower mark read the newer build, the build's own pass of that
+    build settles as a third one in each place (`THIRD`, Review 1 of #4391). After every settling no pass whose mark is
+    below a build's own pass has written skipped links, also where the pull request had no entry (Review 2 of #4426,
+    red before `Waiting` rule 8). Prints both orders from one due now on one build."""
     failures: list[str] = []
     table: dict[tuple[bool, str, str], str] = {}
-    for start, older, newer, builds, older_first in itertools.product(
-        STARTS, OUTCOMES, OUTCOMES, BUILDS, (True, False)
-    ):
-        before, entry = interleaved(start, older, newer, builds, older_first=older_first)
-        if start == "due now" and builds == (OLD_BUILD, OLD_BUILD):
+    for start, older, newer, builds, older_first, named, third in overlaps():
+        before, entry, stale = interleaved(
+            start, older, newer, builds, older_first=older_first, named=named, third=third
+        )
+        if start == "due now" and builds == (OLD_BUILD, OLD_BUILD) and named == "none":
             table[(older_first, older, newer)] = kind(entry)
-        for invariant in broken(start, older, newer, builds, before=before, entry=entry):
+        found = broken(start, older, newer, builds, before=before, entry=entry, named=named, third=third)
+        for invariant in found + (["skipped links from before a carry"] if stale else []):
             build = {OLD_BUILD: "same", NEW_BUILD: "both newer"}[builds[0]] if builds[0] == builds[1] else "newer"
+            build = "lower mark newer" if builds == LOWER_NEWER else build
             first = "older first" if older_first else "newer first"
-            failures.append(f"{invariant}: from {start}, older {older}, newer {newer}, {build} build, {first}")
+            of = "" if named == "none" else f", the {named} a build's pass"
+            of += "" if third is None else f", the third settles {third}"
+            failures.append(f"{invariant}: from {start}, older {older}, newer {newer}, {build} build, {first}{of}")
     for older_first in (True, False):
         print(f"interleavings: {'older' if older_first else 'newer'} pass settles first (rows older, columns newer)")
         for older in OUTCOMES:
@@ -1234,6 +1330,212 @@ def test_two_overlapping_passes_keep_every_invariant() -> None:
     for failure in failures[:24]:
         print(f"interleavings: {failure}")
     assert failures == []
+
+
+class _Reads:
+    """A connection for the reads of a pass (`_named`, `_LINKS_OF`, `_LIVE_OF`) over pull requests in memory: their
+    builds and their links to decide, none live; `tried` names the links `sweeps_until` tried, in order."""
+
+    def __init__(self) -> None:
+        self.built: dict[Any, Any] = {}
+        self.links: dict[Any, list[str]] = {}
+        self.rows: list[Any] = []
+        self.tried: list[str] = []
+
+    def execute(self, text: str, values: Any = None) -> Any:
+        named = list(zip(values["repos"], values["numbers"], strict=True)) if isinstance(values, dict) else []
+        if text == hubdecide._LINKS_OF:
+            rows = [
+                ("wg", 1, tag, turn, *pull)
+                for turn, pull in enumerate(named, start=1)
+                for tag in self.links.get(pull, [])
+            ]
+            self.rows = rows[: values["limit"]]
+        elif text == hubdecide._LIVE_OF:
+            self.rows = []
+        else:  # `_named`; `SNAPSHOT` and `NO_JIT` name nothing
+            self.rows = [(*pull, self.built[pull], True) for pull in named if pull in self.built]
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return self.rows
+
+
+def sweeps_until(monkeypatch: pytest.MonkeyPatch, reads: _Reads, before: Any) -> int | None:
+    """Sweeps of `decide_finished` over `reads` until its link `ready` is handed over, at most `CONTENDED_SWEEPS`;
+    `before` runs before each sweep. A link `contended...` meets another transaction's lock at every try, a link
+    `refused...` is a hand-over the executor's queue refuses (counted against `HAND_OVERS_PER_PASS`), `ready` is
+    handed over."""
+
+    @contextlib.contextmanager
+    def transaction(_pool: Any) -> Iterator[_Reads]:
+        yield reads
+
+    def decide(_pool: Any, key: Any, _now: Any, tried: list[bool], **_kwargs: Any) -> list[str] | None:
+        reads.tried.append(key[2])
+        if key[2].startswith("contended"):
+            raise psycopg.errors.LockNotAvailable("held")
+        tried.append(True)
+        if key[2].startswith("refused"):
+            return None
+        for links in reads.links.values():
+            if key[2] in links:
+                links.remove(key[2])  # handed over: its attempt is live, no link to decide
+        return ["ordered"]
+
+    monkeypatch.setattr("agent_hub.db.pool.transaction", transaction)
+    monkeypatch.setattr(policy, "hands_over", lambda: True)  # the module `hubdecide` imports as `merging_policy`
+    monkeypatch.setattr(hubdecide, "_scan", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(hubdecide, "_asked_live", lambda *_args: None)
+    monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([], []))
+    monkeypatch.setattr(unlinked, "decide", lambda *_args: 0)
+    monkeypatch.setattr(hubdecide, "_decided", decide)
+    for sweep in range(1, CONTENDED_SWEEPS + 1):
+        before(sweep)
+        if hubdecide.decide_finished(None, lambda: NOW):
+            return sweep
+    return None
+
+
+CONTENDED_SWEEPS = 10
+"""The most sweeps of `sweeps_until`: one that has not handed the ready one over by then is printed as never."""
+
+
+@pytest.mark.usefixtures("woken")
+def test_a_lock_or_refusals_at_the_newest_place_never_end_the_pass_for_the_longest_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #4320, finding 1: the newest build takes the first place of every sweep (`_taken`). The longest due
+    behind it is handed over in the first sweep all the same, when the newest one's link meets another transaction's
+    lock in every sweep (lock), and when a new newest build with ten links whose hand-overs the queue refuses comes
+    before every sweep (refusals). Red at b1ad6ace: the lock ended every pass and the refusals took all ten tries, so
+    the ready one was never handed over. The newest one set aside at its lock tries no further link of it while the
+    longest due is handed over (Review 2 of #4391). Prints the sweeps of each scene."""
+    older = (uuid4(), 1)
+    scenes: dict[str, int | None] = {}
+    reads = _Reads()
+    reads.built[older], reads.links[older] = OLD_BUILD, ["ready"]
+    newest = (uuid4(), 2)
+    reads.built[newest], reads.links[newest] = NEW_BUILD, ["contended", "behind"]
+    hubdecide.WAITING.update({older: hubdecide.Waiting(OLD_BUILD, 1), newest: hubdecide.Waiting(NEW_BUILD, 2)})
+    scenes["lock"] = sweeps_until(monkeypatch, reads, lambda _sweep: None)
+    set_aside = reads.tried
+    hubdecide.WAITING.clear()
+    reads = _Reads()
+    reads.built[older], reads.links[older] = OLD_BUILD, ["ready"]
+    hubdecide.WAITING[older] = hubdecide.Waiting(OLD_BUILD, 1)
+
+    def newer_build(sweep: int) -> None:
+        pull, built = (uuid4(), 100 + sweep), NEW_BUILD + timedelta(seconds=sweep)
+        reads.built[pull] = built
+        reads.links[pull] = [f"refused-{sweep}-{link}" for link in range(hubdecide.HAND_OVERS_PER_PASS)]
+        hubdecide.WAITING[pull] = hubdecide.Waiting(built, next(hubdecide._TURNS))
+
+    scenes["refusals"] = sweeps_until(monkeypatch, reads, newer_build)
+    print()
+    for scene, taken in scenes.items():
+        print(f"sweeps: {scene} {'never' if taken is None else taken}")
+    assert scenes == {"lock": 1, "refusals": 1}
+    assert set_aside == ["contended", "ready"]
+
+
+@pytest.mark.usefixtures("woken")
+@pytest.mark.parametrize("start", ["split cache", "no entry"])
+@pytest.mark.parametrize("named_first", [True, False], ids=["build's pass settles first", "sweep settles first"])
+def test_a_carried_ready_voids_the_links_a_split_cached_before_it(named_first: bool, start: str) -> None:
+    """Review 2 of #4391: a sweep split the pull request and cached its first link (`Waiting.decided`); then the hub's
+    Ready is carried under the same build time (`hubfacts._carry`) and the build's own pass takes its mark while a sweep
+    that read before the carry still runs. That sweep settles after the mark and writes no cache back, and a newer
+    sweep that reads before the build's pass settles skips no link (`Waiting` rule 7). The build's pass meets a lock,
+    the newer sweep one at its first link, and in either order of their settling the pull request is due now with no
+    link counted as decided, so the link decided before the carry is decided again and nothing waits `TRIED_SECONDS`
+    on the carried Ready. Red before the carry revision: the older sweep restored the cache, the newer one skipped
+    `FIRST`. Review 2 of #4426: the same three passes where the pull request had no entry when the carry took its mark,
+    so the older sweep enters it first (`Waiting` rule 8); red before rule 8, as the older sweep entered `FIRST`."""
+    pull = (uuid4(), 1)
+    reads: Any = _Reads()
+    reads.built[pull], reads.links[pull] = NOW, ["first", "second"]
+    generation = hubdecide._generation()
+    if start == "split cache":
+        hubdecide._settle(split(pull), {FIRST}, set(), NOW, generation, mark=hubdecide._mark())
+        assert hubdecide.WAITING[pull].decided == frozenset({FIRST})
+    older = hubdecide._mark()  # a sweep that read before the carry and split the pull request as well
+    carried = marked(pull, named=True)  # the build's own pass after the carried Ready
+    hubdecide._settle(split(pull), {FIRST}, set(), NOW, generation, mark=older)
+    assert hubdecide.WAITING[pull].decided == frozenset()
+    newer = hubdecide._mark()
+    read = hubdecide._candidates(reads, NOW, None)
+    assert (read.before, [key for key, _built, _pull in read.found]) == ({}, [FIRST, SECOND])
+    named = hubdecide.Read(taken=[pull], pulled={pull: NOW}, examined={pull: {FIRST, SECOND}}, named=True)
+    passes = [(named, carried), (read, newer)]
+    for settling, mark in passes if named_first else passes[::-1]:
+        hubdecide._settle(settling, set(), set(), NOW, generation, mark=mark)
+    entry = hubdecide.WAITING[pull]
+    assert (kind(entry), entry.decided) == ("due now", frozenset())
+
+
+@pytest.mark.usefixtures("woken")
+def test_the_marks_of_pull_requests_without_an_entry_are_bounded_and_never_let_a_pass_skip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`Waiting` rule 8: at most `WAITING_MAX` pull requests keep marks without an entry, the oldest is forgotten into
+    the floor of all, so an older pass then enters the forgotten one due now without skipped links - it decides again
+    and never skips -, and the marks leave once an entry is made."""
+    monkeypatch.setattr(hubdecide, "WAITING_MAX", 1)
+    first, second = (uuid4(), 1), (uuid4(), 2)
+    generation, older = hubdecide._generation(), hubdecide._mark()
+    carried = hubdecide._mark([first, second])
+    assert ({second: carried}, [carried]) == (hubdecide._GONE, hubdecide._GONE_FLOOR)
+    hubdecide._settle(split(first), {FIRST}, set(), NOW, generation, mark=older)
+    entry = hubdecide.WAITING[first]
+    assert (kind(entry), entry.decided, entry.settled) == ("due now", frozenset(), carried)
+    monkeypatch.setattr(hubdecide, "WAITING_MAX", 2)  # room for both entries
+    hubdecide._settle(split(second), {FIRST}, set(), NOW, generation, mark=hubdecide._mark())
+    assert hubdecide.WAITING[second].decided == frozenset({FIRST})  # a newer pass caches as before
+    assert not hubdecide._GONE
+
+
+class _Keys:
+    """A connection for the windows of `_scan` (`_window`) over `count` finished keys of one statement's index."""
+
+    def __init__(self, count: int) -> None:
+        self.keys = [(UUID(int=1), number) for number in range(1, count + 1)]
+        self.rows: list[Any] = []
+
+    def execute(self, _text: str, values: dict[str, Any]) -> Any:
+        start = bisect.bisect_right(self.keys, (values["after_repo"], values["after_number"]))
+        window = self.keys[start : start + hubdecide.FINISHED_WINDOW_LIMIT]
+        self.rows = [(repo, number, NOW, True) for repo, number in window]
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return self.rows
+
+
+@pytest.mark.parametrize("count", [450, 500, 501, 12_500])
+def test_a_round_takes_the_sweeps_the_text_names(monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    """Review 2 of #4320, finding 4: a key of `count` finished ones is found again after at most
+    ceil((floor(count / 100) + 1) / 5) sweeps (`_FINISHED_AFTER`), since a round ends at its first short window, an
+    empty one when `count` is a multiple of 100: 500 keys take 2, as key 500 of the second round comes in sweep three,
+    and 12,500 take 26, not ceil(count / 500). Prints the sweeps of each size."""
+    monkeypatch.setattr(hubdecide, "_FINISHED_AFTER", {})
+    monkeypatch.setattr(hubdecide, "_statements", lambda: ("pulls",))
+    found: list[set[Any]] = []
+    monkeypatch.setattr(hubdecide, "_enter", lambda pulls, *_args: found.append(set(pulls)))
+    named = max(1, math.ceil((count // hubdecide.FINISHED_WINDOW_LIMIT + 1) / hubdecide.WINDOWS_PER_SWEEP))
+    connection = _Keys(count)
+    for _sweep in range(4 * named + 2):
+        hubdecide._scan(connection, NOW)  # type: ignore[arg-type]
+    gaps = []
+    for key in connection.keys:
+        sweeps = [sweep for sweep, pulls in enumerate(found, start=1) if key in pulls]
+        assert sweeps[0] <= named
+        gaps.append(max(later - earlier for earlier, later in itertools.pairwise(sweeps)))
+    print()
+    print(f"rounds: {count} keys, found again after at most {max(gaps)} sweeps, the text names {named}")
+    if count == 500:
+        assert [sweep for sweep, pulls in enumerate(found, start=1) if (UUID(int=1), 500) in pulls][:2] == [1, 3]
+    assert max(gaps) == named
 
 
 @pytest.mark.usefixtures("woken")

@@ -314,7 +314,7 @@ session also shows why it runs on its subscription.)
   (until the latest reset of its full windows, or by its latest limit).
   `GET /v1/me/subscriptions` names the same state
   for every subscription record of the caller (`state {usable, binding, release}`), always over the windows its
-  reading shows (for the own subscription those of the newest measuring device, with its latest limit), so the page "My
+  reading shows (for the own subscription with its latest limit; which windows stand after the reports of several devices is one rule for every subscription, [02-data-model](../spec/02-data-model.md) `quota_unreadable`, 2026-12-29), so the page "My
   subscriptions" counts "usable now" and the next release by the rule of this summary (its card on the home page is
   gone since [ADR-642](642-every-view-in-one-place.md), 2026-12-04).
   Shares are shown as

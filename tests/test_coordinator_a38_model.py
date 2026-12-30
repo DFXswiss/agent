@@ -173,7 +173,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Store, Any, Fa
     patch_account_runners(monkeypatch, fake)
     patch_run_bounded(monkeypatch, fake)
     patch_execute_github(monkeypatch)
-    fake.pr["statusCheckRollup"] = [{"name": "tests", "conclusion": "success", "status": "completed"}]
+    fake.pr["statusCheckRollup"] = [{"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}]
     fake.workflow_runs = [{
         "id": 1, "path": ".github/workflows/ci.yml", "event": "pull_request",
         "head_sha": fake.head, "status": "completed", "conclusion": "success", "run_attempt": 1,

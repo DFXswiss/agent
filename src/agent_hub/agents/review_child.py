@@ -77,7 +77,7 @@ from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, review2_fallback
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.review2_fallback import Fallback
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS, SUBAGENT_RETRY
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS, SUBAGENT_RETRY
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 
@@ -354,8 +354,9 @@ def usable(
 def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
     """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
     organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
-    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
-    of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
+    the family - its subscription and its API key (`access.has_record`; of the subscription's kind also a further
+    record of the own sessions). The one source of that reason for the live read of
+    `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
     family = FAMILY_OF[program]
     subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
     api_key = combinations.find(program, family, combinations.API_KEY)
@@ -415,6 +416,9 @@ def _access(
     the pool alone that no device can start stays among them without a device, also where the organization has no
     platform device or none that opens it: it serves nobody, and the answer is `no_device`.
 
+    The owner's further records of the own sessions (`access.own_serving`) are own ones like the marked one, whether
+    there is one or not, on the devices that take such records (`_own_records`).
+
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both.
 
     A reviewer of the first program is judged by the same rule for its devices (`opened`); no record of that program
@@ -433,6 +437,8 @@ def _access(
     placed, own = _Placed(connection, org, family, owner=owner, admin_on=admin_on), _Own()
     if subscribed and access.has_record(connection, owner, kind):
         own = _own_login(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on)
+    if subscribed and now is not None and not placed.everywhere():
+        own = own.beside(_own_records(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now))
     quota = own.quota
 
     @cache
@@ -574,6 +580,13 @@ class _Own:
     within: frozenset[str] | None = None
     """The only devices an organization's records may serve on, those where it gives way; None: every one."""
 
+    def beside(self, other: _Own) -> _Own:
+        """What both leave together: a device each of them leaves."""
+        parts = [item.within for item in (self, other) if item.within is not None]
+        within = frozenset.intersection(*parts) if parts else None
+        barred = self.barred or other.barred or (within is not None and not within)
+        return _Own(self.quota or other.quota, barred, within)
+
 
 def _own_login(
     connection: Connection,
@@ -616,6 +629,47 @@ def _own_login(
     if access.crosses(connection, owner, task):
         return _Own(quota=used_up)
     return _Own(quota=used_up, barred=not yields.devices, within=yields.devices or None)
+
+
+def _own_records(
+    connection: Connection,
+    placed: _Placed,
+    *,
+    task: UUID,
+    owner: UUID,
+    kind: str,
+    model: str | None,
+    now: datetime,
+) -> _Own:
+    """The records `owner` uses for the own sessions besides the marked one (`access.own_serving`, ADR-1882) in the
+    reviewer's request (`_access`): a free one serves on the devices that take such records and open it, and each keeps
+    the organization's away from those devices unless the owner allows the crossing. It counts only on the kind of
+    devices the hub's verdict verifies it for (`verdict.where`), as in the walk; one that verifies nowhere, one its
+    provider refused and one that needs a login are no access, so they bar nothing."""
+    from agent_hub.models import access, limits  # noqa: PLC0415 - as in `_access`
+    from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415 - the same
+
+    def serving(state: PlatformState | None) -> dict[UUID, UUID]:
+        found = access.own_serving(connection, owner, kind, platform=state, now=now)
+        return {release.id: release.owner for release in found}
+
+    alike: dict[Where, list[UUID]] = {}
+    for record, (_owner, where) in verdict.where(serving, _platform(connection), placed.kinds()).items():
+        alike.setdefault(where, []).append(record)
+    every = frozenset(machine.id for machine in placed.machines) if alike else frozenset()
+    takers = shared.takes_own(connection, every) if every else set()
+    key, quota, barring = limits.own_key(owner, placed.family), False, set[str]()
+    for where, records in alike.items():
+        on = {machine.id for machine in placed.machines if machine.id in takers and where.on(machine.platform)}
+        if not on:
+            continue
+        free, used_up = review2_fallback.judged(connection, records, None, key, model=model, now=now)
+        if free:
+            placed.add({opening.Opening(str(owner))}, OWN_RECORDS, without=every - on)
+        quota, barring = quota or used_up, barring | on
+    if not barring or access.crosses(connection, owner, task):
+        return _Own(quota=quota)
+    return _Own(quota=quota, within=every - barring)
 
 
 def _holders(

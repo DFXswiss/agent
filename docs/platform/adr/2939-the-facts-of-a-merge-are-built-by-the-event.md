@@ -126,8 +126,12 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      The reader's state and counts of a head leave workflow runs out, and a run that ends `startup_failure` has no check run at all, so its loss would leave a red head green;
    - a commit without a check, the head or the merge commit: the mirror stores nothing of it, no check run, no status, not even one that does not count (`agent/light-checks`), and no workflow run.
      A commit with a workflow run alone, for example one that ended `startup_failure`, waits as `action_required` or is still queued, is asked at GitHub, and the arrival of that run changes what a kept build is compared with;
-   - whatever the head lacks, an empty list or the entry `agent/light-checks`: proven as its workflow runs are.
+   - whatever the head lacks, an empty list (of statuses also one with the hub's own alone) or the entry `agent/light-checks`: proven as its workflow runs are.
      The reader is no witness of it, because the hub fills the row of a head just pushed from deliveries as well;
+   - the check runs and statuses of the head, since 2026-12-30 (#4451): no delivery of checks of the repository was given up, but one refused with `403` (`owner`).
+     A failed run that was lost and that a newer pass of its name hides shows neither in the rows nor in the reader's state and counts.
+     After such a loss, looked for from three days before the oldest row or the opening on, the build reads GitHub's lists and judges the rows beside them, so a row that holds the head still holds it.
+     A loss the ledger has not looked for yet does not count here, because every build right after the end of a check would then ask GitHub ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md), amendment of 2026-12-30);
    - all of this of the head also from three days before the opening on, since a branch can be pushed and checked before its pull request.
      A run of that head lost still earlier stays unseen until a build asks GitHub; no delivery says since when a commit exists;
    - comments: at least as many as the reader counts;
@@ -160,6 +164,9 @@ Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_uncha
 | A comment | 19 / 1 | 12 / 1 |
 | A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
 | The reader's re-read after the push | 19 / 0 | 0 / 0 |
+
+These figures of "Now" are those of a head that carries the entry of the light checks.
+On a head whose mirror holds no entry and no other display of the hub, the first build, the two of the check and the one after a comment each also ask GitHub for the head's check runs, as the ledger has not proven that no delivery of a display was lost (`mirrored.Mirrored._entered`, #4392): 24 / 24, 5 / 2, 5 / 3 and 13 / 1.
 
 One push to a base with 20 reviewed open pull requests, all of them built, together:
 

@@ -1,10 +1,11 @@
 # ADR-2775: Caches of the light checks and the budget of the event
 
 Status: Proposed.
-It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) decision 6 of the amendment on runners of their own (the job `check` compares the whole event with the budget, no longer its own run with a share) and its decision 3 (the part `platform` also posts the status of the static checks).
+It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) decision 6 of the amendment on runners of their own (the job `check` compares the whole event with the budget, no longer its own run with a share) and its decision 3 (the run of the part `platform` also gives the status of the static checks).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the pinned actions of the light jobs include `actions/cache/restore` and `actions/cache/save`, and the job `static` uses none).
-It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `platform` of `platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`, whose `pending` names no usual time, since the usual time of the script is that of whole runs of the workflow).
-Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that status has no `pending` any more, only its result.
+It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (`platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`, whose `pending` names no usual time, since the usual time of the script is that of whole runs of the workflow).
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that status is `pending` only over an earlier result of the same head, while a run repeats it; a first run posts only its result.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3: the parts run code of the branch and hold no token that writes, so the job `begin` takes an earlier result off and the job `check` posts the result.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -34,10 +35,11 @@ Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that stat
 1. The part `platform` of `platform-pr-check` runs the static checks of `platform-static`, `make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint`, as its step `static`, on every event that part runs for, which are the events `platform-static` runs for: a push to `develop`, `staging` or `main`, a dispatch and the merge queue of `develop`.
    It installs the extras `platform`, `platform-test` and `login` once, runs the static checks right after the install and the platform consistency tests after them.
    A failure of the static checks fails the part and so the required check `check`; the steps after it do not run, as after every failed step of a light job.
-2. On a dispatch the part posts the commit status `platform-static / static (workflow_dispatch)` itself, with the script, the context and the link to its run that `platform-static` used: `pending` in its third step, right after the `pending` of `check` and before the checkout, and the result in its last step.
+2. On a dispatch the job `check` posts the commit status `platform-static / static (workflow_dispatch)` for the part, with the script, the context and the link to the run that `platform-static` used.
+   The outcome of the step `static` reaches it as an output of the part, also when a later step failed or the part was cancelled after it; its time counts until `check` posts, a few seconds after the last part.
    The result is `success` when the step `static` passed, also when a later step fails or the part is cancelled after it; `cancelled` when the part was cancelled before it passed; else `failure`, also when a step before it failed.
 3. `platform-static.yml` keeps its triggers, its concurrency, its condition, its fail-closed first step and its job `static`, and that job then runs one shell step that names where its checks run: no checkout, no setup, no action, no status.
-   Its file names no context any more, so the gate's `reports` is false for it and the gate posts no `pending` for its dispatch; the part `platform` posts that context instead.
+   Its file names no context any more, so the gate's `reports` is false for it and the gate posts no `pending` for its dispatch; the job `check` of `platform-pr-check` posts that context instead.
    So every reader keeps finding a passed run of `platform-static` with its job `static` on each head, at the cost of a few seconds of a runner: the gate, the hub, the CI controller, auto-merge, the rulesets of `staging` and `main` and the release gate.
    The result of the static checks reaches each of them through the required check `check` of the same head, which each of them reads as well, and on a dispatch through the status of point 2.
    No code of the hub or the runner changes.
@@ -111,13 +113,14 @@ Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): that stat
 - One runner and one setup fewer per event; the static checks and the platform consistency tests share a runner, so the part `platform` takes longer in wall time and the event less in runner time.
 - A failure of the static checks hides the result of the platform consistency tests of that head, which then do not run; both are fixed before `check` is green, as before.
 - The gate prints for each dispatch of `platform-static` that its file posts no commit status itself and that the part `platform` of `platform-pr-check` posts its context; that line is no status and no annotation.
+  It names the part whose checks the context reports; the job `check` sends it, and the pinned script of the gate stays as it is.
 - The pending status of that context says since when the part runs and names no usual time: the usual time the script reads is that of whole runs of `platform-pr-check`, which only the context `platform-pr-check / check (workflow_dispatch)` names.
 - A warm run installs nothing new and checks only the modules mypy cannot take from its cache; the seconds it saves are measured as above, not assumed.
 - A cold run costs the saves on top of today's work, a few seconds each.
 - The warning of `check` fires only when the whole event nears the budget; it does not fire for an event that stays within 540 s, as the measured cold update does.
 - The caches take room in the repository's cache storage of GitHub, which drops the least recently used caches first; the caches of `develop` are read by every pull request and stay.
 - `tests/platform/test_ci_budget.py` pins the steps of the caches, runs the key step for each event and branch and the step that uses the environment for each restored state, runs the warning with a stub of the API and holds the measured figures with their runs and the estimates of a push with their basis.
-  `tests/platform/test_ci_start_rule.py` pins the actions of each light job, and `tests/platform/test_dispatch_status.py` and `tests/platform/dispatch_status.py` pin the status steps of the part `platform` and that `platform-static` posts none.
+  `tests/platform/test_ci_start_rule.py` pins the actions of each light job, and `tests/platform/test_dispatch_status.py` and `tests/platform/dispatch_status.py` pin the status of the static checks and that `platform-static` posts none.
 
 ## Alternatives
 

@@ -15,5 +15,7 @@
   "automatic": [],
   "reruns": [],
   "session_reruns": [],
+  "past_review": [],
+  "poll_only": [],
   "cut": false
 }

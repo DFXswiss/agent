@@ -147,6 +147,23 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   The return names the claim (`claim_id`, a new one with every claim, which a write that moves the claim on leaves as it is): a return that arrives after the same device claimed again would otherwise end the newer claim while its request is under way.
   The ID carries the time of its claim, and the return counts only while the row has that time, so a claim that a hub of an earlier release granted again, after a set-back, does not end with the former ID that release leaves in the row.
   Bounds considered: no takeover at all leaves a login dead with its device; 15 minutes loses the renewal of every device that is offline for longer; 24 hours is the wait this decision uses after a refused renewal as well (`renewal.REFUSED_AGAIN_S`).
+  **Nobody claims a record while a renewal of it that the hub opened again waits** (added 2026-12-29, ADR-538 section 7): that renewal may hold the only refresh token the provider still takes.
+  An executor of a release before, elected after an owner's edit, asked with the replaced one, was refused and wrote the mark `relogin`; the waiting renewal then ended as `superseded` and its token was lost.
+  The central executor that carries the renewal out writes it without a claim, and its confirmation ends the wait.
+  The wait counts for 7 days from the moment the renewal was opened again (`claims.FINISH`), the time after which the hub gives up every other renewal that was not written; the 24 hours of an unanswered claim end while such a renewal still waits for an executor that compares, and no bound would leave a record blocked for good.
+  Only a copy somebody can still open holds (added by #4419): one sealed to the valid certification of its executor, or one whose sender may still hand the renewal over for the new certification.
+  The hub sees the sender's own row only by what comes of it.
+  A copy stored after the reopening shows that the sender had the row then, and holds for the 7 days.
+  Any other copy its executor cannot open holds for 24 hours (`claims.UNANSWERED`, the wait for a renewal only a device holds) from the reopening, the executor's newest certification or its newest central certificate, whichever is latest.
+  It holds nothing once a newer copy for the same executor is there, or once the sender may not hand the owner's renewals over any more.
+  Bounds considered: none at all would give a claim in the minutes between a new certification and the sender's new copy; 7 days blocked a valid login for a copy nobody can open.
+  A login whose refresh token is still valid does not lose it: the runner takes the refusal for a passing failure, asks the provider for nothing and marks nothing, and renews once the wait ended.
+  Its access token can expire meanwhile, and its sessions then wait as well, at most until those 7 days ended.
+  So a record that proves a later login is not held back: the device that claimed the replaced version wrote the stored one, or a claim on the stored version was given since the renewal was opened again, or a device stored a login it made there (`claims.logged_in`).
+  Since #4419 a claim on the stored version proves it only when it was given after the waiting copy was stored and after this rule began, which is when hub migration `20261229133000_renewal_reopened_at` was applied (`hub.schema_version.applied_at`): the hub of before gave a claim whatever waited.
+  A proof missed that way delays a valid login by at most those 7 days; a wrong one can lose the only refresh token.
+  An owner's own write after that takes the proof away, because the hub cannot tell an edit from a login in it.
+  The move of the record to another owner waits by the same condition (`claims.reopened_waits`, `in_use`).
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
   When that answer announces the claims, because the hub was replaced since the round began, it claims.

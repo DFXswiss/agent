@@ -131,6 +131,7 @@
     of the previous polling device that was in flight during the hand-over is therefore rejected; the next poll of the
     new device fills the window.
     Each window keeps the newest `fetched_at` (unchanged from HUB-10).
+    Corrected 2026-12-29: a complete reading also ends the older windows it does not name, by the one rule of the readings ([02-data-model](../spec/02-data-model.md) `quota_unreadable`).
 13. **`GET /v1/me/quotas`**: only `owner_id = caller`, newest fetch first, then window name.
     Read-log action is
     `read.me.quotas` (the closed list `contracts/enums/audit-actions.json` derives it from `read_resource="me.quotas"`;

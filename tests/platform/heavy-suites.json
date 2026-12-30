@@ -2808,6 +2808,10 @@
     "src/agent_platform/automation.py": [
       "tests/platform/tool/test_automation.py"
     ],
+    "src/agent_platform/displays.py": [
+      "tests/platform/tool/test_displays.py",
+      "tests/platform/tool/test_display_cases.py"
+    ],
     "src/agent_platform/flamegraph.py": [
       "tests/platform/tool/test_flamegraph.py"
     ],
@@ -2968,6 +2972,9 @@
     "web/src/core/lists/text.ts": [
       "web/tests/core/lists/text.test.ts",
       "web/tests/ui/mention-places.test.tsx"
+    ],
+    "web/src/core/lists/view.ts": [
+      "web/tests/core/lists/view.test.ts"
     ],
     "web/src/core/lists/window.ts": [
       "web/tests/core/lists/window.test.ts"

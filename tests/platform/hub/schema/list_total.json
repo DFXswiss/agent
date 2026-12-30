@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["list", "text"],
+    ["scope_id", "uuid"],
+    ["totals", "jsonb"]
+  ],
+  "primary_key": ["list", "scope_id"],
+  "closed": [
+    ["list", ["outdated_vms", "device_candidates", "org_devices"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the totals of the device lists and of a workgroup's outdated VMs, counted by the job workgroups.list_totals",
+      "(KONZEPT E-101, migration 20261229204500_list_totals)"
+    ]
+  }
+}

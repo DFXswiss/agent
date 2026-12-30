@@ -278,7 +278,7 @@
         },
         "usable": {
           "$ref": "../common.json#/$defs/count",
-          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices usable by their state alone: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; a device whose starts keep failing still counts, since failed starts are no reason of a state; the count of the newest build: absent from an older hub, and from an answer an operator changed a device of since that build, until the next build"
+          "description": "contracts/changes/FLEET-FREE-CAPACITY.md: the devices usable by their state alone: online, or restricted by capacity_low alone, which is a warning; never one that is offline, paused, below the minimum version, not active or not reachable; a device whose starts keep failing still counts, since failed starts are no reason of a state; counted by the newest build, and again when an operator changes a device; absent from an older hub, which also leaves it out between such a change and its next build"
         },
         "vms": {
           "$ref": "../common.json#/$defs/count"
@@ -710,7 +710,7 @@
     },
     "built_at": {
       "$ref": "../common.json#/$defs/time",
-      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request once when it starts and, while platform admins read, again every 3 seconds for 20 seconds after each read (at most one build per second), stores it in the database and serves the answer stored last: a reader who polls every 15 seconds gets an answer at most 3 seconds and one build old; what a platform operator changes through the hub (a device's pause, class and retirement) is read with each request and is current whatever this time says. Absent from an older hub"
+      "description": "FLEET-BUILT-AT: the hub time the answer was built for - the hub builds it outside the request once when it starts and, while platform admins read, again every 3 seconds for 20 seconds after each read (at most one build per second), stores it in the database and serves the answer stored last: a reader who polls every 15 seconds gets an answer at most 3 seconds and one build old; what a platform operator changes through the hub (a device's pause, class and retirement) is stored beside the answer with the change and is in the next answer whatever this time says. Absent from an older hub"
     },
     "outdated": {
       "type": "boolean",

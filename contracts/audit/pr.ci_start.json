@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/pr.ci_start.json",
   "title": "audit detail pr.ci_start",
-  "description": "detail of audit rows with action pr.ci_start: one step of a start of heavy checks (docs/platform/pull-request-records.md, \"The comments end\"): requested (a person's start stored, or one the hub ordered itself with actor_kind hub, target_kind ci_start), refused (the hub refused a person's start, result denied, target_kind workgroup, with the reason not_open, not_the_head, review1_missing, duplicate or, for a session's rerun, not_ended), taken or refused by the CI controller of a device (actor_kind device, the controller's reason unknown_check), ended (actor_kind hub: an open start no controller can take any more, reason null, since its state not_open, not_the_head or expired names why); state is the start's state after the step, checks the number of named checks (0: every heavy check). No repository, branch or check name in the audit: the start names them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action pr.ci_start: one step of a start of heavy checks (docs/platform/pull-request-records.md, \"The comments end\"): requested (a person's start stored, or one the hub ordered itself with actor_kind hub, target_kind ci_start), refused (the hub refused a person's start, result denied, target_kind workgroup, with the reason not_coordinated, no_task, other_workgroup, not_open, not_the_head, review1_missing, duplicate or, for a session's rerun, not_ended), taken or refused by the CI controller of a device (actor_kind device, the controller's reason unknown_check, other_workgroup, not_from_session or pull_request_left; with the state open the start stays open: repository_not_served, the controller does not serve the repository, head_not_synced and archive_not_synced, its regular poll has not brought the head or its archive yet), ended (actor_kind hub: an open start no controller can take any more, reason null, since its state not_open, not_the_head or expired names why); state is the start's state after the step, checks the number of named checks (0: every heavy check). No repository, branch or check name in the audit: the start names them. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "event": {
@@ -30,12 +30,20 @@
         {
           "type": "string",
           "enum": [
+            "not_coordinated",
+            "no_task",
+            "other_workgroup",
             "not_open",
             "not_the_head",
             "review1_missing",
             "duplicate",
             "not_ended",
-            "unknown_check"
+            "unknown_check",
+            "not_from_session",
+            "pull_request_left",
+            "repository_not_served",
+            "head_not_synced",
+            "archive_not_synced"
           ]
         },
         {
@@ -47,6 +55,20 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 20
+    },
+    "passed_over": {
+      "type": "string",
+      "enum": [
+        "review1_missing"
+      ],
+      "description": "only with requested: the rule an admin of the organization passed over with the start (ADR-4463)"
+    },
+    "by_admin": {
+      "type": "boolean",
+      "enum": [
+        true
+      ],
+      "description": "only with requested and refused: the member has no write rights in the workgroup and asked for the start by the role of an admin of the organization (ADR-4463)"
     }
   },
   "required": [

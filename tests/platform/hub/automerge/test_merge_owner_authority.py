@@ -28,18 +28,21 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import heads
 from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Assessment, Pinned
-from tests.platform.hub.automerge.support import NUMBER
+from tests.platform.hub.automerge.support import NUMBER, creation
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_owners import (
+    BASE,
     PROTECTED,
     again,
     creator,
     fresh_told,
     held_rows,
     named,
+    on_line,
     unlink,
 )
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, recorded, switched
@@ -47,6 +50,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.seeding import storing
 
 __all__ = ["fresh_memory", "fresh_told", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -108,17 +112,21 @@ def wrote(
     bounds: list[str] | None,
     *,
     session: str | None = None,
+    base: str = BASE,
+    line: bool = True,
     **options: Any,
 ) -> str:
     """A push of a task of `who` through the platform (a new one unless `session`) that published `head` on the scene's
-    branch with the boundary commits `bounds` (None: the device named none), named by its `succeeded` transition; the
-    session."""
+    branch with the boundary commits `bounds` (None: the device named none), measured against the default branch's
+    head `base`, which a delivered push left on the default branch's current line unless not `line`
+    (`test_merge_owners.on_line`), named by its `succeeded` transition; the session."""
     branch, _sha = head_of(checkpoints)
     if session is None:
         _task, session = checkpoints.outbox.session()
     written: dict[str, Any] = {"repo": OTHER, "branch": branch, "head_sha": head, "before_sha": None}
     if bounds is not None:
         written["boundaries"] = bounds
+        written["base_sha"] = on_line(checkpoints, sha=base) if line else base
     pushed(checkpoints, ops, session, who, written=written, **options)
     return session
 
@@ -172,9 +180,11 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
     owners_pull(checkpoints, proved=proved)
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
+    base = on_line(checkpoints)
+    proof: dict[str, Any] = {"before_sha": None, "boundaries": [], "base_sha": base}
     body: dict[str, Any] = {
-        "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, "before_sha": None, "boundaries": []},
-        "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, "before_sha": None, "boundaries": []},
+        "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, **proof},
+        "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, **proof},
         "elsewhere": {},
     }[written]
     pushed(checkpoints, ops, session, who, written=body)
@@ -304,6 +314,134 @@ def test_a_lost_report_heals_and_is_decided_at_once(checkpoints: Checkpoints, op
     assert requests(checkpoints) == 1
 
 
+# ------------------------------------------------------------------ a rewritten default branch (finding 3 of Review 2)
+
+NEXT = "9" * 40
+"""A later head of the default branch."""
+
+
+def scene_repo(checkpoints: Checkpoints) -> tuple[Any, str]:
+    """The scene's repository and the default branch the hub keeps for it (`main` while it keeps none)."""
+    [(repo, branch)] = checkpoints.outbox.desk.rows(
+        "SELECT r.id, r.default_branch FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+        " WHERE p.number = %s",
+        NUMBER,
+    )
+    return repo, "main" if branch is None else str(branch)
+
+
+def delivered(
+    checkpoints: Checkpoints,
+    *,
+    before: str | None,
+    after: str | None,
+    forced: bool = False,
+    pushed: int | None = None,
+) -> None:
+    """A push to the scene's repository's default branch as the hand-off keeps it (`heads.default_pushed`, from
+    `pulls.handoff`); `pushed` GitHub's time of the push, the hub's clock unless named."""
+    desk = checkpoints.outbox.desk
+    repo, branch = scene_repo(checkpoints)
+    now = desk.hub.clock()
+    when = int(now.timestamp()) if pushed is None else pushed
+    with storing(desk.hub.pool) as connection:
+        heads.default_pushed(connection, repo, branch, before=before, after=after, forced=forced, pushed=when, now=now)
+
+
+def read_found(
+    checkpoints: Checkpoints, tip: str | None, *, branch: str | None = None, pushed: int | None = None
+) -> bool:
+    """The hub's background read of the scene's repository, which begins `heads.STALE_S` seconds after the hub's clock
+    stood (the clock advances), found its default branch (`branch`, the kept one unless named) at `tip` and GitHub's
+    newest push time `pushed`, with no delivery while GitHub answered (`heads.confirm_default`, from `pulls.reader`,
+    which has auto-merge decide again when a head joined the line); whether one joined."""
+    desk = checkpoints.outbox.desk
+    repo, kept = scene_repo(checkpoints)
+    named = kept if branch is None else branch
+    started = desk.hub.clock.advance(heads.STALE_S)
+    with storing(desk.hub.pool) as connection:
+        found = heads.newest(connection, repo)
+    mark = None if found is None else found.id
+    with storing(desk.hub.pool) as connection:
+        connection.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", (named, repo))
+        began = heads.confirm_default(
+            connection, repo, branch=named, tip=tip, mark=mark, started=started, pushed=pushed
+        )
+    if began:
+        heads.decide_again(repo)
+    return began
+
+
+@pytest.mark.parametrize(
+    ("how", "merged"),
+    [
+        ("pushed on", 1),  # an ordinary push to the default branch: the line goes on, the proof stays
+        ("a second copy", 1),  # a second hook's copy of the newest push changes nothing
+        ("forced", 0),  # the branch was forced: commits the walk passed over may have left it
+        ("a lost delivery", 0),  # a push that does not start where the kept head is: a delivery was lost
+        ("deleted", 0),
+        ("a new default branch", 0),  # GitHub's default branch changed, its first push starts a line
+    ],
+)
+def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
+    checkpoints: Checkpoints, ops: Ops, how: str, merged: int
+) -> None:
+    """Finding 3 of Review 2 of #4172 at 1735f402 (HIGH): the owner's push measured its boundaries against the default
+    branch; a forced update or a new default branch can take commits out of it that the walk passed over, and the
+    proof went on counting. Now it counts only while the head it was measured against lies on the default branch's
+    line since its last rewrite (`hub.core_default_head`), so the exemption breaks; after the hub's read confirmed the
+    head of the default branch (Review 2 of #4414: only a read begins a line), the owner's next push proves the head
+    anew."""
+    owners_pull(checkpoints, proved=False)
+    _branch, sha = head_of(checkpoints)
+    wrote(checkpoints, ops, "owner", sha, [])
+    opened_at_the_write(checkpoints)
+    if how == "pushed on":
+        delivered(checkpoints, before=BASE, after=NEXT)
+    elif how == "a second copy":
+        delivered(checkpoints, before="8" * 40, after=BASE)
+    elif how == "forced":
+        delivered(checkpoints, before=BASE, after=NEXT, forced=True)
+    elif how == "a lost delivery":
+        delivered(checkpoints, before="8" * 40, after=NEXT)
+    elif how == "deleted":
+        delivered(checkpoints, before=BASE, after=None)
+    else:
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.core_repo SET default_branch = 'trunk' WHERE id = (SELECT repo_id FROM hub.core_pull"
+            " WHERE number = %s)",
+            NUMBER,
+        )
+        delivered(checkpoints, before=BASE, after=NEXT)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
+    if not merged:  # in doubt: the owner's next push measured against the new head waits for the hub's read
+        wrote(checkpoints, ops, "owner", sha, [], base=NEXT, line=False)
+        assert hub_pass(checkpoints) == 0
+        read_found(checkpoints, NEXT)  # a deleted branch's row names no head: this first read only names it
+        read_found(checkpoints, NEXT)
+        assert hub_pass(checkpoints) == 1
+
+
+def test_a_walk_against_the_old_default_branch_reported_after_the_rewrite_proves_nothing(
+    checkpoints: Checkpoints, ops: Ops
+) -> None:
+    """The race of finding 3: the owner's push walked against the default branch before it was forced, but its report
+    reached the hub only after the rewrite was delivered (an offline device, a stalled outbox). The row is newer than
+    the rewrite, so a time alone would count it; the head it was measured against is not on the new line, so it does
+    not count."""
+    owners_pull(checkpoints, proved=False)
+    _branch, sha = head_of(checkpoints)
+    on_line(checkpoints)
+    delivered(checkpoints, before=BASE, after=NEXT, forced=True)  # the rewrite reaches the hub first
+    wrote(checkpoints, ops, "owner", sha, [], base=BASE, line=False)  # the late report of the walk before it
+    opened_at_the_write(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    [(base,)] = checkpoints.outbox.desk.rows("SELECT base_sha FROM hub.core_head_write")
+    assert base == BASE
+
+
 def test_the_hub_asks_the_way_by_its_own_records_after_a_restart(checkpoints: Checkpoints, ops: Ops) -> None:
     """A restart of the hub forgets the sweep's memory; the rows stay, so the new process decides the same."""
     owners_pull(checkpoints, proved=False)
@@ -326,6 +464,46 @@ def test_a_write_that_names_no_head_holds_no_other_head(checkpoints: Checkpoints
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.core_head_write") == [(1,)]  # the owner's proof
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
+
+
+def test_a_branch_of_many_bytes_is_kept_and_the_write_completes(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 2 of #4172 at 1735f402, finding 2: the model took a branch of 255 characters, the table only 255 bytes,
+    so a name of letters outside ASCII broke the insert after GitHub had taken the write, and the item's rejection
+    rolled back the operation's end. Both count characters now: the row is kept and the operation ends `succeeded`."""
+    owners_pull(checkpoints)
+    _task, session = checkpoints.outbox.session()
+    name = "ü" * 255
+    written: dict[str, Any] = {
+        "repo": OTHER,
+        "branch": name,
+        "head_sha": "e" * 40,
+        "before_sha": None,
+        "boundaries": [],
+    }
+    operation = pushed(checkpoints, ops, session, "member", written=written)
+    assert ops.state(operation) == "succeeded"
+    assert head_rows(checkpoints, session) == [(name, "e" * 40)]
+
+
+@pytest.mark.parametrize(("repaired", "merged"), [(False, 0), (True, 1)])
+def test_a_members_fork_write_keeps_the_owners_pull_request(
+    checkpoints: Checkpoints, ops: Ops, *, repaired: bool, merged: int
+) -> None:
+    """Review 2 of #4403 at 4eea3ae2, finding 2, the hub's side: a member's task read the owner's pull request and
+    pushed a branch of the same name to the member's fork (`{}`: no listed core repository). The device registered the
+    push on the owner's pull request by the branch name alone, and the ownership check refused it despite its valid
+    proof; the repaired device registers it on the member's own pull request of the fork
+    (`test_involvement.test_a_fork_write_never_takes_the_pull_request_of_its_branch_name_upstream`), and the owner's
+    pull request merges at once."""
+    owners_pull(checkpoints)
+    repo, _number = pull_of(checkpoints)
+    _task, session = checkpoints.outbox.session()
+    pushed(checkpoints, ops, session, "member", written={})
+    member = str(checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0])
+    creation(checkpoints, str(repo), member, role="read")
+    creation(checkpoints, str(repo), member, number=NUMBER + 1 if repaired else NUMBER, role="pushed")
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
 
 
 # ------------------------------------------------------------------ without a link (finding 2)

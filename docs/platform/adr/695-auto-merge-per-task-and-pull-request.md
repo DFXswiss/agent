@@ -275,7 +275,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    pull request is `hub.pr_link_auto_merge` per link (`on`, `off`, `inherit`; the extra conditions of D1:
    `github_approvals` 0-10, `checks` up to 20 check or status names, `quiet_minutes` 0-1440), set by a person with
    `wg:write` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`; the agent tool's `pr auto-merge`; the web's
-   pull request view).
+   pull request view); since 2026-12-29 also by an admin of the organization while the workgroup is not archived
+   ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of that day).
    The workgroup switch is `hub.auto_merge_release` (`enabled`, false without a row) together with
    the merge account of D4 (`identity_id`: the record of a company account of the organization, ADR-681), set by an
    admin of the organization (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`).
@@ -414,7 +415,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again.
    Each pass takes first the newest build, due now before due again, and then the longest due: those due now in the order they became due, then those due again (`_taken`, Review 2 of #4209 at ac436270).
    So a pull request that turns ready with the newest build comes in the first sweeps whatever else is due, and nothing starves.
-   One a write wakes stands behind those due now and ahead of every one due again, whatever its build: a pass promotes to due now only a pull request it split, never one it took and did not reach (Review 1 of #4320 at 3eb9e02f).
+   One a write wakes stands behind those due now and ahead of every one due again, whatever its build: a pass promotes to due now only a pull request it split, never one it took and did not reach (Review 1 of #4320 at 3eb9e02f), unless it read a newer build of it.
+   A build's own pass is the exception, as its build may carry a Ready under the same build time (state rule 4 of `Waiting`, Review 2 of #4320).
    A write that may let a waiting link pass makes the pull requests it concerns due now, in the order they were due, and wakes the job (`hubdecide.again`): the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    A pass that such a write overtook lets none of its pull requests wait.
    A pull request with a live attempt is not due; up to `LIVE_LIMIT` of them are asked per pass, in turn, whether the attempt ended, and one whose attempt ended is due now, in the order they were asked.
@@ -422,13 +424,25 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A newer build of a waiting pull request makes it due now, and a build that finds a pull request finished decides it at once, as before.
    The list holds at most `WAITING_MAX` entries (20,000); beyond it the entries that would be taken last are dropped - those with a live attempt, then those that wait, then those due again, and due ones only of the latest turns while nothing else is left -, and since they are still finished the windows find them again within a round.
    One left out while every entry is due is not decided until it gets a place, which takes more finished pull requests of the hub than the list holds.
-   A round of the windows takes ceil(N / 500) sweeps for N finished pull requests (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`; 25 at 12,500).
+   A round of the windows is floor(N / 100) + 1 windows for N finished pull requests (`FINISHED_WINDOW_LIMIT`), as it ends at its first short window, which is empty when N is a multiple of 100.
+   So a pull request is found again within ceil((floor(N / 100) + 1) / 5) sweeps (`WINDOWS_PER_SWEEP`): 2 at 500, where key 500 of the second round comes in sweep three, and 26 at 12,500.
    A pass ends after `DECIDE_PER_PASS` decided links, after `HAND_OVERS_PER_PASS` tried hand-overs, refused ones included, or at another transaction's lock.
+   A lock at the first place of a sweep, the newest build, sets that pull request aside instead, and the pass goes on with the longest due.
+   The first place tries at most one hand-over less than `HAND_OVERS_PER_PASS` while the pass took anything else, so the longest due always has a try (Review 2 of #4320).
    The pull request it splits stays due now with its turn and the links the pass decided of it, also one that was due again, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state; a newer build clears them.
    A build's own pass skips nothing and starts them anew, because a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready), so it still decides every link of its pull request at once.
-   An entry keeps the mark of the pass that settled it, the turn at which that pass's snapshot began, and one that pass handed an attempt of keeps the turn after the hand-over's commit; a pass whose snapshot began earlier leaves that entry as it is (`_mark`, `Waiting.settled`), unless it ordered or took the outcome of an attempt of it itself, which makes it due now on the newer build.
-   A pass that took a pull request and did not reach it leaves it as it was, unless it read a newer build of it, which it takes as the windows do.
-   `test_two_overlapping_passes_keep_every_invariant` goes through every order of two overlapping passes for one pull request: a live attempt is never forgotten, a newer snapshot's result and a newer build are never lost to an older pass, and a split or newly built pull request is due now.
+   It voids them already when it takes its mark and writes that mark into the entry (state rule 7, the carry revision), so no pass with a lower mark writes them back and no pass with a higher mark skips them, in either order of settling.
+   A pull request without an entry keeps its marks - of a carry, of the pass that removed its entry, of an entry dropped at the bound - and whoever enters it next starts it with them (state rule 8): a pass below them enters it due now without skipped links, one not below them settles it with its own mark.
+   Marks are kept for at most `WAITING_MAX` pull requests and past that under one floor for all, below which a pass decides again and never skips.
+   The state rules of an entry say who may write what, by which mark (`hubdecide.Waiting`, Review 2 of #4320).
+   A mark is a turn a pass takes before its snapshot begins, after every commit it must see (`_mark`); an entry a pass handed an attempt of gets the turn `_settle` takes after the hand-over's commit (state rule 3).
+   An entry keeps the highest mark of a pass that settled it (`Waiting.settled`) and the highest mark of a read that found it finished (`Waiting.seen`), the windows included.
+   A pass settles an entry or caches skipped links only while the first is not above its own mark and the entry's build is not newer than the one it read, and it removes an entry it reads no longer finished only while the second is not above its own mark; otherwise it leaves the entry as it is.
+   What a pass wrote to the database itself it writes whatever the entry holds: one it handed an attempt of is asked in turn on the newer build, and one of which it took an attempt's outcome is, only where the rule before leaves the entry to a newer read, due now on the newer build when it was not due, without skipped links.
+   A pass that took a pull request and reached none of its links leaves it as it was, unless it read a newer build of it or it is a build's own pass, whose build may carry facts under the same build time: it takes that build as the windows take a newer one and writes its mark.
+   `test_two_overlapping_passes_keep_every_invariant` goes through every order of two overlapping passes for one pull request, with locks at each place, refused hand-overs, a carried Ready and a removed pull request, and then the next sweep.
+   Where the lower mark read the newer build, the build's own pass of that build comes as a third pass with a higher mark, in each place of the settlings.
+   In each a live attempt is never forgotten and its end never skipped, a newer snapshot's result and a newer build are never lost to an older pass, and a split, newly built or carried pull request is due now.
    The simulations prove these bounds, and no others are claimed.
    In the scenes of `test_hubdecide_order.py` the ready one with the newest build is decided in the sweep of the event or the next: a freeze ended, a restart, a wake of a workgroup, and a new build whose own pass a lock ended, each at 280 finished pull requests of two links and at 12,500 of one, and 100 refused hand-overs ahead of it.
    So is the one with the oldest build that a write of its workgroup wakes alone among 280 that wait or are due again in turn.
@@ -702,6 +716,8 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit ran and concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
    Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
+   Since 2026-12-29 such a run is left out also when GitHub links it only to another pull request, for example one stacked on this branch, because its check run stands at the same head.
+   A required workflow still needs a run that GitHub does not link only to others.
    A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    Workflow runs that do not read keep `checks` `failure`.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
@@ -890,6 +906,9 @@ The walk passes over the task's own commits (`results.own_commits`, read from th
 It names none - no proof - when neither way answers in full, the head is more than 250 commits ahead, the head itself is not one of the task's own commits, or more remain.
 The `succeeded` transition carries them (`written`, 03-api.md), and the hub keeps them in the same transaction as the operation's end.
 The device reads the hub's list of core repositories for it whenever its own is older than five minutes, waits at most two seconds and asks no more for a minute after a failure; it names no repository outside the list in the clear (ADR-650).
+Without the hub's answer it names no head and never takes an older list, so a repository the hub unlisted meanwhile is not named in the clear.
+The repository is the one the write moved: a write into a fork names the fork, so a branch of a fork that bears the name of the owner's branch is no write to that branch.
+The model of `written` and the table count the branch in characters alike, so every name the hub takes it keeps, and the row never rolls back the operation's end.
 `hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself a proven head, at most 200 heads; in a core repository the exemption holds only while every task of those rows is such a person's and no task of anybody else wrote to the branch since two days before the pull request was opened.
 A row that names its own head as a boundary, or a boundary its proof already rests on (a cycle), breaks the proof; two heads that rest on the same proven head are no cycle, and a head reached on two ways counts twice toward the 200.
 A commit of anybody else therefore stops the proof wherever it sits: put on the owner's branch and built upon, also when the branch was forced back or deleted and recreated afterwards, brought by a branch created from another branch, or the second parent of a merge commit.
@@ -900,6 +919,69 @@ A new row has auto-merge decide the pull requests of its repository again after 
 The merge is written for exactly the decided head (`sha` of GitHub's merge), so a head that moved meanwhile is never merged under the proof of the one before.
 The hub cannot compare a row with the operation's own parameters: they reach it sealed; the device takes repository, branch and head from exactly those parameters and the result, and the hub keeps a row only for a listed core repository of the operation's own organization and under the operation's own task.
 Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there (`hub.pull_record_pull` names only the newest head and the task of its registered write), so it cannot prove that nobody else committed below the present head.
+
+**A rewound or replaced default branch ends the proofs measured against it** (finding 3 of Review 2 of #4172, table `hub.core_default_head`).
+The boundaries are measured against the default branch as it was at the push; a forced update or a new default branch can take commits out of it that the walk passed over.
+So the walk names the default branch's head it passed over (`base_sha`, the push result's `base`), and the hub keeps the line of the default branch; within a line every counted head is an ancestor of the newest read one.
+A row counts as proof only while its `base_sha` lies on the current line, so the exemption breaks (fail closed) and the owner's task's next push proves the head anew.
+The time of a row decides nothing: a walk against the old branch whose report reaches the hub after the rewrite was delivered (an offline device, a stalled outbox) stays outside the line.
+A comparison of times could not tell that case, since the hub learns of the walk only from that report, so the head the walk was measured against is needed.
+A head of the default branch counts from the hub's read that found it (below); a row without `base_sha` (a runner from before, every row of before) proves nothing.
+
+**One rule keeps the line** (Review 2 of #4414 and Review 1 of #4440, hub migration `20261229214500_core_default_head_confirmed`, `agent_hub.automerge.heads`).
+The first version began a new line with any delivery that did not continue the newest row: after a forced push from B back to A, a delayed delivery C->B began a line at B, a head the branch no longer had, and a proof measured against B counted again.
+The second let a delivery continue a line read-confirmed before; a late delivery whose `after` had been rewound meanwhile then extended it (Review 1 of #4440: a stale answer confirming a late delivery's head, and GitHub's `pushed_at` against the hub's clock plus 10 seconds).
+The rule now: **a head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default branch, with the repository's newest row still the newest under the lock; a delivery alone never makes a head count, and any doubt about the order ends the line.**
+The read decides at once when it found exactly the head of a waiting newest row of the line.
+When it found exactly the newest head of a chain of plain pushes from a doubt's head, it decides once it began at least a minute (`heads.STALE_S`) after that doubt, otherwise only when it began at least a minute after the newest row.
+A delivery keeps the line, its head waiting (`read` false), only where it is not forced, leaves a head, starts exactly at the head of the newest row of a line of the branch the repository names as default, and GitHub's time of the push (`repository.pushed_at`) is newer than the newest one the line knows (`stamp`; a tie is no newer).
+Everything else ends the line with a row in doubt: a forced push, a deleted branch, one that starts elsewhere, one without a time or with an older one, the first push after the default branch changed; one known to be out of order (no time, or older than `stamp`) names no head, so no read can take its head for the newest one.
+The line also counts no more while GitHub's list of deliveries names a push of the repository the hub never stored since a minute before the line's newest read began (`hub.gh_delivery_gap`, as the mirror's readers ask it), and when the hub's read names another default branch than the newest row, so a branch switched away and back again is in doubt too.
+Heads are counted only by the existing background read (`reader.reconcile`, whose answer also names `repository.pushedAt`, the read's `stamp`); no new GitHub request is added, neither in the merge path nor by the executor (E-93).
+In doubt there is no exemption: the pull request falls back to the workgroup's rules and never merges on a doubtful proof.
+
+What the read decides, under the repository's advisory lock, which every delivery holds until its own transaction ends, so the IDs follow the commits.
+The read keeps the ID of the newest row before it asks GitHub; it decides nothing when another row came in since.
+When the newest row is a waiting row of the line and the read found exactly its head, it decides at once: the answer then reflects at least the newest delivered push, and every row of the line before it is a plain push and its ancestor (Review 1 of #4440 at 6339649d: with the minute counted from every push, pushes less than a minute apart let no read count a new head while they lasted).
+Otherwise it decides only when it began a minute after the newest row, and a read within that minute writes nothing.
+It found the newest row's head on a line: the same line goes on, and every waiting head before it counts with it.
+It found the head of the line's newest row, read or waiting, while only doubts followed that row that each came from a plain push delivered out of order and named no head (`clean`: a late or repeated older push, a second hook's late copy): the same line goes on, its waiting heads counted.
+A plain push from the head of the line's newest row after such clean doubts waits on the same line without a read row (`checked` null), so a train of pushes survives a late copy and nothing counts until a read finds its head.
+The newest row is another doubt and the read found its head: a new line begins there (two observations agree).
+It found another head, also while the line holds: a row in doubt with that head, which ends the line (a lost delivery of a forced push) and which the next such read confirms.
+Every head of a line is an ancestor of the head of the line's newest row.
+A line begins with one read head, a waiting head is the result of a plain push from the head of the line's newest row before it, a read row is written only at that head, and a clean doubt names no head and moves no row of the line.
+So a read that finds the branch at that head proves every head of the line still in the branch.
+A delivery whose `after` was already rewound, however late, early or skewed its `pushed_at`, therefore never extends a confirmed line: it waits for a read that will not find it, which then ends the line, or ends the line at once.
+
+The rule rests on three assumptions; when one fails, a proof can count against a head the branch no longer has until the next delivery or read ends the line.
+
+1. GitHub's answer reflects every ref update committed more than a minute before the read began; the read's start and every row's time are the hub's clock (`at`, never older than the newest row's), so no clock of GitHub enters the decision.
+   A read that finds exactly the head of a waiting newest row needs no such margin: that head cannot be in an answer older than its push, a line begins again after a forced push only with a read a minute after its delivery, and a push not yet delivered is assumption 3.
+2. A push GitHub delivers with `forced` false moved the branch forward (its `before` is an ancestor of its `after`).
+3. A push whose delivery is late or lost is found by the next read that begins a minute after it, or by the ledger of lost deliveries; until then the line holds as before the push, which for a forced push is the window in which a proof against the rewound head still counts.
+
+GitHub's `pushed_at` (its clock, and the repository's newest push to any branch when the payload was built) is no longer relied on: a skewed or late value only turns a waiting head into a doubt or a doubt into a waiting head, and neither counts.
+
+The doubt ends by itself, without a person and without a new push.
+An ordinary push keeps the exemption at once: the heads counted so far stay valid.
+With deliveries in order and correct answers its own head counts with the read its delivery queues, seconds after the delivery, together with every waiting push before it on the line, however dense the pushes.
+When that read is overtaken by the next delivery, missed or delayed, the head counts at the latest with the next read that runs: the read of the next push, which finds the newest head and counts every waiting head before it, or the next periodic read (`reconcile_seconds`) after the last push.
+The generated trains of the tests (pushes 5, 30 and 60 seconds apart for 30 minutes, every 7th read overtaken, every 11th missed, every 13th delayed, a periodic read every minute) count every head with its own read within 2 seconds of its delivery, and every other one with the next read that runs.
+That was at most 12 seconds after its delivery with pushes 5 seconds apart, 32 seconds with 30 seconds and 2 seconds with 60 seconds (the periodic read came first), never later than two intervals plus 2 seconds or the next periodic read.
+A gap, a late or repeated delivery of an older push, and a second hook's late copy end the line until a read that begins a minute after the newest row, which lets the same line go on when it finds the branch at the head of the line's newest row, so the proofs measured against earlier heads count again; a train of pushes from that head goes on through such a doubt and counts with its own reads.
+A forced push, a deleted or switched branch, a delivery that starts elsewhere or names another newer head, and a read that found another head begin a new line: the proofs measured against heads of the old line drop until the owner's task pushes again.
+After such a doubt that names a head, a plain push from exactly that head with a newer time begins a chain (`line` the doubt's ID, neither `read` nor `clean`), and each further plain push with a newer time from the chain's newest head adds to it; nothing counts on a chain (Review 1 of #4440 at 362b5d17).
+A read that found exactly the chain's newest head decides once it began a minute after the doubt, no longer a minute after the newest row, and counts the chain's heads as the new line (the doubt's own head does not count).
+Every row after the doubt is then a plain push chained from the doubt's head, so each is an ancestor of the head found (assumption 2), and an answer that began a minute after the doubt reflects every ref update before the doubt (assumption 1), so a head the branch had already left when the doubt was kept cannot be in it.
+Beginning at once is not safe: a late, skewed delivery of a rewound push and a plain chain from it, confirmed by an answer up to a minute old, would count the rewound chain.
+Nothing chains from a doubt without a head (a delivery out of order that is no clean one, a forced push or deletion with an older time): the next delivery that names a head and continues no line is a doubt with a head, where a chain may begin, so the minute counts from that delivery.
+A doubt without pushes after it ends with the first read that begins a minute after it, or the one after it when that read found another head.
+With pushes 5 and 30 seconds apart and a lost delivery, two deliveries in reverse order, a tie of `pushed_at` or a payload with a later push's time amid them, the train counted again at most a minute plus four push intervals after the troubled push, and every head after that with its own read.
+A newly listed repository whose default branch stays quiet gets its line from its first two reads.
+After the migration every repository's rows came from deliveries and look like a chain, so its first read that begins a minute after the row its line began with and finds the head of its newest row continues that line, and its heads count from then on.
+After a head joined a line, the repository's pull requests are decided again at once (`heads.decide_again`).
+A default branch the hub does not list (no read of its head) gets no line, as before.
 
 Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
 These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
@@ -918,11 +1000,18 @@ An assessment that lifted the exemption (`Assessment.owned`) is written only whi
 The request keeps that it rests on the exemption, so each look at it in GitHub's merge queue asks again and takes it out of the queue when the authority ended.
 Then it goes back to `queued` without an attempt, with the reason `owner_changed`, and its next claim assesses the head again under the rules of everybody else.
 This holds for every origin whose assessment lifted the exemption: auto-merge, a merge order, the path without a link and the records outside the core repositories.
+A request that waited in GitHub's merge queue when the column came may rest on the exemption without a record of it, so the repair migration marks each such request still waiting; its next look asks the authority again, and one the authority does not hold leaves the queue once and is assessed again.
 
 Reads: the proof is one PL/pgSQL function, a probe of an index that carries the task and the boundaries per head, at most 200 heads.
 The branch is one range of an index that carries the task, each distinct task by its keys; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`, which also measures every other statement that asks it, and `test_outside_hub_timing.py`).
 `hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
 Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
+Its repair, hub migration `20261229142415_owner_head_write_repairs` (Review 2 of #4172), counts the branch of `hub.core_head_write` in characters and sets `owner_exempt` on every request still waiting in GitHub's merge queue that was enqueued before the column came.
+Hub migration `20261229160000_core_default_head` adds `hub.core_head_write.base_sha`, the table `hub.core_default_head`, seeded from the listed default branches' last delivered heads, and the line in `hub.core_head_chain`; the rows of before have no `base_sha` and prove nothing until the owner's task's next push.
+The line costs one insert per delivered push to a default branch and, per proof, one probe of the newest row and one range of the line (`test_merge_owners_timing.py`).
+Hub migration `20261229214500_core_default_head_confirmed` lets `line` be null (the doubt), adds `read`, `stamp`, `checked` and `clean`, replaces the index of the line by one on (`repo_id`, `sha`) INCLUDE (`line`, `id`) and adds `hub.core_default_line`.
+A proof now costs two probes of the newest row, one of the line's newest read row, four of the delivery gaps and one probe per proven head, however long the line grows.
+A read adds one insert only when it counts a head or finds a doubt, and one primary key probe after a clean doubt; a delivery and a read each take the repository's advisory lock for the rest of their transaction.
 There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-29: a head without a change is never set Ready and never merged

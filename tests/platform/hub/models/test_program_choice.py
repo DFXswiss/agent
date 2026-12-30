@@ -48,7 +48,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Placement
-from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, recovery
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, transitions
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
@@ -70,6 +70,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_access import _sealed as _written
 from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.models.test_fallback import _transition as _reported
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
@@ -92,7 +93,7 @@ from tests.platform.hub.models.test_session_types import _window
 from tests.platform.hub.monitor.test_monitor import _checked
 from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import insert_platform_entries, new_id
 from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.usage.support import window
 
@@ -1212,6 +1213,27 @@ def test_a_session_whose_only_access_is_the_operators_pool_gets_it_on_a_platform
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+
+
+@both
+def test_the_operators_pool_is_granted_used_and_revoked(keys: Keys, kind: str) -> None:
+    """Review 1 of #3401: the whole way of the pool for either program. While the log grants it, a session of the
+    organization runs on the pooled record; from the revocation on the next one gets what the organization holds."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    _kind(keys, keys.device, "platform")
+    reader = keys.bill.scene.reader.id
+    pooled = _further(keys, reader, 10, fetched=keys.hub.clock(), orgs=[], pool=True, kind=kind)
+    held = _shared(keys, OTHER[kind], 60)
+    log = _grant_operator_subscriptions(keys, reader)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+    log.add("org_operator_subscriptions", org=keys.org, granted=False)
+    insert_platform_entries(keys.hub.pool, log.entries[-1:], keys.hub.clock(), first=len(log.entries) - 1)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, held)
 
 
 @both
@@ -2373,11 +2395,11 @@ def _old_key(keys: Keys, kind: str) -> None:
 @CROSSES
 @LOGIN
 def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str
+    keys: Keys, kind: str, crossing: bool, login: str
 ) -> None:
-    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, and
-    a login of either program continues the task on it. The platform's own bounded attempts are left out here."""
-    monkeypatch.setattr(recovery, "planned", lambda *_args, **_options: None)
+    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, the
+    platform makes no attempt of its own, and a login of either program continues the task on it. Red before: the keys
+    counted for the platform's own attempts, which found no access either."""
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
     _logged_out(keys, ended)
@@ -2393,6 +2415,31 @@ def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscri
     [_failed, second] = _mains(keys, task)
     assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
     assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@pytest.mark.parametrize("key", KINDS)
+@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize("when", ["older", "meanwhile", "later"])
+def test_an_own_api_key_starts_no_ordinary_task_beside_a_logged_out_own_subscription(
+    keys: Keys, kind: str, *, key: str, hosted: bool, ended: bool, when: str
+) -> None:
+    """A key older than the session (`recovery.planned`), one stored while it started (`model_retry.planned`) and one
+    stored after it failed. A hosted orchestrator takes the key in the place of that subscription, and without such a
+    one every task does. Red before: an ordinary task got attempts that found no access."""
+    task, first = _waits(keys, hosted)
+    if ended:
+        _logged_out(keys, _own(keys, kind, 10))
+    if when == "older":
+        _old_key(keys, key)
+    elif when == "meanwhile":
+        _record(keys, keys.bill.scene.writer.id, KEYS[key])
+    _finds_nothing(keys, first)
+    if when == "later":
+        assert _mains(keys, task) == [first]
+        assert _connected(keys, key, "api_key") == 0
+    assert len(_mains(keys, task)) == 1 + (hosted or not ended)
 
 
 def _paid(keys: Keys, task: str) -> bool:
@@ -2656,6 +2703,64 @@ def test_a_logged_out_subscription_no_device_runs_the_program_of_keeps_no_task_f
     [_failed, second] = _mains(keys, task)
     assert _pin(keys, task) == (PROGRAM[FIRST], "api_key", True)
     assert _order(keys, second)[:2] == ("api_key", "own")
+
+
+def _at_the_lock(monkeypatch: pytest.MonkeyPatch, module: Any, happens: Callable[[], object]) -> None:
+    """`happens` once, while `module` waits for the lock of its next task."""
+    real, left = module.lock_task, [happens]
+
+    def locked(connection: Any, task: Any) -> Any:
+        while left:
+            left.pop()()
+        return real(connection, task)
+
+    monkeypatch.setattr(module, "lock_task", locked)
+
+
+@both
+@pytest.mark.parametrize("path", ["walk", "retry", "failure"])
+def test_a_heartbeat_that_expires_before_the_lock_keeps_no_task_from_an_api_key(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, path: str
+) -> None:
+    """The one device that runs the second program goes offline while the worker's batch (`walk`), its repeat of the
+    tasks whose attempt raised (`retry`) or the device's report of the failure (`failure`) waits for the task's lock.
+    The task then goes on to the key, as when that device was offline before. Every device runs the first program, so
+    beside a logged-out subscription of that one the task waits for a login on either side of the lock. Red before: the
+    time was taken before the lock, so the key was left out, the write was used up and the task stayed failed."""
+    desk, clock = _desk(keys), keys.hub.clock
+
+    def nearly_expired() -> None:
+        desk.online(keys.device, ROOM)
+        desk.online(keys.issuer, seen=clock() - timedelta(seconds=binding.online_window() - 5))
+
+    def raises() -> None:
+        raise RuntimeError("the attempt fails")
+
+    _features(keys, keys.device, *(name for name in RUNS if name != CODEX_RUNTIME))
+    _features(keys, keys.issuer, *RUNS)
+    _logged_out(keys, _own(keys, kind, 10))
+    task, first = _new(keys)
+    if path == "failure":
+        _old_key(keys, FIRST)
+        desk.walk(first, "vm_assigning")
+        nearly_expired()
+        _at_the_lock(monkeypatch, transitions, lambda: clock.advance(10))
+        _reported(keys, first, "failed", combinations.UNAVAILABLE)
+    else:
+        _fails(keys, first)
+        nearly_expired()
+        _at_the_lock(monkeypatch, model_retry, raises if path == "retry" else lambda: clock.advance(10))
+        assert _connected(keys, FIRST, "api_key") == 0
+    if path == "retry":
+        assert _mains(keys, task) == [first]
+        clock.advance(model_retry.RETRY_BACKOFF.total_seconds() + 1)
+        nearly_expired()
+        _at_the_lock(monkeypatch, model_retry, lambda: clock.advance(10))
+        model_retry.continue_later(desk.hub.app.state.hub, UUID(keys.bill.scene.writer.id))
+        scheduler_signals.wait()
+    goes_on = kind == SECOND
+    assert len(_mains(keys, task)) == 1 + goes_on
+    assert _pin(keys, task) == (PROGRAM[FIRST], "api_key" if goes_on else "subscription", True)
 
 
 @both

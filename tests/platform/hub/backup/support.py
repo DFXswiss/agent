@@ -659,6 +659,11 @@ class Estate:
                 (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, "f" * 40, now),
             ),
             (
+                # a verdict that waited for an observation of the hub (ADR-4405)
+                "INSERT INTO hub.pull_record_wait (operation_id, org_id, first_at) VALUES (%s, %s, %s)",
+                (new_id(), org, now),
+            ),
+            (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
                 " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
                 " done_number, done_head_sha, done_session_id)"
@@ -687,18 +692,21 @@ class Estate:
                 # a pull request outside the core repositories a session of the task pushed to and its review record
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
-                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light and
-                # 20261224121328_pull_record_pull_merge)
+                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
+                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
-                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked)"
+                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
+                " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
+                " head_observed_at, registered_at, left_read_at)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
                 " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s)",
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
-                    *("d" * 40, now, now, "d" * 40, now, "d" * 40),
+                    *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record),
+                    *("d" * 40, now, now, now),
                 ),
             ),
             (
@@ -1187,6 +1195,15 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
+                # an admin's start past the review rule that a controller does not serve
+                # (20261230054312_ci_start_past_review)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
+                " created_at, past_review, unserved_by, by_admin, waiting)"
+                " VALUES (%s, %s, %s, 'example-org/outside', 7, %s, ARRAY['e2e'], %s, 'open', %s,"
+                " true, %s, true, 'archive_not_synced')",
+                (new_id(), org, wg, "b" * 40, writer.id, now, new_id()),
+            ),
+            (
                 # an unsettled re-run of a workflow, every column filled (migration 20261226100904_workflow_run_request)
                 "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha,"
                 " heavy, run_id, run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason,"
@@ -1398,6 +1415,16 @@ class Estate:
                 " created, boundaries, at) VALUES (%s, %s, %s, %s, 'work', repeat('b', 40), repeat('a', 40), false,"
                 " ARRAY[repeat('c', 40)], %s)",
                 (new_id(), org, self.task, core_repo, now),
+            ),
+            (
+                # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of
+                # 2026-12-29), numbered by its sequence, which the restore continues after the highest ID
+                "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked,"
+                " clean, at) SELECT n.id, r.org_id, r.id, 'main', repeat('c', 40), n.id, true, 1798675200, n.id,"
+                " true, %s"
+                " FROM hub.core_repo r CROSS JOIN (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
+                " WHERE r.id = %s",
+                (now, core_repo),
             ),
             # the organization's unique name and a former one (ADR-2813)
             (
@@ -1937,8 +1964,8 @@ class Estate:
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id,'
-                " whole_at) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s)",
-                (writer.id, now + timedelta(hours=5), now, device.id, now),
+                " whole_at, mark) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s)",
+                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64),
             ),
             (
                 "INSERT INTO hub.quota_unreadable (owner_id, since, device_id, refused_at) VALUES (%s, %s, %s, %s)",
@@ -1952,7 +1979,7 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id, whole_at, windows_at) VALUES (%s, %s, %s, false, %s, %s, %s, %s)",
+                " device_id, whole_at, windows_at, mark) VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s)",
                 (
                     self.subscription,
                     writer.id,
@@ -1961,6 +1988,7 @@ class Estate:
                     device.id,
                     now,
                     Jsonb({"seven_day": now.isoformat()}),
+                    "0" * 64,
                 ),
             ),
             (

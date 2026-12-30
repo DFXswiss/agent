@@ -23,6 +23,8 @@ device holds the owner's `CK`),
 each with `orgs`, the organizations whose sessions may use it. The runner uses one only for a session of an
 organization `orgs` names and the sealed `use` of the record allows (a device that announced `model.program_personal`
 gets the releases of both programs, each row with its `kind`; every other device those of the first one, as before), and
+- a device that announced `subscriptions.own` also gets the records persons whose `CK` it holds use for their own
+sessions (`shared.own_used`): `orgs` then names the owner, beside the organizations the record is released for -, and
 - a runner that obeys the access orders - only the one the session's order names (ADR-818 section 5).
 `family_elected: true` tells the runner that this hub takes the reading of the second program's quota from the device it
 elects for the owner, whatever device that is, as the first program's (`agent_hub.usage.polling`, ADR-1027 section 2).
@@ -40,6 +42,9 @@ selection.
 while `multi_agent` is off.
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
+`usage_parts: true` tells it that this hub takes the requests a `usage` item adds up (`parts`), likewise.
+`run_usage_records: true` tells it that this hub takes the subscription record that served a placed test run
+(`run_usage.subscription_id`), likewise.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
 request (`PUT /v1/device/credentials/{owner}/claude_subscription` with `renewal: true`), on every hub since the field,
 whatever the switches - so it is no level of `api`, which stays 6 while `multi_agent` is off.
@@ -59,15 +64,16 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.credentials.eligibility import eligible_users
+from agent_hub.db.kept import Read
 from agent_hub.device import row as device_row
-from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners, duplicates_read
 from agent_hub.subscriptions.shared import KINDS, released_read, walk_kinds
-from agent_hub.subscriptions.store import shared_for
+from agent_hub.subscriptions.store import own_read, shared_for
 
 API = 11
 """11: the hub takes the account of a reading of the second program's quota (`quota.family` with `quota.account_ref`,
@@ -104,6 +110,20 @@ def _asked(request: StateRequest) -> tuple[list[str], PlatformState | None, tupl
     return orgs, platform_state(request.connection, request.config.platform_root_key), kinds
 
 
+def _takes_own(request: StateRequest) -> bool:
+    """The device announced `subscriptions.own`: it is told the records persons use for their own sessions."""
+    row = device_row.of(request.connection, request.device_id)  # kept for the request, as in `_asked`
+    return row is not None and OWN_RECORDS in row.features
+
+
+def _lists(request: StateRequest) -> tuple[Read, ...]:
+    """The reads of this area that have no rows for most devices (`Section.lists`): the same two for every device, so
+    that the statement that counts them is one per device kind (`agent_hub.device.rehearsal`). A device that does not
+    take the records of the own sessions asks for them of no program."""
+    kinds = _asked(request)[2] if _takes_own(request) else ()
+    return duplicates_read(), own_read(request.device_id, kinds)
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field of this area."""
     orgs, platform, kinds = _asked(request)
@@ -114,11 +134,21 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     section: dict[str, Any] = {
         "api": api_of(request.config.features),
         "family_elected": True,
-        "shared": shared_for(request.connection, request.device_id, orgs, platform, kinds=kinds, jit_off=True),
+        "shared": shared_for(
+            request.connection,
+            request.device_id,
+            orgs,
+            platform,
+            kinds=kinds,
+            jit_off=True,
+            own=_takes_own(request),
+        ),
         "duplicates": duplicates,
         "outcomes": True,
         "addresses": True,
         "usage_unknown": True,
+        "usage_parts": True,
+        "run_usage_records": True,
         "primary_renewal": True,
         "renewal_claims": True,
         "read_copies": True,
@@ -132,6 +162,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     ("subscriptions",),
     provide,
-    lists=lambda _request: (duplicates_read(),),
+    lists=_lists,
     ahead=lambda request: (released_read(*_asked(request)),),
 )

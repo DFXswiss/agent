@@ -17,15 +17,18 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.coordinator import nextstore
 from agent_hub.db import advisory
 from agent_hub.glance import check
 from agent_hub.platform import fleet_store
 from agent_hub.prflow import live, ready
+from agent_hub.pulls import shown
 from agent_hub.release import overview
 from agent_hub.reports import projection
 from agent_hub.tasks import hub_outcomes
@@ -131,12 +134,20 @@ def _ready(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
     return ready._held_write(pool, row, unused, unused)
 
 
+FIGURES_ORG = UUID("00000000-0000-7000-8000-000000000001")
+
+
+def _figures(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
+    return nextstore._written(_context(pool, clock), [FIGURES_ORG], lambda connection: "written")
+
+
 Place = Callable[[FailingPool, FixedClock, pytest.MonkeyPatch], Any]
 ONE_KEY = "SELECT pg_try_advisory_lock(%s)"
 PLACES: dict[str, tuple[Place, str, tuple[Any, ...], str, Any]] = {
     # name: the place, the statement another session takes the lock with, its parameters, the owner, the result
     "fleet_answer": (_fleet, ONE_KEY, (fleet_store.LOCK_KEY,), "platform.fleet_answer", ("failed", 1.0)),
     "glance.stages": (_glance, ONE_KEY, (check.LOCK_KEY,), "glance.stages", []),
+    "pulls.shown": (_figures, shown.LOCK, (FIGURES_ORG,), "pulls.shown", "written"),
     "release.overview": (_overview, ONE_KEY, (overview.LOCK_KEY,), "release.overview", 0),
     "pr_outcomes_compare": (_outcomes, ONE_KEY, (hub_outcomes.LOCK_KEY,), hub_outcomes.JOB, WALKED),
     "reports.reset": (_reset, ONE_KEY, (projection.RESET_LOCK,), "reports.reset", 0),

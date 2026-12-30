@@ -24,7 +24,9 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
 organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
 organization holds them; `open-list` answers one page of exactly those pull requests of one repository of the setting
-(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). The `PUT` of the setting
+(`repo`, `owner/name` in any case; `after`, the number of the last row of the page before). These two, `open-all` and
+`open-history` answer only what the hub's jobs stored (ADR-1516 section 13, KONZEPT E-101), each from one state of the
+database; `wg` and `person` name their scope (`agent_hub.pulls.overview.scope`). The `PUT` of the setting
 sends the frame `pulls` after the commit, and the job
 `pulls.sync_overview` writes the reader's list of the core organization within a second
 (`agent_hub.pulls.sync.sync_overview`), so the page and the reader follow the setting without a deploy and the save
@@ -41,6 +43,8 @@ its pointer; a malformed path value, an unknown organization, a non-member or an
 While the switch `pull_records` is on, the answer of one pull request also holds the counts of its records and its
 records at the head (`counts`, `head_records`, `agent_hub.records.store.pull_extension`, read in the same
 transaction); off, the answer is the one before. The routes of the records themselves are `agent_hub.records.routes`.
+Where the hub keeps the mirror of the checks, it also names the entries of the head that only show something
+(`displays`, `agent_hub.ghmirror.displays`, one more statement in the same transaction).
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
@@ -69,11 +73,12 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.ghmirror import ci, displays
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, sync
+from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, shown, sync
 from agent_hub.pulls import owner as owner_page
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.records import store as records_store
@@ -387,6 +392,14 @@ def _age(value: str | None) -> str | None:
         raise _invalid("age") from None
 
 
+def _person_form(form: str | None, named: bool) -> None:
+    """The query `form` of a read that takes `person` (`every.FORM`). A page from before #4386 means a person's pull
+    requests of every workgroup the caller reads; the hub stores those of one workgroup, so without `form` a read for a
+    person is `409 client_outdated` and never answers other figures under the same filter (ADR-1516 section 13)."""
+    if _choice("form", form, (every.FORM,)) is None and named:
+        raise HubError("client_outdated")
+
+
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts",
     auth="browser",
@@ -399,26 +412,22 @@ async def get_open_counts(
     principal: CurrentPrincipal,
     org: str,
     *,
+    wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
     limit: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
-    now, wanted, older = context.clock(), _id("person", person), _age(age)
+    group, wanted, older = _id("wg", wg), _id("person", person), _age(age)
+    _person_form(form, wanted is not None)
     size = _limit(limit, overview.MAX_REPOS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older, limit=size)
+        scope = overview.scope(connection, org_id, user, group, wanted)
+        return overview.counts(connection, org_id, scope, older, limit=size)
 
-    return await _read(context, principal, org, "open_counts", work)
-
-
-def _person(connection: Any, org_id: UUID, user: UUID, wanted: UUID | None) -> overview.Person | None:
-    """The filter by responsible person of the overview's reads (`overview.Person`), with the workgroups the caller
-    reads; None without `person`."""
-    if wanted is None:
-        return None
-    wgs = overview.readable(connection, org_id, user)
-    return overview.Person(overview.candidates(connection, org_id, wanted, wgs))
+    # one state of the database for every statement: the figures, the rows and the setting are of the same moment
+    return await _read(context, principal, org, "open_counts", work, one_state=True)
 
 
 @router.get(
@@ -435,21 +444,24 @@ async def get_open_list(
     *,
     repo: str | None = None,
     after: str | None = None,
+    wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     if repo is None or REPO_RE.fullmatch(repo) is None:
         raise _invalid("repo")
     if after is not None and (NUMBER_RE.fullmatch(after) is None or int(after) > NUMBER_MAX):
         raise _invalid("after")
-    now, name, page_after = context.clock(), repo.lower(), None if after is None else int(after)
-    wanted, older = _id("person", person), _age(age)
+    name, page_after = repo.lower(), None if after is None else int(after)
+    group, wanted, older = _id("wg", wg), _id("person", person), _age(age)
+    _person_form(form, wanted is not None)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        found = _person(connection, org_id, user, wanted)
-        return overview.open_list(connection, org_id, user, name, after=page_after, now=now, person=found, older=older)
+        scope = overview.scope(connection, org_id, user, group, wanted)
+        return overview.open_list(connection, org_id, user, name, after=page_after, scope=scope, older=older)
 
-    return await _read(context, principal, org, "open_list", work)
+    return await _read(context, principal, org, "open_list", work, one_state=True)
 
 
 @router.get(
@@ -467,37 +479,46 @@ async def get_open_all(
     kind: str | None = None,
     repo: str | None = None,
     state: str | None = None,
+    actor: Annotated[str | None, Query(alias="next")] = None,
+    wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
     sort: str | None = None,
     after: str | None = None,
     limit: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     """Every open pull request of the repositories of the overview setting (`agent_hub.pulls.every`, ADR-1516 section
     10), only while the feature `pulls_one_page` is on: off, the route does not exist. Its `age` is the page's age
     filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
     own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
-    section 11)."""
+    section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
+    `form` the answer has the words of a client from before #4386, and a query it does not know or the hub stores no
+    total for is `409 client_outdated` (`every.FORM`, `every.Filter`)."""
     ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
+    group, no_task = _id("wg", wg), person == every.NONE
+    wanted = None if no_task else _id("person", person)
+    if no_task and group is not None:
+        raise _invalid("person")
     found = every.Filter(
         kind=_choice("kind", kind, every.KINDS) or "feature",
         repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE)).lower(),
         state=_choice("state", state, every.STATES),
-        person=None if person in (None, every.NONE) else _id("person", person),
-        no_task=person == every.NONE,
+        actor=_choice("next", actor, shown.NEXT),
+        no_task=no_task,
         age=_choice("age", age, tuple(ages)),
         sort=_choice("sort", sort, every.SORTS) or "newest",
         after=_id("after", after),
         limit=_limit(limit, every.OPEN_ALL_MAX),
+        former=_choice("form", form, (every.FORM,)) is None,
     )
-    now, decides = context.clock(), context.config.features.enabled(features.RECORDS_DECIDE)
-    return await _read(
-        context,
-        principal,
-        org,
-        "open_all",
-        lambda connection, org_id, user: every.open_all(connection, org_id, user, found, now=now, records=decides),
-    )
+    _person_form(form, group is not None or wanted is not None)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        scope = overview.scope(connection, org_id, user, group, wanted)
+        return every.open_all(connection, org_id, user, found, scope)
+
+    return await _read(context, principal, org, "open_all", work, one_state=True)
 
 
 @router.get(
@@ -513,24 +534,24 @@ async def get_open_history(
     org: str,
     *,
     days: str | None = None,
+    wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     window = history.check_days(days)
     if window is None:
         raise _invalid("days")
     # `mine` is the caller, as the responsible-person filter of the page writes it into the address
     mine = person == history.MINE
-    now, who, older = context.clock(), None if mine else _id("person", person), _age(age)
-    return await _read(
-        context,
-        principal,
-        org,
-        "open_history",
-        lambda connection, org_id, user: history.history(
-            connection, org_id, user, days=window, person=user if mine else who, now=now, older=older
-        ),
-    )
+    group, who, older = _id("wg", wg), None if mine else _id("person", person), _age(age)
+    _person_form(form, mine or who is not None)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        scope = overview.scope(connection, org_id, user, group, user if mine else who)
+        return history.history(connection, org_id, scope=scope, days=window, older=older)
+
+    return await _read(context, principal, org, "open_history", work, one_state=True)
 
 
 def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
@@ -654,11 +675,17 @@ async def get_pull(
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
     records = switches.enabled(features.PULL_RECORDS)
     decides = switches.enabled(features.RECORDS_DECIDE)
+    mirrored = ci.enabled_in(switches)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = read.pull(
             connection, org_id, user, full_name, wanted, decision=decision, records=decides, blockers=first
         )
+        if mirrored:
+            # at exactly the head this read returned (ADR-3794 point 4); None while the mirror cannot say it
+            found["displays"] = displays.of_head(
+                connection, full_name, str(found["head_sha"]), found["checks"], context.clock()
+            )
         if not records:
             return found
         # pull request records, only while the switch is on: the counts and the records at exactly the head this read

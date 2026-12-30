@@ -309,7 +309,7 @@ The review does not change files.
   The check run `agent/light-checks` of the App shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   The hub also shows every run started with `workflow_dispatch` on the head as a check run of the App, `in_progress` while it runs and then with its result; it is a display, and no gate and no rule reads it as a check ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md)).
   Post no commit status `pending` for something that runs: GitHub draws it as the yellow dot of something that waits.
-  The one exception is a run that repeats an earlier one on the same commit: its first step replaces the earlier result by `pending`, because GitHub deletes no status and a red one must not stand for a run that goes.
+  The one exception is a run that repeats an earlier one on the same commit: its first job replaces the earlier result by `pending`, because GitHub deletes no status and a red one must not stand for a run that goes.
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -556,7 +556,8 @@ The review does not change files.
   - `github.merge` merges nothing on the device: the hub asks its own merge request of the task owner under that person's merge grant, the link's opt-out and the workgroup's switch, pins its answer, and its executor merges exactly the pinned head once every condition holds.
   - An agent takes a draft out of draft once Review 1 and a clean Review 2 name exactly the current head, and asks for the merge when its instructions ask for the merge and the light checks passed on that head.
   - The task's instructions stay binding: an order that says draft only, no merge or Ready only asks for no merge, and a person's hold or opt-out keeps the pull request as it is.
-  - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends the merge manager this needs, on its person's word and with that person's rights at the hub.
+  - Setting a merge grant is no longer kept for a person (ADR-1905, section "Amendment (2026-12-22)"): a locally connected agent or the hosted orchestrator sets and revokes a grant into a base that is no release base, and appoints and ends a merge manager, on its person's word and with that person's rights at the hub.
+    Every admin of the organization has the right to set grants, and needs none for their own request into a base that is no release branch (ADR-1660, amendment of 2026-12-29); `github.merge` of a session always needs one.
   - What stays a person's: grants into a release base (`staging`, `main`), the freeze, holds and the opt-out, the release route, and **A person's own act** above.
     An agent acting as a platform session stays refused every write of grants, managers and the freeze (`mode_needs_instruction`).
   - A pull request without a grant of its task owner gets `no_grant`, which names who provides the grant.
@@ -1002,9 +1003,11 @@ A cache that does not fit costs time and never hides an error: the install comma
 - `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks, the static checks of the platform's Python and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.
   A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks and release build` still starts, since the release gate judges every job of the run and a skipped job fails it, decides in its second step that the run does not need its work and ends green within seconds.
-- Its job `check` starts after the parts and is the required check: it is green only when every part is green.
-- `platform-static` has one job `static`, which keeps its triggers and its name for every reader of its run and ends within seconds; `platform tests` posts the commit status `platform-static / static (workflow_dispatch)` of its static checks ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
-- A run of `platform-pr-check` holds at most two runners at once (the organization has 20 concurrent jobs).
+- Its first job `earlier results` starts beside the parts, takes an earlier result of the same commit off ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md) point 6) and ends within seconds.
+- Its job `check` starts after them and is the required check: it is green only when every job before it is green.
+- Only these two jobs have a token that writes, and they check out, install and run nothing of the branch; a part hands what is to be posted to `check` as outputs, and `tests/platform/test_ci_token_apart.py` holds that.
+- `platform-static` has one job `static`, which keeps its triggers and its name for every reader of its run and ends within seconds; the job `check` of `platform-pr-check` posts the commit status `platform-static / static (workflow_dispatch)` of the static checks of `platform tests` ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+- A run of `platform-pr-check` holds at most three runners at once, in its first seconds, and then two (the organization has 20 concurrent jobs).
 - The web part keeps no cache of `npm`: on a push it installs nothing, and a cache of a feature branch serves only that branch, so a cache would cost the save and restore on most runs that use it once.
 - The `timeout-minutes` of every light job is 10 on every event: a safety net against a hung job, never the budget, chosen far above the longest measured healthy run so that no healthy run is cancelled.
   A part that takes more than 7 minutes warns in its run.
@@ -1180,6 +1183,7 @@ Ready for review requires all of:
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. The hub's executor merges, only with every check of the head green and a Review 2 without any defect (**Merge** above): by itself for a pull request in a class or under a merge order (**Auto-merge** above), and on request of an authorized agent or a person under that person's merge grant (ADR-1905); a person merges by hand only what the hub may not merge.
+   An admin's own request into a base that is no release branch needs no merge grant ([ADR-1660](docs/platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of 2026-12-29).
    On the pull request's page a person may merge past open conditions (**A person's own act** above).
    This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.

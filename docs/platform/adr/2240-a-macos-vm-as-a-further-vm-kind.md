@@ -95,7 +95,7 @@ The ways compared:
 - **B. A tag order at the hub, no workflow at all (recommended).**
   The hub turns the tag into the order of section "Decision" and reports the result as a commit status at the tag's commit.
   The hub writes that status itself, through the one App "DFX Agent" and its credential provider ([ADR-1759](1759-one-github-app-for-dfx-agent.md)), as a central writing service ([E-93](../KONZEPT.md#e-93) point 7); statuses are coordination and go to the hub (ADR-538 section 4c point 5).
-  No second App, no check (only the role `approval` writes checks, ADR-1759 section 3), and no token at the central executor; the operation that writes it is D-2240-4.
+  No second App, no check (only the role `approval` writes checks that decide something, ADR-1759 section 3), and no token at the central executor; the operation that writes it is D-2240-4.
   - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches a VM that receives the secrets.
   - For it: it uses no GitHub Actions workflow, so it holds under D-2 and D-2 (e), and it fits [E-34](../KONZEPT.md#e-34), E-93 and [E-88](../KONZEPT.md#e-88).
   - Against it: the release job leaves the repository's workflow file, its log is served by the Agent API, and the repository needs the installation of "DFX Agent" and its webhook (Q-open 9).
@@ -344,7 +344,7 @@ No legal advice.
   - Confirmation asked of the owner: does D-2 (e) also cover the iOS release workflow DFXswiss/btc-wallet still runs on GitHub-hosted runners, so that it is already a deviation until way B replaces it?
   - Recommendation: B, which runs no GitHub Actions workflow and so holds whatever the owner confirms.
   - With B, for the owner and the reviewers: the existing operation `status.hub` of the role `coordinator` writes only the status `agent/hub` (ADR-1759 section 3); if it does not cover a release status, a distinct, narrow release-status operation of that role is added, never a second App and never a check through the role `approval`.
-    From 2026-12-26 to 2026-12-28 (ADR-3794) it also wrote the status `agent/light-checks` ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)), which is no release status either.
+    Since 2026-12-26 it also writes the status `agent/light-checks` ([ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md)), which is no release status either; since 2026-12-28 only on a head that has the entry as a status from before ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)).
 - **D-2240-5 The VM kind in the rules and its release.**
   - Questions: does a macOS build VM count as one of the things a runner device does under E-88 (which names Ubuntu VMs), and is it built in the launcher only (after ML-04 and ML-05) with the minimum version raised when it ships?
   - Recommendation: yes to both; no interim in today's runner, because E-96 point 4 forbids to extend it; the interim is `mac.request`, once D-2240-2 decided its secrets.

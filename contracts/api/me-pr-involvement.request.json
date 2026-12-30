@@ -21,17 +21,51 @@
     },
     "limit": {
       "type": "string",
-      "pattern": "^([1-9]|1[0-9]|20)$",
-      "description": "the tasks of the page, 1 to 20, 10 without it; with before or limit the answer is one page of the tasks, the one that took part last first (LISTS-TOOK-PART)"
+      "pattern": "^([0-9]|1[0-9]|20)$",
+      "description": "the tasks of the page, 1 to 20, 10 without it; with before or limit the answer is one page of the tasks, the one that took part last first (LISTS-TOOK-PART); 0 only with made, else 400 request_invalid at /limit: a page without a task and without a next one (LISTS-TOOK-PART-SORT)"
     },
     "made": {
       "type": "string",
       "const": "1",
       "description": "asks for one page (10 tasks without limit) and beside it, whatever the page, for what decides who answers for the pull request: made and made_tasks (LISTS-TOOK-PART-MADE)"
+    },
+    "sort": {
+      "type": "string",
+      "enum": ["newest", "oldest"],
+      "description": "asks for one page (10 tasks without limit) in this order: newest, the task that took part last first, as without it, or oldest, the same order the other way round; over every task the hub reads for total, which is null when the list has more than it reads (LISTS-TOOK-PART-SORT)"
     }
   },
   "required": [
     "at"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "with made, any limit",
+      "properties": {
+        "at": {},
+        "before": {},
+        "limit": {},
+        "made": {},
+        "sort": {}
+      },
+      "required": [
+        "made"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "without it, never a page without a task",
+      "properties": {
+        "at": {},
+        "before": {},
+        "limit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]?$"
+        },
+        "sort": {}
+      },
+      "additionalProperties": false
+    }
+  ]
 }

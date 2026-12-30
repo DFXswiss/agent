@@ -1,12 +1,17 @@
 """Merge grants (ADR-1660 section 1): deny by default.
 
 A grant of a workgroup lets exactly one person request merges of pull requests of exactly one repository into exactly
-one base until its optional end. No role, membership, GitHub permission, wildcard or other grant grants it. A release
-base (`staging`, `main`) needs `release` true, and `release` true names only a release base. A live merge manager of
-the organization sets and revokes a grant (`managers`, owner decision of 2026-12-18; an admin who is no manager is
-refused `403 forbidden` with the reason `not_merge_manager`), never a session (`403 mode_needs_instruction`); a grant is
-revoked, never deleted (rule E-66), and both steps are audited (`AUDIT_SET`, `AUDIT_REVOKE`). A grant stays valid when
-its setter stops being a manager.
+one base until its optional end. No membership, GitHub permission, wildcard or other grant grants it. A release
+base (`staging`, `main`) needs `release` true, and `release` true names only a release base. An admin or a live merge
+manager of the organization sets and revokes a grant (`managers`, owner decisions of 2026-12-18 and 2026-12-29;
+everybody else is refused `403 forbidden` with the reason `not_merge_manager`), never a session (`403
+mode_needs_instruction`); a grant is revoked, never deleted (rule E-66), and both steps are audited (`AUDIT_SET`,
+`AUDIT_REVOKE`). A grant stays valid when its setter stops being a manager.
+
+An active admin of the organization needs no grant for their own request into a base that is no release branch
+(`admin_merges`, ADR-1660, amendment of 2026-12-29): an admin could always give themself every grant, so the grant
+added two steps and no protection. For the same reason they need no `wg:write` of their own in the workgroup
+(`may_ask`). A session acting for an admin keeps asking under a grant (`requests.for_task`).
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.merging import ENDED_SHOWN, is_release, managers, pages
 from agent_hub.orgs import rights
+from agent_hub.workflowruns import releasebranches
 
 Connection = psycopg.Connection[Any]
 AUDIT_SET, AUDIT_REVOKE = "workgroup.merge_grant", "workgroup.merge_grant_revoke"
@@ -79,7 +85,7 @@ def only_person(person: UUID) -> tuple[str, dict[str, Any]]:
 
 def list_grants(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/merge-grants` (`wg:read`): every open grant and the newest revoked ones, or with `page`
-    one page of the grants it asks for (`pages`); `can_manage` says whether the caller is a live merge manager of the
+    one page of the grants it asks for (`pages`); `can_manage` says whether the caller manages the merges of the
     workgroup's organization (`managers.manages`)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     can_manage = managers.manages(connection, wg, user)
@@ -95,7 +101,8 @@ def list_grants(connection: Connection, user: UUID, wg: UUID, page: pages.Asked 
 
 def manager_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
     """The organization of the workgroup after the checks every change of a grant passes: an active member of it, a
-    person and no session, a live merge manager of it (`managers.require`), a workgroup that is not archived."""
+    person and no session, an admin or a live merge manager of it (`managers.require`), a workgroup that is not
+    archived."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
@@ -211,6 +218,36 @@ def revoke(
     grant = _view(cast(tuple[Any, ...], revoked))
     _audit(connection, AUDIT_REVOKE, grant, user=user, org=org, wg=wg, now=now)
     return grant
+
+
+def admin_merges(connection: Connection, org: UUID, person: UUID, base: str) -> bool:
+    """`person` asks for a merge into `base` without a grant: an active admin of `org`, and a base that is neither a
+    release base (`is_release`) nor one of the organization's release branches (`releasebranches.held`, which holds
+    every branch without the setting). At most two rows by their primary keys; the executor asks it again right before
+    the write."""
+    if is_release(base) or not rights.can(connection, person, rights.ORG_ADMIN, org_id=org):
+        return False
+    return not releasebranches.held(connection, org, base)
+
+
+def may_ask(connection: Connection, wg: UUID, person: UUID) -> bool:
+    """`person` asks for and cancels merges in the workgroup and sets auto-merge and auto-fix of its linked pull
+    requests (`agent_hub.automerge.store.set_link`, `agent_hub.autofix.setting.set_setting`): `wg:write`, or an active
+    admin of its organization while the workgroup is not archived (ADR-1660, amendment of 2026-12-29). An admin can
+    give themself write access at any time, so the role gains no power here. At most four probes by
+    primary keys beside those of `wg:write`; the executor asks it again right before the write of a merge."""
+    if rights.can(connection, person, rights.WG_WRITE, wg_id=wg):
+        return True
+    org = rights.wg_org(connection, wg)
+    if org is None or not rights.can(connection, person, rights.ORG_ADMIN, org_id=org):
+        return False
+    return not rights.wg_archived(connection, wg)
+
+
+def require_ask(connection: Connection, wg: UUID, person: UUID) -> None:
+    """`may_ask`, else the refusal of a write on the workgroup: `403 forbidden`, `404 not_found` for an unknown one."""
+    if not may_ask(connection, wg, person):
+        raise HubError("not_found" if rights.wg_org(connection, wg) is None else "forbidden")
 
 
 def covering(connection: Connection, wg: UUID, *, person: UUID, repo: str, base: str, now: datetime) -> UUID | None:

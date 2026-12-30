@@ -1,12 +1,14 @@
 // Every platform invitation, the list page `/platform/invites/all` of the page "Platform invitations" (06-web.md
 // section 7.4, right platform:inviter): newest first with the same facts and the same row menu as there
-// (`invite-list.tsx`, `ColumnRow`). The hub pages the list; further invitations come while the reader scrolls.
+// (`invite-list.tsx`, `ColumnRow`). The hub pages the list, turns its order round and searches it by the ID
+// (`useHubView`); further invitations come while the reader scrolls.
 import '../../../core/i18n/lazy/lists';
 import '../../../core/i18n/lazy/platform-invites';
 import { useMemo } from 'react';
 import type { PlatformInviteRow } from '../../../core/platform/invites';
 import { type ColumnItem, ColumnRow } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
+import { useHubView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import { NotAvailable } from '../errors/pages';
 import { sameValue } from '../members/lists';
@@ -22,7 +24,8 @@ const itemAttributes = (item: Item) => inviteAttributes(item.row);
 export function PlatformInvitesAllScreen() {
   const { t } = useI18n();
   const inviter = useInviter();
-  const { list, rows, code, columns } = usePlatformInvites(0, undefined, inviter === true);
+  const asked = useHubView<Item>(true);
+  const { list, rows, failed, columns } = usePlatformInvites(0, undefined, inviter === true, asked);
   const items = useMemo(() => rows.map((row): Item => ({ row, columns })), [rows, columns]);
   if (inviter === null)
     return (
@@ -34,10 +37,16 @@ export function PlatformInvitesAllScreen() {
   const none = list.rows === null ? 'lists.loading' : 'platform-invites.list.empty';
   return (
     <FullListPage<Item>
+      {...asked.controls}
+      searchLabel={t('platform-invites.list.search')}
+      searchPlaceholder={t('platform-invites.list.search')}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="platform-invites"
       title={t('platform-invites.list.title')}
       back={{ to: PLATFORM_INVITES_PATH, label: t('platform-invites.title') }}
-      {...((code !== null || list.truncated) && { intro: <PlatformInviteNotes code={code} list={list} /> })}
+      {...((failed !== null || list.code !== null || list.truncated) && {
+        intro: <PlatformInviteNotes failed={failed} list={list} />,
+      })}
       items={items}
       getKey={itemKey}
       Row={ColumnRow}
@@ -45,7 +54,7 @@ export function PlatformInvitesAllScreen() {
       rowAttributes={itemAttributes}
       ready={list.rows !== null}
       empty={
-        list.rows === null && code !== null ? null : (
+        list.rows === null && list.code !== null ? null : (
           <p className="text-gray-600" data-testid={none}>
             {t(none)}
           </p>

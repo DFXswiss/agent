@@ -50,8 +50,8 @@ def features(desk: Desk, device: Actor, *announced: str) -> None:
         record_features(connection, device.id, list(announced))
 
 
-def central_state(desk: Desk, device: Actor) -> Json:
-    response = desk.client(device).get("/v1/device/state")
+def central_state(desk: Desk, device: Actor, headers: dict[str, str] | None = None) -> Json:
+    response = desk.client(device).get("/v1/device/state", headers=headers or {})
     assert response.status_code == 200, response.text
     return dict(response.json()["central"])
 
