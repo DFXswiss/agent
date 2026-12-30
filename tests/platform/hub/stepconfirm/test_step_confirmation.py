@@ -742,6 +742,7 @@ def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints:
     assert walk(owner.browser, path, "confirmations", limit=2, sort="oldest")[1] == {3}
     assert refused(owner.browser, path, sort="target") == ["/sort"]
     assert refused(owner.browser, path, q="delete") == []  # the address takes no search text
-    for name, value in (("q", " "), ("before", before)):
+    # a cursor of null is none: it would begin the list again
+    for name, value in (("q", " "), ("before", before), ("before", None)):
         response = owner.browser.post(f"{path}/search", json={"q": "x", name: value}, extensions={"contract": False})
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})

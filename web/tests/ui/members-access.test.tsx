@@ -433,7 +433,7 @@ describe('accounts and access', () => {
     for (let step = 0; step < 6 && !w.client.of(entries).at(-1)!.target.includes('before='); step += 1)
       readOn('members.access-list.rows');
     await waitFor(() =>
-      expect(w.client.of(entries).at(-1)!.target.split('?')[1]).toBe('kind=passkey&limit=100&before=next'),
+      expect(w.client.of(entries).at(-1)!.target.split('?')[1]).toBe('kind=passkey&limit=100&sort=oldest&before=next'),
     );
   });
 
@@ -510,6 +510,41 @@ describe('accounts and access', () => {
     readOn('members.access-list.rows');
     expect(await screen.findByTestId('members.accounts.entries.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('members.accounts.detail.passkey')).toHaveLength(2);
+  });
+
+  it('keeps the own order of a list until the other one is chosen, and names no order by a time', async () => {
+    const w = await accessWorld();
+    const ROWS = `GET /v1/orgs/${w.org}/access/${w.others.bob.id}/entries`;
+    let numbers = [1, 2, 3];
+    w.client.on(ROWS, (_body, target) => {
+      const kind = new URL(`https://hub.invalid${target}`).searchParams.get('kind');
+      const entries = numbers.map((number) =>
+        kind === 'session'
+          ? { passkey: number, started_at: null, expires_at: null }
+          : { number, created_at: null, last_used_at: null, sessions: 0 },
+      );
+      return { user_id: w.others.bob.id, kind, restricted: ['times'], entries, next_before: null, total: 3 };
+    });
+    const asked = () => w.client.of(ROWS).at(-1)!.target.split('?')[1];
+    for (const [kind, own, other] of [
+      ['passkey', 'oldest', 'newest'],
+      ['session', 'newest', 'oldest'],
+    ] as const) {
+      numbers = [1, 2, 3];
+      mount(w, at, `/o/${w.org}/members/${w.others.bob.id}/access/${kind}`);
+      const rows = () => screen.getAllByTestId(`members.accounts.detail.${kind}`).map((item) => item.textContent);
+      await waitFor(() => expect(rows()).toHaveLength(3));
+      const first = rows();
+      expect(asked()).toBe(`kind=${kind}&limit=100&sort=${own}`);
+      const sort = screen.getByTestId('members.access-list.sort') as HTMLSelectElement;
+      expect([...sort.options].map((option) => option.value)).toEqual([own, other]);
+      numbers = [3, 2, 1];
+      fireEvent.change(sort, { target: { value: other } });
+      await waitFor(() => expect(rows()).toEqual([...first].reverse()));
+      expect(asked()).toBe(`kind=${kind}&limit=100&sort=${other}`);
+      expect(screen.getByTestId('members.access-list.count')).toHaveTextContent('3 entries');
+      cleanup();
+    }
   });
 
   it.each([

@@ -9,7 +9,8 @@ same state, as the runs of a rule do (`agent_hub.automation.store.rule_runs`):
   `TOTAL_MAX`" (`maximum` of the contracts) and the cost never follows the size of the table (ADR-1191). An `exact`
   list is counted whole: a client shows its figures as they are, and an index holds all the count reads;
 - `figures` are counted beside the total over the same rows;
-- the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor, fewer where
+- the **page** is newest first (`at DESC, id DESC`, keyset paging), or for a list without a `rank` in the order a view
+  asks for (`agent_hub.events.views`, the same index backwards), at most `limit` rows after the cursor, fewer where
   the rest of the answer holds no more (`fit`), and the next page goes on behind the last of them. A list with
   a `rank` has the rows of the highest rank first, each rank newest first; its cursor carries the rank beside the ID
   (`ranked_key`), so a page goes on behind the place the row had when the reader saw it.
@@ -87,13 +88,15 @@ def ranked_key(text: str) -> tuple[int, UUID]:
     return found
 
 
-def sql(listing: Listing, *, after: bool) -> str:
-    """The statement of `read` (module docstring), with `after` the page behind the cursor: the count is a single row
-    the page's rows are joined to laterally, so an empty page still answers its total."""
+def sql(listing: Listing, *, after: bool, oldest: bool = False) -> str:
+    """The statement of `read` (module docstring), with `after` the page behind the cursor and with `oldest` in the
+    other order: the count is a single row the page's rows are joined to laterally, so an empty page still answers its
+    total."""
+    side, way = (">", "ASC") if oldest else ("<", "DESC")
     named = "".join(f", ({condition}) AS f{index}" for index, condition in enumerate(listing.figures))
     counted = "".join(f", count(*) FILTER (WHERE f{index}) AS c{index}" for index in range(len(listing.figures)))
     rank = f"({listing.rank}), " if listing.rank else ""
-    behind = f" AND ({rank}{listing.at}, id) < ({'%(before_rank)s, ' if rank else ''}%(before_at)s, %(before_id)s)"
+    behind = f" AND ({rank}{listing.at}, id) {side} ({'%(before_rank)s, ' if rank else ''}%(before_at)s, %(before_id)s)"
     first = f"({listing.rank}) DESC, " if listing.rank else ""
     columns = f"{listing.columns}, ({listing.rank}) AS rank" if listing.rank else listing.columns
     read = [
@@ -102,7 +105,7 @@ def sql(listing: Listing, *, after: bool) -> str:
         *(f"r.{name.strip()}" for name in listing.columns.split(",")),
         *(["r.rank"] if listing.rank else []),
     ]
-    order = f" ORDER BY {first}{listing.at} DESC, id DESC"
+    order = f" ORDER BY {first}{listing.at} {way}, id {way}"
     bound = "" if listing.exact else f"{order} LIMIT %(bound)s"
     return (
         f"SELECT {', '.join(read)}"
@@ -120,9 +123,12 @@ def read(
     window: paging.Window,
     *,
     fit: Callable[[list[tuple[Any, ...]]], int] | None = None,
+    oldest: bool = False,
+    mark: str = "",
 ) -> Page:
     """The page of `window` and the total of the list (module docstring). `fit` names how many of the page's rows, from
-    the first one on, the answer holds; at least one is kept, so every page goes on."""
+    the first one on, the answer holds; at least one is kept, so every page goes on. `oldest` turns the order of a
+    list without a rank round; `mark` stands in front of the ID in the cursor (`agent_hub.events.views.View.mark`)."""
     names = [name.strip() for name in listing.columns.split(",")]
     key, at = names.index("id"), names.index(listing.at)
     params: dict[str, Any] = {**values, "limit": window.limit + 1, "bound": TOTAL_MAX + 1}
@@ -133,13 +139,14 @@ def read(
     # in a transaction or savepoint of its own, so the setting ends with the statement (`automation.store.rule_runs`)
     with connection.transaction():
         connection.execute(PINNED)
-        found = connection.execute(sql(listing, after=window.before is not None), params, prepare=False).fetchall()
+        statement = sql(listing, after=window.before is not None, oldest=oldest)
+        found = connection.execute(statement, params, prepare=False).fetchall()
         connection.execute(RELEASED)
     width = 1 + len(listing.figures)
     total, *figures = (int(value) for value in found[0][:width])
     # the page's rows in their order, whatever order the join hands them on in
     listed = [row[width:] for row in found if row[width + key] is not None]
-    ordered = sorted(listed, key=lambda row: (row[len(names) :], row[at], row[key]), reverse=True)
+    ordered = sorted(listed, key=lambda row: (row[len(names) :], row[at], row[key]), reverse=not oldest)
     rows, more = paging.cut(ordered, window.limit)
     if fit is not None and rows:
         kept = max(1, fit([row[: len(names)] for row in rows]))
@@ -147,5 +154,5 @@ def read(
     after = None
     if more:
         last = rows[-1]
-        after = paging.encode_cursor(last[at], f"{last[-1]}:{last[key]}" if listing.rank else str(last[key]))
+        after = paging.encode_cursor(last[at], f"{last[-1]}:{last[key]}" if listing.rank else f"{mark}{last[key]}")
     return Page(total=total, figures=tuple(figures), rows=[row[: len(names)] for row in rows], next_before=after)
