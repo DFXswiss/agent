@@ -331,10 +331,12 @@ def test_point_1_more_bases_than_a_read_asks_are_all_answered_through_the_reader
         for number, base in enumerate(bases):  # the oldest push first
             moment = scene.clock() - timedelta(seconds=600 - number)
             writer.execute(heads._WANTED, {"repo": repo, "bases": [base], "now": moment})
+
     def proved(round_: int) -> list[int]:
         """The numbers of the bases a proof measured against counts now."""
         owned = (format(0xD000000 + round_ * 100 + number, "040x") for number in range(60))
-        return [number for number, (base, head) in enumerate(zip(bases, owned, strict=True)) if proof(scene, base, head)]
+        pairs = enumerate(zip(bases, owned, strict=True))
+        return [number for number, (base, head) in pairs if proof(scene, base, head)]
 
     reads = 0
     while (found := proved(reads)) != list(range(60)):

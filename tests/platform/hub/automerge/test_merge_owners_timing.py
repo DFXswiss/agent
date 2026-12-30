@@ -146,7 +146,8 @@ WALK_DEPTH = 200
 """The heads of the way back of each of them, each measured against another head of the default branch."""
 WALKED = f"""
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
-VALUES (%(task)s, %(org)s, %(org)s, %(org)s, 'working', %(now)s, %(now)s, %(now)s);
+SELECT %(task)s, %(org)s, (SELECT w.id FROM hub.wg w WHERE w.org_id = %(org)s ORDER BY w.id LIMIT 1), %(org)s,
+  'working', %(now)s, %(now)s, %(now)s;
 INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%(org)s, %(org)s, NULL, %(now)s)
   ON CONFLICT DO NOTHING;
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues, reader, reconcile_seconds,
@@ -156,13 +157,16 @@ INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, la
   created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, %(repo)s, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'walk-' || n,
   md5(%(repo)s::text || '-' || n || '-1') || repeat('0', 8), %(now)s, %(now)s, 'clean',
-  md5(%(repo)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s, 'reconcile'
+  md5(%(repo)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s,
+  'reconcile'
 FROM generate_series(1, {WALK_PULLS}) n;
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
-SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n, md5(%(repo)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
+SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n,
+  md5(%(repo)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
   false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(repo)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)]
-  ELSE '{{}}' END, md5(%(repo)s::text || '-' || n || '-base-' || a) || repeat('0', 8), %(now)s - make_interval(secs => a)
+  ELSE '{{}}' END, md5(%(repo)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
+  %(now)s - make_interval(secs => a)
 FROM generate_series(1, {WALK_PULLS}) n CROSS JOIN generate_series(1, {WALK_DEPTH}) a
 """
 """A repository of `WALK_PULLS` open pull requests, each with a way back of `WALK_DEPTH` heads of a merge owner's task,
