@@ -54,7 +54,8 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 another way names no registration, and the row would keep the old head for good. No verdict, start or other request
 asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
 reads this schedule makes anyway (`agent_hub.operations.review_records`), and the head a session's read named writes
-neither `updated_at` nor `head_at`, so that move makes no row due.
+neither `updated_at` nor `head_at`, so that move makes no row due. The hub's own read leaves `head_at` as well, the time
+of the newest registration, and names its own time in `head_moved_at`.
 
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history

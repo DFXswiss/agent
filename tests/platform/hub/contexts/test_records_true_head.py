@@ -14,7 +14,9 @@ through the device API on a real PostgreSQL:
 - a pull request of another task takes the record of a task of an admin of the organization, audited with both, and
   answers every other task `other_task` with the task it belongs to;
 - a core pull request waits for the reader's next reconciliation the same way;
-- neither a restart nor other verdicts move the end of a wait.
+- neither a restart nor other verdicts move the end of a wait;
+- a registration that arrives after the hub read its head still gives the row its task, also on a row from before the
+  migration and one the previous hub code wrote.
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -24,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -511,6 +513,90 @@ def test_neither_a_restart_nor_other_verdicts_move_the_end_of_a_wait(ops: Ops, w
     waits(ops, body)
     ops.hub.clock.advance(1)
     assert told(ops.register(body).json()) == refused("head_not_seen")
+
+
+PREVIOUS_NOTE = (
+    "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+    " updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s, %(at)s, %(now)s, %(now)s)"
+    " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, head_sha = EXCLUDED.head_sha,"
+    " task_id = EXCLUDED.task_id, head_at = EXCLUDED.head_at, updated_at = EXCLUDED.updated_at"
+    " WHERE p.head_at < EXCLUDED.head_at RETURNING id"
+)
+"""The registration as the hub before ADR-4405 writes it, without the count of merge blockers."""
+
+
+def previous(ops: Ops, session: str, head: str, at: datetime) -> None:
+    """A registration of the session's task that the previous hub code writes, so without any column of ADR-4405."""
+    task, wg = ops.scene.sessions[session]
+    values = {"id": uuid4(), "org": ops.desk.org, "wg": wg, "task": task, "repo": REPO.lower(), "number": 544}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        written = connection.execute(PREVIOUS_NOTE, {**values, "head": head, "at": at, "now": ops.hub.clock()})
+        assert written.fetchone() is not None
+
+
+@pytest.mark.parametrize("before", ["older row", "new row", "head a session's read named"])
+def test_a_registration_that_arrives_after_the_hub_read_its_head_still_gives_the_row_its_task(
+    ops: Ops, before: str
+) -> None:
+    """Task B pushes, the hub's own read sees the head a minute later, and only then B's registration arrives. It is
+    compared with the registration before it, never with the read, so the pull request is B's: B gives the record and A
+    does not. Red on the old state for a row from before the migration: the read had moved the time B's push lost to."""
+    if before == "new row":
+        task, session = created(ops)
+    else:
+        task, session = ops.session()
+        previous(ops, session, HEAD, ops.hub.clock())
+        assert reads(ops, HEAD) == 1
+    due(ops)
+    other, pusher = ops.session()
+    push = done(ops, pusher, "github.push")
+    ops.hub.clock.advance(60)
+    if before == "head a session's read named":
+        first = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+        assert told(ops.register(first).json()) == ACCEPTED
+        ops.hub.clock.advance(1)
+    assert reads(ops, NEWER) == 1
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    pull = {"repo": REPO, "number": 544, "head_sha": NEWER}
+    assert involve(ops, pusher, push, "pushed", pull=pull) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, other, 0, 0)]
+    theirs = verdict(ops, session, **{**PULL, "run": 2}, head_sha=NEWER, details=True)
+    assert told(ops.register(theirs).json())[2] == {"refused": "other_task", "task_id": other}
+    assert told(ops.register(verdict(ops, pusher, **{**PULL, "run": 2}, head_sha=NEWER)).json()) == ACCEPTED
+    assert ops.desk.rows("SELECT task_id::text FROM hub.pull_record WHERE run = 2") == [(other,)]
+
+
+def test_a_registration_of_the_previous_hub_is_the_newest_one_after_the_upgrade(ops: Ops) -> None:
+    """A rollback: the hub's read moved the head, then the previous hub code writes registrations. It takes one that
+    ended before that read, and after the upgrade its newest one decides: an older registration that arrives late moves
+    nothing, and no read of the hub within the grace after it moves the head back."""
+    created(ops)
+    due(ops)
+    other, pusher = ops.session()
+    ended = ops.hub.clock()
+    ops.hub.clock.advance(60)
+    assert reads(ops, NEWER) == 1
+    ops.hub.clock.advance(60)
+    pushed = ops.hub.clock()
+    [(wg,)] = ops.desk.rows("SELECT wg_id FROM hub.pull_record_pull")
+    previous(ops, pusher, NEWER, ended)
+    previous(ops, pusher, "f" * 40, pushed)
+    ops.hub.clock.advance(60)
+    late, _session = ops.session()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not outside.note(
+            connection,
+            org=ops.desk.org,
+            wg=wg,
+            task=UUID(late),
+            pull=(REPO, 544),
+            head=NEWER,
+            at=pushed - timedelta(seconds=30),
+            now=ops.hub.clock(),
+            by=uuid4(),
+        )
+    assert reads(ops, NEWER) == 1
+    assert rows(ops) == [(REPO.lower(), 544, "f" * 40, other, 0, 0)]
 
 
 @pytest.mark.parametrize("why", ["another workgroup", "another key", "older than the tag"])

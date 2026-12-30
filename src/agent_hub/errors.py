@@ -185,13 +185,12 @@ class HubError(Exception):
         self.headers = dict(headers or {})
 
 
-def busy(after: int = 1) -> HubError:
+def busy() -> HubError:
     """The refusal of a request that finds a row or lock it needs held by another transaction, or a membership log it
-    needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After` of `after` seconds; the
-    request changed nothing and is sent again (the workflow of a status change, `agent_hub.workflows.status`; a pull
-    request's auto-fix rows, `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`).
-    A review record that waits for an observation of the hub gets the same answer (`agent_hub.records.awaited`)."""
-    return HubError("unavailable", headers={"Retry-After": str(after)})
+    needs still to be verified, and does not wait for it: `503 unavailable` with `Retry-After: 1`; the request changed
+    nothing and is sent again (the workflow of a status change, `agent_hub.workflows.status`; a pull request's auto-fix
+    rows, `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`)."""
+    return HubError("unavailable", headers={"Retry-After": "1"})
 
 
 def error_body(code: str, detail: Mapping[str, Any] | None = None) -> dict[str, Any]:

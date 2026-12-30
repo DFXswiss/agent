@@ -20,8 +20,10 @@ is published another way. So the row takes the head a read of GitHub names (ADR-
 `20261229161742_pull_record_pull_head_read`): the hub's own read (`agent_hub.records.outside_read.WRITE`), and for a
 repository the hub's App may not read the `github.get_pull_request` of a session, which the registration of its review
 record names (`agent_hub.operations.review_records`, `READ`, `SEEN`). A read never writes a row, a task or a workgroup,
-and never moves the head back (`MOVED`). The head of a session's read is the word of its device, as the head of a
-registered push is; it never counts as the hub's own observation (`head_read_at`), and the hub's next read corrects it.
+never moves the head back (`MOVED`), and never writes `head_at`: that is the time of the newest registration alone, so a
+registration that arrives late is compared with registrations and no read makes it lose (`NOTE`). The head of a
+session's read is the word of its device, as the head of a registered push is; it never counts as the hub's own
+observation (`head_read_at`), and the hub's next read corrects it.
 
 Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by `pull_record_pull_key`,
 `SEEN` and `READ` by primary keys.
@@ -75,29 +77,31 @@ _NEWEST: LiteralString = "GREATEST(p.head_at, p.head_read_at, p.head_seen_at)"
 """The newest registration or read the row knows its head by (`GREATEST` passes over a null)."""
 _READ_LATER: LiteralString = f"({_NEWEST} >= EXCLUDED.head_at + {_GRACE})"
 """A read of GitHub that began `GRACE` after the registration's operation ended named the row's head already."""
+HEAD_NAMED: LiteralString = "GREATEST(p.head_at, p.head_moved_at)"
+"""When a registration or the hub's own read named the row's head (index `pull_record_pull_head_named`)."""
 NOTE: LiteralString = (
-    "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_at,"
-    " noted_by, created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s,"
-    " %(at)s, %(at)s, %(by)s, %(now)s, %(now)s)"
+    "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_by,"
+    " created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s,"
+    " %(at)s, %(by)s, %(now)s, %(now)s)"
     " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, task_id = EXCLUDED.task_id,"
-    " noted_at = EXCLUDED.noted_at, noted_by = EXCLUDED.noted_by, updated_at = EXCLUDED.updated_at,"
+    " head_at = EXCLUDED.head_at, noted_by = EXCLUDED.noted_by, updated_at = EXCLUDED.updated_at,"
     f" head_sha = CASE WHEN {_READ_LATER} THEN p.head_sha ELSE EXCLUDED.head_sha END,"
-    f" head_at = CASE WHEN {_READ_LATER} THEN p.head_at ELSE EXCLUDED.head_at END,"
+    f" head_moved_at = CASE WHEN {_READ_LATER} THEN p.head_moved_at END,"
     f" head_seen_at = CASE WHEN {_READ_LATER} THEN p.head_seen_at END,"
     f" open_blockers = CASE WHEN {_READ_LATER} OR p.head_sha = EXCLUDED.head_sha THEN p.open_blockers ELSE "
     + _COUNTED.replace("{head}", "EXCLUDED.head_sha")
-    + " END WHERE COALESCE(p.noted_at, p.head_at) < EXCLUDED.noted_at RETURNING id"
+    + " END WHERE p.head_at < EXCLUDED.head_at RETURNING id"
 )
 """The row of the pull request (key `pull_record_pull_key`): new, or moved to the newer registration's head, task and
-workgroup; a registration of an operation that ended before the one the row keeps changes nothing (`noted_at`), and
-`noted_by` names the operation, whose involvement row carries the opaque tag of the pull request (`READ`). The
-head of a registration that arrives after a later read of GitHub (`_READ_LATER`) stays the read's; the task and the
-workgroup move all the same. A head it does take is the registration's, so no session's read names it any more
-(`head_seen_at`). At a new head the merge blockers are those of the review records of that head (`_COUNTED`;
-none unless the head returns to an earlier one)."""
+workgroup; a registration of an operation that ended before the one the row keeps changes nothing (`head_at`, which no
+read writes), and `noted_by` names the operation, whose involvement row carries the opaque tag of the pull request
+(`READ`). The head of a registration that arrives after a later read of GitHub (`_READ_LATER`) stays the read's; the
+task and the workgroup move all the same. A head it does take is the registration's, so no read names it any more
+(`head_moved_at`, `head_seen_at`). At a new head the merge blockers are those of the review records of that head
+(`_COUNTED`; none unless the head returns to an earlier one)."""
 MOVED: LiteralString = (
     "(p.head_sha IS DISTINCT FROM %(seen)s::text AND %(seen)s::text IS NOT NULL"
-    f" AND COALESCE(p.noted_at, p.head_at) + {_GRACE} <= %(began)s::timestamptz"
+    f" AND p.head_at + {_GRACE} <= %(began)s::timestamptz"
     f" AND {_NEWEST} < %(began)s::timestamptz)"
 )
 """A read of GitHub that began at `began` and named the head `seen` moves the row `p` to it: only a read newer than
@@ -105,8 +109,8 @@ every read and registration the row keeps, and `GRACE` after its newest registra
 an older head."""
 SEEN_SET: LiteralString = (
     f"head_sha = CASE WHEN {MOVED} THEN %(seen)s::text ELSE p.head_sha END,"
-    f" head_at = CASE WHEN {MOVED} OR (p.head_sha = %(seen)s::text AND p.head_seen_at > p.head_at)"
-    " THEN GREATEST(%(began)s::timestamptz, p.head_seen_at) ELSE p.head_at END,"
+    f" head_moved_at = CASE WHEN {MOVED} OR (p.head_sha = %(seen)s::text AND p.head_seen_at > {HEAD_NAMED})"
+    " THEN GREATEST(%(began)s::timestamptz, p.head_seen_at) ELSE p.head_moved_at END,"
     f" head_read_at = CASE WHEN {MOVED} OR p.head_sha = %(seen)s::text"
     " THEN GREATEST(p.head_read_at, %(began)s::timestamptz) ELSE p.head_read_at END,"
     f" open_blockers = CASE WHEN {MOVED} THEN "
@@ -114,10 +118,10 @@ SEEN_SET: LiteralString = (
     + " ELSE p.open_blockers END"
 )
 """What the hub's own read of GitHub writes of the head of the row `p` (`outside_read.WRITE`): the head it moves
-(`MOVED`) with the time the read began and the merge blockers of the records of that head, and the start of the newest
-read of the hub that named the row's head (`head_read_at`). A head a session's read named (`SEEN`) becomes the row's
-`head_at` with the first read of the hub that confirms it, so whatever follows from a new head follows from the hub's
-own read."""
+(`MOVED`) with the time the read began (`head_moved_at`) and the merge blockers of the records of that head, and the
+start of the newest read of the hub that named the row's head (`head_read_at`). A head a session's read named (`SEEN`)
+gets `head_moved_at` with the first read of the hub that confirms it, so whatever follows from a new head follows from
+the hub's own read. `head_at` stays the time of the newest registration."""
 SEEN: LiteralString = (
     "UPDATE hub.pull_record_pull p SET head_sha = %(seen)s::text, head_seen_at = %(began)s::timestamptz,"
     " open_blockers = " + _COUNTED.replace("{head}", "%(seen)s::text") + " WHERE p.id = %(pull)s AND " + MOVED
@@ -125,8 +129,8 @@ SEEN: LiteralString = (
 """The head a session's read of the pull request named, for its row (primary key), by the same rule (`MOVED`): it
 writes no row, task or workgroup, and no `head_read_at`, which the hub's own reads alone set. Neither does it write
 `head_at` or `updated_at`: both choose the rows the hub reads next (`outside_read.DUE`), and no verdict makes anybody
-read GitHub (KONZEPT E-93). While `head_seen_at` is newer than `head_at` a session's read alone names the head, and the
-comparison of its reviews waits for the hub's own read (`agent_hub.pulls.review_carry.DUE_OUTSIDE`)."""
+read GitHub (KONZEPT E-93). While `head_seen_at` is newer than `HEAD_NAMED` a session's read alone names the head,
+and the comparison of its reviews waits for the hub's own read (`agent_hub.pulls.review_carry.DUE_OUTSIDE`)."""
 READ: LiteralString = (
     "SELECT o.decided_at FROM hub.operation o JOIN hub.pr_involvement i ON i.id = o.id"
     " JOIN hub.pull_record_pull p ON p.id = %(pull)s LEFT JOIN hub.pr_involvement n ON n.id = p.noted_by"
@@ -145,7 +149,7 @@ in another workgroup, or after a change of the key - counts on the word of the d
 does, and only for a task that may give the record (`agent_hub.operations.review_records._decide_outside`)."""
 HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"
-    " facts ->> 'head_sha', state, read_at, created_at, head_at, noted_at, head_seen_at"
+    " facts ->> 'head_sha', state, read_at, created_at, head_at, head_seen_at"
     " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 )
 """The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`, as
@@ -296,7 +300,7 @@ class Held(NamedTuple):
     read_at: datetime | None
     created_at: datetime
     head_at: datetime
-    noted_at: datetime | None
+    """When the newest registration of the row ended; no read writes it."""
     head_seen_at: datetime | None = None
     """When the hub accepted the session's read that moved the row to its head (`SEEN`)."""
 
@@ -308,7 +312,7 @@ class Held(NamedTuple):
     def moves(self, began: datetime) -> bool:
         """Whether a read that began at `began` and named another head moves the row (the rule of `MOVED`)."""
         newest = max(at for at in (self.head_at, self.head_read_at, self.head_seen_at) if at is not None)
-        return (self.noted_at or self.head_at) + GRACE <= began and newest < began
+        return self.head_at + GRACE <= began and newest < began
 
 
 def held(connection: Any, org: UUID, full_name: str, number: int) -> Held | None:

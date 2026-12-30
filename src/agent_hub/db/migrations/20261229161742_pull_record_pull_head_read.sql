@@ -6,21 +6,26 @@
 -- - `head_seen_at`: when the hub accepted the session's read that moved the row to its head; null without one. It is
 --   apart from `head_at`, which makes the row due for a read of the hub (`pull_record_pull_changed`): the read a verdict
 --   names moves no row's turn.
--- - `noted_at`: the time of the newest operation of the platform that registered the row (created, adopted, pushed,
---   rebased). `head_at` alone cannot tell it any more, because a read that moves the head sets `head_at` as well; null
---   on a row from before this column, for which `head_at` counts.
--- - `noted_by`: that operation. Its row of `hub.pr_involvement` carries the opaque tag of the pull request, by which a
+-- - `head_moved_at`: the start of the hub's own read that moved the row to its head, or confirmed one a session's read
+--   had moved it to; null while a registration named the head. `head_at` stays the time of the newest operation of the
+--   platform that registered the row (created, adopted, pushed, rebased), as before: no read writes it, so a
+--   registration that arrives late never loses to a read, on a row from before this migration and beside the previous
+--   hub code as well.
+-- - `noted_by`: the operation of the newest registration. Its row of `hub.pr_involvement` carries the opaque tag of the pull request, by which a
 --   session's read of the same pull request is known; null on a row from before this column.
+-- - `pull_record_pull_head_named`: the rows by the time a registration or the hub's own read named their head, for the
+--   comparison of new heads (ADR-2930). `pull_record_pull_head_at` stays for the previous hub code.
 --
--- Nullable columns without a default rewrite no row, and the previous hub code writes and reads as before. The rows are
--- found by the existing indexes. The history trigger is made anew so a read that only confirms the head keeps no
+-- Nullable columns without a default rewrite no row, and the previous hub code writes and reads as before. The history trigger is made anew so a read that only confirms the head keeps no
 -- version, as for `read_at`; nothing is deleted.
 
 ALTER TABLE hub.pull_record_pull
   ADD COLUMN head_read_at timestamptz NULL,
   ADD COLUMN head_seen_at timestamptz NULL,
-  ADD COLUMN noted_at timestamptz NULL,
+  ADD COLUMN head_moved_at timestamptz NULL,
   ADD COLUMN noted_by uuid NULL;
+
+CREATE INDEX pull_record_pull_head_named ON hub.pull_record_pull (org_id, (GREATEST(head_at, head_moved_at)));
 
 DROP TRIGGER pull_record_pull_history ON hub.pull_record_pull;
 CREATE TRIGGER pull_record_pull_history AFTER UPDATE OR DELETE ON hub.pull_record_pull

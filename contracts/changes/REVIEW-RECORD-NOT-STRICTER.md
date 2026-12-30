@@ -27,8 +27,9 @@ A registration whose verdict waits for an observation of the hub is answered `50
 
 Hub:
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `noted_at` and `noted_by` to `hub.pull_record_pull`.
-  They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when a registration last named it, and that registration's operation.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_moved_at` and `noted_by` to `hub.pull_record_pull`.
+  They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when the hub's own read moved the row to its head, and the operation of the newest registration.
+  `head_at` stays the time of the newest registration, so a registration that arrives after a read of its head still gives the row its task.
 - Migration `20261229224200_pull_record_wait` adds the table `hub.pull_record_wait`: when a waiting verdict first came.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
 - A session's read moves it with the trust of a registered push and no more, only when the verdict that names it is accepted, and never sets `head_read_at`.

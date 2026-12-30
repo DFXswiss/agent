@@ -387,7 +387,7 @@ def outside_row(
     head: str = HEAD, task: UUID = TASK, *, unchanged: bool = False, named: str = HEAD, state: str | None = None
 ) -> tuple[Any, ...]:
     """A row as `outside.HELD` reads it, whose newest read by the hub named `named` (`unchanged`: without a change)."""
-    return (OUTSIDE_PULL, head, task, unchanged, None, named, state, None, NOW, NOW, None)
+    return (OUTSIDE_PULL, head, task, unchanged, None, named, state, None, NOW, NOW)
 
 
 def decide_outside(

@@ -37,6 +37,8 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 3. A read moves the head only when it began after every read and registration the row keeps, and at the earliest five minutes after the last registration.
    Within those minutes GitHub may still show a read the head from before the push.
    So no read moves the row back, and a read writes no new row, no task and no workgroup.
+4. No read writes the time of the newest registration (`head_at`); the hub's own read keeps its time apart (`head_moved_at`).
+   A registration that arrives after the hub read its head is therefore compared with the earlier registrations alone and still gives the row its task.
 
 ### What a session's read proves
 
@@ -52,7 +54,7 @@ The text of the first refusal said that the hub keeps no row, although it kept o
    It never counts as an observation of the hub (`head_read_at`), and the hub's next read corrects it.
 4. The head moves only in the transaction that accepts the verdict, after every check of the rights and of repetition.
    A refused or repeated verdict moves nothing, and the audit row of the accepted one names the head the row left (`review_record_moved`).
-5. A head moved this way makes no row due (`head_seen_at` is apart from `head_at` and `updated_at`).
+5. A head moved this way makes no row due (`head_seen_at` is apart from `head_at`, `head_moved_at` and `updated_at`).
    An earlier review at the head the row left is compared with the new head ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)) only once the hub's own read or a registration names the new head too, because that comparison reads GitHub.
 6. The runner registers every `github.get_pull_request` outside the core repositories that showed a head, also a second one of the same head, since only a read late enough after a registration can count.
 
