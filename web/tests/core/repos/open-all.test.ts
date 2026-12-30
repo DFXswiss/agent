@@ -298,6 +298,18 @@ describe('a hub from before the present form of the answer', () => {
     }
   });
 
+  it('shows none either where the hub takes the query and answers in its former form', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+      repos: [{ repo: ROW.repo, open: 3 }],
+      total: 3,
+      uncounted: 0,
+    }));
+    await expect(loadOpenCounts(t.context, t.org, 'p')).rejects.toMatchObject({ code: 'response_invalid' });
+    // everybody's counts mean the same in that form
+    expect((await loadOpenCounts(t.context, t.org)).total).toBe(3);
+  });
+
   it('is not suspected where the hub refuses a value or fails otherwise', async () => {
     const t = await taskWorld();
     for (const refusal of [
