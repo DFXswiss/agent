@@ -25,10 +25,10 @@ state - for sessions of other devices and of this one, by the same path -, and t
 3. **Its life**: the VM idles, stops and keeps its disk like the device's own work VMs, by the time of the last call it
    served, of the last piece of a call's input or output, or of its last long-lived process (`_use`, `_moved`, `_held`),
    and after the device's keep time the hub is asked for the end of its placement (`_idled`); a call to a stopped VM
-   starts it again, and so does the start of a process. A VM with a browser belongs to its browser session, as on the session's own device: no
-   idle pass here stops it, its source ends it. The holder is a session that has no row on this device, so no pass asks
-   for one (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM goes on when the process it began
-   for is given up meanwhile (`_running`).
+   starts it again, and so does the start of a process. A VM with a browser belongs to its browser session, as on the
+   session's own device: no idle pass here stops it, its source ends it. The holder is a session that has no
+   row on this device, so no pass asks for one (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM
+   goes on when the process it began for is given up meanwhile (`_running`).
 4. **A stop keeps the disk** (`_keep`): the hub lists the placement `stopped`, or answers a report so. The calls and the
    stream end, the VM stops, and its disk stays, sealed with the task's key as before: no RAM, no slot, no report. The
    hub lists the placement `placed` again, with `kept_until`, when its session needs the VM: the kept disk starts, by
