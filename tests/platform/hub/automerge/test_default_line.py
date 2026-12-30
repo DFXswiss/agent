@@ -1,966 +1,1122 @@
-"""U-HUB-automerge: the line of a core repository's default branch, against which a merge owner's head proof counts. A
-head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default
-branch, with the newest row still the newest: at once when the read found exactly the head of a waiting newest row,
-otherwise a read that began `heads.STALE_S` seconds after the newest row; a delivery alone never makes a head count,
-and any doubt about the order ends the line (ADR-695 addendum of 2026-12-29, Review 2 of #4414, Reviews 1 of #4440;
-`agent_hub.automerge.heads.default_pushed`, `heads.confirm_default`, `hub.core_default_line`).
+"""U-HUB-automerge: GitHub answers the ancestry of a core repository's default branch, against which a merge owner's
+head proof counts; the hub derives none (ADR-695 addendum of 2026-12-30, Review 2 of #4440; `agent_hub.automerge.heads`,
+`hub.core_head_chain`, hub migration `20261230100000_core_default_ancestry`).
 
-- finding 1 of #4414 (HIGH): a forced push from B back to A, then a delayed delivery C->B, made B the newest head of a
-  new line; the exact order, and generated orders of forced, delayed, doubled and lost deliveries, stale answers and
-  GitHub's clock ahead or behind, never count a commit GitHub's branch does not contain;
-- Review 1 of #4440, finding 1: a delivery known to be out of order names no head, so a stale answer cannot confirm it;
-- Review 1 of #4440, finding 2: GitHub's clock ahead or behind the hub's, a late payload with the time of a later push
-  and a tie of seconds never let a late delivery extend a confirmed line;
-- Review 1 of #4440, item 3: a read that finds another head than a holding line's newest one ends the line;
-- Review 1 of #4440, item 5: after a gap or a late delivery that named no head, a read that finds the newest counted
-  head again lets the same line go on;
-- Review 1 of #4440 at 6339649d, the liveness invariant: with deliveries in order and correct answers every head of a
-  train of pushes counts with the read its own push queues, at the latest with the read of the next push, also with
-  pushes 5, 30 or 60 s apart, reads overtaken, missed or delayed; a late copy after a waiting head keeps the line;
-- Review 1 of #4440 at 362b5d17, item 2: after a lost delivery, a reversed pair, a tie or a too new time a train counts
-  again a minute after the doubt (a chain from its head), and a late rewound push with a chain from it stays blocked;
-- findings 2 to 6 of #4414: a new repository's line from the reads, gaps and repeated deliveries, the lock, a switched
-  default branch, one index probe per proof;
-- the measuring run tr-aa033694d01e of #4440: the proof reads each head once, with the same answer for every kind of
-  way back (`CHAIN_CASES`)."""
+The specification the tests are written from (the module docstring of `agent_hub.automerge.heads`): Git ancestry does
+not change, so an answer stays true while the chain of confirmed tips is unbroken. A sign (a delivery that is no plain
+forward push or of another GitHub ID, a gap of the repository's ID or of none, the old hub's row in doubt, a read that
+broke the chain, the reader's pass after `heads.MAX_AGE_S` without a kept read) suspends every answer until a read that
+began `heads.STALE_S` seconds after it confirms the chain; then all answers since the last break count again. Only a
+read that finds the kept tip outside the tip it found, or another GitHub ID or default branch, voids them for good. A
+read that can tell neither keeps nothing.
+
+A model of the real repository (`World`: commits with their parents, the default branch, its tip, GitHub's ID) runs
+generated orders against the hub's statements: plain and forced pushes, a switched and a renamed default branch, the
+repository created again with another GitHub ID, the owner's pushes and late reports, deliveries late, lost (found by
+the ledger or never), reversed and doubled, GitHub's clock ahead or behind the hub's, replicas' stale answers, reads
+that cannot tell (a comparison null, a first page asked again without comparisons) alone and fifteen minutes of them in
+a row, and the hub of before writing its rows during the rollout. After every step:
+
+- (a) safety: the proof never holds while the base it was measured against is not in the REAL default branch of the
+  REAL repository, except in the one window the addendum names: from GitHub's step back until the hub commits its first
+  sign of it (the hand-off of a delivery it can recognise, the ledger's gap, the old hub's row in doubt) or a read that
+  began `heads.STALE_S` seconds after the step back answers, and never longer than `heads.STALE_S` +
+  `heads.MAX_AGE_S` seconds;
+- (b) liveness: a read that the specification says confirms the chain, that began `heads.STALE_S` seconds after every
+  sign and answered the current state, gives the proof back when an answer of a confirmed read since the last break
+  found the base contained (the model's own `valid`, from the specification); and at the end, once the deliveries are
+  quiet, the owner's push on the default branch is proven after a bounded number of reads.
+
+Each finding of Review 2 of #4440 and of the analyses of #4457 has a test of its own here or through the hub's entry
+points (`tests/platform/hub/pulls/test_default_line_entry_points.py`)."""
 
 from __future__ import annotations
 
+import heapq
+import itertools
 import random
 from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
-from uuid import UUID
 
-import psycopg
 import pytest
 
 from agent_hub.automerge import heads
+from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.automerge.support import NUMBER
-from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_owner_authority import (
-    NEXT,
-    delivered,
     engine_reset,
     fresh_memory,
     fresh_told,
     head_of,
     opened_at_the_write,
     owners_pull,
-    read_found,
     recorded,
     scene_repo,
-    wrote,
 )
-from tests.platform.hub.automerge.test_merge_owners import BASE
-from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.seeding import storing
 
 __all__ = ["engine_reset", "fresh_memory", "fresh_told", "recorded"]  # the neighbours' fixtures
 
-A, B, C, X = "a1" * 20, "b2" * 20, "c3" * 20, "e5" * 20
-"""Heads of the scene's default branch in the order of finding 1, and a head a forced push leaves."""
-MAIN = "main"
-STEP = 120
-"""Seconds between two events of a test: more than the minute a delivery gap counts before a read."""
+A, B, C = "a1" * 20, "b2" * 20, "c3" * 20
+"""Heads of the default branch in the order of finding 1."""
+GITHUB_ID = 4242
+"""The repository's GitHub ID in the scenes."""
+ROOT = Path(__file__).resolve().parents[4]
 
 
-@pytest.fixture
-def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
-    return Ops(checkpoints.outbox, fleet)
-
-
-def tick(checkpoints: Checkpoints, seconds: int = STEP) -> int:
-    """Advance the hub's clock; GitHub's time of a push made now (epoch seconds)."""
-    return int(checkpoints.outbox.desk.hub.clock.advance(seconds).timestamp())
-
-
-def current(checkpoints: Checkpoints) -> list[str]:
-    """The heads a proof counts on the scene's repository's current line (`hub.core_default_line`, up to the line's
-    newest read row, `checked`), each once in the order the line got it; none in doubt."""
-    repo, _branch = scene_repo(checkpoints)
-    rows = checkpoints.outbox.desk.rows(
-        "SELECT d.sha FROM hub.core_default_head d WHERE d.repo_id = %s AND d.line = hub.core_default_line(%s)"
-        " AND d.id <= (SELECT n.checked FROM hub.core_default_head n WHERE n.repo_id = %s ORDER BY n.id DESC LIMIT 1)"
-        " ORDER BY d.id",
-        repo,
-        repo,
-        repo,
-    )
-    return list(dict.fromkeys(str(row[0]) for row in rows))
-
-
-def line_of(checkpoints: Checkpoints) -> int | None:
-    repo, _branch = scene_repo(checkpoints)
-    [(line,)] = checkpoints.outbox.desk.rows("SELECT hub.core_default_line(%s)", repo)
-    return None if line is None else int(line)
-
-
-def newest(checkpoints: Checkpoints) -> heads.Newest:
-    repo, _branch = scene_repo(checkpoints)
-    with storing(checkpoints.outbox.desk.hub.pool) as connection:
-        kept = heads.newest(connection, repo)
-    assert kept is not None
-    return kept
-
-
-def confirmed(checkpoints: Checkpoints, tip: str, branch: str = MAIN, pushed: int | None = None) -> None:
-    """The hub's reads found the default branch at `tip` and the line counts it (a first read of a repository without
-    rows, or one after a doubt that named another head, only names the head)."""
-    read_found(checkpoints, tip, branch=branch, pushed=pushed)
-    read_found(checkpoints, tip, branch=branch, pushed=pushed)
-    assert current(checkpoints)[-1:] == [tip]
-
-
-def proved_against(checkpoints: Checkpoints, ops: Ops, base: str) -> str:
-    """The owner's finished pull request whose present head the owner's task pushed, measured against `base` of the
-    default branch; its head."""
-    owners_pull(checkpoints, proved=False)
-    _branch, sha = head_of(checkpoints)
-    wrote(checkpoints, ops, "owner", sha, [], base=base, line=False)
-    opened_at_the_write(checkpoints)
-    return sha
-
-
-def proves(checkpoints: Checkpoints) -> bool:
-    """Whether `hub.core_head_chain` proves the owner's present head now."""
-    repo, _kept = scene_repo(checkpoints)
-    branch, sha = head_of(checkpoints)
-    [(found,)] = checkpoints.outbox.desk.rows("SELECT hub.core_head_chain(%s, %s, %s) IS NOT NULL", repo, branch, sha)
-    return bool(found)
-
-
-def gap(checkpoints: Checkpoints, at: Any) -> None:
-    """GitHub's list of deliveries names a push of the scene's repository the hub never stored, sent at `at`
-    (`hub.gh_delivery_gap`, as the ledger keeps it)."""
-    checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
-        " repository_id) SELECT 'app:1', gen_random_uuid()::text, 'push', 0, 'failed', %s, now(), r.github_id"
-        " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE p.number = %s",
-        at,
-        NUMBER,
-    )
-
-
-# ------------------------------------------------------------------ finding 1 of #4414, ordinary pushes
-
-
-def test_a_delayed_delivery_after_a_forced_push_back_proves_nothing(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Finding 1 of Review 2 of #4414 (HIGH), the exact order: the default branch goes from A to B, is forced back to
-    A, and then a delayed delivery C->B arrives. Before, it began a line at B, a commit GitHub's branch no longer has,
-    and the owner's clean proof measured against B counted again. Now B only waits for a read, the forced push and the
-    delivery out of order end the line, the reads find A, so B never counts, and the owner's next push measured
-    against A merges without a person."""
-    sha = proved_against(checkpoints, ops, B)
-    confirmed(checkpoints, A)
-    before_the_force = tick(checkpoints, 30)  # short steps: the facts of the pull request stay fresh
-    delivered(checkpoints, before=A, after=B, pushed=before_the_force)
-    assert current(checkpoints) == [A]  # B waits for a read
-    tick(checkpoints, 30)
-    delivered(checkpoints, before=B, after=A, forced=True)
-    tick(checkpoints, 30)
-    delivered(checkpoints, before=C, after=B, pushed=before_the_force)  # the delayed delivery of an older push
-    assert current(checkpoints) == []
-    assert newest(checkpoints).sha is None  # known to be out of order: it names no head
-    assert hub_pass(checkpoints) == 0
-    confirmed(checkpoints, A)  # each read begins a minute after the row before it
-    assert B not in current(checkpoints)
-    assert hub_pass(checkpoints) == 0
-    assert requests(checkpoints) == 0
-    wrote(checkpoints, ops, "owner", sha, [], base=A, line=False)  # the owner's next push, measured against A
-    assert hub_pass(checkpoints) == 1
-
-
-def test_ordinary_pushes_keep_the_exemption_and_count_with_the_next_read(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Pushes that each start at the kept head keep the line, in the delivery's transaction: the owner's proof
-    measured against the head the line began with still counts. Their heads wait; the next read that finds the newest
-    of them counts it and every one before it, so a proof measured against an intermediate head counts too."""
-    sha = proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, BASE)
-    for before, after in ((BASE, A), (A, B), (B, NEXT)):
-        tick(checkpoints)
-        delivered(checkpoints, before=before, after=after)
-    assert current(checkpoints) == [BASE]
-    assert hub_pass(checkpoints) == 1
-    assert requests(checkpoints) == 1
-    assert read_found(checkpoints, NEXT)
-    assert current(checkpoints) == [BASE, A, B, NEXT]
-    wrote(checkpoints, ops, "owner", sha, [], base=B, line=False)
-    assert proves(checkpoints)
-
-
-# ------------------------------------------------------------------ Review 1 of #4440, findings 1 and 2
-
-
-def test_a_stale_answer_never_confirms_a_delivery_known_to_be_out_of_order(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Review 1 of #4440, finding 1 (merge blocker): A->B pushed at t0, its delivery delayed; B->A forced at t1 and
-    delivered; the late A->B arrives with `pushed` t0, older than the stamp. On 62c40e15 it wrote a doubt row with B as
-    the newest head, and a stale answer B of a replica began a line at B. Now the row names no head (`sha` null), the
-    stale answer only adds a doubt with B, and B never counts."""
-    proved_against(checkpoints, ops, B)
-    confirmed(checkpoints, A)
-    t0 = tick(checkpoints)  # A->B pushed, its delivery delayed
-    tick(checkpoints)
-    delivered(checkpoints, before=B, after=A, forced=True)
-    delivered(checkpoints, before=A, after=B, pushed=t0)  # the late delivery
-    assert newest(checkpoints).sha is None
-    assert not read_found(checkpoints, B)  # a replica's stale answer
-    assert B not in current(checkpoints)
-    assert not proves(checkpoints)
-    assert not read_found(checkpoints, A)
-    assert read_found(checkpoints, A)
-    assert current(checkpoints) == [A]
-    assert not proves(checkpoints)
-    assert hub_pass(checkpoints) == 0
-
-
-@pytest.mark.parametrize(
-    ("skew", "late_payload"),
-    [(30, False), (-30, False), (600, False), (30, True), (-30, True)],
-)
-def test_a_late_delivery_never_extends_a_confirmed_line_whatever_its_time(
-    checkpoints: Checkpoints, ops: Ops, skew: int, late_payload: bool
-) -> None:
-    """Review 1 of #4440, finding 2 (merge blocker): the read's stamp was the hub's clock plus 10 s against GitHub's
-    `pushed_at`; with GitHub's clock ahead (`skew`) a late A->B continued the line the read began at A to the foreign
-    B. Now the read's stamp is GitHub's `pushedAt` of the same answer, and a delivery never makes a head count: a late
-    A->B older than the stamp ends the line and names no head (the next read that finds A lets the same line go on),
-    and one whose payload names the time of a later push to another branch (`late_payload`) only waits, so the next
-    read that finds A ends that line. B never counts, at no step."""
-    proved_against(checkpoints, ops, B)
-    github = tick(checkpoints, 0) + skew  # GitHub's clock
-    confirmed(checkpoints, A, pushed=github)
-    tick(checkpoints)
-    t0 = github + STEP  # A->B pushed, its delivery delayed
-    tick(checkpoints, 2)
-    t1 = t0 + 2
-    delivered(checkpoints, before=B, after=A, forced=True, pushed=t1)  # forced back, delivered at once
-    assert current(checkpoints) == []
-    assert read_found(checkpoints, A, pushed=t1)  # the read after the forced push begins a line at A
-    line = line_of(checkpoints)
-    assert current(checkpoints) == [A]
-    delivered(checkpoints, before=A, after=B, pushed=t1 + 500 if late_payload else t0)
-    assert B not in current(checkpoints)
-    assert not proves(checkpoints)
-    if late_payload:
-        assert current(checkpoints) == [A]  # B waits and does not count
-        assert not read_found(checkpoints, A, pushed=t1 + 500)  # the read finds A: B is not the branch's head
-        assert current(checkpoints) == []
-        assert read_found(checkpoints, A, pushed=t1 + 500)
-    else:
-        assert current(checkpoints) == []
-        assert newest(checkpoints).sha is None
-        assert read_found(checkpoints, A, pushed=t1)  # item 5: the same line goes on
-        assert line_of(checkpoints) == line
-    assert current(checkpoints)[-1:] == [A]
-    assert B not in current(checkpoints)
-    assert not proves(checkpoints)
-
-
-def test_a_push_in_the_same_second_as_the_stamp_never_keeps_the_line(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Review 1 of #4440, finding 2: a delivery whose `pushed` equals the stamp could be the late copy of the push the
-    read already saw, so a tie is no newer: it ends the line and names its head, which the next read confirms."""
-    proved_against(checkpoints, ops, BASE)
-    stamp = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=stamp)
-    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp)
-    assert current(checkpoints) == []
-    kept = newest(checkpoints)
-    assert (kept.line, kept.sha, kept.clean) == (None, NEXT, False)
-    assert read_found(checkpoints, NEXT)
-    assert current(checkpoints) == [NEXT]
-
-
-@pytest.mark.parametrize("pushed", [None, "older"])
-def test_a_delivery_without_a_time_or_with_an_older_one_names_no_head(
-    checkpoints: Checkpoints, ops: Ops, pushed: str | None
-) -> None:
-    """Review 1 of #4440, finding 1: a delivery that names no GitHub time of the push, or an older one than the
-    stamp, cannot be ordered: it ends the line and names no head; it stays clean (a plain push), so a read that finds
-    the newest counted head again lets the same line go on."""
-    proved_against(checkpoints, ops, BASE)
-    stamp = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=stamp)
-    line = line_of(checkpoints)
-    repo, branch = scene_repo(checkpoints)
-    desk = checkpoints.outbox.desk
-    with storing(desk.hub.pool) as connection:
-        when = None if pushed is None else stamp - 1
-        now = desk.hub.clock()
-        heads.default_pushed(connection, repo, branch, before=BASE, after=NEXT, forced=False, pushed=when, now=now)
-    kept = newest(checkpoints)
-    assert (kept.line, kept.sha, kept.clean) == (None, None, True)
-    assert current(checkpoints) == []
-    assert read_found(checkpoints, BASE)
-    assert line_of(checkpoints) == line
-
-
-# ------------------------------------------------------------------ Review 1 of #4440, items 3 and 5
-
-
-def test_a_read_that_finds_another_head_ends_a_holding_line(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Review 1 of #4440, item 3: the delivery of a forced push from A to X is lost and the ledger has not listed it
-    yet; the line still holds. A read that begins a minute after the newest row and finds X ends it at once with a doubt
-    naming X; the next read begins a line at X. A read that began within the minute decides nothing."""
-    proved_against(checkpoints, ops, A)
-    confirmed(checkpoints, A)
-    assert proves(checkpoints)
-    repo, branch = scene_repo(checkpoints)
-    delivered(checkpoints, before=A, after=B)  # B waits
-    started = checkpoints.outbox.desk.hub.clock()
-    with storing(checkpoints.outbox.desk.hub.pool) as connection:
-        mark = heads.newest(connection, repo)
-        assert mark is not None
-        early = heads.confirm_default(connection, repo, branch=branch, tip=X, mark=mark.id, started=started)
-    assert not early
-    assert newest(checkpoints).id == mark.id  # nothing written within the minute
-    assert not read_found(checkpoints, X)  # B was forced away to X, that delivery lost
-    assert current(checkpoints) == []
-    assert not proves(checkpoints)
-    assert read_found(checkpoints, X)
-    assert current(checkpoints) == [X]
-
-
-@pytest.mark.parametrize("how", ["a delivery gap", "a late delivery of an older push", "a second hook's late copy"])
-def test_the_same_line_goes_on_after_a_doubt_that_rewound_nothing(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
-    """Review 1 of #4440, item 5: a gap, a late delivery of an older push, or a second hook's late copy of one, ends
-    the line; every head of a valid line is an ancestor of its newest read head, so a read that begins a minute after
-    the doubt and finds the branch still at that head proves them all still in the branch: the same line goes on, and
-    the owner's proof measured against an earlier head of it counts again without a push."""
-    proved_against(checkpoints, ops, BASE)
-    stamp = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=stamp)
-    tick(checkpoints)
-    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)
-    assert read_found(checkpoints, NEXT, pushed=stamp + STEP)
-    line = line_of(checkpoints)
-    assert current(checkpoints) == [BASE, NEXT]
-    assert proves(checkpoints)
-    tick(checkpoints)
-    if how == "a delivery gap":
-        gap(checkpoints, checkpoints.outbox.desk.hub.clock())
-    elif how == "a late delivery of an older push":
-        delivered(checkpoints, before=A, after=BASE, pushed=stamp - STEP)
-    else:
-        delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)  # a copy of the newest push: nothing
-        assert current(checkpoints) == [BASE, NEXT]
-        delivered(checkpoints, before=A, after=BASE, pushed=stamp)  # the late copy of the push to BASE
-    assert current(checkpoints) == []
-    assert not proves(checkpoints)
-    tick(checkpoints)  # the read begins more than a minute after the push the gap names
-    assert read_found(checkpoints, NEXT)
-    assert line_of(checkpoints) == line
-    assert current(checkpoints) == [BASE, NEXT]
-    assert proves(checkpoints)
-
-
-@pytest.mark.parametrize("how", ["forced away and back", "a delivery that names another newer head"])
-def test_a_forced_push_or_another_head_begins_a_new_line(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
-    """Review 1 of #4440, item 5, its limits: after a forced push, or a delivery that names another newer head, the
-    branch may have lost heads of the line meanwhile, so a read that finds the newest read head again begins a new line
-    there; the heads of the old line no longer count."""
-    proved_against(checkpoints, ops, BASE)
-    stamp = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=stamp)
-    tick(checkpoints)
-    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)
-    assert read_found(checkpoints, NEXT, pushed=stamp + STEP)
-    line = line_of(checkpoints)
-    tick(checkpoints)
-    if how == "forced away and back":
-        delivered(checkpoints, before=NEXT, after=X, forced=True, pushed=stamp + 2 * STEP)
-        delivered(checkpoints, before=X, after=NEXT, forced=True, pushed=stamp + 2 * STEP + 1)
-        assert read_found(checkpoints, NEXT)
-    else:
-        delivered(checkpoints, before=A, after=X, pushed=stamp + 2 * STEP)  # a push from elsewhere, a newer head
-        assert not read_found(checkpoints, NEXT)
-        assert read_found(checkpoints, NEXT)
-    assert line_of(checkpoints) not in {None, line}
-    assert current(checkpoints) == [NEXT]
-    assert not proves(checkpoints)
-
-
-# ------------------------------------------------------------------ Review 1 of #4440 at 6339649d: liveness
-
-
-def read_at_once(checkpoints: Checkpoints, tip: str, mark: int | None = None) -> bool:
-    """The hub's read that begins now, without waiting, and found the default branch at `tip` (`heads.confirm_default`,
-    as the reader calls it); `mark` the newest row's ID it kept before it asked GitHub, the newest one now unless
-    named; whether a head joined the line."""
-    desk = checkpoints.outbox.desk
-    repo, branch = scene_repo(checkpoints)
-    kept = newest(checkpoints).id if mark is None else mark
-    with storing(desk.hub.pool) as connection:
-        joined = heads.confirm_default(connection, repo, branch=branch, tip=tip, mark=kept, started=desk.hub.clock())
-    if joined:
-        heads.decide_again(repo)
-    return joined
-
-
-def counting_read(checkpoints: Checkpoints, counted_at: dict[str, int], tip: str, mark: int | None = None) -> bool:
-    """`read_at_once`, and the hub's time (epoch seconds) at which each head of the current line first counted."""
-    joined = read_at_once(checkpoints, tip, mark)
-    now = tick(checkpoints, 0)
-    for sha in current(checkpoints):
-        counted_at.setdefault(sha, now)
-    return joined
-
-
-def test_a_new_head_counts_with_the_read_its_own_push_queues(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Review 1 of #4440 at 6339649d, merge blocker: the minute counted from the newest row, and every push is a new
-    row, so with pushes less than a minute apart no read ever counted a new head. Now a read that finds exactly the head
-    of a waiting newest row counts it at once: the read the push queues, two seconds after its delivery. A read within
-    the minute that finds another head writes nothing, and a doubt still waits for the minute."""
-    sha = proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, BASE)
-    tick(checkpoints, 10)
-    delivered(checkpoints, before=BASE, after=A)
-    tick(checkpoints, 2)
-    kept = newest(checkpoints)
-    assert not read_at_once(checkpoints, BASE)  # a stale answer within the minute: nothing written
-    assert newest(checkpoints).id == kept.id
-    assert read_at_once(checkpoints, A), "the read the push queued did not count its head"
-    assert current(checkpoints) == [BASE, A]
-    wrote(checkpoints, ops, "owner", sha, [], base=A, line=False)
-    assert proves(checkpoints)
-    tick(checkpoints, 2)
-    delivered(checkpoints, before=A, after=X, forced=True)
-    tick(checkpoints, 2)
-    assert not read_at_once(checkpoints, X)  # a doubt: only a read a minute after it decides
-    assert current(checkpoints) == []
-
-
-@pytest.mark.parametrize("then", ["the next push", "a read of the waiting head"])
-def test_a_late_copy_after_a_waiting_head_lets_the_same_line_go_on(
-    checkpoints: Checkpoints, ops: Ops, then: str
-) -> None:
-    """Review 1 of #4440 at 6339649d, item 2: a second hook's late copy of an older push after a waiting head was no
-    clean doubt, since clean needed the line's newest row to be a read, so a new line began and every older proof
-    dropped. Now it is clean after a waiting row too: the next plain push from the line's newest head waits on the same
-    line without a read row (nothing counts until a read), and the read that finds it, or a read that finds the waiting
-    head, counts every waiting head on the same line; each is an ancestor of the head found."""
-    proved_against(checkpoints, ops, BASE)
-    stamp = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=stamp)
-    line = line_of(checkpoints)
-    tick(checkpoints, 5)
-    delivered(checkpoints, before=BASE, after=A)  # A waits
-    tick(checkpoints, 5)
-    delivered(checkpoints, before=X, after=BASE, pushed=stamp - 1)  # a second hook's late copy of an older push
-    kept = newest(checkpoints)
-    assert (kept.line, kept.sha, kept.clean) == (None, None, True)
-    assert current(checkpoints) == []
-    if then == "the next push":
-        tick(checkpoints, 5)
-        delivered(checkpoints, before=A, after=B)
-        kept = newest(checkpoints)
-        assert (kept.line, kept.sha, kept.read, kept.checked) == (line, B, False, None)
-        assert current(checkpoints) == []  # no read row stands: nothing counts yet
-        tick(checkpoints, 2)
-        assert read_at_once(checkpoints, B)
-        assert current(checkpoints) == [BASE, A, B]
-    else:
-        assert not read_at_once(checkpoints, A)  # a clean doubt still waits for the minute
-        assert read_found(checkpoints, A)
-        assert current(checkpoints) == [BASE, A]
-    assert line_of(checkpoints) == line
-    assert proves(checkpoints)
-
-
-@pytest.mark.parametrize("every", [5, 30, 60])
-def test_every_head_of_a_train_counts_at_the_latest_with_the_read_of_the_next_push(
-    checkpoints: Checkpoints, every: int
-) -> None:
-    """Review 1 of #4440 at 6339649d, the liveness invariant: pushes `every` seconds apart for 30 minutes, delivered in
-    order, each queuing a read that finds its head two seconds later; every 7th read is overtaken by the next push's
-    delivery while GitHub answers, every 11th is missed, every 13th runs only after the next push's delivery (a merged
-    or delayed queue), and a periodic read comes every minute. Every head counts with its own read, at the latest with
-    the next read that runs, so with the read of the next push or the periodic one; the delays are printed."""
-    owners_pull(checkpoints, proved=False)  # the scene's core repository with the owner's pull request
-    confirmed(checkpoints, BASE)
-    pushed_at: dict[str, int] = {}
-    counted_at: dict[str, int] = {}
-    own: set[str] = set()
-    tip, delayed = BASE, False
-    overtaken: tuple[str, int] | None = None
-    periodic = tick(checkpoints, 0) + 60
-    for number in range(1, 1800 // every + 1):
-        after = format(number, "040x")
-        pushed_at[after] = tick(checkpoints, every - 2)
-        delivered(checkpoints, before=tip, after=after)
-        tip = after
-        if overtaken is not None:  # it asked GitHub before this delivery and decides after it: nothing
-            assert not counting_read(checkpoints, counted_at, *overtaken)
-            overtaken = None
-        if delayed:  # the read of the push before runs only now and finds this push's head
-            counting_read(checkpoints, counted_at, tip)
-            delayed = False
-        tick(checkpoints, 2)
-        if number % 7 == 0:
-            overtaken = (tip, newest(checkpoints).id)
-        elif number % 11 == 0:
-            pass  # its queue entry is missed
-        elif number % 13 == 0:
-            delayed = True
-        else:
-            counting_read(checkpoints, counted_at, tip)
-            own.add(tip)
-            assert set(pushed_at) <= set(current(checkpoints)), (every, number)
-        if tick(checkpoints, 0) >= periodic:
-            counting_read(checkpoints, counted_at, tip)
-            periodic += 60
-    tick(checkpoints, 2)
-    counting_read(checkpoints, counted_at, tip)
-    assert set(pushed_at) <= set(counted_at), every
-    delays = [counted_at[sha] - pushed_at[sha] for sha in pushed_at]
-    assert all(counted_at[sha] - pushed_at[sha] <= 2 for sha in own), "a head missed its own read"
-    assert max(delays) <= 60 + every + 2, (every, max(delays))
-    print(
-        f"train every {every} s: {len(delays)} heads, delay to count max {max(delays)} s,"
-        f" mean {sum(delays) / len(delays):.1f} s, {len(own)} counted by their own read within 2 s"
-    )
-
-
-# ------------------------------------------------------------------ Review 1 of #4440 at 362b5d17: after a doubt
-
-
-def troubled_delivery(checkpoints: Checkpoints, how: str, pushes: list[tuple[str, str, int]], every: int) -> None:
-    """Deliver the newest of the train's pushes `pushes` (before, after, GitHub's time), with the doubt `how` at push
-    `TROUBLE`: its delivery lost, held back until after the next push's (`reversed`), with the time of the push before
-    (`tie`), or with the time of a later push to another branch (`too new`)."""
-    before, after, pushed = pushes[-1]
-    at_trouble = len(pushes) == TROUBLE
-    if at_trouble and how in {"lost", "reversed"}:
-        return
-    if at_trouble and how == "tie":
-        pushed = pushes[-2][2]
-    if at_trouble and how == "too new":
-        pushed += every + 7
-    delivered(checkpoints, before=before, after=after, pushed=pushed)
-    if how == "reversed" and len(pushes) == TROUBLE + 1:
-        held_before, held_after, held_pushed = pushes[-2]
-        delivered(checkpoints, before=held_before, after=held_after, pushed=held_pushed)
-
-
-TROUBLE = 20
-"""The push of the train whose delivery brings the doubt (`troubled_delivery`)."""
-
-
-@pytest.mark.parametrize("how", ["lost", "reversed", "tie", "too new"])
-@pytest.mark.parametrize("every", [5, 30])
-def test_a_train_after_a_doubt_counts_again_a_minute_after_the_doubt(
-    checkpoints: Checkpoints, every: int, how: str
-) -> None:
-    """Review 1 of #4440 at 362b5d17, item 2: after a doubt the minute counted from the newest row, so a new line waited
-    for a pause of a minute in the pushes. Now it counts from the doubt: plain pushes chained from the doubt's head wait
-    on a chain, and the first read a minute after the doubt that finds exactly the newest of them begins the line with
-    all of them. A lost delivery, two deliveries in reverse order, a tie of `pushed_at` or a payload with a later push's
-    time amid pushes `every` seconds apart (each with its read two seconds later, a periodic read every minute): the
-    train counts again within a minute and a few pushes of the doubt, and every head after that with its own read."""
-    owners_pull(checkpoints, proved=False)
-    confirmed(checkpoints, BASE)
-    pushes: list[tuple[str, str, int]] = []
-    tip, trouble, doubted, again = BASE, 0, False, 0
-    for number in range(1, TROUBLE + 600 // every + 1):
-        after = format(number, "040x")
-        pushes.append((tip, after, tick(checkpoints, every - 2)))
-        troubled_delivery(checkpoints, how, pushes, every)
-        tip = after
-        if number == TROUBLE:
-            trouble = tick(checkpoints, 0)
-        tick(checkpoints, 2)
-        read_at_once(checkpoints, tip)
-        counts = current(checkpoints)[-1:] == [tip]
-        if number < TROUBLE or again:
-            assert counts, (every, how, number)  # before the doubt, and after the train counts again
-        elif not counts:
-            doubted = True
-        elif doubted:
-            again = tick(checkpoints, 0)
-    assert again, (every, how)
-    print(f"after a doubt ({how}, every {every} s): the train counts again {again - trouble} s after the doubt")
-    assert again - trouble <= 60 + 4 * every + 2, (every, how, again - trouble)
-
-
-def test_a_late_rewound_push_and_a_chain_from_it_never_count_before_a_minute_after_the_doubt(
-    checkpoints: Checkpoints, ops: Ops
-) -> None:
-    """Review 1 of #4440 at 362b5d17, the order that stays blocked: X was pushed and forced away to Z long ago; a late
-    delivery of a push to X (with a skewed time) and a plain chain X->Y follow; a replica's answer up to a minute old
-    still shows Y. Beginning at once would count Y. The chain waits for a read a minute after the doubt, and such a
-    read finds Z (assumption 1), so Y never counts and Z begins the line."""
-    proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, A)
-    tick(checkpoints)
-    delivered(checkpoints, before=B, after=X, pushed=tick(checkpoints, 0) + 90)  # late and skewed: starts elsewhere
-    tick(checkpoints, 5)
-    delivered(checkpoints, before=X, after=C, pushed=tick(checkpoints, 0) + 95)  # the plain chain X -> Y
-    for _ in range(10):
-        tick(checkpoints, 5)
-        assert not read_at_once(checkpoints, C)  # an answer up to a minute old
-        assert current(checkpoints) == []
-    tick(checkpoints, 5)
-    assert not read_at_once(checkpoints, NEXT)  # a minute after the doubt: GitHub's branch is at Z
-    assert C not in current(checkpoints)
-    confirmed(checkpoints, NEXT)
-    assert C not in current(checkpoints)
-    assert not proves(checkpoints)
-
-
-# ------------------------------------------------------------------ generated orders
+# ------------------------------------------------------------------ the scene
 
 
 @dataclass
-class Branch:
-    """The default branch as GitHub has it in a generated order: each commit with every commit it contains."""
+class Hub:
+    """The scene's repository as the hub keeps it, and the owner's head; `start` the hub's time of the scene's start."""
 
-    seed: int
-    tip: str = ""
-    contains: dict[str, frozenset[str]] = field(default_factory=dict)
-    made: int = 0
+    checkpoints: Checkpoints
+    repo: Any
+    branch: str
+    task: str
+    head: str
+    start: Any
 
-    def commit(self, parent: str | None) -> str:
-        self.made += 1
-        sha = format(self.seed * 100_000 + self.made, "040x")
-        self.contains[sha] = frozenset({sha}) | (self.contains[parent] if parent is not None else frozenset())
-        return sha
+    @property
+    def desk(self) -> Any:
+        return self.checkpoints.outbox.desk
+
+    def now(self) -> Any:
+        return self.desk.hub.clock()
+
+    def at(self, seconds: float) -> Any:
+        """The hub's clock at `seconds` after the scene's start; it only goes forward."""
+        target = self.start + timedelta(seconds=seconds)
+        if target > self.now():
+            self.desk.hub.clock.advance((target - self.now()).total_seconds())
+        return self.now()
+
+    def kept(self) -> tuple[Any, ...]:
+        """`default_branch`, `github_id`, `ancestry_doubt_at` of the hub's row."""
+        [row] = self.desk.rows(
+            "SELECT default_branch, github_id, ancestry_doubt_at FROM hub.core_repo WHERE id = %s", self.repo
+        )
+        return tuple(row)
+
+    def written(self, head: str, base: str, boundaries: list[str]) -> None:
+        """A push of the owner's task of `head`, its walk measured against `base` of the default branch with
+        `boundaries`, kept now (`hub.core_head_write`, as `heads.published` keeps it)."""
+        self.desk.execute(
+            "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
+            " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, %s, %s, false, %s, %s, %s)",
+            str(uuid7()),
+            self.desk.org,
+            self.task,
+            self.repo,
+            self.branch,
+            head,
+            boundaries,
+            base,
+            self.now(),
+        )
+
+    def wanted_now(self, base: str, task: str | None = None) -> int:
+        """The base of a push of `task` (the owner's unless named) the hub kept, as `heads.published` names it for the
+        next read (`heads.pushed`); the rows it named."""
+        with storing(self.desk.hub.pool) as connection:
+            return int(heads.pushed(connection, self.repo, base=base, task=task or self.task, now=self.now()))
+
+    def pushed(self, head: str, base: str, boundaries: list[str] | None = None) -> None:
+        """The owner's push of `head` as the pull request's present head (`written`)."""
+        self.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = %s", head, NUMBER)
+        self.written(head, base, [] if boundaries is None else boundaries)
+        self.head = head
+
+    def proves(self, head: str | None = None) -> bool:
+        """Whether `hub.core_head_chain` proves `head` (the pull request's present head unless named) now."""
+        [(found,)] = self.desk.rows(
+            "SELECT hub.core_head_chain(%s, %s, %s) IS NOT NULL", self.repo, self.branch, head or self.head
+        )
+        return bool(found)
+
+    def explain(self, base: str) -> str:
+        """What the hub keeps of the default branch and of `base`, for the message of a failed check."""
+        [repo] = self.desk.rows(
+            "SELECT default_branch, github_id, ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip,"
+            " ancestry_doubt_at, ancestry_void_at, hub.core_default_since(id) FROM hub.core_repo WHERE id = %s",
+            self.repo,
+        )
+        answer = self.desk.rows(
+            "SELECT wanted_at, number, asked_at, contained_at, due_at FROM hub.core_default_answer"
+            " WHERE repo_id = %s AND base = %s",
+            self.repo,
+            base,
+        )
+        rows = self.desk.rows(
+            "SELECT base_sha, at FROM hub.core_head_write WHERE repo_id = %s AND head_sha = %s", self.repo, self.head
+        )
+        return f"repo {tuple(repo)}, answer of {base}: {answer}, rows of the head {self.head}: {rows}"
+
+    def wanted(self) -> heads.Ask:
+        with storing(self.desk.hub.pool) as connection:
+            return heads.wanted(connection, self.repo, now=self.now())
+
+    def doubt(self) -> Any:
+        return self.kept()[2]
+
+    def expire(self) -> None:
+        """The reader's pass at the hub's clock (`heads.expire`)."""
+        with storing(self.desk.hub.pool) as connection:
+            heads.expire(connection, self.now())
+
+    def read(
+        self,
+        began: Any,
+        state: State,
+        known: frozenset[str] | None = None,
+        ask: heads.Ask | None = None,
+        *,
+        fail: bool = False,
+    ) -> bool:
+        """A read that began at `began` and was answered from `state` (a replica's view): for each asked commit
+        contained, outside when GitHub knows it (`known`, every commit of the scene by default), else no answer; with
+        `fail` no comparison answered (a first page asked again without them, a REST compare that failed). True when
+        the read was a sign of a step back itself (it moved the doubt)."""
+        asked = self.wanted() if ask is None else ask
+        before = self.doubt()
+
+        def reply(commit: str) -> bool | None:
+            if fail:
+                return None
+            if commit in state.contained:
+                return True
+            return False if known is None or commit in known else None
+
+        answers = {commit: reply(commit) for commit in asked.asked}
+        self.answered(began, state.github_id, state.branch, state.tip, answers, ask=asked)
+        return bool(self.doubt() != before)
+
+    def doubted(self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int) -> None:
+        """The new hub's hand-off of a push delivery (`handoff._push`: plain is `forced` false with both heads)."""
+        plain = forced is False and before is not None and after is not None
+        with storing(self.desk.hub.pool) as connection:
+            heads.doubted(connection, self.repo, branch=branch, plain=plain, github_id=github_id, now=self.now())
+
+    def old_hub(self, branch: str, plain: bool, sha: str | None) -> None:
+        """The hub of before kept a delivery of its default branch in `hub.core_default_head`: in doubt (no line) unless
+        plain, as its `default_pushed` did; a push of another branch it did not keep."""
+        if branch != self.kept()[0]:
+            return
+        self.desk.execute(
+            "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
+            " SELECT n.id, %s, %s, %s, %s, CASE WHEN %s THEN n.id END, %s"
+            " FROM (SELECT nextval('hub.core_default_head_id_seq') AS id) n",
+            self.desk.org,
+            self.repo,
+            branch,
+            sha,
+            plain,
+            self.now(),
+        )
+
+    def gap(self, github_id: int | None, skew: int) -> None:
+        """The delivery ledger found, now, a push the hub never stored; GitHub's time of it `skew` seconds off."""
+        self.desk.execute(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+            " repository_id) VALUES ('app:agent', %s, 'push', 502, 'failed', %s, %s, %s)",
+            str(uuid7()),
+            self.now() + timedelta(seconds=skew),
+            self.now(),
+            github_id,
+        )
+
+    def answered(
+        self,
+        began: Any,
+        github_id: int,
+        branch: str,
+        tip: str,
+        answers: dict[str, bool | None] | list[str],
+        *,
+        ask: heads.Ask | None = None,
+    ) -> bool:
+        """The reader kept a read that began at `began` (`reader._write_first`: `heads.answered` at the hub's time now,
+        then the repository's row); `answers` per asked commit, or the asked commits GitHub named contained (each other
+        one asked outside)."""
+        asked = self.wanted() if ask is None else ask
+        if isinstance(answers, list):
+            answers = {commit: commit in answers or commit == tip for commit in asked.asked}
+        with storing(self.desk.hub.pool) as connection:
+            found = heads.answered(
+                connection,
+                self.repo,
+                ask=asked,
+                github_id=github_id,
+                branch=branch,
+                tip=tip,
+                answers=answers,
+                began=began,
+                now=self.now(),
+            )
+            connection.execute(
+                "UPDATE hub.core_repo SET default_branch = %s, github_id = %s WHERE id = %s",
+                (branch, github_id, self.repo),
+            )
+        return found
+
+    def count(self) -> int:
+        """The answers the hub keeps of the repository."""
+        [(found,)] = self.desk.rows("SELECT count(*) FROM hub.core_default_answer WHERE repo_id = %s", self.repo)
+        return int(found)
+
+
+def scene(checkpoints: Checkpoints) -> Hub:
+    """The owner's finished pull request on the scene's repository (GitHub ID `GITHUB_ID`, default branch `main`)."""
+    owners_pull(checkpoints, proved=False)
+    branch, head = head_of(checkpoints)
+    opened_at_the_write(checkpoints)
+    repo, _kept = scene_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_repo SET default_branch = 'main', github_id = %s WHERE id = %s", GITHUB_ID, repo)
+    [(task,)] = desk.rows(
+        "SELECT ct.task_id::text FROM hub.core_pull_task ct WHERE ct.number = %s AND ct.role = 'created'", NUMBER
+    )
+    return Hub(checkpoints, repo, branch, str(task), head, desk.hub.clock())
+
+
+# ------------------------------------------------------------------ the model of the real repository
 
 
 @dataclass(frozen=True)
-class Push:
-    """A push GitHub made and sends as a delivery; `pushed` its time by GitHub's clock."""
+class State:
+    """GitHub's repository at one moment: its ID, the default branch, its tip and every commit the tip contains."""
 
-    before: str | None
-    after: str
-    forced: bool
-    pushed: int
+    github_id: int
+    branch: str
+    tip: str
+    contained: frozenset[str]
 
 
-class Generated:
-    """The hub's side of a generated order: deliveries and reads through `heads`, as the hand-off and the reader call
-    them, on one default branch of the scene's repository. GitHub's clock is `skew` seconds ahead of the hub's (behind
-    for a negative one). `dense`: the steps follow each other 5 to 45 seconds apart, and each push delivered at once
-    queues a read that finds GitHub's head two seconds later."""
+@dataclass
+class World:
+    """GitHub's real repository (module docstring)."""
 
-    def __init__(self, checkpoints: Checkpoints, seed: int, *, dense: bool = False) -> None:
-        self.dense = dense
-        self.checkpoints = checkpoints
-        self.desk = checkpoints.outbox.desk
-        self.repo, _kept = scene_repo(checkpoints)
-        self.name = f"main-{seed}"
-        self.chance = random.Random(seed)  # a reproducible order, no secret
-        self.skew = self.chance.choice([-90, -30, -11, 0, 11, 30, 90])
-        self.branch = Branch(seed)
-        self.late: list[Push] = []
-        self.newest_push: int | None = None
-        self.desk.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", self.name, self.repo)
+    github_id: int = GITHUB_ID
+    branch: str = "main"
+    parents: dict[str, str | None] = field(default_factory=dict)
+    tip: str = ""
+    made: int = 0
+    history: list[tuple[float, State]] = field(default_factory=list)
 
-    def github_now(self) -> int:
-        return int(self.desk.hub.clock().timestamp()) + self.skew
+    def commit(self, parent: str | None, mark: str = "f") -> str:
+        self.made += 1
+        sha = f"{mark}{self.made:039x}"
+        self.parents[sha] = parent
+        return sha
 
-    def pushed(self, step: str) -> None:
-        """GitHub takes a push (`push`) or a forced push (`force`, back to an older head or onto a rewritten one), or
-        the hub's read asks GitHub right before either and writes after its delivery (`overlap`), or asks within the
-        minute after it and gets the answer before it (`stale`); the push is delivered at once, late (some with the time
-        of a later push in the payload), twice or never (a delivery gap)."""
-        chance, branch = self.chance, self.branch
-        mark, seen, started, known = self.mark(), branch.tip, self.desk.hub.clock(), self.newest_push
-        if step == "force" or (step in {"overlap", "stale"} and chance.random() < 0.5):
-            target = chance.choice(sorted(branch.contains[branch.tip]))
-            after = target if chance.random() < 0.5 else branch.commit(target)
-            push = Push(branch.tip, after, True, self.github_now())
+    def ancestors(self, sha: str | None) -> frozenset[str]:
+        found: set[str] = set()
+        while sha is not None and sha not in found:
+            found.add(sha)
+            sha = self.parents.get(sha)
+        return frozenset(found)
+
+    def state(self) -> State:
+        return State(self.github_id, self.branch, self.tip, self.ancestors(self.tip))
+
+    def keep(self, at: float) -> None:
+        self.history.append((at, self.state()))
+
+    def seen(self, at: float) -> State:
+        """The state a replica answers that is as old as `at`: the newest kept at or before it."""
+        return [state for when, state in self.history if when <= max(at, 0)][-1]
+
+
+@dataclass(order=True)
+class Event:
+    at: float
+    order: int
+    kind: str = field(compare=False)
+    data: dict[str, Any] = field(compare=False, default_factory=dict)
+
+
+@dataclass
+class Spec:
+    """What the specification (module docstring) says the hub keeps, computed by the model alone: the chain's tip,
+    GitHub ID and branch of the newest kept read, the repository's ID and branch the reader wrote last, and the bases a
+    confirmed read since the last break found contained."""
+
+    tip: str | None = None
+    github_id: int | None = None
+    branch: str | None = None
+    kept_id: int = GITHUB_ID
+    kept_branch: str = "main"
+    read_at: float | None = None
+    valid: set[str] = field(default_factory=set)
+
+    def read(self, ask: heads.Ask, state: State, answers: dict[str, bool | None], began: float) -> str:
+        """`confirmed`, `broken` or `nothing` for a read that asked `ask` and was answered `answers` from `state`."""
+        answers = dict(answers)
+        if state.tip in ask.asked:
+            answers[state.tip] = True
+        other = state.github_id != self.kept_id or state.branch != self.kept_branch
+        other = other or (self.github_id is not None and state.github_id != self.github_id)
+        other = other or (self.branch is not None and state.branch != self.branch)
+        link = (True if self.tip is None else None) if ask.tip is None else answers.get(ask.tip)
+        self.kept_id, self.kept_branch = state.github_id, state.branch
+        if other or link is False:
+            self.valid.clear()
+            self.tip, self.github_id, self.branch, self.read_at = state.tip, state.github_id, state.branch, began
+            return "broken"
+        if link is not True or self.tip != ask.tip:
+            return "nothing"
+        self.tip, self.github_id, self.branch, self.read_at = state.tip, state.github_id, state.branch, began
+        self.valid |= {commit for commit in ask.asked if answers.get(commit) is True}
+        self.valid -= {commit for commit in ask.asked if answers.get(commit) is False}
+        return "confirmed"
+
+
+@dataclass
+class Run:
+    """One generated order (module docstring) and its bookkeeping."""
+
+    rng: random.Random
+    hub: Hub
+    rollout: bool
+    world: World = field(default_factory=World)
+    spec: Spec = field(default_factory=Spec)
+    queue: list[Event] = field(default_factory=list)
+    count: int = 0
+    open: dict[int, float] = field(default_factory=dict)
+    """The step backs whose window is open: their number and GitHub's time of them."""
+    signs: list[float] = field(default_factory=list)
+    """The times of the hub's signs (doubts, gaps, the old hub's rows in doubt, reads that broke the chain, expiry)."""
+    base: str = ""
+    """The base the pull request's present head was built on: every commit below the head but the owner's."""
+    outage: tuple[float, float] = (0.0, 0.0)
+    """A time in which every read can tell nothing (the comparisons fail, GitHub keeps refusing)."""
+    reading: bool = False
+    checks: int = 0
+    proved: int = 0
+    recovered: int = 0
+    failed: int = 0
+
+    def put(self, at: float, kind: str, **data: Any) -> None:
+        self.count += 1
+        heapq.heappush(self.queue, Event(at, self.count, kind, data))
+
+    # --- GitHub
+
+    def push(self, at: float, before: str | None, after: str | None, *, forced: bool, step: int | None) -> None:
+        """GitHub delivers a push of the default branch: on time, late, doubled, or lost (found by the ledger later,
+        with GitHub's time an hour ahead or behind, or never found)."""
+        world, rng = self.world, self.rng
+        data: dict[str, Any] = {"branch": world.branch, "before": before, "after": after, "forced": forced}
+        data |= {"github_id": world.github_id, "step": step}
+        fate = rng.random()
+        if fate < 0.55:
+            self.put(at + rng.randint(0, 20), "delivery", **data)
+        elif fate < 0.7:
+            self.put(at + rng.randint(60, 400), "delivery", **data)
+        elif fate < 0.8:
+            self.put(at + rng.randint(0, 30), "delivery", **data)
+            self.put(at + rng.randint(30, 300), "delivery", **data)
+        elif fate < 0.93:
+            skew = rng.randint(-3600, 3600)
+            self.put(at + rng.randint(30, 600), "gap", github_id=world.github_id, step=step, skew=skew)
+
+    def step_back(self, at: float) -> int:
+        self.count += 1
+        self.open[self.count] = at
+        return self.count
+
+    def act(self, at: float) -> None:
+        """One action on GitHub at `at`."""
+        world, rng = self.world, self.rng
+        choice = rng.random()
+        if choice < 0.4:  # a plain push of the default branch
+            before = world.tip
+            world.tip = world.commit(before)
+            self.push(at, before, world.tip, forced=False, step=None)
+        elif choice < 0.62:  # the owner's task pushes a new head built on the default branch as it is now
+            lag = rng.choice((0, 0, 0, rng.randint(1, 300)))  # a report that reaches the hub late
+            self.put(at + lag, "owner", head=world.commit(world.tip, "e"), base=world.tip, late=lag > 0)
+        elif choice < 0.77:  # forced back to an older commit, or to a new commit beside it
+            before = world.tip
+            line = sorted(world.ancestors(before))
+            older = line[rng.randrange(len(line))]
+            world.tip = older if rng.random() < 0.5 else world.commit(world.parents.get(older))
+            self.push(at, before, world.tip, forced=True, step=self.step_back(at))
+        elif choice < 0.83:  # another branch becomes the default branch: GitHub delivers no push
+            world.branch = f"trunk{world.made}"
+            world.tip = world.commit(rng.choice(sorted(world.ancestors(world.tip))))
+            self.step_back(at)
+        elif choice < 0.88:  # the default branch renamed: the same commits
+            world.branch = f"renamed{world.made}"
+        elif choice < 0.92:  # the repository deleted and created again under its name
+            world.github_id += 1000
+            world.branch = "main"
+            world.tip = world.commit(None, "9")
+            self.push(at, None, world.tip, forced=False, step=self.step_back(at))
+        world.keep(at)
+
+    # --- the hub
+
+    def delivered(self, event: Event) -> None:
+        data, hub = event.data, self.hub
+        default, kept_id, _doubt = hub.kept()
+        plain = data["forced"] is False and data["before"] is not None and data["after"] is not None
+        if self.rollout and self.rng.random() < 0.5:  # the hub of before takes it
+            hub.old_hub(data["branch"], plain, data["after"])
+            recognised = data["branch"] == default and not plain
         else:
-            push = Push(branch.tip, branch.commit(branch.tip), False, self.github_now())
-        branch.tip = push.after
-        self.newest_push = push.pushed
-        fate = chance.choices(["now", "late", "twice", "lost"], weights=[5, 2, 1, 1])[0]
-        if fate in {"now", "twice"}:  # some payloads tie the time of the push before or name a later push's
-            payload = chance.choices([push.pushed, known or push.pushed, push.pushed + 20], weights=[6, 1, 1])[0]
-            self.deliver(Push(push.before, push.after, push.forced, payload))
-        if fate in {"late", "twice"}:
-            self.late.insert(chance.randrange(len(self.late) + 1), push)
-        if fate == "lost":
-            gap(self.checkpoints, started)
-        if self.dense and fate in {"now", "twice"} and step in {"push", "force"}:
-            self.desk.hub.clock.advance(2)
-            self.read(branch.tip)  # the read the delivery queued
-        if step == "overlap":
-            self.confirm(seen, mark, started, known)
-        if step == "stale":
-            self.desk.hub.clock.advance(30)
-            self.confirm(seen, self.mark(), self.desk.hub.clock(), known)
+            hub.doubted(data["branch"], data["before"], data["after"], data["forced"], data["github_id"])
+            recognised = (data["branch"] == default and not plain) or data["github_id"] != kept_id
+        if recognised:
+            self.sign(event.at, data["step"])
 
-    def deliver_late(self) -> None:
-        """One of the late deliveries arrives, any of them; some payloads name the time of a later push."""
-        if self.late:
-            push = self.late.pop(self.chance.randrange(len(self.late)))
-            if self.chance.random() < 0.3:
-                push = Push(push.before, push.after, push.forced, self.github_now())
-            self.deliver(push)
+    def gap(self, event: Event) -> None:
+        """A gap counts for the repository whose GitHub ID the hub keeps (point 2 of the third analysis); one of the
+        repository created again names an ID the hub does not know yet and is no sign: the next read answers it."""
+        data = event.data
+        self.hub.gap(data["github_id"], data["skew"])
+        if data["github_id"] == self.hub.kept()[1]:
+            self.sign(event.at, data["step"])
 
-    def deliver(self, push: Push) -> None:
-        with storing(self.desk.hub.pool) as connection:
-            heads.default_pushed(
-                connection,
-                self.repo,
-                self.name,
-                before=push.before,
-                after=push.after,
-                forced=push.forced,
-                pushed=push.pushed,
-                now=self.desk.hub.clock(),
+    def sign(self, at: float, step: int | None) -> None:
+        self.signs.append(at)
+        if step is not None:
+            self.open.pop(step, None)
+
+    def began(self, event: Event) -> None:
+        if self.reading:
+            return
+        self.reading = True
+        lag = self.rng.randint(0, heads.STALE_S - 1)
+        ask = self.hub.wanted()
+        fail = self.outage[0] <= event.at < self.outage[1] or self.rng.random() < 0.15
+        later = event.at + self.rng.randint(0, 3)
+        self.put(later, "answer", began=event.at, ask=ask, seen=event.at - lag, fail=fail)
+
+    def answered(self, event: Event) -> None:
+        data, hub, world = event.data, self.hub, self.world
+        state = world.seen(data["seen"])
+        ask: heads.Ask = data["ask"]
+        current = state == world.state()
+        fail = bool(data["fail"])
+        answers: dict[str, bool | None] = {commit: None if fail else commit in state.contained for commit in ask.asked}
+        expected = self.spec.read(ask, state, answers, data["began"])
+        began = hub.start + timedelta(seconds=data["began"])
+        confirmed = hub.answered(began, state.github_id, state.branch, state.tip, answers, ask=ask)
+        self.reading = False
+        self.failed += fail
+        assert confirmed == (expected == "confirmed"), f"the read that began at {data['began']} was {expected}: {ask}"
+        if expected != "nothing":  # a read that began a minute after a step back and could tell answers it
+            for step, at in list(self.open.items()):
+                if at <= data["began"] - heads.STALE_S:
+                    del self.open[step]
+        if expected == "broken":
+            self.sign(event.at, None)
+        quiet = all(at <= data["began"] - heads.STALE_S for at in self.signs)
+        if expected == "confirmed" and current and quiet and self.base in self.spec.valid:
+            assert hub.proves(), (
+                f"(b) the confirming read that began at {data['began']} did not give the proof back:"
+                f" {hub.explain(self.base)}, ask {ask}, signs {self.signs[-3:]}"
             )
+            self.recovered += 1
 
-    def mark(self) -> int | None:
-        with storing(self.desk.hub.pool) as connection:
-            kept = heads.newest(connection, self.repo)
-        return None if kept is None else kept.id
-
-    def confirm(self, tip: str, mark: int | None, started: Any, pushed: int | None) -> None:
-        """The read's decision; `pushed` the `pushedAt` its answer named (GitHub's newest push time then)."""
-        with storing(self.desk.hub.pool) as connection:
-            joined = heads.confirm_default(
-                connection, self.repo, branch=self.name, tip=tip, mark=mark, started=started, pushed=pushed
-            )
-        if joined:
-            heads.decide_again(self.repo)
-
-    def read(self, tip: str) -> None:
-        started = self.desk.hub.clock()
-        self.confirm(tip, self.mark(), started, self.newest_push)
-
-
-def foreign(checkpoints: Checkpoints, branch: Branch) -> list[str]:
-    """The counted heads of the current line GitHub's branch does not contain."""
-    return [sha for sha in current(checkpoints) if sha not in branch.contains[branch.tip]]
-
-
-@pytest.mark.parametrize("dense", [False, True])
-@pytest.mark.parametrize("seed", range(32))
-def test_generated_orders_of_deliveries_never_let_a_foreign_commit_onto_the_line(
-    checkpoints: Checkpoints, seed: int, dense: bool
-) -> None:
-    """Finding 1 of #4414 and findings 1 and 2 of Review 1 of #4440, generated: pushes and forced pushes (back to an
-    older head or onto a rewritten one), each delivered at once, late (some with the time of a later push in the
-    payload), twice or never (a delivery gap), GitHub's clock ahead of or behind the hub's, with the hub's reads in
-    between, reads that a delivery overtakes while GitHub answers, and stale answers within the minute after a push;
-    `dense` with steps 5 to 45 seconds apart and the read each delivered push queues (Review 1 of #4440 at 6339649d).
-    Whenever the hub holds every push GitHub made, delivered or listed as lost, and with steps two minutes apart also
-    after every read, every counted head is a commit GitHub's branch contains (within the minute after a push whose
-    delivery is still on its way, the line holds as before it: assumption 3); after the last delivery two reads count
-    GitHub's head again, without a push."""
-    owners_pull(checkpoints, proved=False)  # the scene's core repository with the owner's pull request
-    hub = Generated(checkpoints, seed, dense=dense)
-    branch = hub.branch
-    branch.tip = branch.commit(None)
-    hub.read(branch.tip)  # the branch is new to the hub: the first read names it, the second begins its line
-    tick(checkpoints)
-    hub.read(branch.tip)
-    assert current(checkpoints) == [branch.tip]
-    for _ in range(40):
-        tick(checkpoints, hub.chance.choice([5, 15, 30, 45]) if dense else STEP)
-        steps = ["push", "force", "read", "overlap", "stale", "deliver"]
-        step = hub.chance.choices(steps, weights=[5, 2, 3, 1, 1, 3])[0]
-        if step == "read":
-            hub.read(branch.tip)
-        elif step == "deliver":
-            hub.deliver_late()
+    def owner(self, event: Event) -> None:
+        """The hub keeps the owner's push: its walk was measured against the default branch at the push, and its base is
+        wanted at once (`heads.published`), also by a read that already asked GitHub and finds it as the kept tip."""
+        data = event.data
+        if data["late"]:
+            self.hub.written(data["head"], data["base"], [])  # the pull request's head has moved on meanwhile
         else:
-            hub.pushed(step)
-        if (step == "read" and not dense) or not hub.late:  # a read, or the hub holds every push GitHub made
-            assert foreign(checkpoints, branch) == [], (seed, step)
-    while hub.late:
-        hub.deliver_late()
-    assert foreign(checkpoints, branch) == [], seed
-    tick(checkpoints)
-    hub.read(branch.tip)
-    tick(checkpoints)
-    hub.read(branch.tip)
-    assert current(checkpoints)[-1:] == [branch.tip], seed
+            self.hub.pushed(data["head"], data["base"])
+            self.base = data["base"]
+        self.hub.wanted_now(data["base"])
+
+    def expired(self, at: float) -> None:
+        """The reader's pass: once the newest kept read is older than `heads.MAX_AGE_S`, a sign a minute before now."""
+        before = self.hub.doubt()
+        self.hub.expire()
+        if self.hub.doubt() != before:
+            self.sign(at - heads.STALE_S, None)
+
+    def check(self, at: float) -> None:
+        """(a) after every step."""
+        self.checks += 1
+        if not self.hub.proves():
+            return
+        self.proved += 1
+        world = self.world
+        if self.base in world.ancestors(world.tip):
+            return
+        assert self.open, (
+            f"(a) at {at}: the proof holds while the base {self.base} is not in the real default branch"
+            f" {world.branch} of the repository {world.github_id}, and no window is open"
+        )
+        longest = heads.STALE_S + heads.MAX_AGE_S
+        assert any(at - since <= longest for since in self.open.values()), (
+            f"(a) at {at}: the proof holds {at - max(self.open.values())} seconds after the step back, longer than"
+            f" {longest}"
+        )
+
+    def run(self, until: float) -> None:
+        hub, world, rng = self.hub, self.world, self.rng
+        world.tip = world.commit(None)
+        for _ in range(3):
+            world.tip = world.commit(world.tip)
+        world.keep(0)
+        self.base = world.tip
+        hub.pushed(world.commit(world.tip, "e"), world.tip)
+        start = rng.uniform(100, until - 900)
+        self.outage = (start, start + 900)
+        at = 1.0
+        while at < until:
+            self.put(at, "act")
+            at += rng.choice((3, 5, 10, 20, 40, 60))
+        at = 2.0
+        while at < until + 400:
+            self.put(at, "read")
+            at += rng.choice((20, 45, 60, 90))
+        while self.queue:
+            event = heapq.heappop(self.queue)
+            hub.at(event.at)
+            self.expired(event.at)
+            if event.kind == "act":
+                self.act(event.at)
+            elif event.kind == "delivery":
+                self.delivered(event)
+            elif event.kind == "gap":
+                self.gap(event)
+            elif event.kind == "read":
+                self.began(event)
+            elif event.kind == "answer":
+                self.answered(event)
+            else:
+                self.owner(event)
+            self.check(event.at)
+
+    def recover(self) -> None:
+        """(b) at the end: with GitHub quiet, the owner's push on the default branch as it is and reads that each begin
+        a minute after the hub's last sign give the proof back: one that breaks the chain, then one that confirms it
+        and asks the base, behind at most every other base the hub keeps, `heads.BASES_PER_READ` a read."""
+        hub, world = self.hub, self.world
+        elapsed = (hub.now() - hub.start).total_seconds()
+        hub.at(max([*self.signs, elapsed]) + heads.STALE_S + 1)
+        self.base = world.tip
+        hub.pushed(world.commit(world.tip, "e"), world.tip)
+        hub.wanted_now(world.tip)
+        bound = 3 + -(-hub.count() // heads.BASES_PER_READ)
+        for _ in range(bound):
+            if hub.proves():
+                break
+            hub.read(hub.now(), world.state())
+            hub.at((hub.now() - hub.start).total_seconds() + heads.STALE_S + 1)
+        assert hub.proves(), f"(b) {bound} quiet reads did not give the proof back: {hub.explain(self.base)}"
 
 
-# ------------------------------------------------------------------ findings 2 to 6 of #4414
-
-
-def test_a_quiet_default_branch_of_a_new_repository_gets_its_line_from_the_reads(
-    checkpoints: Checkpoints, ops: Ops
+@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("rollout", [False, True], ids=["new hub", "rollout"])
+def test_generated_orders_never_prove_a_base_outside_the_real_default_branch(
+    checkpoints: Checkpoints, seed: int, rollout: bool
 ) -> None:
-    """Finding 2 of Review 2 of #4414: a repository listed anew whose default branch is not pushed had no line even
-    after a successful read, so the owner's proven pull request waited until the branch moved. Now the hub's reads
-    begin the line at the head they found, and the pull request merges without a push."""
-    proved_against(checkpoints, ops, BASE)
-    assert current(checkpoints) == []
-    assert hub_pass(checkpoints) == 0
-    assert not read_found(checkpoints, BASE, branch=MAIN)  # the first read names the head
-    assert read_found(checkpoints, BASE, branch=MAIN)  # the second finds it again and begins the line
-    assert hub_pass(checkpoints) == 1
-    assert requests(checkpoints) == 1
+    """(a) and (b) of the module docstring over a generated order of 40 minutes of GitHub's actions, deliveries, gaps
+    and reads, fifteen of them reads that cannot tell; in `rollout` the hub of before takes half of the deliveries."""
+    run = Run(random.Random(seed * 2 + rollout), scene(checkpoints), rollout)
+    run.run(2400)
+    run.recover()
+    print("seed", seed, rollout, "checks", run.checks, "proved", run.proved, "recovered", run.recovered)
+    assert run.checks > 50
+    assert run.failed > 5
 
 
-@pytest.mark.parametrize("how", ["a delivery gap", "a repeated delivery of an older push"])
-def test_a_lost_or_repeated_delivery_ends_the_line_until_the_next_read(
-    checkpoints: Checkpoints, ops: Ops, how: str
+# ------------------------------------------------------------------ the findings of Review 2 of #4440
+
+
+def state(tip: str, *contained: str, branch: str = "main", github_id: int = GITHUB_ID) -> State:
+    """GitHub's repository with the default branch `branch` at `tip`, which contains `contained` besides it."""
+    return State(github_id, branch, tip, frozenset({tip, *contained}))
+
+
+def test_finding_1_rows_of_the_hub_of_before_never_make_a_proof(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4440, finding 1 (HIGH): rows the hub of before wrote into `hub.core_default_head` (a late A->B and
+    an A->C after the rewind B->A) made a false line through B, and the proof measured against B counted. Now no row of
+    that table counts, whenever it was written: only GitHub's answers do, and a row in doubt the old hub still writes
+    suspends them as a doubt of the new hub would, until a read a minute later confirms the chain."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, B)
+    for sha, read in ((A, True), (B, False), (C, False), (B, True)):  # the old hub's line A -> B -> C -> B, read
+        hub.desk.execute(
+            "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, checked, clean, at)"
+            " SELECT n.id, %s, %s, 'main', %s, (SELECT COALESCE(min(d.id), n.id) FROM hub.core_default_head d"
+            "   WHERE d.repo_id = %s), %s, n.id, true, %s"
+            " FROM (SELECT nextval('hub.core_default_head_id_seq') AS id) n",
+            hub.desk.org,
+            hub.repo,
+            sha,
+            hub.repo,
+            read,
+            hub.now(),
+        )
+    assert hub.kept()[2] is None  # rows with a line set no doubt
+    assert not hub.proves(), "a line of the hub of before proved a head without GitHub's answer"
+    hub.at(10)
+    hub.read(hub.now(), state(A))  # GitHub: main is at A, B is not in it
+    assert not hub.proves(), "a proof measured against B counted although GitHub's answer does not contain B"
+    hub.pushed("e6" * 20, A)
+    hub.at(20)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(30)
+    hub.old_hub("main", False, B)  # the hub of before takes a forced push during the rollout: a row in doubt
+    assert hub.kept()[2] == hub.now()
+    assert not hub.proves(), "the old hub's row in doubt did not suspend the answer"
+    hub.at(30 + heads.STALE_S + 1)
+    hub.read(hub.now(), state(A))
+    assert hub.proves(), "one read did not give the proof back"
+
+
+def test_finding_2_a_gap_counts_by_the_hubs_clock_never_by_github_s(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4440, finding 2 (HIGH): the gap check compared GitHub's `delivered_at` with the hub's clock, so a
+    lost forced push whose GitHub time lay before the read (GitHub's clock behind) was taken as answered. Now only the
+    hub's time the ledger found the gap (`listed_at`) counts: a gap listed after the newest kept read began less a
+    minute suspends the answers whatever GitHub's time, one listed long before it nothing, even with GitHub's time
+    after the read; a read that began a minute after the gap gives them back."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.gap(GITHUB_ID, skew=3600)  # GitHub's time an hour ahead, listed ten minutes before the read
+    hub.at(600)
+    hub.read(hub.now(), state(A))
+    assert hub.proves(), "a gap listed ten minutes before the read suspended it because of GitHub's time"
+    hub.at(630)
+    hub.gap(GITHUB_ID, skew=-3600)  # GitHub's time an hour before the read, listed after it began
+    assert not hub.proves(), "a gap listed after the read began did not suspend it (GitHub's clock behind)"
+    hub.at(630 + heads.STALE_S - 10)
+    hub.read(hub.now(), state(A))
+    assert not hub.proves(), "a read that began within the minute after the gap counted"
+    hub.at(630 + heads.STALE_S + 1)
+    hub.read(hub.now(), state(A))
+    assert hub.proves(), "one read did not give the proof back"
+
+
+def test_point_2_a_gap_counts_for_its_own_repository_and_one_without_an_id_for_every_one(
+    checkpoints: Checkpoints,
 ) -> None:
-    """Finding 3 of Review 2 of #4414: a push GitHub lists as delivered and the hub never stored may have rewritten the
-    default branch, and a repeated delivery of an older push starts at the kept head without being the next push.
-    Both end the line now; the next read of the repository lets it go on by itself."""
-    proved_against(checkpoints, ops, BASE)
-    read_at = tick(checkpoints, 0)
-    confirmed(checkpoints, BASE, pushed=read_at)
-    tick(checkpoints)
-    if how == "a delivery gap":
-        gap(checkpoints, checkpoints.outbox.desk.hub.clock())
-    else:
-        delivered(checkpoints, before=BASE, after=NEXT, pushed=read_at - STEP)
-    assert current(checkpoints) == []
-    assert hub_pass(checkpoints) == 0
-    tick(checkpoints)
-    assert read_found(checkpoints, BASE)
-    assert hub_pass(checkpoints) == 1
+    """Third analysis of #4457, point 2 (MEDIUM, availability): a gap of a GitHub ID no repository of the hub has
+    counted against every repository, so anybody who can push to any repository of any installation could hold the
+    owner's proofs. Now a gap that names an ID counts for that repository only; a gap that names none counts for every
+    repository (the ledger cannot place it, and nobody outside can make one: a push names its repository). Red on
+    8952407e: the foreign gap suspended the proof."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(60)
+    hub.gap(987_654_321, skew=0)  # a push of an ID no repository of the hub has
+    assert hub.proves(), "a gap of another repository suspended the owner's proof"
+    hub.gap(GITHUB_ID + 1, skew=0)
+    assert hub.proves(), "a gap of another repository suspended the owner's proof"
+    hub.gap(None, skew=0)  # the ledger names no repository
+    assert not hub.proves(), "a gap without a repository did not suspend the answer"
+    hub.at(60 + heads.STALE_S + 1)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.gap(GITHUB_ID, skew=0)
+    assert not hub.proves(), "a gap of the repository itself did not suspend the answer"
 
 
-def confirm_waiting(connection: psycopg.Connection[Any], repo: Any, mark: int | None, started: Any) -> bool:
-    """A read's confirmation that waits at most 200 ms for the repository's lock."""
-    with connection.transaction():
-        connection.execute("SET LOCAL lock_timeout = '200ms'")
-        return heads.confirm_default(connection, repo, branch=MAIN, tip=NEXT, mark=mark, started=started)
+def test_finding_3_a_repository_created_again_voids_the_answer(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4440, finding 3 (HIGH): a repository created again under its name with another GitHub ID inherited
+    the line. Now a push of another ID than the hub keeps suspends the answers at once, a plain one too, the read that
+    names the other ID voids them, and they count only for the repository's current GitHub ID."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(10)
+    hub.doubted("main", A, B, False, GITHUB_ID + 1)  # a plain push, but of the repository created again
+    assert not hub.proves(), "a push of another GitHub ID did not suspend the answer"
+    hub.at(10 + heads.STALE_S + 1)
+    assert hub.read(hub.now(), state(B, github_id=GITHUB_ID + 1))  # the new repository has no A: a sign itself
+    assert not hub.proves()
+    hub.desk.execute(
+        "UPDATE hub.core_repo SET ancestry_github_id = %s, ancestry_doubt_at = NULL, ancestry_void_at = NULL"
+        " WHERE id = %s",
+        GITHUB_ID,
+        hub.repo,
+    )
+    hub.desk.execute(
+        "UPDATE hub.core_default_answer SET asked_at = %s, contained_at = %s WHERE repo_id = %s",
+        hub.now(),
+        hub.now(),
+        hub.repo,
+    )
+    assert not hub.proves(), "an answer for another GitHub ID than the repository's counted"
 
 
-def test_a_read_waits_for_a_delivery_of_its_repository_and_confirms_nothing_it_overtook(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
+def test_a_read_of_another_default_branch_is_a_doubt_itself(checkpoints: Checkpoints) -> None:
+    """Finding 4 of Review 2 of #4440 and the race it opens: a forced push of the new default branch delivered before
+    the read that names the new branch was compared with the old name and taken as no doubt. So that read breaks the
+    chain, at the hub's time it keeps it; a later read gives the proof back."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.doubted("trunk", B, C, True, GITHUB_ID)  # GitHub's default branch is trunk already; the hub still keeps main
+    assert hub.kept()[2] is None
+    hub.at(heads.STALE_S + 1)
+    assert hub.read(hub.now() - timedelta(seconds=30), state(B, A, branch="trunk"))  # a replica from before
+    assert hub.kept()[0] == "trunk"
+    assert hub.kept()[2] == hub.now()
+    assert not hub.proves(), "the read that found another default branch counted"
+    hub.at(2 * heads.STALE_S + 2)
+    assert hub.read(hub.now(), state(C, branch="trunk"))  # A left with the forced push: the tip B and A are gone
+    assert not hub.proves()
+    hub.pushed("e6" * 20, C)
+    hub.at(3 * heads.STALE_S + 3)
+    assert not hub.read(hub.now(), state(C, branch="trunk"))
+    assert hub.proves()
+
+
+def test_finding_6_the_decision_records_name_the_rule_that_holds() -> None:
+    """Review 2 of #4440, finding 6 (LOW): ADR-695 and 02-data-model.md named the line of `hub.core_default_head` as the
+    rule while the code made an exception for chains. Both now name GitHub's answers kept per base."""
+    adr = (ROOT / "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md").read_text(encoding="utf-8")
+    model = (ROOT / "docs/platform/spec/02-data-model.md").read_text(encoding="utf-8")
+    for text in (adr, model):
+        assert "20261230100000_core_default_ancestry" in text
+        assert "core_default_answer" in text
+        assert "core_default_since" in text
+        assert "ancestry_void_at" in text
+
+
+def test_the_reader_asks_the_heads_the_ways_back_rest_on(checkpoints: Checkpoints) -> None:
+    """`heads.wanted` names the base of the owner's newest row of each open pull request's head and of each boundary
+    of its way back; a row of anybody else's task asks nothing, and the proof needs every base of its way back
+    contained. A base found outside is asked again only after its wait (`due_at`)."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A, ["e6" * 20])
+    hub.at(1)
+    hub.written("e6" * 20, B, [])
+    assert set(hub.wanted().bases) == {A, B}
+    hub.at(2)
+    hub.desk.execute(
+        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
+        " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, 'x', %s, false, '{}', %s, %s)",
+        str(uuid7()),
+        hub.desk.org,
+        str(uuid7()),
+        hub.repo,
+        "e5" * 20,
+        C,
+        hub.now(),
+    )
+    assert set(hub.wanted().bases) == {A, B}
+    hub.read(hub.now(), state(A))
+    assert not hub.proves(), "a way back counted with a base GitHub did not name contained"
+    hub.at(3)
+    assert B not in hub.wanted().bases, "a base found outside was asked again before its wait"
+    hub.at(2 + 2 * heads.STALE_S)
+    assert hub.wanted().bases == (B,)
+    hub.read(hub.now(), state(A, B))
+    assert hub.proves()
+
+
+# ------------------------------------------------------------------ the analyses of #4457
+
+
+def chain(hub: Hub, count: int, world: World, *, number: int = NUMBER) -> list[str]:
+    """The present head of the pull request `number` with a way back of `count` rows, each measured against another
+    head of the default branch, all contained in GitHub's branch; the bases, the oldest push first."""
+    bases = []
+    for _ in range(count):
+        world.tip = world.commit(world.tip)
+        bases.append(world.tip)
+    heads_of = [world.commit(None, "e") for _ in range(count)]
+    for index in reversed(range(1, count)):
+        hub.written(heads_of[index], bases[index], [heads_of[index + 1]] if index + 1 < count else [])
+    hub.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = %s", heads_of[0], number)
+    hub.written(heads_of[0], bases[0], [heads_of[1]] if count > 1 else [])
+    if number == NUMBER:
+        hub.head = heads_of[0]
+    return bases
+
+
+def test_point_1_a_proof_of_more_bases_than_a_read_asks_counts_and_the_oldest_is_asked(
+    checkpoints: Checkpoints,
 ) -> None:
-    """Finding 4 of Review 2 of #4414: deliveries of one repository arrive in parallel, and a read's confirmation could
-    be written beside a delivery whose transaction had not ended. Now each takes the repository's lock until its
-    transaction ends: the read waits, and after the delivery's commit the read, which asked GitHub before it, decides
-    nothing."""
-    owners_pull(checkpoints, proved=False)  # the scene's core repository with the owner's pull request
-    confirmed(checkpoints, BASE)
-    repo, _branch = scene_repo(checkpoints)
-    desk = checkpoints.outbox.desk
-    started = desk.hub.clock.advance(heads.STALE_S)
-    with storing(desk.hub.pool) as connection:
-        kept = heads.newest(connection, repo)
-    assert kept is not None
-    role = migrated_db.writer_role
-    with migrated_db.connect(role, autocommit=True) as first, migrated_db.connect(role, autocommit=True) as second:
-        with first.transaction():
-            values: dict[str, Any] = {"after": NEXT, "forced": True, "pushed": tick(checkpoints, 0), "now": started}
-            heads.default_pushed(first, repo, MAIN, before=BASE, **values)
-            with pytest.raises(psycopg.errors.LockNotAvailable):
-                confirm_waiting(second, repo, kept.id, started)
-        assert not confirm_waiting(second, repo, kept.id, started)
-    assert current(checkpoints) == []
+    """Second analysis of #4457, point 1 (HIGH, liveness): with more than 50 bases the newest 50 were always asked and
+    the oldest never. Now the answers stay per base: a way back of 120 rows with 120 bases counts after
+    ceil(120 / 16) reads, every base is asked once, and no read gives the proof before every base has an answer."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    hub.at(1)
+    bases = chain(hub, 120, world)
+    asked: list[str] = []
+    reads = 0
+    while not hub.proves():
+        assert reads < -(-120 // heads.BASES_PER_READ), "the proof did not come back within the bound of reads"
+        ask = hub.wanted()
+        assert len(ask.bases) <= heads.BASES_PER_READ
+        asked += ask.bases
+        hub.at(200 + reads)
+        assert not hub.read(hub.now(), world.state(), ask=ask)
+        reads += 1
+        assert hub.proves() == (set(bases) <= {world.tip, *asked})
+    assert len(asked) == len(set(asked)), "a valid answer was asked again"
+    assert reads == -(-120 // heads.BASES_PER_READ)
 
 
-def test_a_default_branch_switched_away_and_back_ends_the_line(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Finding 5 of Review 2 of #4414: while another branch was the default one, the hub kept no delivery of the old
-    one, so switched back its old line counted again although it may have been forced meanwhile. A read that names
-    another default branch than the newest row ends the line now; reads of the branch begin it again."""
-    proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, BASE)
-    read_found(checkpoints, None, branch="trunk")  # a default branch the hub does not list: no head read
-    read_found(checkpoints, BASE, branch=MAIN)  # switched back
-    assert current(checkpoints) == []
-    assert hub_pass(checkpoints) == 0
-    assert read_found(checkpoints, BASE, branch=MAIN)
-    assert hub_pass(checkpoints) == 1
+def test_point_1_a_sign_followed_by_a_confirmed_chain_gives_every_answer_back(checkpoints: Checkpoints) -> None:
+    """Third analysis of #4457, the principle: a sign suspends the answers and does not delete them. After a forced
+    push the proof of 120 bases is held; one read that began a minute later and finds the kept tip contained in its tip
+    (the default branch moved on meanwhile) gives it back without asking any base again. Red on 8952407e: every base
+    had to be asked again, 8 reads."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    hub.at(1)
+    chain(hub, 120, world)
+    for second in range(8):
+        hub.at(200 + second)
+        hub.read(hub.now(), world.state())
+    assert hub.proves()
+    hub.at(300)
+    hub.doubted("main", world.tip, world.tip, True, GITHUB_ID)  # forced, to where it was
+    assert not hub.proves(), "the forced push did not suspend the answers"
+    world.tip = world.commit(world.tip)  # a plain push on top
+    hub.at(300 + heads.STALE_S + 1)
+    ask = hub.wanted()
+    assert ask.bases == (), "a base with a valid answer was asked again"
+    assert not hub.read(hub.now(), world.state(), ask=ask)
+    assert hub.proves(), "the confirmed chain did not give the answers back"
 
 
-def test_a_proof_probes_its_base_on_the_line_by_one_index_entry(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Finding 6 of Review 2 of #4414: the proof read every head of the line for each row it looked at, so its cost
-    grew with the line. It probes the index (`repo_id`, `sha`) now (`EXISTS`), and a base deep in a long line still
-    proves the head once a read counted the line's newest head (`test_merge_owners_timing.py` measures 1,000 pushes).
-    `line + 0` and `id + 0` keep the planner from walking the repository's rows by `id` instead (tr-6fc3e945df57)."""
-    desk = checkpoints.outbox.desk
-    found = desk.rows("SELECT indexdef FROM pg_indexes WHERE tablename = 'core_default_head'")
-    indexes = [str(row[0]) for row in found]
-    assert any(index.endswith("(repo_id, sha) INCLUDE (line, id)") for index in indexes), indexes
-    assert not any("(repo_id, line)" in index for index in indexes), indexes
-    [(source,)] = desk.rows("SELECT prosrc FROM pg_proc WHERE proname = 'core_head_chain'")
-    assert "d.sha = x.base_sha" in source
-    assert "d.line + 0 = kept_line AND d.id + 0 <= kept_checked" in source
-    assert "IN (SELECT bases.sha" not in source
-    proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, BASE)
-    last = BASE
-    tick(checkpoints)
-    for number in range(1, 60):
-        after = format(number, "040x")
-        delivered(checkpoints, before=last, after=after, pushed=tick(checkpoints, 1))
-        last = after
-    assert current(checkpoints) == [BASE]
-    assert read_found(checkpoints, last)
-    assert len(current(checkpoints)) == 60
-    assert hub_pass(checkpoints) == 1
+def test_point_1_reads_that_fail_in_a_row_hold_the_proof_after_a_bounded_time(checkpoints: Checkpoints) -> None:
+    """Third analysis of #4457, point 1 (MEDIUM): a read without comparisons (a first page asked again, a rate limit)
+    skipped the tip check, wrote no sign and kept the old answers valid without end. Now such a read keeps nothing and
+    confirms nothing while the tip moved; once the newest kept read began more than `heads.MAX_AGE_S` seconds ago, the
+    reader's pass sets a sign and the proof is held, and the first read that confirms the chain gives it back. A read
+    that finds the same tip confirms it without a comparison. Red on 8952407e: the proof held after twenty minutes."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    hub.pushed("e5" * 20, world.tip)
+    hub.read(hub.now(), world.state())
+    assert hub.proves()
+    for minute in range(1, 21):  # the tip moves, every read fails
+        world.tip = world.commit(world.tip)
+        hub.at(60 * minute)
+        hub.expire()
+        assert not hub.read(hub.now(), world.state(), fail=True)
+        if 60 * minute <= heads.MAX_AGE_S:
+            assert hub.proves(), "a failed read held the proof before its time"
+    assert not hub.proves(), "reads that failed for twenty minutes kept the proof"
+    hub.at(60 * 21)
+    hub.expire()
+    assert not hub.read(hub.now(), world.state())  # the kept tip is in the tip found: the chain holds
+    assert hub.proves(), "the first read that confirmed the chain did not give the proof back"
+    for minute in range(22, 40):  # GitHub answers no comparison, but the tip stays where it is: it confirms itself
+        hub.at(60 * minute)
+        hub.expire()
+        assert not hub.read(hub.now(), world.state(), fail=True)
+    assert hub.proves(), "a read of the same tip did not confirm the chain"
 
 
-TASKS = ("10" * 16, "20" * 16, "30" * 16)
-"""The tasks of the rows of `CHAIN_CASES` (UUIDs as hex)."""
-Row = tuple[int, str, list[int] | None]
-"""A recorded push of a head of a case: its task's index in `TASKS`, the default branch's head it was measured against
-and its boundaries by their index in the case (None: the device named none); the rows of a head oldest first."""
+def test_point_1_a_step_back_followed_by_a_return(checkpoints: Checkpoints) -> None:
+    """The principle, the other way: GitHub forces the default branch back, so the base leaves it, and later brings
+    the old history back. The read that finds the kept tip outside its tip voids the answers for good; after the return
+    the base is asked again and counts once a read finds it contained. Red on 8952407e: none (the same outcome)."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    old = world.commit(world.tip)
+    world.tip = old
+    hub.pushed("e5" * 20, old)
+    hub.read(hub.now(), world.state())
+    assert hub.proves()
+    gone = world.state()
+    world.tip = world.commit(world.parents[old])  # forced beside it: nothing delivered
+    hub.at(100)
+    assert hub.read(hub.now(), world.state()), "the step back was no sign"
+    assert not hub.proves()
+    world.tip = world.commit(old)  # the old history comes back, with a commit on top
+    hub.at(100 + heads.STALE_S + 1)
+    assert hub.read(hub.now(), world.state()), "the kept tip of the step back is outside the return: a break"
+    assert not hub.proves()
+    hub.at(100 + 2 * heads.STALE_S + 2)
+    assert old in hub.wanted().bases or hub.wanted().tip == old
+    assert not hub.read(hub.now(), world.state())
+    assert hub.proves(), "the base the return brought back did not count again"
+    assert old in gone.contained
 
 
-def straight(count: int) -> dict[int, list[Row]]:
-    """A way back of `count` heads, each the only boundary of the one before it."""
-    return {i: [(0, BASE, [i + 1] if i < count - 1 else [])] for i in range(count)}
+def test_point_1_bases_of_gone_heads_never_starve_the_proof_the_read_walks(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 1 (liveness): 30 bases of heads no open pull request has any more, never
+    answered, wait before the base of the present head. Each is asked, found outside and then waits ever longer, so
+    the base the read's walk names is asked at the next read and the proof comes back with it."""
+    hub = scene(checkpoints)
+    stale = [f"{number:040x}" for number in range(1, 31)]
+    for base in stale:
+        assert hub.wanted_now(base) == 1
+    for second in (1, 2):  # both reads ask the stale bases, GitHub answers them outside
+        hub.at(second)
+        hub.read(hub.now(), state(C, A))
+    asked = hub.desk.rows("SELECT base FROM hub.core_default_answer WHERE asked_at IS NOT NULL")
+    assert set(stale) <= {row[0] for row in asked}
+    hub.at(10)
+    hub.pushed("e5" * 20, A)
+    assert A in hub.wanted().bases
+    assert not hub.read(hub.now(), state(C, A))
+    assert hub.proves()
 
 
-CHAIN_CASES: tuple[tuple[str, dict[int, list[Row]], set[int] | None], ...] = (
-    ("the newest row lies off the line, an older one on it", {0: [(0, BASE, []), (1, X, [])]}, {0}),
-    ("the newest row names no boundaries, an older one does", {0: [(0, BASE, []), (1, BASE, None)]}, {0}),
-    ("the newest row on the line breaks, an older one would prove", {0: [(0, BASE, []), (1, BASE, [1])]}, None),
-    ("two heads of two tasks", {0: [(0, BASE, [1])], 1: [(1, BASE, [])]}, {0, 1}),
-    ("a boundary whose only row lies off the line", {0: [(0, BASE, [1])], 1: [(1, X, [])]}, None),
-    ("a boundary without a row", {0: [(0, BASE, [1])]}, None),
-    ("measured against a head that waits for a read", {0: [(0, A, [])]}, None),
-    ("a cycle", {0: [(0, BASE, [1])], 1: [(0, BASE, [0])]}, None),
-    (
-        "two ways to one head",
-        {0: [(0, BASE, [1, 2])], 1: [(0, BASE, [3])], 2: [(1, BASE, [3])], 3: [(2, BASE, [])]},
-        {0, 1, 2},
-    ),
-    ("200 heads", straight(200), {0}),
-    ("201 heads", straight(201), None),
-)
-"""Ways back of `hub.core_head_chain` and the tasks it answers (None: no proof)."""
+def test_point_1_a_lost_forced_push_is_a_sign_of_the_next_read(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 1, the guard that makes keeping the answers safe: GitHub forces the default
+    branch back, and neither the delivery nor a gap ever reaches the hub. The proof may count only in the window, until
+    the first read that began a minute after the step back: the tip it asks (the one the read before found) is not in
+    the current tip, so that read voids every answer kept before; the read after it gives the proof back."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    world.tip = world.commit(world.tip)
+    hub.pushed("e5" * 20, world.tip)
+    gone = world.tip
+    assert not hub.read(hub.now(), world.state())
+    assert hub.proves()
+    hub.at(100)
+    old_world = world.state()
+    world.tip = world.commit(world.parents[gone])  # forced beside it: `gone` left the branch; nothing delivered
+    hub.at(130)
+    assert hub.proves()  # the window: no sign yet
+    assert not hub.read(hub.now() - timedelta(seconds=20), old_world)  # a read before the step back, stale: window
+    hub.at(100 + heads.STALE_S + 1)
+    assert hub.read(hub.now(), world.state()), "the read after the lost forced push did not see the step back"
+    assert not hub.proves(), "a proof measured against a head the lost forced push took away counted after the read"
+    hub.pushed("e6" * 20, world.tip)
+    hub.at(100 + 2 * heads.STALE_S + 2)
+    assert not hub.read(hub.now(), world.state())
+    assert hub.proves()
+    hub.pushed("e7" * 20, gone)
+    hub.at(100 + 3 * heads.STALE_S + 3)
+    hub.read(hub.now(), world.state())
+    assert not hub.proves(), "a head the step back took away counted again"
 
 
-def test_the_proof_takes_the_newest_row_on_the_line_of_each_head_once(checkpoints: Checkpoints) -> None:
-    """The measuring run tr-aa033694d01e of #4440: `hubdecide._FINISHED_PULLS` took 105.4 ms; it asks
-    `hub.core_head_chain` of every pull request of its window, which read every head of a proof twice, once for its
-    boundaries and once for its task. It reads each head once now and keeps the task of the row whose boundaries it
-    followed. The table holds the answer of
-    every kind of way back: a head's row is the newest one with boundaries measured against a head the line counts, so
-    a newer row off the line or without boundaries never hides an older one that counts, a newer one that breaks is
-    never passed over for an older one that would prove, and a cycle, a missing row, a waiting base or more than
-    `owners.CHAIN_MAX` heads give no proof."""
-    owners_pull(checkpoints, proved=False)
-    confirmed(checkpoints, BASE)
-    tick(checkpoints)
-    delivered(checkpoints, before=BASE, after=A)  # A waits for a read: a proof against it counts not yet
-    assert current(checkpoints) == [BASE]
-    desk = checkpoints.outbox.desk
-    repo, _branch = scene_repo(checkpoints)
-    for case, (name, way, tasks) in enumerate(CHAIN_CASES):
-        named = set(way) | {bound for rows in way.values() for _t, _b, bounds in rows for bound in bounds or []}
-        sha = [f"{case + 1:02x}{index:038x}" for index in range(max(named) + 1)]
-        for index, rows in way.items():
-            for order, (task, base, bounds) in enumerate(rows):
-                desk.execute(
-                    "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha,"
-                    " before_sha, created, boundaries, base_sha, at) SELECT gen_random_uuid(), r.org_id, %s, r.id,"
-                    " 'feature', %s, NULL, false, %s, %s, now() + make_interval(secs => %s) FROM hub.core_repo r"
-                    " WHERE r.id = %s",
-                    TASKS[task],
-                    sha[index],
-                    None if bounds is None else [sha[bound] for bound in bounds],
-                    base,
-                    order,
-                    repo,
-                )
-        [(found,)] = desk.rows("SELECT hub.core_head_chain(%s, 'feature', %s)", repo, sha[0])
-        wanted = None if tasks is None else sorted(str(UUID(TASKS[task])) for task in tasks)
-        assert (None if found is None else sorted(str(task) for task in found)) == wanted, name
+def test_point_2_a_read_of_another_github_id_is_a_doubt(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 2: a read that names another GitHub ID than the hub kept breaks the chain, so a
+    stale answer of the old repository cannot count; a read a minute later gives the proof back."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(10)
+    assert hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert not hub.proves(), "a read of another GitHub ID counted"
+    hub.at(10 + heads.STALE_S - 5)
+    hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert not hub.proves(), "a read that began within the minute counted"
+    hub.at(10 + heads.STALE_S + 1)
+    assert not hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert hub.proves()
+
+
+def test_point_3_only_a_merge_owners_push_names_a_base(checkpoints: Checkpoints) -> None:
+    """Third analysis of #4457, point 3 (MEDIUM, availability): `heads.published` put the base of every task's push into
+    the queue, also of members who are no merge owners, and never-asked rows went first. Now a push names a base only
+    when its task is a merge owner's, by the same check as the walk. Red on 8952407e: the member's base was queued."""
+    hub = scene(checkpoints)
+    assert hub.wanted_now("d4" * 20, task=str(uuid7())) == 0, "a push of a task no merge owner has named its base"
+    assert hub.count() == 0
+    assert hub.wanted_now("d4" * 20) == 1
+    assert "d4" * 20 in hub.wanted().bases
+
+
+def test_point_3_a_base_github_cannot_answer_is_asked_ever_more_rarely(checkpoints: Checkpoints) -> None:
+    """Third analysis of #4457, point 3: a base GitHub does not know (no answer) waits twice as long after each answer
+    of none, up to `heads.BACKOFF_MAX_S`, so it never holds the others: every other base is asked beside it. Red on
+    8952407e: it was asked at every read."""
+    hub = scene(checkpoints)
+    unknown = "d4" * 20
+    hub.wanted_now(unknown)
+    asked_at: list[float] = []
+    for second in range(0, 4000, 30):
+        hub.at(second)
+        ask = hub.wanted()
+        if unknown in ask.bases:
+            asked_at.append(second)
+        hub.read(hub.now(), state(A), known=frozenset({A}), ask=ask)
+    waits = [later - earlier for earlier, later in itertools.pairwise(asked_at)]
+    assert len(asked_at) < 12, f"the unanswerable base was asked {len(asked_at)} times: {asked_at}"
+    assert all(later >= earlier for earlier, later in itertools.pairwise(waits)), waits
+    assert max(waits) <= heads.BACKOFF_MAX_S + 30
+
+
+def test_point_6_the_kept_answers_are_bounded_also_by_pushes_without_reads(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Third analysis of #4457, point 6 (MEDIUM): the trim removed at most 1005 rows per read, so pushes published
+    without reads grew the table beyond `heads.ANSWERS_MAX`. Now every read and every push that names a base removes all
+    rows beyond it. Red on 8952407e: 20 rows stayed after the pushes."""
+    monkeypatch.setattr(heads, "ANSWERS_MAX", 5)
+    hub = scene(checkpoints)
+    hub.read(hub.now(), state(A))
+    for number in range(20):
+        hub.at(number + 1)
+        assert hub.wanted_now(f"{number:040x}") == 1
+        assert hub.count() <= heads.ANSWERS_MAX, f"{hub.count()} rows after {number + 1} pushes"
+
+
+def test_point_4_open_pull_requests_are_completed_one_after_the_other(checkpoints: Checkpoints) -> None:
+    """Third analysis of #4457, point 4 (HIGH, liveness): 25 open pull requests with ways back of 200 heads on 200
+    distinct bases each need 5,000 answers, more than `heads.ANSWERS_MAX`; the trim by age evicted answers before any
+    proof was complete, for ever. Now the answers rank by the walk's round and the lowest pull request: over committed
+    reads (each in its own transaction) the pull requests are proven one after the other, the lowest first, each within
+    ceil(200 x its rank / 16) + 1 reads, the hub never keeps more than `heads.ANSWERS_MAX` answers, the five beyond the
+    limit wait, and once the lower ones are closed the next ones are proven. Red on 8952407e: no proof after 300
+    reads."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    hub.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
+        " head_sha, created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release,"
+        " read_at, written_by)"
+        " SELECT gen_random_uuid(), p.org_id, p.repo_id, p.number + n, p.title, p.author, false, p.labels, 'open',"
+        " p.base, p.head || '-' || n, p.head_sha, p.created_at, p.updated_at, p.mergeable, p.mergeable_head_sha, p.ci,"
+        " p.class, p.counted, p.merge_ready, p.release, p.read_at, p.written_by"
+        " FROM hub.core_pull p CROSS JOIN generate_series(1, 24) n WHERE p.number = %s",
+        NUMBER,
+    )
+    numbers = [NUMBER + n for n in range(25)]
+    tops: dict[int, str] = {}
+    for number in numbers:
+        chain(hub, heads.DEPTH, world, number=number)
+        [(top,)] = hub.desk.rows("SELECT head_sha FROM hub.core_pull WHERE number = %s", number)
+        tops[number] = str(top)
+    done: dict[int, int] = {}
+    reads = 0
+
+    def read() -> None:
+        nonlocal reads
+        reads += 1
+        hub.at(10_000 + reads)
+        hub.expire()
+        assert not hub.read(hub.now(), world.state())
+        assert hub.count() <= heads.ANSWERS_MAX
+
+    while len(done) < 20:
+        assert reads <= -(-20 * heads.DEPTH // heads.BASES_PER_READ) + 1, f"after {reads} reads only {sorted(done)}"
+        read()
+        rank = len(done) + 1
+        first, after = numbers[rank - 1], numbers[rank]
+        if hub.proves(tops[first]):
+            done[first] = reads
+            assert reads <= -(-rank * heads.DEPTH // heads.BASES_PER_READ) + 1, (first, reads)
+        else:  # the next pull request is never proven before the one below it: one after the other
+            assert not hub.proves(tops[after]), f"pull request {after} was proven before {first}"
+    for _ in range(10):
+        read()
+    assert not any(hub.proves(tops[number]) for number in numbers[20:]), "a proof beyond the limit came"
+    assert all(hub.proves(tops[number]) for number in numbers[:20]), "a finished proof was evicted"
+    hub.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number < %s", numbers[20])
+    first = reads
+    while not hub.proves(tops[numbers[20]]):
+        # the rows of the closed ones rank first until two rounds of the walk passed them by (`cycle`)
+        assert reads - first <= 4 + -(-heads.DEPTH // heads.BASES_PER_READ), "the next pull request waited"
+        read()
+    print("reads to the first proof", done[numbers[0]], "to twenty", max(done.values()), "the next", reads - first)

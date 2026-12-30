@@ -72,6 +72,8 @@ The clear half, the parameter `record`, holds the facts the hub reads: `run` (1 
 Each finding names its `class`, the `harm` of a merge blocker and, for a to-do it finds not done, that to-do's ID in `reopens`.
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
+A finding of the record may name its own words in `text` (1 to 300 characters): they stay in the sealed half as well, and the to-do list of the task shows them; for a to-do without them it shows the whole summary.
+A to-do the record opens again (`reopens`) keeps its first words, so the summary says why it is not done.
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
 The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
 A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.

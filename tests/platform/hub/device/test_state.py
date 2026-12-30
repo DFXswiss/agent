@@ -57,7 +57,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # auto-merge class a review confirms in `review_record` (14); the notes about a pull request (15); the query
         # `follows` of the core reviews (16); what a read of
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
-        # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20)
+        # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20); `read` in
+        # `review_record` (21); `texts` in the `task_todo` of `task.todo_list` (22); ADR-4487: `review_pull` in a
+        # registration of `subagent.request` (23)
         "api": 23,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)

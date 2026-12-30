@@ -515,6 +515,19 @@ TODOS_OF_TASK: LiteralString = (
 )
 """A page of a task's to-dos by position (`task_todo_item_position`), each with the run of the review record it came
 from (`Todo.run`): one probe of the primary key `pull_record_pkey` per to-do with a record, null without one."""
+REVIEW_TEXTS: LiteralString = (
+    "SELECT r.id, o.id, r.wg_id, r.task_id FROM hub.pull_record r CROSS JOIN LATERAL (SELECT v.id FROM hub.operation v"
+    " WHERE v.session_id = r.session_id AND v.created_at <= r.at + interval '2 minutes'"
+    " AND v.created_at > r.at - interval '1 day' AND v.type = 'review.verdict' AND v.decided_at = r.at"
+    " ORDER BY v.created_at DESC, v.id DESC LIMIT 1) o"
+    " WHERE r.id = ANY(%s) AND r.org_id = %s"
+)
+"""The `review.verdict` that gave each of the review records (`review_texts`): its registration stored the record and
+wrote its own decision at the same instant of the hub (`decided_at` = `at`), so no column names it. Per record of the
+page one probe of `pull_record_pkey` and the newest operations of the session backwards from the record's time
+(`operation_session`), which begins at the verdict: `created_at` is the time the device asked, at most two minutes
+ahead of the hub (`agent_hub.operations.register.FUTURE_SKEW`). The walk ends a day before the record, so a record
+without its verdict never reads the whole history of its session."""
 TODOS_OF_PULL: LiteralString = (
     "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY id DESC LIMIT %(limit)s"
@@ -1878,6 +1891,17 @@ def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0, limit:
     rows = connection.execute(TODOS_OF_TASK, (task, org, after, limit + 1)).fetchall()
     found = [_todo(row) for row in rows[:limit]]
     return Page(found, found[-1].position if len(rows) > limit else None)
+
+
+def review_texts(connection: Any, org: UUID, todos: Sequence[Todo]) -> dict[str, dict[str, str]]:
+    """Where the words of the review to-dos of a page stand (`REVIEW_TEXTS`, one statement; none for a page without
+    one), by the record's ID: the operation of the `review.verdict` whose sealed parameters hold them, with the
+    workgroup and the task its event belongs to. A record without such an operation has no entry."""
+    records = {todo.record for todo in todos if todo.record is not None}
+    if not records:
+        return {}
+    rows = connection.execute(REVIEW_TEXTS, (list(records), org)).fetchall()
+    return {str(row[0]): {"operation_id": str(row[1]), "wg_id": str(row[2]), "task_id": str(row[3])} for row in rows}
 
 
 def todos_total(connection: Any, task: UUID) -> int:

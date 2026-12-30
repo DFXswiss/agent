@@ -112,9 +112,11 @@ for (#3317, `agent_hub.operations.labels`); 20: the hub takes `rerun_target` in 
 decides which run beside those of the task's own pull requests a session re-runs (ADR-3800,
 `agent_hub.operations.rerun`); 21: the hub also takes `read` and `details` in `review_record`, the session's read of the
 pull request that showed the reviewed head and that the runner reads the head and the task the answer names, and
-answers `other_task` (ADR-4405, `agent_hub.operations.review_records`); 23: the hub also takes `review_pull` in a
-registration of `subagent.request`, the pull request a Review 1 is for, whose implementer decides the agent program of
-the reviewer (ADR-4487, `agent_hub.agents.implementer`)."""
+answers `other_task` (ADR-4405, `agent_hub.operations.review_records`); 22: the hub also takes `texts` in the
+`task_todo` of a `task.todo_list` and answers `review_texts`, the `review.verdict` whose sealed parameters hold the
+words of the page's review to-dos (docs/platform/pull-request-records.md, `agent_hub.records.store.review_texts`); 23:
+the hub also takes `review_pull` in a registration of `subagent.request`, the pull request a Review 1 is for, whose
+implementer decides the agent program of the reviewer (ADR-4487, `agent_hub.agents.implementer`)."""
 
 
 def _rules_org(request: StateRequest) -> str | None:

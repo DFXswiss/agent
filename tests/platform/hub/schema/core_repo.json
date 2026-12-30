@@ -24,14 +24,23 @@
     ["read_failure_reset_at", "timestamp with time zone"],
     ["coordinated", "boolean"],
     ["reconciled_at", "timestamp with time zone"],
-    ["decision_revision", "bigint"]
+    ["decision_revision", "bigint"],
+    ["ancestry_read_at", "timestamp with time zone"],
+    ["ancestry_github_id", "bigint"],
+    ["ancestry_branch", "text"],
+    ["ancestry_tip", "text"],
+    ["ancestry_doubt_at", "timestamp with time zone"],
+    ["ancestry_void_at", "timestamp with time zone"],
+    ["ancestry_cursor", "integer"],
+    ["ancestry_cycle", "integer"]
   ],
   "defaults": [
     ["decision_revision", "0"]
   ],
   "plaintext_allowed": [
     "default_branch",
-    "one_review_authors"
+    "one_review_authors",
+    "ancestry_branch"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
@@ -47,7 +56,11 @@
       "a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,",
       "migration 20261217195912_pull_overview)",
       "the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)",
-      "the revision of the columns the stored decision reads (#2383, migration 20261223230115_core_repo_decision_revision)"
+      "the revision of the columns the stored decision reads (#2383, migration 20261223230115_core_repo_decision_revision)",
+      "the newest read that confirmed or broke the chain of GitHub's answers of the default branch's ancestry",
+      "(hub.core_default_answer): its start, the repository's GitHub ID, the branch and its tip; the hub's time of the",
+      "newest sign that the branch may have gone back and of the newest break, the last open pull request the walk of",
+      "the bases took and its round (ADR-695 addendum of 2026-12-30, migration 20261230100000_core_default_ancestry)"
     ],
     "defaults": [
       "#2383: 0 for every existing row; the previous hub code names the column nowhere"
@@ -57,7 +70,9 @@
       "20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at",
       "most) and the newest comment's ID, author and time - never a comment's text",
       "the GitHub logins of `one_review_authors` of the repository's `.github/pr-guard.json` (ADR-1137 sections 4, 5",
-      "and 8, migration 20261214152049_core_repo_one_review)"
+      "and 8, migration 20261214152049_core_repo_one_review)",
+      "the default branch GitHub's answer of the ancestry was compared with, as default_branch (ADR-695 addendum of",
+      "2026-12-30, migration 20261230100000_core_default_ancestry)"
     ],
     "triggers": [
       "and the stored responsible task of a core pull request: before an update of its title, after the insert",

@@ -9,10 +9,11 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
 
 - `field(op_type, params, enabled=...)`: `review_record` of the registration of a `review.verdict` whose parameters name
   a `record`, only towards a hub that takes it (`hub_takes`, `limits.api` `HUB_API`); empty otherwise. A hub before it
-  gets the registration it always got, and the verdict is given as before. The auto-merge class the review confirms
-  (`automerge_class` of `record`, one of `bugfix`, `feature_off` and `tests`) goes with the facts only towards a hub
-  of `limits.api` `HUB_CLASS` (`hub_takes_class`, the kind `review_class` of `operations.record_fields`); towards an
-  older hub the facts go without it.
+  gets the registration it always got, and the verdict is given as before. The words of a finding (`text`) stay sealed
+  in the parameters, where the readers of the to-do list open them (`agent_runner.queries.todo_words`). The auto-merge
+  class the review confirms (`automerge_class` of `record`, one of `bugfix`, `feature_off` and `tests`) goes with the
+  facts only towards a hub of `limits.api` `HUB_CLASS` (`hub_takes_class`, the kind `review_class` of
+  `operations.record_fields`); towards an older hub the facts go without it.
 - `read_field(facts, found)`: towards a hub of `limits.api` `HUB_READ` (`hub_takes_read`, the kind `review_read`) the
   facts also say that this runner reads what the answer names (`details`), and they name the newest
   `github.get_pull_request` of the pull request by the session's task on this device with the head it showed (`read`,

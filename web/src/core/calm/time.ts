@@ -159,6 +159,22 @@ export function logTime(epochMs: number, options: TimeOptions): string {
   return formatEventTime(epochMs, options).replace(/[.,]\d{3}$/, '');
 }
 
+const offsetFormats = new Map<string, Intl.DateTimeFormat>();
+
+/** The log time with the zone's UTC offset at that time (`02:30:00 GMT+2`), for a time that names a thing: the hour a
+ *  clock is set back reads twice without it. */
+export function zonedLogTime(epochMs: number, options: TimeOptions): string {
+  const { locale, timeZone } = options;
+  const offset = cached(
+    offsetFormats,
+    `${locale} ${timeZone}`,
+    () => new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'shortOffset' }),
+  )
+    .formatToParts(epochMs)
+    .find((part) => part.type === 'timeZoneName')!.value;
+  return `${logTime(epochMs, options)} ${offset}`;
+}
+
 const SPAN_UNITS = ['day', 'hour', 'minute'] as const;
 
 /**
