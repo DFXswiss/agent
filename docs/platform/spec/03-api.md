@@ -7175,6 +7175,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only from the build's device (else `404 not_found`); a report that does not fit changes nothing (`agent_hub.centralbuilds.store.device_report`).
     A `refused` of another placement than the build's current one does not fit either.
     A device sends `refused` only for an order of `central_builds` that names `replace_refused: true`; for an older hub it reports `error` as before.
+- Field `ci_checks` of `GET /v1/device/state` **(ADR-1316 P11b)**: the checks of the hub's own queue placed on the device that have not ended, only to a runner that announced the feature `ci.hub_check` and absent while there is none.
+  Each names its placement, the pull request, its head and base, the session and workgroup its VM belongs to, the size, the command of the definition on the base branch, the cancel the hub ordered and, once the hub has it, GitHub's short-lived download link of the head.
+  The device claims it with `POST /v1/device/ci-placements/report` before it obtains the VM (`agent_runner.ci.hub_checks`).
 - Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{session_id, cpus}` → `{room}`: whether an eligible device of the session's workgroup has room for a CI check of `cpus` cores now (spec 16 §18.1a, `agent_hub.ciplace.store.room`); decides nothing.
@@ -7208,6 +7211,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `gone` (no `result_sealed`): the target cannot seal the result of the check (it holds the key of the order's epoch no longer); the check ends `gone` with `unsealed`, is never placed anew, and its controller ends it `error` with that reason.
     `claimed` is true while the check is `running` on the caller: the acknowledgement of the claim, without which the target obtains no VM and starts nothing (spec 16 §18.1a, D-14); a repeated claim of its own row is acknowledged again, a claim of a row no longer placed on the caller is not.
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
+    A check of the hub's own queue (`ci_checks` of the device state) reports `ended` with `result` in place of `result_sealed`: its state, reason, counts, exit code and duration in plain, never output of the check.
+    On `refused` or a lost device the hub places such a check again; no other device orders it, so none runs it itself (contracts/changes/PR-4534.md, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11b).
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/start` **(ADR-2852)**
   - Right: device
   - Request → Response: `{placement, claim, sources?}` → `{order, sources?}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.

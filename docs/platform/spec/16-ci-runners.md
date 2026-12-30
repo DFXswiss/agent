@@ -2636,6 +2636,22 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    A person merges it.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
+### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
+
+Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
+The rules of the steps of section 18.1 hold unchanged: which heads are checked, the definition from the base branch, light before heavy, the Review 1 before the heavy checks, the statuses and their words.
+
+1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
+   No switch decides that, so stopping the service or losing its device hands over by itself.
+   A controller that comes back silences the hub again.
+2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
+3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
+   A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
+4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
+   The output goes to the task of the pull request as before and never into the queue.
+5. **Write**: the statuses `agent/<check>`, `agent/ci` and `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+   `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
+
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
   "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again

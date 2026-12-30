@@ -1,6 +1,7 @@
 """What the statuses of a head say. The aggregate `agent/ci` and the words of a finished check are those of the CI
 controller of a device (`agent_runner.ci.aggregate`, `agent_runner.ci.controller.describe`), which the merge gate and
-the pages read; `tests/platform/hub/cicontrol/test_texts.py` compares them."""
+the pages read; `tests/platform/hub/cicontrol/test_words_and_definition.py`
+compares them."""
 
 from __future__ import annotations
 

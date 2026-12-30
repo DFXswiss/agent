@@ -7,6 +7,8 @@ a device's CI controller still asks for its starts (`lead`), so the hub takes ov
 - `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
   code itself; the hub never holds it.
 - `cicontrol.statuses` writes the commit statuses `agent/<check>` and `agent/ci` (`statuses`).
+- `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
+- `cicontrol.releases` opens the release pull requests (`releases`).
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.cicontrol import definition, lead, statuses, store
+from agent_hub.cicontrol import definition, lead, migrations, releases, statuses, store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
@@ -27,7 +29,7 @@ from agent_hub.measuring.writer import NotWritten
 from agent_hub.stream.publish import hint
 
 LOG = logging.getLogger("agent_hub.cicontrol")
-PLAN_SECONDS, LINKS_SECONDS, STATUS_SECONDS = 5.0, 3.0, 5.0
+PLAN_SECONDS, LINKS_SECONDS, STATUS_SECONDS, MIGRATIONS_SECONDS, RELEASES_SECONDS = 5.0, 3.0, 5.0, 15.0, 30.0
 LINK_FRESH = timedelta(minutes=2)
 """How old a link may grow before a check that still waits for its device gets a new one; GitHub's end after five
 minutes."""
@@ -190,8 +192,18 @@ def write_statuses(context: Any) -> int:
     return statuses.write(context) if leads(context) else 0
 
 
+def write_migrations(context: Any) -> int:
+    return migrations.run(context) if leads(context) else 0
+
+
+def open_releases(context: Any) -> int:
+    return releases.run(context) if leads(context) else 0
+
+
 JOBS = (
     Job("cicontrol.plan", PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS),
     Job("cicontrol.links", LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS),
     Job("cicontrol.statuses", STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS),
+    Job("cicontrol.migrations", MIGRATIONS_SECONDS, write_migrations, initial_delay_seconds=MIGRATIONS_SECONDS),
+    Job("cicontrol.releases", RELEASES_SECONDS, open_releases, initial_delay_seconds=RELEASES_SECONDS),
 )
