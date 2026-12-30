@@ -698,13 +698,14 @@ class Estate:
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
                 " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
-                " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by)"
+                " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
+                " head_observed_at)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
                 " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s)",
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
-                    *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record),
+                    *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record, "d" * 40, now),
                 ),
             ),
             (

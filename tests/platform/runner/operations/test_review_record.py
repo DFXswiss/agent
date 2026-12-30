@@ -82,6 +82,8 @@ def test_a_reason_names_what_the_hub_named_beside_it() -> None:
     assert f"keeps the head {head}" in record.message("stale_head", {"head_sha": head})
     assert "github.get_pull_request" in record.message("stale_head")
     assert "keeps another head" in record.message("stale_head")
+    # the kept head may be one a registration named after the read that decided
+    assert "read from GitHub after" not in record.message("stale_head")
     assert "keeps no row" not in told
     assert record.parse_refused({"refused": "other_task", "task_id": task}) == "other_task"
     assert record.names({"accepted": True}) == record.names(None) == {}

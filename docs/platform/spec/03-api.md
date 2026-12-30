@@ -8317,6 +8317,7 @@ Its time is the hub's own time of accepting it; `created_at` of the device count
 The hub does not verify `head_sha` of `read`: it is the word of the device, as the head of a registered push is, it never counts as an observation of the hub, and the hub's next read corrects it.
 An accepted verdict moves the row to it, in its own transaction and after every other check, when the read began after every read and registration the row keeps and at least five minutes after the last registration; the audit row then names the head the row left (`review_record_moved`).
 When `read` names the head the row keeps already, an accepted verdict moves nothing and keeps the time of that read (`head_confirmed_at`), and no read older than it moves the row any more.
+No session's read older than the hub's newest read that showed a head moves the row or is kept, also when the hub code before ADR-4405 made that read; its verdict waits as below and is `head_not_seen` without a further read of the hub.
 Else the hub answers `503 unavailable` with `Retry-After` (15 seconds); the runner sends the registration again.
 It stores nothing of the registration, only when it first came (`hub.pull_record_wait`, by the operation's ID), so neither a restart of the hub nor other verdicts move the end of the wait.
 `stale_head` answers once an observation the hub's synchronizer made on its own schedule and began after the verdict first came names another head: a read of the row, or a completed reconciliation of the core repository.

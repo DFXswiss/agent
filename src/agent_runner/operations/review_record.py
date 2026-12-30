@@ -212,8 +212,8 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " the session rules say what follows."
     ),
     "stale_head": (
-        "The hub keeps {head} of this pull request, read from GitHub after your verdict came, and the verdict names"
-        " another one. Read the pull request with github.get_pull_request: review the head it names; if that is the"
+        "The hub keeps {head} of this pull request, and its newest read of GitHub did not show the"
+        " verdict's. Read the pull request with github.get_pull_request: review the head it names; if that is the"
         " verdict's, give the verdict again."
     ),
     "head_not_seen": (

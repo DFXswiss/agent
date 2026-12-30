@@ -148,6 +148,9 @@ and by the reads its background synchronizer makes anyway (`_outside_head`, `_co
 - A read that named the head the row keeps already moves nothing. An accepted verdict keeps its time
   (`outside.confirm`), so an older read another verdict brings later, also one of another task, never moves the row
   back.
+- Neither does a session's read older than the hub's newest read that showed a head, also one the hub before ADR-4405
+  made (`outside._OBSERVED`). Such a read of the previous hub answers no `stale_head`: its verdict waits for the hub's
+  next read as any other, and is `head_not_seen` without one.
 - `stale_head` answers a verdict only when an observation of the hub's own that began after the verdict first came
   names another head: its read of the row (`head_read_at`), or a completed reconciliation of the core repository
   (`hub.core_repo.reconciled_at`).

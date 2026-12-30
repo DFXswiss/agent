@@ -992,7 +992,7 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   read_at:time ready_head:code ready_operation:uuid ready_actor:number ready_at:time ready_outcome:code light_head:code
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
-  head_confirmed_at:time head_moved_at:time noted_by:uuid
+  head_confirmed_at:time head_moved_at:time noted_by:uuid head_observed:code head_observed_at:time
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code

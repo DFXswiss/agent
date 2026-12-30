@@ -75,10 +75,24 @@ _COUNTED: LiteralString = (
 )
 """The merge blockers of the review records of a head of the row `p`: each run one probe of
 `pull_record_outside_review`."""
-_NEWEST: LiteralString = "GREATEST(p.head_at, p.head_read_at, p.head_seen_at, p.head_confirmed_at)"
-"""The newest registration or read the row knows its head by (`GREATEST` passes over a null; `Held.newest`)."""
-_READ_LATER: LiteralString = f"({_NEWEST} >= EXCLUDED.head_at + {_GRACE})"
-"""A read of GitHub that began `GRACE` after the registration's operation ended named the row's head already."""
+_KNOWN: LiteralString = "p.head_at, p.head_read_at, p.head_seen_at, p.head_confirmed_at"
+_OBSERVED: LiteralString = (
+    "GREATEST(p.head_observed_at, CASE WHEN p.facts ->> 'head_sha' IS NOT NULL THEN p.read_at END)"
+)
+"""When the hub's newest read that GitHub answered with a head was written, whichever head it named and whichever
+version of the hub made it: the hub before ADR-4405 writes `facts` and `read_at` alone. A read that failed or showed no
+head is none; it empties `facts`, and the trigger `pull_record_pull_observed` then keeps the head and the time of the
+read before it (`head_observed`, `head_observed_at`), also for a write of the previous hub. It only orders the reads:
+when that read began is not known, so it answers no `stale_head` (`head_read_at` does)."""
+_NEWEST: LiteralString = f"GREATEST({_KNOWN}, {_OBSERVED})"
+"""The newest registration or read the row knows (`GREATEST` passes over a null; `Held.newest`)."""
+_READ_LATER: LiteralString = (
+    f"(GREATEST({_KNOWN}, CASE WHEN p.head_observed = p.head_sha THEN p.head_observed_at END,"
+    " CASE WHEN p.facts ->> 'head_sha' = p.head_sha THEN p.read_at END)"
+    f" >= EXCLUDED.head_at + {_GRACE})"
+)
+"""A read of GitHub `GRACE` after the registration's operation ended named the row's head already; one that named
+another head (`_OBSERVED`) keeps no head against a registration."""
 HEAD_NAMED: LiteralString = "GREATEST(p.head_at, p.head_moved_at)"
 """When a registration or the hub's own read named the row's head (index `pull_record_pull_head_named`)."""
 NOTE: LiteralString = (
@@ -136,13 +150,13 @@ read GitHub (KONZEPT E-93). While `head_seen_at` is newer than `HEAD_NAMED` a se
 and the comparison of its reviews waits for the hub's own read (`agent_hub.pulls.review_carry.DUE_OUTSIDE`)."""
 CONFIRM: LiteralString = (
     "UPDATE hub.pull_record_pull p SET head_confirmed_at = GREATEST(p.head_confirmed_at, %(began)s::timestamptz)"
-    " WHERE p.id = %(pull)s AND p.head_sha = %(seen)s::text"
+    f" WHERE p.id = %(pull)s AND p.head_sha = %(seen)s::text AND {_NEWEST} < %(began)s::timestamptz"
 )
 """A session's read named the head its row keeps already (primary key): only the time of the newest such read, which
-never goes back. It is apart from `head_seen_at`, which says that a session's read alone moved the row, from
-`head_read_at`, the hub's own observation, and from every column that makes a row due for a read of GitHub or for the
-comparison of its reviews (`outside_read.DUE`, `review_carry.DUE_OUTSIDE`), so a confirmation alone changes neither
-(KONZEPT E-93)."""
+never goes back, and only of one newer than every read and registration the row knows. It is apart from
+`head_seen_at`, which says that a session's read alone moved the row, from `head_read_at`, the hub's own observation,
+and from every column that makes a row due for a read of GitHub or for the comparison of its reviews
+(`outside_read.DUE`, `review_carry.DUE_OUTSIDE`), so a confirmation alone changes neither (KONZEPT E-93)."""
 _READ_JOINS: LiteralString = (
     " JOIN hub.pull_record_pull p ON p.id = %(pull)s LEFT JOIN hub.pr_involvement n ON n.id = p.noted_by"
     " AND n.wg_id = i.wg_id AND n.epoch = i.epoch"
@@ -174,8 +188,8 @@ read then counts on the word of the device until its registration names another 
 keeps reads older than itself from moving the row."""
 HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"
-    " facts ->> 'head_sha', state, read_at, created_at, head_at, head_seen_at, head_confirmed_at"
-    " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
+    " facts ->> 'head_sha', state, read_at, created_at, head_at, head_seen_at, head_confirmed_at,"
+    f" {_OBSERVED} FROM hub.pull_record_pull p WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 )
 """The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`, as
 `Held`)."""
@@ -342,11 +356,13 @@ class Held(NamedTuple):
     """When the hub accepted the session's read that moved the row to its head (`SEEN`)."""
     head_confirmed_at: datetime | None = None
     """When the hub accepted the newest session's read that named the head the row kept already (`CONFIRM`)."""
+    observed_at: datetime | None = None
+    """When the newest read of the hub, of any version, that showed a head was written (`_OBSERVED`)."""
 
     @property
     def newest(self) -> datetime:
-        """The newest registration or read the row knows its head by (`_NEWEST`)."""
-        times = (self.head_at, self.head_read_at, self.head_seen_at, self.head_confirmed_at)
+        """The newest registration or read the row knows (`_NEWEST`)."""
+        times = (self.head_at, self.head_read_at, self.head_seen_at, self.head_confirmed_at, self.observed_at)
         return max(at for at in times if at is not None)
 
     def no_change(self, head: str) -> bool:

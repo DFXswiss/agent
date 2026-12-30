@@ -17,6 +17,8 @@ through the device API on a real PostgreSQL:
 - neither a restart nor other verdicts move the end of a wait;
 - a read that named the head the row keeps already is kept with its accepted verdict, so no older read - of another
   task, another session or the hub - moves the row back, and it makes nothing due;
+- a read of the hub that showed a head stands against every older read as well, also one the previous hub code wrote,
+  before the migration or in a rollback, and one a failed read followed; a read without a head stands against nothing;
 - a registration that arrives after the hub read its head still gives the row its task, also on a row from before the
   migration and one the previous hub code wrote.
 
@@ -753,6 +755,7 @@ def test_a_confirmation_alone_makes_no_read_and_no_comparison_due(ops: Ops) -> N
     assert chosen(ops) == ([], [])
     for selector in (outside_read.DUE, review_carry.DUE_OUTSIDE, outside_merge.BUILD_DUE, outside_light.PENDING):
         assert "head_confirmed_at" not in selector
+        assert "head_observed" not in selector
     marks = "SELECT head_at, head_read_at, head_seen_at, head_moved_at, read_at, read_due_at FROM hub.pull_record_pull"
     times = ops.desk.rows(marks)
     ops.hub.clock.advance(1)
@@ -761,6 +764,162 @@ def test_a_confirmation_alone_makes_no_read_and_no_comparison_due(ops: Ops) -> N
     assert told(ops.register(second).json()) == ACCEPTED
     assert confirmed(ops) == accepted(ops, read)
     assert (ops.desk.rows(marks), chosen(ops)[1]) == (times, [])
+
+
+PREVIOUS_READ = (
+    "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
+    " CASE WHEN"
+    " state IS NOT DISTINCT FROM COALESCE(%(state)s, state) AND facts IS NOT DISTINCT FROM %(facts)s"
+    " AND updated_at < %(settled)s AND head_at < %(settled)s"
+    " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
+    " WHEN"
+    " state IS DISTINCT FROM COALESCE(%(state)s, state)"
+    " OR facts IS DISTINCT FROM %(facts)s OR updated_at > %(recent)s OR head_at > %(recent)s"
+    " OR (ready_head IS NOT NULL AND (ready_outcome IS NULL"
+    " OR ready_outcome IN ('claimed', 'unconfirmed', 'compare', 'reverting')))"
+    " OR (light_head IS NOT NULL AND (light_outcome IS NULL OR light_outcome = 'claimed'))"
+    " OR (merge_head = head_sha AND merge_failure IS NULL AND merge_built_at > %(recent)s)"
+    " THEN %(now)s + %(fast)s::interval"
+    " WHEN %(facts)s::jsonb ->> 'checks' = 'pending' THEN %(now)s + %(pending)s::interval"
+    " ELSE %(now)s + %(slow)s::interval END,"
+    " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
+    " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
+    " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
+    " THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
+)
+"""The hub's own read as the hub before ADR-4405 writes it (`outside_read.WRITE` there), word for word."""
+
+
+def observes(ops: Ops, head: str | None, *, state: str | None = "open", statement: Any = PREVIOUS_READ) -> None:
+    """The hub's own read of the row now, by the previous hub or by `statement`: GitHub shows `head`, or the read fails
+    or shows nothing (None)."""
+    facts = None
+    if head is not None:
+        answer = deepcopy(ANSWER)
+        pull = answer["repository"]["pullRequest"]
+        pull["headRefOid"] = pull["commits"]["nodes"][0]["commit"]["oid"] = head
+        state, facts = outside_read.facts_of(answer, REPO, 544)
+        assert facts is not None
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    values = outside_read.write_params((row, REPO.lower(), 544, None, None), state, facts, ops.hub.clock())
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert connection.execute(statement, values).rowcount == 1
+
+
+@pytest.mark.parametrize(
+    "when", ["the first migration", "a rollback", "a rollback that failed since", "an upgrade that failed since"]
+)
+def test_no_older_read_moves_the_row_past_a_read_of_the_previous_hub(ops: Ops, when: str) -> None:
+    """The session reads a temporary head, GitHub returns to the kept one, and the previous hub's read shows that one,
+    which it writes into `facts` and `read_at` alone. The verdict on the temporary head comes after the upgrade: it
+    waits, the reviews of the true head still count, and the hub's next read answers `stale_head`. A later read that
+    fails, of either hub, takes nothing of that away. Red on the old state: the older read moved the row."""
+    if when == "the first migration":
+        task, session = ops.session()
+        previous(ops, session, HEAD, ops.hub.clock())
+    else:
+        task, session = created(ops)
+    assert told(ops.register(verdict(ops, session, **PULL)).json()) == ACCEPTED
+    ops.hub.clock.advance(GRACE_S)
+    older = seen(ops, session, NEWER)
+    ops.hub.clock.advance(60)
+    observes(ops, HEAD)
+    if when.endswith("failed since"):
+        ops.hub.clock.advance(61)
+        observes(ops, None, state=None, statement=outside_read.WRITE if "upgrade" in when else PREVIOUS_READ)
+    ops.hub.clock.advance(1)
+    late = verdict(ops, session, **PULL, head_sha=NEWER, read=older, details=True)
+    waits(ops, late)
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{HEAD}?number=544").json()
+    assert (answer["pull"], answer["review1"]["counts"]) == ({"number": 544, "head_sha": HEAD}, True)
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert reads(ops, HEAD) == 1
+    stale = {"refused": "stale_head", "head_sha": HEAD}
+    assert told(ops.register(late).json()) == ("rejected", "params_invalid", stale, False)
+
+
+@pytest.mark.parametrize("statement", [PREVIOUS_READ, outside_read.WRITE], ids=["previous hub", "this hub"])
+@pytest.mark.parametrize("then", ["a later read", "failed", "out of scope"])
+def test_a_later_read_moves_the_row_and_a_read_without_a_head_holds_nothing(
+    ops: Ops, then: str, statement: Any
+) -> None:
+    """After a read of the hub that showed the kept head, a session's later one still moves the row. One of the hub that
+    failed or reaches nothing says nothing of the head, so the record of an unreadable repository is stored."""
+    task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    if then == "a later read":
+        observes(ops, HEAD, statement=statement)
+        ops.hub.clock.advance(1)
+    read = seen(ops, session, NEWER)
+    ops.hub.clock.advance(60)
+    if then != "a later read":
+        observes(ops, None, state=outside_read.OUT_OF_SCOPE if then == "out of scope" else None, statement=statement)
+        ops.hub.clock.advance(1)
+    assert told(ops.register(verdict(ops, session, **PULL, head_sha=NEWER, read=read)).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+
+
+def test_a_read_older_than_the_previous_hubs_confirms_nothing(ops: Ops) -> None:
+    _task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    read = seen(ops, session, HEAD)
+    ops.hub.clock.advance(60)
+    observes(ops, NEWER)
+    assert told(ops.register(verdict(ops, session, **PULL, read=read)).json()) == ACCEPTED
+    assert confirmed(ops) is None
+
+
+@pytest.mark.parametrize("showed", ["the kept head", "the kept head, then failed", "another head"])
+def test_a_late_registration_yields_only_to_a_read_of_the_previous_hub_that_showed_the_kept_head(
+    ops: Ops, showed: str
+) -> None:
+    """The task of the late registration takes the row either way, and its head only where no later read of the hub
+    showed the kept one."""
+    created(ops)
+    ops.hub.clock.advance(10)
+    other, pusher = ops.session()
+    push = done(ops, pusher, "github.push")
+    ops.hub.clock.advance(GRACE_S)
+    observes(ops, "7" * 40 if showed == "another head" else HEAD)
+    if showed.endswith("failed"):
+        ops.hub.clock.advance(61)
+        observes(ops, None, state=None)
+    pull = {"repo": REPO, "number": 544, "head_sha": NEWER}
+    assert involve(ops, pusher, push, "pushed", pull=pull) == (200, {"replayed": False})
+    kept = NEWER if showed == "another head" else HEAD
+    assert rows(ops) == [(REPO.lower(), 544, kept, other, 0, 0)]
+
+
+EVIDENCE = {
+    "head_at": "head_at = %(at)s - interval '5 minutes'",
+    "head_read_at": "head_read_at = %(at)s",
+    "head_seen_at": "head_seen_at = %(at)s",
+    "head_confirmed_at": "head_confirmed_at = %(at)s",
+    "head_observed_at": "head_observed = 'x', head_observed_at = %(at)s",
+    "a read that showed a head": """read_at = %(at)s, facts = '{"head_sha": "x"}'""",
+    "a read that failed": "read_at = %(at)s",
+}
+"""Every time of the row that says when a head was named (ADR-4405, "Every time the row keeps"), and a failed read."""
+
+
+@pytest.mark.parametrize("evidence", sorted(EVIDENCE))
+def test_the_statement_and_the_registration_order_every_time_of_the_row_alike(ops: Ops, evidence: str) -> None:
+    """`outside.MOVED` and `Held.moves` for a read from before, at and after each time; only a failed read orders
+    nothing, and a read counts from exactly five minutes after a registration."""
+    created(ops, read=False)
+    at = ops.hub.clock() + timedelta(minutes=30)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET " + EVIDENCE[evidence].replace("%(at)s", "%s"), at)
+    for seconds in (-1, 0, 1):
+        values = {"seen": NEWER, "began": at + timedelta(seconds=seconds)}
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            row = connection.execute(f"SELECT {outside.MOVED} FROM hub.pull_record_pull p", values).fetchone()
+            held = outside.held(connection, UUID(str(ops.desk.org)), REPO, 544)
+        assert row is not None
+        assert held is not None
+        moves = seconds > 0 or evidence == "a read that failed" or (seconds == 0 and evidence == "head_at")
+        assert (row[0], held.moves(values["began"])) == (moves, moves)
 
 
 def test_a_registration_of_the_previous_hub_is_the_newest_one_after_the_upgrade(ops: Ops) -> None:

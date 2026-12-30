@@ -164,6 +164,7 @@ A record has two halves.
   Without one the runner sends the registration again until an observation the hub makes on its own schedule names a head.
   When that is another one, the verdict is refused `stale_head`: the session reads the pull request, and gives the verdict once more only when GitHub still names its head.
   A read that named the kept head already moves nothing; the accepted verdict keeps its time, so an older read a later verdict names never brings back a head GitHub has left.
+  Neither does one older than the hub's newest read that showed a head, also when an earlier version of the hub made it; the times and their order stand in ADR-4405.
   The 180 s of that wait run from the first time the verdict came, by a row the hub keeps (`hub.pull_record_wait`).
   They are no maximum of the elapsed time: the first repetition of the runner at or after them is decided, which without jitter comes after 196 s.
   Then, and at once where nobody could name the head, the verdict is refused `head_not_seen` and nothing is stored: the hub keeps another head and does not know whether the verdict's is newer.

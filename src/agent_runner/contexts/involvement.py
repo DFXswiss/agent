@@ -49,9 +49,10 @@ without a pull request waits as above and names none.
 A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
 them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that
 the read a review record names was one of this pull request, and whether a read is late enough to count depends on
-registrations and reads this device does not know, so it leaves none out (ADR-4405). Such a row stays as opaque as
-every read's: it names neither the repository nor the head. A `github.create_pull_request` that found the pull request
-open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
+registrations and reads this device does not know, so it leaves none out (ADR-4405). Such a row says no more than
+every read's: never the head, and the repository and the number in the clear only where the installation of the core
+organization reaches the repository (`_listed`, ADR-1316 D-2). A `github.create_pull_request` that found the pull
+request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 

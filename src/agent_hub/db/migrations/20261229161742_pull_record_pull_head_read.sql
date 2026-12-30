@@ -16,6 +16,10 @@
 --   hub code as well.
 -- - `noted_by`: the operation of the newest registration. Its row of `hub.pr_involvement` carries the opaque tag of the pull request, by which a
 --   session's read of the same pull request is known; null on a row from before this column.
+-- - `head_observed`, `head_observed_at`: the head and the time of the hub's newest read that showed one, kept when a
+--   read that failed or showed none empties `facts`; null until then, while `facts` and `read_at` say it themselves. The
+--   trigger `pull_record_pull_observed` writes them, so a read of the previous hub code, beside this one or after a
+--   rollback, is kept as well: no session's read older than it moves the row.
 -- - `pull_record_pull_head_named`: the rows by the time a registration or the hub's own read named their head, for the
 --   comparison of new heads (ADR-2930). `pull_record_pull_head_at` stays for the previous hub code.
 --
@@ -27,7 +31,23 @@ ALTER TABLE hub.pull_record_pull
   ADD COLUMN head_seen_at timestamptz NULL,
   ADD COLUMN head_confirmed_at timestamptz NULL,
   ADD COLUMN head_moved_at timestamptz NULL,
-  ADD COLUMN noted_by uuid NULL;
+  ADD COLUMN noted_by uuid NULL,
+  ADD COLUMN head_observed text NULL,
+  ADD COLUMN head_observed_at timestamptz NULL;
+
+CREATE FUNCTION hub.pull_record_pull_observed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.read_at > COALESCE(OLD.head_observed_at, '-infinity') THEN
+    NEW.head_observed := OLD.facts ->> 'head_sha';
+    NEW.head_observed_at := OLD.read_at;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.pull_record_pull_observed() FROM PUBLIC;
+CREATE TRIGGER pull_record_pull_observed BEFORE UPDATE ON hub.pull_record_pull
+  FOR EACH ROW WHEN (OLD.facts ->> 'head_sha' IS NOT NULL AND NEW.facts ->> 'head_sha' IS NULL)
+  EXECUTE FUNCTION hub.pull_record_pull_observed();
 
 CREATE INDEX pull_record_pull_head_named ON hub.pull_record_pull (org_id, (GREATEST(head_at, head_moved_at)));
 

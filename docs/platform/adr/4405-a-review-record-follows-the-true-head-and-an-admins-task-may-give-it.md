@@ -39,8 +39,38 @@ The text of the first refusal said that the hub keeps no row, although it kept o
    So no read moves the row back, and a read writes no new row, no task and no workgroup.
    A read of a session that named the head the row keeps already counts among them, too: the accepted verdict keeps its time (`head_confirmed_at`).
    Else a verdict of another task that names an older read, and arrives later, would bring back a head GitHub has left.
+   So does every read of the hub that showed a head, also one of the hub code before this decision, which writes only `read_at` and `facts`; one that failed or showed no head counts for nothing.
 4. No read writes the time of the newest registration (`head_at`); the hub's own read keeps its time apart (`head_moved_at`).
    A registration that arrives after the hub read its head is therefore compared with the earlier registrations alone and still gives the row its task.
+
+### Every time the row keeps
+
+"Previous hub" is the hub code before this decision: it wrote the rows before the migration, runs beside this one during a deployment and again after a rollback.
+
+| Time in `hub.pull_record_pull` | This hub writes it | The previous hub writes it | Orders the reads |
+| --- | --- | --- | --- |
+| `head_at` | a registration | a registration | yes, and a read counts only five minutes after it |
+| `read_at` while `facts` names a head | its own read, when it ends | its own read, when it ends | yes |
+| `head_observed_at`, with the head in `head_observed` | the trigger `pull_record_pull_observed`, when a read without a head empties `facts` | the same trigger | yes |
+| `head_read_at` | its own read that named the kept head, with its start | never, it stays | yes, and it alone answers `stale_head` for an open pull request |
+| `head_seen_at` | a session's read that moved the row | never, it stays | yes |
+| `head_confirmed_at` | a session's read that named the kept head | never, it stays | yes |
+| `head_moved_at` | its own read that moved the row or first confirmed a session's head | never, it stays | no need: `head_read_at` or `head_seen_at` is as late |
+| `read_at` while `facts` names no head | a read that failed or showed none | the same | no |
+| `created_at`, `updated_at`, `read_due_at` and the times of Ready, the light checks and the merge | with the change they name | the same | no, they do not say what GitHub showed |
+
+What an older observation that arrives late does beside newer evidence, by one rule in SQL (`outside._NEWEST`) and in Python (`Held.newest`):
+
+| Newer evidence | Session's read of another head | Session's read of the kept head | The hub's own read of another head | Registration that ended five minutes or more before |
+| --- | --- | --- | --- | --- |
+| a registration, of either hub | moves nothing | confirms nothing | moves nothing | changes nothing |
+| a read of either hub that showed the kept head | moves nothing | confirms nothing | moves nothing | gives the task, the head stays |
+| a read of either hub that showed another head | moves nothing | confirms nothing | moves nothing | gives the task and the head, the next read corrects it |
+| a session's read that moved or confirmed the row | moves nothing | confirms nothing | moves nothing | gives the task, the head stays |
+| a read that failed or showed no head | decided by the evidence before it | the same | the same | the same |
+
+A verdict whose read is older than a read of the previous hub is not `stale_head` for that alone, since the row does not say when that read began.
+It waits like every verdict at a head the hub does not keep: the hub's next read decides it, and without one it is `head_not_seen`, whose step - read the pull request again and give the same verdict again - works, because the new read is later.
 
 ### What a session's read proves
 
@@ -59,7 +89,8 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 5. A read that named the kept head moves nothing and only keeps older reads from moving the row, so one whose end or registration has not reached the hub yet counts as well, on the device's word.
    Only a registration that names another pull request takes that away.
 6. A head moved or confirmed this way makes no row due (`head_seen_at` and `head_confirmed_at` are apart from `head_at`, `head_moved_at` and `updated_at`).
-   An earlier review at the head the row left is compared with the new head ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)) only once the hub's own read or a registration names the new head too, because that comparison reads GitHub.
+   An earlier review at the head the row left is compared with the new head ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)) only once the hub's own read names the new head too, because that comparison reads GitHub.
+   A registration that names it does the same, unless it ended five minutes or more before the read that moved the row: then the comparison still waits for the hub's own read, which that registration makes due.
 7. The runner registers every `github.get_pull_request` outside the core repositories that showed a head, also a second one of the same head, since only a read late enough after a registration can count.
 
 ### A verdict at a head the hub does not keep
@@ -107,6 +138,10 @@ What can still be refused, and the step that works:
 - A device that lies about the head of a read, or about the pull request it read where no tag can be compared, can move the row to a false head, as it can with a registered push.
   The hub's next read corrects it where the hub reads the repository.
 - A verdict that names no read of its own, also every verdict of an older runner, confirms nothing: a proven read from before it can still move the row.
+- A read whose verdict is refused or never given confirms nothing either, since only an accepted verdict writes its time.
+- A read of the hub counts from its end.
+  A session's read accepted while the hub's was under way, a matter of seconds, is therefore taken for the older one: its verdict waits for the hub's next read, or a new read decides it.
+- Where a failed read of the previous hub emptied `facts` before the migration, the head it had shown before is not known any more and orders nothing.
 - Every read of a pull request outside the core repositories writes one opaque row at the hub, also when it shows nothing new.
 - A stored record makes the row of its pull request due for the hub's scheduled read, as every record did before this decision (`records/store.py`, `OUTSIDE_COUNTS`).
 - The start of the platform's checks of such a pull request is not part of this decision.
@@ -119,6 +154,8 @@ What can still be refused, and the step that works:
   Every reader and writer of records and heads then had to know a second kind of review, and an answer "stored" that decides nothing was easy to misread, while giving the verdict again costs the session one call.
 - Answer `stale_head` when the wait ends: the session would be told that its head is outdated, which the hub does not know.
 - Keep the time of a confirming read in `head_seen_at`: the comparison of earlier reviews would then wait for a head no session's read moved.
+- Take the time of the previous hub's read into `head_read_at`: it would answer `stale_head`, although nobody knows when that read began.
+- Keep the head a failed read empties in the hub's own statement: the previous hub's statement would still lose it, so a trigger keeps it for both.
 - Let a session's read make the comparison of earlier reviews due: a verdict would then make the hub read GitHub.
 - Keep a row for every pull request a session reads: the hub would learn in clear which outside repositories a session only reads ([ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)).
 - Let the runner register a second read only when the first cannot count: whether it can depends on registrations and reads the device does not know.

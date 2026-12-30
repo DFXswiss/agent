@@ -56,6 +56,8 @@ asks for a read or moves a row's turn (KONZEPT E-93): one that names another hea
 reads this schedule makes anyway (`agent_hub.operations.review_records`), and the head a session's read named writes
 neither `updated_at` nor `head_at`, so that move makes no row due. The hub's own read leaves `head_at` as well, the time
 of the newest registration, and names its own time in `head_moved_at`.
+The hub before ADR-4405 writes `facts` and `read_at` alone; both versions' reads that showed a head stand against every
+older read (`outside._OBSERVED`), and one that failed or showed none stands against nothing.
 
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
