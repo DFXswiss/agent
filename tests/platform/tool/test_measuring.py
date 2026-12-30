@@ -100,14 +100,15 @@ def test_setting_names_the_task_and_the_free_share(tool: Tool, hub: HubFake, org
     code, shown = tool.run("measure", "setting", "--org", org, "--task", RUN)
     assert (code, {name: shown[name] for name in kept}) == (0, kept)
     assert tool.run("measure", "setting", "--org", org, "--task", RUN, "--free", "0")[0] == 0
-    assert [body for body, _query in asked] == [kept, {**kept, "free_percent": 0}]
+    # the free share the hub keeps is not known here, so one that is not named is not sent
+    assert [body for body, _query in asked] == [{"task_id": RUN}, {"task_id": RUN, "free_percent": 0}]
     assert tool.run("measure", "setting", "--org", org, "--task", "mine")[1]["argument"] == "task"
     assert tool.run("measure", "setting", "--org", org, "--task", RUN, "--free", "91")[1]["argument"] == "free"
     assert len(asked) == 2
 
 
 def test_setting_names_the_bounds_that_were_given(tool: Tool, hub: HubFake, org: str) -> None:
-    bounds = {"device_vms": 1, "device_cores": 2, "total_vms": 4, "total_cores": 8}
+    bounds = {"device_vms": 1, "device_cores": 2, "total_vms": 4, "total_cores": 16}
     kept = {"task_id": RUN, "free_percent": 30, **bounds}
     asked = answer(hub, "PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/measuring-setting", kept)
     base = ("measure", "setting", "--org", org, "--task", RUN)
@@ -115,10 +116,11 @@ def test_setting_names_the_bounds_that_were_given(tool: Tool, hub: HubFake, org:
     code, shown = tool.run(*base, *(part for option in options for part in option))
     assert (code, {name: shown[name] for name in kept}) == (0, kept)
     assert tool.run(*base, "--total-cores", "64")[0] == 0
-    assert [body for body, _query in asked] == [kept, {"task_id": RUN, "free_percent": 30, "total_cores": 64}]
-    for option, over in (("device-vms", 5), ("device-cores", 7), ("total-vms", 33), ("total-cores", 65)):
-        for value in (str(over), "0"):
-            assert tool.run(*base, f"--{option}", value)[1]["argument"] == option
+    assert [body for body, _query in asked] == [{"task_id": RUN, **bounds}, {"task_id": RUN, "total_cores": 64}]
+    refused = {"device-vms": (0, 5), "device-cores": (0, 7), "total-vms": (0, 33), "total-cores": (15, 65)}
+    for option, values in refused.items():
+        for value in values:
+            assert tool.run(*base, f"--{option}", str(value))[1]["argument"] == option
     assert len(asked) == 2
 
 

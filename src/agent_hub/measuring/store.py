@@ -332,14 +332,16 @@ def watched(connection: Connection) -> list[Placed]:
 
 def give_up(connection: Connection, now: datetime) -> int:
     """End the waiting jobs whose run is past its last limit (`rules.MEASURED_WITHIN`, `rules.ENTERED_WITHIN`), and
-    those that waited `rules.NO_ROOM` without a VM of their organization started meanwhile; their number. A placement
-    nobody started, or a device refused, is no such VM. A job another transaction holds is left to the next pass."""
+    those that waited `rules.NO_ROOM` without a VM of their organization started meanwhile; their number. A VM the
+    platform lost afterwards is such a VM, a placement nobody started, or a device refused, is none. A job another
+    transaction holds is left to the next pass."""
     late = "r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END"
     done = connection.execute(
         f"WITH given_up AS (SELECT j.id, CASE WHEN {late} THEN %(too_late)s ELSE %(no_device)s END AS reason"
         " FROM hub.measuring_job j JOIN hub.measuring_run r ON r.id = j.run_id"
         f" WHERE j.state = 'waiting' AND ({late} OR (j.waits_since <= %(since)s AND NOT EXISTS"
-        " (SELECT FROM hub.measuring_job p WHERE p.org_id = j.org_id AND p.started_at > %(since)s)))"
+        " (SELECT FROM hub.measuring_job p WHERE p.org_id = j.org_id AND p.started_at > %(since)s) AND NOT EXISTS"
+        " (SELECT FROM hub.measuring_job l WHERE l.org_id = j.org_id AND l.lost_started_at > %(since)s)))"
         " FOR UPDATE OF j SKIP LOCKED)"
         " UPDATE hub.measuring_job j SET state = %(state)s, reason = g.reason, ended_at = %(now)s"
         " FROM given_up g WHERE j.id = g.id",
@@ -484,7 +486,8 @@ def _change(connection: Connection, job_id: UUID, changes: Sequence[Change]) -> 
 
 
 def _lose(connection: Connection, placement: Placement, losses: int, reason: str, now: datetime) -> None:
-    """One more loss of a job this transaction holds."""
+    """One more loss of a job this transaction holds. When its VM started is kept for the repetition as well
+    (`lost_started_at`): it was a turn of its organization (`give_up`)."""
     rows = connection.execute(
         "SELECT count(*), count(report) FROM hub.measuring_row WHERE job_id = %s", (placement.job_id,)
     ).fetchone()
@@ -494,7 +497,8 @@ def _lose(connection: Connection, placement: Placement, losses: int, reason: str
     if state == rules.WAITING:
         connection.execute(
             "UPDATE hub.measuring_job SET state = %s, device_id = NULL, placed_at = NULL, claim = NULL,"
-            " started_at = NULL, reason = %s, losses = losses + 1, waits_since = %s WHERE id = %s",
+            " lost_started_at = started_at, started_at = NULL, reason = %s, losses = losses + 1, waits_since = %s"
+            " WHERE id = %s",
             (state, reason, now, placement.job_id),
         )
         return
