@@ -91,9 +91,7 @@ def answered(scene: Moves, path: str, placements: list[store.Placement], bodies:
 
 
 @pytest.mark.timing
-def test_the_start_of_a_restarted_runner_at_volume(
-    scene: Moves, lost: list[store.Placement]
-) -> None:
+def test_the_start_of_a_restarted_runner_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
     answers = answered(scene, "/v1/device/measuring-jobs/{}/start", lost, [{"claim": uuid7()} for _ in lost])
     assert answers == [{"order": None}] * TRIES
 

@@ -434,9 +434,11 @@ def test_a_run_past_its_last_limit_places_nothing_and_ends(scene: Moves) -> None
 
 
 def until_the_limit(scene: Moves, left: timedelta = timedelta(seconds=1)) -> None:
-    """The run began so long ago that this is left until its last limit; both devices are online."""
+    """The run began so long ago that this is left until its last limit; both devices are online, and its VM waits since
+    now, so that the shorter limit without a device (`rules.NO_ROOM`) is far."""
     later(scene, rules.MEASURED_WITHIN - left)
     online(scene)
+    scene.desk.execute("UPDATE hub.measuring_job SET waits_since = %s", scene.now())
 
 
 def test_a_run_that_passes_its_last_limit_while_the_placements_are_watched_ends_in_the_same_pass(
