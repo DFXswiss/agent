@@ -40,8 +40,9 @@ the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork 
 where none named it. Where the response cache gave that answer without asking GitHub the result also names
 `head_repo_id_kept` (`ops.confirmed`: the name may name a repository made anew since; such an ID excludes only a pull
 request of another ID whose head names no repository, Review 2 of #4454). Only this device's plain `result` column
-keeps both (`records.DEVICE_ONLY`): the session's answer and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
-names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
+keeps both (`records.DEVICE_ONLY`): the session's answer and the event never name it. `contexts.involvement` finds
+the push's pull request by it where the pull request's row names one too - a rename of the fork changes its name, never
+its ID -, else by the names as before.
 """
 
 from __future__ import annotations

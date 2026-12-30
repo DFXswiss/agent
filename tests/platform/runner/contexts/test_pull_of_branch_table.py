@@ -353,7 +353,7 @@ def _ids(write: Write, pull: Pull) -> set[int]:
 
 
 def _names(write: Write, pull: Pull) -> set[str]:
-    return {cast(str, row.name) for row in write.rows if row.pull is pull and row.name is not None}
+    return {row.name for row in write.rows if row.pull is pull and row.name is not None}
 
 
 def _newest_state(write: Write, pull: Pull) -> Row | None:
