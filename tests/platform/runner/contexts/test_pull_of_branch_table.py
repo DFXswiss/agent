@@ -313,7 +313,7 @@ def test_every_generated_case(rig: Rig) -> None:
         inserts: list[tuple[Any, ...]] = []
         index = 0
         for case in cases():
-            asked = []
+            asked: list[Seeded] = []
             for seeding in SEEDINGS:
                 made, one = seeded(case, seeding, index, start)
                 inserts.extend(made)

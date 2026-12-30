@@ -81,6 +81,8 @@ def test_the_fork_found_by_its_name_keeps_the_mark_of_a_kept_id() -> None:
         return first, again
 
     first, again = asyncio.run(main())
+    assert first is not None
+    assert again is not None
     assert asked.count(f"/repos/{MEMBER}/hello") == 1
     assert (first["repo"], first["id"], again["repo"], again["id"]) == (f"{MEMBER}/hello", 5, f"{MEMBER}/hello", 5)
     assert not ops.kept_id(first)
