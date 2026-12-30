@@ -358,6 +358,10 @@ its order and stops at the limit; the pull request is a scalar subquery, asked o
 `OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
 LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
 END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
+END_BY_HUB = (
+    "UPDATE hub.ci_start SET state = %s, reason = %s, ended_at = %s, by_hub = true, waiting = NULL WHERE id = %s"
+)
+"""The end of a start by the hub's own CI controller (`end_by_hub`); no device is named."""
 
 
 @dataclass(frozen=True)
@@ -900,6 +904,32 @@ def end(
         unchanged()
         return {"state": state, "automatic": known[7] is None}
     raise HubError("conflict", detail={"reason": "ended"})
+
+
+def end_by_hub(connection: Connection, start: UUID, reason: str | None, now: datetime) -> bool:
+    """End one open start of a current head by the hub's own CI controller (`agent_hub.cicontrol`), as `end` does for a
+    device's: `taken`, or `refused` with one of `CONTROLLER_REASONS`. False when it is open no longer."""
+    row = connection.execute(LOCKED, (start,)).fetchone()
+    if row is None or state_of(row, now) != "open":
+        return False
+    state = "taken" if reason is None else "refused"
+    connection.execute(END_BY_HUB, (state, reason, now, start))
+    append_audit(
+        connection,
+        _row(
+            now=now,
+            kind="hub",
+            actor=None,
+            org=cast(UUID, row[1]),
+            wg=cast(UUID, row[2]),
+            target=str(start),
+            event=state,
+            state=state,
+            reason=reason,
+            checks=len(row[6]),
+        ),
+    )
+    return True
 
 
 def outdated(connection: Connection, now: datetime, limit: int) -> list[UUID]:
