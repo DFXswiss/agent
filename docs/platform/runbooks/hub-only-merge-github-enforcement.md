@@ -47,7 +47,7 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 
 - A release pull request is opened by the release automation and merged with a merge commit: `develop` -> `staging` and `staging` -> `main` where a repository has `staging`, `develop` -> `main` in `docs`.
 - The release gate of [ADR-1065](../adr/1065-a38-test-and-review-protocol.md) (fresh results of the heavy tests at the newest `staging` head, the release review and the Cloudflare security review) exists for `main` of `agent`, `app` and `wallet-api`;
-  the gate of `wallet-api` still asks for the `Full-stack E2E` of the app on that head as well; `docs` has none (ADR-1065 section 4).
+  the gate of `wallet-api` also reads the rows of the app's full-stack E2E in the app's result file and asks for no run of it; `docs` has none (ADR-1065 section 4).
   `packages` has one as well (ADR-1065 section 12), without an item for heavy tests.
 - The organization's setting "When the hub merges" names the gate for `main` of `agent`, `app`, `wallet-api` and `packages`, and the hub's merge executor waits for it ([ADR-1688](../adr/1688-the-merge-executor-decides-with-the-merge-assessment.md)).
   For `main` of `agent` an administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).

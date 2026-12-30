@@ -19,7 +19,7 @@ from agent_hub.workflowruns.sender import Order, Outcome, Sender, made_of
 from agent_hub.workflowruns.target import Repository, Target
 from tests.platform.hub.merging.support import HEAD, hosted_client
 
-from .support import AGENT, APP, LEAD, SUITE, Estate, Provider, sender
+from .support import AGENT, APP, LEAD, SECOND, SUITE, Estate, Provider, sender
 
 ACTIONS = f"/repos/{AGENT}/actions"
 
@@ -200,7 +200,7 @@ def test_a_target_that_changed_since_the_request_is_not_sent(estate: Estate) -> 
     estate.start(admin)
     estate.rerun(admin, run)
     estate.start(admin, branch="main")
-    estate.run(file="test.yml", status="queued")  # a person started a suite on develop meanwhile
+    estate.run(file=SECOND, status="queued")  # a person started one on develop meanwhile
     estate.run(ident=run, attempt=2, branch="staging")  # and re-ran the run, which failed again
     assert estate.sweep(sender(estate, provider)) == {"refused": 2, "sent": 1}
     assert estate.stored() == [("refused", "run_active"), ("refused", "run_changed"), ("sent", None)]
@@ -343,7 +343,7 @@ def test_a_start_on_develop_is_judged_once_more_after_the_claim(estate: Estate, 
 def test_a_heavy_run_seen_after_the_claim_holds_the_start(estate: Estate) -> None:
     """Red before: a suite a person started on the branch while the token was fetched did not stop the call. The claimed
     request itself holds nothing against its own call, as every sent start here shows."""
-    provider = late(estate, lambda: estate.run(file="test.yml", status="queued"))
+    provider = late(estate, lambda: estate.run(file=SECOND, status="queued"))
     estate.start(estate.scene.admin)
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", "run_active")]
@@ -433,9 +433,24 @@ def test_a_write_without_a_token_or_a_scope_sends_nothing(estate: Estate) -> Non
     assert provider.calls == []
 
 
+def test_a_waiting_request_for_a_removed_workflow_is_never_sent_and_stays_readable(
+    estate: Estate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that waits when its workflow leaves the list, as those of the heavy suites did (ADR-4554): the job
+    refuses it without a call to GitHub, and the request is still shown with its workflow."""
+    admin, provider = estate.scene.admin, Provider()
+    made = estate.start(admin)[1]["id"]
+    monkeypatch.setattr(catalog, "WORKFLOWS", {AGENT: ()})
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert provider.calls == []
+    assert estate.stored() == [("refused", "not_permitted")]
+    status, shown = estate.show(admin, made)
+    assert (status, shown["workflow"], shown["state"]) == (200, SUITE, "refused"), shown
+
+
 def test_the_hard_deny_holds_right_before_the_call() -> None:
     """A list entry that slipped in with a denied name is refused by the writer itself."""
-    entry = catalog.Workflow("deploy-prod.yml", catalog.HEAVY, catalog.LEADS, catalog.LEADS)
+    entry = catalog.Workflow("deploy-prod.yml", catalog.ARTEFACT, catalog.LEADS, catalog.LEADS)
     order = Order(UUID(int=1), entry, Target(Repository(UUID(int=2), AGENT, 1), "main", LEAD))
     assert Sender(None, lambda: None).send(order) == Outcome("refused", "not_permitted")
 

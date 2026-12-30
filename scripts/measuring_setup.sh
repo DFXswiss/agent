@@ -3,7 +3,7 @@
 # Prepares a fresh VM of a measuring run (ADR-2852, `.agent/measuring.json`), as root in the root of the checkout.
 # `KIND` is `test`, `time` or `enter`, `HEAD` the measured commit. What the later commands need of the environment goes to
 # /opt/measuring/env. The test runs start as the account `measuring`: their tests are written for no root, as in CI.
-# The suites' own preparation stands in .github/workflows/due-tests.yml; this one serves every run, one per VM.
+# It prepares what every heavy run needs (`needs` of tests/platform/heavy-suites.json), one run per VM.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 env=/opt/measuring/env

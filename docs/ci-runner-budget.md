@@ -120,7 +120,7 @@ The budget counts the cold figures; the warm run stands beside them and changes 
 
 ## What does not count
 
-- The heavy suites, which only a person starts, one by one or all together with `heavy-results.yml` ([Heavy test suites](../CONTRIBUTING.md#heavy-test-suites-manual-start-only)).
+- The heavy suites, which never run in the CI ([Heavy test suites](../CONTRIBUTING.md#heavy-test-suites-never-in-the-ci)).
 - Every other run a person starts by hand, and every retry.
 - The time a job waits for a runner.
 - A job its condition skips, and a cancellation that takes no runner.
