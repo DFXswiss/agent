@@ -1,0 +1,65 @@
+# native/macos-menu-bar – the macOS menu bar app of agent.dfx.swiss
+
+`DFX Agent Menu.app` shows in the menu bar how much of the subscriptions of DFX Workspace is free and how many tasks wait for you.
+A click opens a small overview; from there a window with the pages My subscriptions, Tasks and Settings opens.
+[ADR-4509](../../docs/platform/adr/4509-native-macos-menu-bar-app.md) holds the decisions and the open points.
+
+## Install
+
+The app needs macOS 15 or later, Apple's Command Line Tools 16 or later (`xcode-select --install`) and a checkout of this repository.
+In the root of the checkout:
+
+```sh
+make menu-bar-app              # build, sign ad hoc, put into ~/Applications, open
+make menu-bar-app-uninstall    # end the app and remove it with its settings
+```
+
+- Run the first command again to install a newer version.
+- The app reads through the agent tool: pair this Mac once with `agent-platform pair --hub https://agent.dfx.swiss --name "<name>"`, as for every other use of the tool.
+  It looks for the tool at `~/.local/bin/agent-platform` and `~/.agent-platform-venv/bin/agent-platform`.
+- The app does not start by itself after a login; add it under System Settings > General > Login Items when you want that.
+- Without the Command Line Tools macOS itself offers to install them as soon as `make` runs; the script names the command as well.
+
+A Mac trusts an app it built itself, so this needs no notarisation.
+There is no download, no updater and no release workflow; a signed and notarised download needs a decision of its own.
+
+## What it reads and keeps
+
+- It runs `agent-platform` with reading commands only and shows the hub's answers.
+  Signing in, keys and requests stay in that tool; the app holds no credential.
+- Answers and decrypted task titles stay in memory and are gone when the app ends.
+- Its settings (how often it reads, which notifications it sends, what the last notification was about) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
+- It logs nothing.
+
+## Files
+
+- Directory: `Sources/MenuBar/Model`
+  - Content: the answers of the hub and what the app derives from them, among them the outlook (`Outlook.swift`)
+- Directory: `Sources/MenuBar/Texts`, file `texts.json`
+  - Content: the one catalog of both languages, and the forms of numbers and times; `web` names the entry of the web client a text equals
+- Directory: `Sources/MenuBar/Data`
+  - Content: the calls of `agent-platform`, the state of the app, the notifications and the demo data
+- Directory: `Sources/MenuBar/Views`, `Sources/MenuBar/App`
+  - Content: SwiftUI views; status item, overview and window (AppKit)
+- Directory: `Sources/DFXAgentMenu`
+  - Content: the program, which only starts the app
+- File: `scripts/menu_bar_app.py`
+  - Content: install and uninstall
+
+Subscription kinds and their names come from `contracts/subscriptions/kinds.json` and the hub's answers; no Swift file names one.
+
+## Develop and test
+
+```sh
+cd native/macos-menu-bar
+swift build
+swift test                                                            # needs XCTest, which comes with Xcode
+DFX_AGENT_MENU_DEMO=1 DFX_AGENT_MENU_OPEN=overview swift run DFXAgentMenu
+```
+
+- `DFX_AGENT_MENU_DEMO=1` shows invented data and calls nothing.
+- `DFX_AGENT_MENU_STATE` chooses them: `live` (default), `big`, `low`, `offline` or `unpaired`.
+- `DFX_AGENT_MENU_OPEN` opens `overview`, `subscriptions`, `tasks` or `settings` at the start.
+- On Linux the package leaves out `Views`, `App` and the tests in `Tests/MenuBarTests/Mac`; everything else builds and is tested there with a Swift toolchain.
+- CI builds and tests no Swift: the platform has no macOS runner.
+  `tests/platform/test_menu_bar_app.py` tests the install script and compares the texts with the catalogs of the web client.
