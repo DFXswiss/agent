@@ -431,13 +431,21 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   await untilConflictState(ours, 'clean', new Set());
   await expect(ours.getByTestId('pulls.fix')).toHaveCount(0);
 
-  // 7a. The foreign pull request is linked to the task by pasting its address in the workgroup's view.
+  // 7a. The foreign pull request is linked to the task by pasting its address on the list of the workgroup's linked ones.
   await navTo(page, 'pulls');
   await expect(page.getByTestId('pulls.screen')).toBeVisible({ timeout: 30_000 });
-  // the page starts with the person's own pull requests older than 24 hours (ADR-1516 section 9); both are younger
+  // the overview starts with the person's own pull requests older than 24 hours (ADR-1516 section 9); both are younger
   await page.getByTestId('open-pulls.filter.select').selectOption('');
   await page.getByTestId('open-pulls.age.choice.').click();
   await expect(page).toHaveURL(/\?person=all&age=all$/);
+  // its figure leads to the list, which holds the device's link
+  await page.getByTestId('pulls.summary.link.open').click();
+  await expect(pullRow(page, OURS)).toHaveAttribute('data-task', task, { timeout: 60_000 });
+  await openMenu(pullRow(page, OURS));
+  await expect(pullRow(page, OURS).getByTestId('pulls.recheck')).toBeVisible();
+  // the device's link cannot be unlinked
+  await expect(pullRow(page, OURS).getByTestId('pulls.unlink')).toHaveCount(0);
+  await pullRow(page, OURS).getByTestId('pulls.actions.more').click();
   // "Link a pull request" is one control that opens the form in a dialog
   await page.getByTestId('pulls.link.open').click();
   const form = page.getByTestId('pulls.link');
@@ -448,19 +456,21 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   await form.getByTestId('pulls.link.submit').click();
   await expect(form.getByTestId('pulls.link.created')).toBeVisible({ timeout: 60_000 });
   await page.getByTestId('pulls.link.close').click();
+  // the hub cannot tie a person's sealed link to a pull request it reads, so the link stands in the list of the unknown
+  // ones, some seconds later (contracts/changes/PULLS-LINK-STATES.md); each opening of the list reads it again
   const theirs = pullRow(page, THEIRS);
-  await expect(theirs).toBeVisible({ timeout: 60_000 });
+  await expect(async () => {
+    await page.getByTestId('pulls.all.back').click();
+    await page.getByTestId('pulls.summary.link.unknown').click();
+    await expect(theirs).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 90_000 });
   await expect(theirs).toHaveAttribute('data-task', task);
+  // "Check again" reads the hub's row of the pull request itself
   await untilConflictState(theirs, 'conflict', new Set());
-  // a person's link can be unlinked, apart in the row's menu; the device's link cannot
+  // a person's link can be unlinked, apart in the row's menu
   await openMenu(theirs);
   await expect(theirs.getByTestId('pulls.unlink')).toBeVisible();
   await theirs.getByTestId('pulls.actions.more').click();
-  await expect(pullRow(page, OURS)).toHaveAttribute('data-task', task);
-  await openMenu(pullRow(page, OURS));
-  await expect(pullRow(page, OURS).getByTestId('pulls.recheck')).toBeVisible();
-  await expect(pullRow(page, OURS).getByTestId('pulls.unlink')).toHaveCount(0);
-  await pullRow(page, OURS).getByTestId('pulls.actions.more').click();
 
   // 8a. The hub holds both links as opaque tags with sealed bodies of fixed length: one of the device (the session
   // that created #2), one of the person who pasted #1.

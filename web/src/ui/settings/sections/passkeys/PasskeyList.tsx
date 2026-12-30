@@ -20,7 +20,8 @@ export function PasskeyList() {
           </p>
         )
       ) : (
-        <Overview total={total} more={more} allTo={PASSKEYS_PATH} testId="passkeys.first">
+        // the hub counts the passkeys to their end
+        <Overview total={total} bound={Infinity} more={more} allTo={PASSKEYS_PATH} testId="passkeys.first">
           {/* the card table spans the card's width as the design's tables in a card do */}
           <div className="-mx-4 min-w-0" data-testid="passkeys.list">
             <ResponsiveTable

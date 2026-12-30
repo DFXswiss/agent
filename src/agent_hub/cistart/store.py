@@ -95,7 +95,8 @@ from before the rule knows.
 before it could wait. A start with write rights in the workgroup, and a rerun, is a `duplicate` only of another one
 given so (`OPEN_HEAD`, `OPEN_RERUN`); the hub orders its own start of the light checks beside it
 (`agent_hub.cistart.jobs`); and on the device's page it takes only places the others leave (`_page`). Both are served:
-the controller starts each check of a head once, whoever ordered it, and each start keeps its own end and audit.
+starts that wait together start each check of a head once, whoever ordered it, and each start keeps its own end and
+audit. A start that comes after the check ended may run it again, by the rules of every later start.
 
 **An admin** of the organization starts checks in every workgroup of it that is not archived (`_writable`), and with
 `past_review` also those of a head without its Review 1, as an administrator starts a run on GitHub (KONZEPT E-102). It
@@ -106,8 +107,10 @@ ever stored for a head nobody can judge. The start keeps `past_review` only when
 row says so (`passed_over`); a start given by the role of the organization alone says `by_admin`. The device reads a
 start past the rule in a list of its own (`past_review`) with its workgroup, never in `starts`: a controller from before
 it would take the start and hold its checks for the Review 1. When the controller sees the pull request closed, or with
-another head, before it took such a start, it ends the start for good (`PULL_LEFT`, `END_LEFT`), also when the pull
-request is back by then: closing ends what was passed over. The review itself stays missing for Ready and the merge.
+another head, or cannot say after a restart that it never was, before the hub confirmed such a start to it, it ends the
+start for good (`PULL_LEFT`, `END_LEFT`), also when the pull request is back by then: closing ends what was passed over.
+A start that is `taken` already keeps that end, and the controller releases nothing for it any more. The review itself
+stays missing for Ready and the merge.
 """
 
 from __future__ import annotations
@@ -153,8 +156,8 @@ one start is at most about 1250 bytes as JSON (the ID 36, in the lists that name
 keys and punctuation about 80), so 20 starts are at most about 25 KiB - well below the line with its envelope, while 100
 would not fit (`agent_runner.ci.starts.STARTS_MAX` bounds the relay the same way)."""
 DEVICE_READ = 100
-"""The most open starts one read of the device looks at to fill its page (`open_starts`): the hub's own ones that wait
-beyond the page take turns in it."""
+"""The most open starts of one kind (`OPEN_OF_WGS`) one read of the device looks at to fill its page (`open_starts`):
+the hub's own ones that wait beyond the page take turns in it."""
 TURN_S = 300
 """How long the page shows the same ones of the hub's own waiting starts while their number stays the same: a few polls
 of the controller. So ten starts no controller takes hide an eleventh for one turn at most. It is no guarantee for every
@@ -172,7 +175,8 @@ HUB_REASONS = (
 """The reasons the hub judges from its own records (`409 conflict`), in their order; a session's rerun has `not_ended`
 as well, and for it the first three stay `404 not_found`: its task's own pull requests alone concern it."""
 PULL_LEFT = "pull_request_left"
-"""The controller saw the pull request of a start past the review rule closed, or with another head (`END_LEFT`)."""
+"""The controller saw the pull request of a start past the review rule closed, or with another head, or restarted before
+the start was confirmed to it (`END_LEFT`)."""
 CONTROLLER_REASONS = ("unknown_check", "other_workgroup", "not_from_session", PULL_LEFT)
 """The reasons only the controller judges and ends a start with (`EndRequest.reason`, the table's `CHECK`)."""
 NOT_SERVED = "repository_not_served"
@@ -318,20 +322,26 @@ ADDED = "(s.past_review OR s.by_admin OR q.id IS NOT NULL)"
 """Whether the hub refused the start `s` before ADR-4463: past the review rule, by the role of the organization alone,
 or of a pull request outside the core repositories (`_JOINS`)."""
 _RANK = f"CASE WHEN s.actor_id IS NULL THEN 1 WHEN {ADDED} THEN 2 ELSE 0 END"
+_TURN = (
+    f"CASE WHEN s.actor_id IS NOT NULL THEN row_number() OVER (PARTITION BY s.wg_id, {_RANK}"
+    " ORDER BY s.waiting IS NOT NULL OR s.unserved_by IS NOT NULL, s.created_at, s.id) END"
+)
 OPEN_OF_WGS = (
-    f"SELECT {S_COLUMNS}, s.rerun, EXISTS (SELECT 1 FROM hub.operation o WHERE o.id = s.id), s.past_review,"
-    f" q.id IS NOT NULL OR s.by_admin, s.by_admin FROM hub.ci_start s{CURRENT}"
-    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
-    f" ORDER BY {_RANK}, CASE WHEN s.actor_id IS NOT NULL THEN row_number() OVER (PARTITION BY s.wg_id, {_RANK}"
-    " ORDER BY s.waiting IS NOT NULL OR s.unserved_by IS NOT NULL, s.created_at, s.id) END, s.created_at, s.id LIMIT %s"
+    f"SELECT {COLUMNS}, rerun, EXISTS (SELECT 1 FROM hub.operation o WHERE o.id = t.id), past_review, outside, by_admin"
+    " FROM (SELECT *, row_number() OVER (PARTITION BY rank ORDER BY turn, created_at, id) AS place"
+    f" FROM (SELECT s.*, q.id IS NOT NULL AS outside, {_RANK} AS rank, {_TURN} AS turn FROM hub.ci_start s{CURRENT}"
+    " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s) u) t"
+    " WHERE place <= %s ORDER BY rank, place"
 )
 """The open starts of current heads the device reads: the members' first, then the hub's own ones, then those the hub
-refused before ADR-4463 (`ADDED`), which `_page` gives the places that are left. The members' and the last ones go
+refused before ADR-4463 (`ADDED`), which `_page` gives the places that are left; of each of the three at most
+`DEVICE_READ`, so many of one kind keep no other kind from what the statement reads. The page is `_page`'s: the members'
+starts come first there, and `DEVICE_SHOWN` of them fill it alone. The members' and the last ones go
 around among the workgroups, the oldest of each first, so a workgroup with many open starts keeps none of another one
 from the list; one a controller already said something of (`waiting`, `unserved_by`) stands behind those no controller
 has seen. A session's rerun carries the ID of its operation (`create`), which tells it from a member's (the second
-column after `COLUMNS`); the last two say whether the hub refused such a start before ADR-4463 - of a pull request
-outside the core repositories or by the role of the organization alone - and whether it is the latter."""
+column after `COLUMNS`); the last two say whether the pull request is outside the core repositories and whether an admin
+gave the start by the role of the organization alone, both of which the hub refused before ADR-4463."""
 _OPEN = " WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
 _OPEN_CURRENT = f"{_OPEN} AND (SELECT p.state || ' ' || p.head_sha FROM {KEPT} p) = 'open ' || s.head_sha"
 """One open start of a current head in one of the device's workgroups."""
@@ -358,6 +368,10 @@ its order and stops at the limit; the pull request is a scalar subquery, asked o
 `OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
 LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
 END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
+END_BY_HUB = (
+    "UPDATE hub.ci_start SET state = %s, reason = %s, ended_at = %s, by_hub = true, waiting = NULL WHERE id = %s"
+)
+"""The end of a start by the hub's own CI controller (`end_by_hub`); no device is named."""
 
 
 @dataclass(frozen=True)
@@ -791,7 +805,7 @@ def _page(rows: Sequence[tuple[Any, ...]], now: datetime) -> list[tuple[Any, ...
     so they take the rest, and where both want more than there is, the hub's own keep a half of it and at least one
     start. When more of the hub's own wait than fit, the places go around among them every `TURN_S`, and those on the
     page stay oldest first."""
-    members = [row for row in rows if row[7] is not None and not (row[15] or row[16])]
+    members = [row for row in rows if row[7] is not None and not any(row[15:18])]
     own = [row for row in rows if row[7] is None]
     added = rows[len(members) + len(own) :]
     left = max(DEVICE_SHOWN - len(members), 0)
@@ -810,7 +824,9 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     past_review, poll_only, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or,
     when a session asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in
     `past_review` of the same form, and every other one the hub refused before ADR-4463, a rerun as well, in `poll_only`
-    of the same form with `rerun` and `by_admin`, each in no other list; the page takes the members' first, then the
+    of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the controller
+    compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the organization
+    alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then the
     hub's own and those of `past_review` and `poll_only` (`_page`). A start of the hub's own stands in
     both lists and takes a place in each, so all six
     together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
@@ -835,11 +851,14 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
             break
         start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
         start["created_at"] = format_time(row[10])
-        rerun, session, passed, added, by_admin = row[13:18]
+        rerun, session, passed, outside, by_admin = row[13:18]
+        added = outside or by_admin
         if rerun or passed or added:
             of_wg = {**start, "wg_id": str(row[2]), "checks": list(row[6])}
             if added and not passed:
-                polled.append({**of_wg, "rerun": rerun, "by_admin": by_admin})
+                # a controller from before `outside` compares no workgroup of a start `by_admin`
+                marks = {"rerun": rerun, "by_admin": by_admin and not outside, "outside": outside}
+                polled.append({**of_wg, **marks})
             else:
                 (past if passed else by_session if session else reruns).append(of_wg)
             continue
@@ -900,6 +919,32 @@ def end(
         unchanged()
         return {"state": state, "automatic": known[7] is None}
     raise HubError("conflict", detail={"reason": "ended"})
+
+
+def end_by_hub(connection: Connection, start: UUID, reason: str | None, now: datetime) -> bool:
+    """End one open start of a current head by the hub's own CI controller (`agent_hub.cicontrol`), as `end` does for a
+    device's: `taken`, or `refused` with one of `CONTROLLER_REASONS`. False when it is open no longer."""
+    row = connection.execute(LOCKED, (start,)).fetchone()
+    if row is None or state_of(row, now) != "open":
+        return False
+    state = "taken" if reason is None else "refused"
+    connection.execute(END_BY_HUB, (state, reason, now, start))
+    append_audit(
+        connection,
+        _row(
+            now=now,
+            kind="hub",
+            actor=None,
+            org=cast(UUID, row[1]),
+            wg=cast(UUID, row[2]),
+            target=str(start),
+            event=state,
+            state=state,
+            reason=reason,
+            checks=len(row[6]),
+        ),
+    )
+    return True
 
 
 def outdated(connection: Connection, now: datetime, limit: int) -> list[UUID]:

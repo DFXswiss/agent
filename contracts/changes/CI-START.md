@@ -107,11 +107,13 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   That holds for a member's rerun too: one of a release that only tasks of other workgroups lead is `other_workgroup`, no longer `404` as the addendum of 2026-12-29 says.
 - `common.json`: new reasons `wg_archived`, `not_coordinated`, `no_task` and `other_workgroup` of an error.
 - `common.json`: new optional error detail `wg_id`: the workgroup that bears the checks, beside `other_workgroup`, and the one whose open start is repeated, beside `duplicate`, only for whoever may read it.
-- `api/device-ci-starts.response.json`: new required lists `past_review` and `poll_only` in the form of `reruns`, whose `checks` may be empty (every heavy check), `poll_only` with `rerun` and `by_admin`; each start stands in no other list, and the six lists together hold at most 20.
+- `api/device-ci-starts.response.json`: new required lists `past_review` and `poll_only` in the form of `reruns`, whose `checks` may be empty (every heavy check), `poll_only` with `rerun`, `outside` and `by_admin`; each start stands in no other list, and the six lists together hold at most 20.
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.
+  `outside` (required, since the follow-up #4503) is true for a pull request outside the core repositories, and `by_admin` is false for each of those, whoever gave the start.
+  The controller compares the workgroup of every start of the list but one with `outside` false and `by_admin` true; without the field, from an older hub or runner, it compares that one too.
 - `POST /v1/workgroups/{wg}/ci-starts`: `duplicate` counts no open start this change admits (past the review rule, or by the admin role alone) against a start or rerun with write rights in the workgroup.
 - `api/device-ci-start-post.request.json`, `audit/pr.ci_start.json`: the new reasons `other_workgroup`, `not_from_session` and `repository_not_served`; the last one ends nothing.
-  `pull_request_left` ends an admin's start past the review rule whose pull request the controller saw closed or with another head.
+  `pull_request_left` ends an admin's start past the review rule whose pull request the controller saw closed or with another head, or which it cannot prove to stand, as after its restart.
   `head_not_synced` ends nothing and is shown as `waiting`.
   The reason `archive_not_synced` of the first form is taken back: `400 request_invalid`, which a controller of that form only logs; `audit/pr.ci_start.json` keeps it for older rows.
   Towards an older hub or runner, which refuses them, the controller ends a start of the first two `unknown_check` and reports nothing else.

@@ -1,15 +1,14 @@
 // Volume gate (ADR-086 §4): the open pull request overview of the volume org and its setting (ADR-1516), since the
 // owner's decision of 2026-12-19 the landing page of the one entry "Pull Requests". The seed gives the volume org a
 // setting of the most repositories it may hold (`pull_overview` of `scripts/hub_test_volume.py`), and the lane runs no
-// GitHub reader, so most counts are a dash: the landing page is measured as a calm page with no exception to C2 or C3
-// (owner decision of 2026-12-18) - the chart of the open pull requests over time at its top under its one exception to
-// C6 and C14 (ADR-1516 section 8, ADR-796 section 10), its summary, the filter and the first ten rows -, the sub-page
-// with the whole table, the open pull requests of the first repository (the core repository, whose read the seed keeps
-// current: more than one page), the former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
-// devices at volume.
-// The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one page of ADR-1516 section 12
-// (the feature `pulls_one_page`): each of its lists shows the first ten entries and leads to its list page, every
-// repository of the setting at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
+// GitHub reader, so most repositories are uncounted: the landing page with the chart of the open pull requests over time
+// at its top (its one exception to C6 and C14, ADR-1516 section 8, ADR-796 section 10), the sub-page with the whole
+// table, the open pull requests of the first repository (the core repository, whose read the seed keeps current: more
+// than one page), the former addresses that lead there and the setting page with the long list, beside the org's
+// membership, workgroups and devices at volume.
+// The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the overview of ADR-1516 section 15
+// (the feature `pulls_one_page`): figures that lead to the lists, no pull request itself. Every repository of the
+// setting stands at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
 // `/o/:org/pulls/open` (`list:open-pulls.every`, `list:open-pulls.every.release`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
@@ -39,7 +38,8 @@ const EVERYTHING = '?person=all&age=all';
 
 const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
   primary: (page) => page.getByTestId('open-pulls.title'),
-  ready: (page) => page.getByTestId('open-pulls.empty').or(page.getByTestId('open-pulls.table')),
+  // the hub's stored figures are there
+  ready: (page) => page.locator('[data-testid="pulls.one.figures"][data-counted="true"]'),
 };
 
 const all: Pick<ViewSpec, 'primary' | 'ready'> = {
@@ -48,16 +48,18 @@ const all: Pick<ViewSpec, 'primary' | 'ready'> = {
 };
 
 test('route:/o/:org/pulls', async ({ volume }, info) => {
-  // the first ten open pull requests of the setting's repositories, the feature and the release ones in two lists
-  // (ADR-1516 section 10): the core repository's, whose read the seed keeps current
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
     path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
   });
-  await expect(volume.page.getByTestId('pulls.every.feature').getByTestId('pulls.every.row')).toHaveCount(10);
-  await expect(volume.page.getByTestId('pulls.every.feature.overview.show-all')).toBeVisible();
-  await expect(volume.page.getByTestId('pulls.every.release')).toBeVisible();
+  // figures only, no pull request; the seed's two open release pull requests are the core repository's. The figure is the
+  // one of the kinds: "release" is a next step as well
+  const page = volume.page;
+  const releases = page.getByTestId('pulls.one.kinds').locator('[data-testid="pulls.count"][data-id="release"]');
+  await expect(releases).toHaveAttribute('data-count', '2');
+  await expect(page.getByTestId('pulls.every.row')).toHaveCount(0);
+  await expect(page.getByTestId('pulls.item')).toHaveCount(0);
 });
 
 test('route:/o/:org/pulls/open', async ({ volume }, info) => {

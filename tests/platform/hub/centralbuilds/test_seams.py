@@ -77,7 +77,7 @@ def test_the_check_for_kept_builds_runs_two_statements_that_both_read_through_an
         with monkeypatch.context() as patched:
             patched.setattr(psycopg.Connection, "execute", seen)
             assert store.unfinished(connection, ordering=False)
-        assert ran == [(build_rules.NEWEST, None), (store.NEWEST, ([RULE_ID],))]
+        assert ran == [(build_rules.NEWEST, ()), (store.NEWEST, ([RULE_ID],))]
         for setting in ("enable_seqscan", "enable_bitmapscan"):  # the tables of this test are small
             connection.execute(f"SET LOCAL {setting} = off")
         rules, builds = (

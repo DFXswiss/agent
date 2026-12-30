@@ -154,6 +154,8 @@ function LanesList() {
       back={{ to: `${boardPath}${boardSearch(params)}`, label: t('board.page.back') }}
       listId="topic.board.lanes"
       items={items}
+      // the sprint and the quick filters of the board narrow the list outside the shell; the hub counts each lane
+      narrowedBy={`${sprint ?? ''} ${query ?? ''}`.trim()}
       getKey={keyOf}
       Row={Row}
       sorts={sorts}
