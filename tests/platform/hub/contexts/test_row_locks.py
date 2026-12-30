@@ -18,8 +18,11 @@ cannot show an update that upgrades a held lock by changing a key: `boards/test_
 from __future__ import annotations
 
 import ast
+import functools
+import io
 import re
 import time
+import tokenize
 import traceback
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -122,9 +125,8 @@ _STRENGTH = re.compile(r"\bFOR \{\w+\}")
 _LOCK = re.compile(r"\bFOR UPDATE\b")
 _OF = re.compile(r"(?:\s|\x01|FOR|NO|KEY|UPDATE)*\bOF\b((?:\s*\w+)?(?:\s*,\s*\w*)*)")
 """The `OF` list of a lock clause, from the clause on (`\\x01`: `GAP`)."""
-_TABLE = re.compile(
-    r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
-)
+_TABLE = re.compile(r"\bhub\.(\w+)(?:\s+(?:AS\s+)?([a-z_]\w*))?")
+"""A table and its alias: the hub writes the words of SQL in capitals and an alias in small letters."""
 _CODE = re.compile(r"^\s*(?:f?[\"']|\+ |[A-Za-z_]\w* \+ f?\"|.*\bexecute\(|.*= f?\"|.*\(f?\")")
 """A line that continues an SQL text upwards (a string literal, a concatenation, also one that starts with a constant
 as in `_KEPT + "..."`, the call that starts it)."""
@@ -137,6 +139,10 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
 
 GAP = "\1"
 """What stands in an SQL text where the source does not show it: a local name, an imported constant, a call."""
+_PLACE = re.compile(r"(?<!')\{\w*\}(?!')")
+"""A place `str.format` fills (`{}`, `{table}`), not the empty JSON `'{}'`."""
+_FILLED = re.compile(r"((?<!DISTINCT )\b(?:FROM|JOIN|OF)\s+\(?\s*|\bhub\.)%s")
+"""A name the `%` operator fills: a value of a statement (`%s`) never stands there."""
 _HERE = "\2"
 """The place of the lock clause while its statement is read."""
 
@@ -145,7 +151,7 @@ def _text(node: ast.AST, constants: dict[str, str]) -> str | None:
     """The SQL text of a constant's value: a string, an f-string, a sum, a constant; `GAP` for a part the module does
     not show, None for a value without any text."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return re.sub(r"\{\w+\}", GAP, node.value)  # a place `str.format` fills
+        return _PLACE.sub(GAP, node.value)
     if isinstance(node, ast.JoinedStr):
         parts = [_text(part, constants) for part in node.values]
         return "".join(GAP if part is None else part for part in parts)
@@ -204,7 +210,7 @@ def _literal(code: str, at: int, quote: str, constants: dict[str, str]) -> tuple
             found.append(code[at])
             at += 2
         elif code[at] == "{" and (end := _brace(code, at)) > 0:
-            found.append(_sql(code[at + 1 : end], constants))
+            found.append(GAP if _PLACE.match(code, at) and end == at + 1 else _sql(code[at + 1 : end], constants))
             at = end + 1
         else:
             found.append(code[at])
@@ -236,15 +242,32 @@ def _sql(code: str, constants: dict[str, str]) -> str:
     return "".join(found)
 
 
+@functools.cache
+def _opened(source: str) -> dict[int, int]:
+    """The lines (from 0) that start inside a string literal of several lines, each with the line that opens it."""
+    opened: dict[int, int] = {}
+    starts: list[int] = []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        kind = tokenize.tok_name[token.type]
+        first, last = token.start[0] - 1, token.end[0] - 1
+        if kind == "FSTRING_START":
+            starts.append(first)
+        elif kind == "FSTRING_END":
+            first = starts.pop()
+        if kind in ("STRING", "FSTRING_END"):
+            opened |= dict.fromkeys(range(first + 1, last + 1), first)
+    return opened
+
+
 def _statement(lines: list[str], index: int, column: int, constants: dict[str, str]) -> tuple[str, str]:
-    """The SQL text before a lock clause and from it on: the lines from the one that starts the statement to the
-    clause's line, and two more, for an `OF` list may go on there."""
-    start = index
+    """The SQL text before a lock clause and from it on: the lines from the one that starts the statement, or opens the
+    string literal the clause stands in, to the clause's line, and ten more, for an `OF` list may go on there."""
+    start = _opened("\n".join(lines)).get(index, index)
     while start > 0 and index - start < 15 and _CODE.match(lines[start - 1]) and "execute(" not in lines[start]:
         start -= 1
     line = lines[index][:column] + _HERE + lines[index][column:]
-    code = "\n".join([*lines[start:index], line, *lines[index + 1 : index + 3]])
-    before, _here, after = _sql(code, constants).partition(_HERE)
+    code = "\n".join([*lines[start:index], line, *lines[index + 1 : index + 11]])
+    before, _here, after = _FILLED.sub(rf"\1{GAP}", _sql(code, constants)).partition(_HERE)
     return before, after
 
 
@@ -335,7 +358,12 @@ def offenders(
 ) -> list[str]:
     """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`, or
     whose locked table the scan cannot tell (not listed in `SEEN`). Every code line counts, not docstrings and
-    comments; module constants a statement names are read as their SQL (`_TASK + " FOR UPDATE"`)."""
+    comments; module constants a statement names are read as their SQL (`_TASK + " FOR UPDATE"`).
+
+    Both scans read source text and are no parser of SQL. They pass silently: a join word or a table given at run time
+    beside a known table in the statement's own `FROM`, without `OF`; a name the `%` operator fills anywhere but after
+    `FROM`, `JOIN`, `OF` or `hub.`; a part given at run time right behind an `OF` list (`OF c{more}`); and a `FOR
+    UPDATE` split over two literals or lines."""
     found: list[str] = []
     for path in sorted(root.rglob("*.py")):
         name = path.relative_to(root).as_posix()
@@ -443,7 +471,24 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c, {kind} k) t"\n'
         '              " ON true FOR UPDATE OF t")\n'
         '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c JOIN hub.{kind} k"\n'
-        '              " ON true) t ON true FOR UPDATE")\n',
+        '              " ON true) t ON true FOR UPDATE")\n'
+        "def j(c, kind):\n"
+        '    c.execute("""\n'
+        "        SELECT t.id\n"
+        "          FROM hub.task t JOIN hub.org o ON o.id = t.org_id\n"
+        "         WHERE t.id = %s FOR UPDATE OF t\n"
+        '    """, (x,))\n'
+        '    c.execute(f"""SELECT 1 FROM hub.task\n'
+        '        WHERE id = %s FOR UPDATE SKIP LOCKED""", (x,))\n'
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.credential) held WHERE EXISTS (SELECT 1 FROM hub.task held"\n'
+        '              " WHERE held.id = %s FOR UPDATE OF held)", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c JOIN %s k ON true) t"\n'
+        '              " ON true FOR UPDATE OF t" % kind)\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN ({}) t ON true FOR UPDATE".format(kind))\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN hub.task t ON true FOR UPDATE OF"\n'
+        "              # why\n"
+        "              # the task\n"
+        '              " t", (x,))\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -488,7 +533,19 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute("SELECT 1 FROM (SELECT id FROM hub.task) t WHERE EXISTS (SELECT 1 FROM hub.credential t"\n'
         '              " WHERE t.id = %s FOR UPDATE OF t)", (x,))\n'
         '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c WHERE EXISTS"\n'
-        '              f" (SELECT 1 FROM {kind})) t ON true FOR UPDATE OF t")\n',
+        '              f" (SELECT 1 FROM {kind})) t ON true FOR UPDATE OF t")\n'
+        "def k(c):\n"
+        '    c.execute("""SELECT c.id\n'
+        "        FROM hub.credential c JOIN hub.task t ON t.id = c.task_id\n"
+        '        WHERE c.id = %s FOR UPDATE OF c""", (x,))\n'
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.task) held WHERE EXISTS (SELECT 1 FROM hub.credential held"\n'
+        '              " WHERE held.id = %s FOR UPDATE OF held)", (x,))\n'
+        "    c.execute(\"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c WHERE c.facts <> '{}'\"\n"
+        '              " AND c.kind IS DISTINCT FROM %s) t ON true FOR UPDATE OF t", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR UPDATE OF"\n'
+        "              # why\n"
+        "              # no task\n"
+        '              " c", (x,))\n',
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
@@ -503,7 +560,8 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
     # columns, `workplace.store._COLUMNS`), of a `WITH`, or of a derived table the `OF` leaves out
     # Last: a constant that ends inside a parenthesis is read in its place, a derived table of a local text fails, a
     # comment between two literals is no SQL, and an `OF` list goes on in the next literal or fails; an alias is the one
-    # of the lock's own level, and a derived table with a part the source does not show fails beside its known table
+    # of the lock's own level, and a derived table with a part the source does not show fails beside its known table;
+    # a text in triple quotes is read from its opening, an alias may be long, a table `%` or `str.format` fills fails
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -534,6 +592,12 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:52",
         "bad.py:54",
         "bad.py:56",
+        "bad.py:61",
+        "bad.py:64",
+        "bad.py:66",
+        "bad.py:68",
+        "bad.py:69",
+        "bad.py:70",
     ]
 
 
@@ -1063,7 +1127,11 @@ class LockOrder:
 
     def statements(self) -> list[tuple[str, int, int]]:
         """`(file, line, column)` of every lock clause and plain update of a row of `ORDERED` (not in
-        `sessions/taskstate.py`, which keeps the order itself), read as `offenders` reads a statement."""
+        `sessions/taskstate.py`, which keeps the order itself), read as `offenders` reads a statement.
+
+        It passes a clause without any table the source shows (`UNKNOWN`), where `offenders` fails: one handed to a
+        helper (`automation.store.find`) or added to a local text (`failover.sweep._live`, which locks sessions and
+        whose callers hold the audit lock)."""
         found = []
         for name, lines in self.files.items():
             if name == "sessions/taskstate.py":
@@ -1176,7 +1244,18 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         '    c.execute("SELECT 1 FROM (SELECT id FROM hub.task) t WHERE EXISTS (SELECT 1 FROM hub.credential t"\n'
         '              " WHERE t.id = %s FOR NO KEY UPDATE OF t)", (x,))\n'
         '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c WHERE EXISTS"\n'
-        '              f" (SELECT 1 FROM {kind})) t ON true FOR NO KEY UPDATE OF t")\n',
+        '              f" (SELECT 1 FROM {kind})) t ON true FOR NO KEY UPDATE OF t")\n'
+        "def tripled(c, kind):\n"
+        '    c.execute("""\n'
+        "        SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE\n"
+        '    """, (x,))\n'
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.credential) held WHERE EXISTS (SELECT 1 FROM hub.task held"\n'
+        '              " WHERE held.id = %s FOR NO KEY UPDATE OF held)", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN ({}) t ON true FOR NO KEY UPDATE".format(kind))\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN (%s) t ON true FOR NO KEY UPDATE" % kind)\n'
+        '    c.execute("""SELECT c.id\n'
+        "        FROM hub.credential c JOIN hub.task t ON t.id = c.task_id\n"
+        '        WHERE c.id = %s FOR NO KEY UPDATE OF c""", (x,))\n',
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
@@ -1184,8 +1263,9 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
     # table names; `removed` deletes a session's row without the lock; `derived` locks the rows of a derived table,
     # through a constant and by itself, and none of the scalar subquery; `placed` locks through a constant that ends
     # inside a parenthesis, a derived table of a local text, one after a comment and one an `OF` names a line later;
-    # `scoped` locks a task whose alias an outer derived table has too, and a derived table that is shown in part
-    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58)
+    # `scoped` locks a task whose alias an outer derived table has too, and a derived table that is shown in part;
+    # `tripled` locks in a text in triple quotes, by a long alias and in tables filled at run time
+    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58, 65, 68, 69, 70)
     writes = [f"writes.py:{line}" for line in lines]
     assert graph.unordered(()) == ["locks.py:5", *writes]
     assert graph.unordered([("writes.py", "late")]) == writes
