@@ -558,7 +558,9 @@ describe('audit slice', () => {
     expect(key).not.toBe(viewKey(ORG, NO_FILTERS));
     const seqs = () => auditView(t.store.getState().audit, key).rows.map((row) => row.seq);
     t.client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) =>
-      target.includes('before=') ? page([auditRow(3, T0 + 2)], null) : page([auditRow(1, T0), auditRow(2, T0 + 1)], 'c'),
+      target.includes('before=')
+        ? page([auditRow(3, T0 + 2)], null)
+        : page([auditRow(1, T0), auditRow(2, T0 + 1)], 'c'),
     );
     await loadAudit(t.context, ORG, NO_FILTERS, false, undefined, order);
     await loadAudit(t.context, ORG, NO_FILTERS, true, undefined, order);

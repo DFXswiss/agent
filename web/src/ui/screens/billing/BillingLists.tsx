@@ -175,7 +175,8 @@ export function BillingDaysScreen() {
       items={items}
       getKey={usageKey}
       Row={UsageRow}
-      text={usageText}    />
+      text={usageText}
+    />
   );
 }
 
@@ -202,7 +203,8 @@ export function BillingWorkgroupsScreen() {
       items={items}
       getKey={usageKey}
       Row={UsageRow}
-      text={usageText}    />
+      text={usageText}
+    />
   );
 }
 
@@ -233,7 +235,8 @@ export function BillingPeopleScreen() {
       items={items}
       getKey={usageKey}
       Row={UsageRow}
-      text={usageText}      rowAttributes={personAttributes}
+      text={usageText}
+      rowAttributes={personAttributes}
     />
   );
 }
@@ -274,7 +277,8 @@ export function BillingCreditsScreen() {
       items={pages.rows ?? NO_CREDITS}
       getKey={creditKey}
       Row={CreditRow}
-      text={text}    />
+      text={text}
+    />
   );
 }
 
@@ -309,7 +313,8 @@ export function BillingPricesScreen() {
       items={pages.rows ?? NO_PRICES}
       getKey={priceKey}
       Row={ModelPriceRow}
-      text={priceKey}    />
+      text={priceKey}
+    />
   );
 }
 
@@ -385,7 +390,8 @@ export function MarketPricesScreen() {
       items={items}
       getKey={marketItemKey}
       Row={MarketRow}
-      text={marketText}      rowAttributes={marketAttributes}
+      text={marketText}
+      rowAttributes={marketAttributes}
     />
   );
 }

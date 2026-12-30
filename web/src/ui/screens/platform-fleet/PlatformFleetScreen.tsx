@@ -2339,9 +2339,11 @@ export function PlatformFleetVmsScreen() {
   );
   const sorts = useMemo(
     () =>
-      (['kind', 'memory'] as const).map(
-        (id): SortDef<VmItem> => ({ id, label: t(`platform-fleet.vms.sort.${id}`), compare: asGiven }),
-      ),
+      (['kind', 'memory'] as const).map((id): SortDef<VmItem> => ({
+        id,
+        label: t(`platform-fleet.vms.sort.${id}`),
+        compare: asGiven,
+      })),
     [t],
   );
   const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);

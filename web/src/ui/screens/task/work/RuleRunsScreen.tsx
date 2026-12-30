@@ -79,7 +79,12 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
     items,
     itemKey,
     { given: 'newest', back: true, name: itemName },
-    { hasMore: read.next !== null, loading: read.status === 'loading', failed: read.status === 'error', loadMore: readOn },
+    {
+      hasMore: read.next !== null,
+      loading: read.status === 'loading',
+      failed: read.status === 'error',
+      loadMore: readOn,
+    },
   );
   const failedFirst = read.status === 'error' && read.items.length === 0;
   return (

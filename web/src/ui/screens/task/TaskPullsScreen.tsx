@@ -13,7 +13,15 @@ import { storedTotal } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, linkPaging, LinkRow, LinkState, PULLS_MAX_ROWS } from '../../pulls/LinkList';
+import {
+  type LinkEntry,
+  LinkError,
+  linkKey,
+  linkPaging,
+  LinkRow,
+  LinkState,
+  PULLS_MAX_ROWS,
+} from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { sameValue } from '../members/lists';

@@ -827,7 +827,8 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
   const key = viewKey(org, filters, limit, order?.sort);
   const ordered = useStore((s) => s.audit.ordered[org] === true, app.store);
   const sorts = useMemo(
-    () => [NEWEST, OLDEST].map((id): SortDef<AuditItem> => ({ id, label: t(`calm.list.sort.${id}`), compare: asGiven })),
+    () =>
+      [NEWEST, OLDEST].map((id): SortDef<AuditItem> => ({ id, label: t(`calm.list.sort.${id}`), compare: asGiven })),
     [t],
   );
   const view = useStore((s) => auditView(s.audit, key), app.store);
