@@ -468,7 +468,9 @@ def test_the_first_page_names_what_github_says_the_default_branch_contains() -> 
     assert (unnamed.default_tip, unnamed.contained) == (None, ())
     assert graphql.ancestry({"target": {"oid": "x"}, "base0": compared("BEHIND", bases[0])}, bases[:1]) == (None, ())
     assert graphql.ancestry(None, bases) == (None, ())
-    later = graphql.parse_page(page_answer(defaultBranchRef=default), first=False, guard=False, branches=(), bases=bases)
+    later = graphql.parse_page(
+        page_answer(defaultBranchRef=default), first=False, guard=False, branches=(), bases=bases
+    )
     assert (later.default_tip, later.contained) == (None, ())
 
 

@@ -1019,16 +1019,23 @@ There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-30: GitHub answers the ancestry of the default branch, the hub derives none
 
-Review 2 of #4440 (rejected) found that the line of the default branch could still count a proof against a head the branch no longer had: rows of the hub of before made a false line (a late A->B and an A->C after the rewind B->A), the gap check compared GitHub's `delivered_at` with the hub's clock, a repository created again under its name with another GitHub ID inherited the line, the tip of a default branch renamed to one the hub does not list was never asked, pushes every five seconds with answers six seconds behind never let a read match, and this decision record named a rule the code did not follow.
+Review 2 of #4440 (rejected) found that the line of the default branch could still count a proof against a head the branch no longer had.
+Rows of the hub of before made a false line (a late A->B and an A->C after the rewind B->A), and the gap check compared GitHub's `delivered_at` with the hub's clock.
+A repository created again under its name with another GitHub ID inherited the line, and the tip of a default branch renamed to one the hub does not list was never asked.
+Pushes every five seconds with answers six seconds behind never let a read match, and this decision record named a rule the code did not follow.
 Rebuilding the branch's history from deliveries, clocks and rows cannot be made sound, so the hub no longer rebuilds it (hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`).
 
 **The rule.**
 A row of `hub.core_head_write` counts only when GitHub's answer of the hub's newest read names its `base_sha` contained in the default branch, and nothing since may mean that the branch went back:
 
-1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }` for the bases the proofs of the open pull requests rest on (`heads.wanted`, the owners' newest rows over their ways back, the newest first, at most `heads.BASES_MAX` = 50); a base is contained when the status is `BEHIND` or `IDENTICAL`, `aheadBy` is 0, `headTarget` is exactly the base and `baseTarget` exactly the tip the same answer names;
+1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }`
+   for the bases the proofs of the open pull requests rest on (`heads.wanted`, the owners' newest rows over their ways back, the newest first, at most `heads.BASES_MAX` = 50);
+   a base is contained when the status is `BEHIND` or `IDENTICAL`, `aheadBy` is 0, `headTarget` is exactly the base and `baseTarget` exactly the tip the same answer names;
 2. `hub.core_repo` keeps that answer of the newest read: the hub's time before it asked (`ancestry_read_at`), GitHub's ID (`ancestry_github_id`), the default branch (`ancestry_branch`), its tip (`ancestry_tip`) and the contained bases (`ancestry_bases`); an older read never replaces a newer one;
 3. `hub.core_head_chain` counts the answer only for the repository's current GitHub ID and default branch, while the newest doubt (`ancestry_doubt_at`) and every gap of a push the hub never stored (`hub.gh_delivery_gap` of the repository's ID, of none, or of an ID no repository of the hub has, by `listed_at`) are older than a minute before the read began (`heads.STALE_S`);
-4. a doubt is the hub's time of a push to the default branch that is not a plain forward push (forced, deleted, created), of any push whose repository has another GitHub ID than the hub keeps, of a row in doubt the hub of before still writes during the rollout (trigger `core_default_head_doubt`), and of a read that names another default branch than the hub kept (a forced push of the new branch delivered before it was compared with the old name).
+4. a doubt is the hub's time of a push to the default branch that is not a plain forward push (forced, deleted, created), of any push whose repository has another GitHub ID than the hub keeps,
+   of a row in doubt the hub of before still writes during the rollout (trigger `core_default_head_doubt`),
+   and of a read that names another default branch than the hub kept (a forced push of the new branch delivered before it was compared with the old name).
 
 A plain forward push voids nothing: it only adds ancestors.
 Every doubt means no exemption until the next read, and that read alone gives it back; nothing is derived from earlier rows, and only the hub's clock is compared with the hub's clock.

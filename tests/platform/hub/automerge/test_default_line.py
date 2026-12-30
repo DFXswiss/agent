@@ -127,9 +127,8 @@ class Hub:
     def doubted(self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int) -> None:
         """The new hub's hand-off of a push delivery (`handoff._push`: plain is `forced` false with both heads)."""
         plain = forced is False and before is not None and after is not None
-        values = {"branch": branch, "plain": plain, "github_id": github_id, "now": self.now()}
         with storing(self.desk.hub.pool) as connection:
-            heads.doubted(connection, self.repo, **values)
+            heads.doubted(connection, self.repo, branch=branch, plain=plain, github_id=github_id, now=self.now())
 
     def old_hub(self, branch: str, plain: bool, sha: str | None) -> None:
         """The hub of before kept a delivery of its default branch in `hub.core_default_head`: in doubt (no line) unless
@@ -153,7 +152,7 @@ class Hub:
         self.desk.execute(
             "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
             " repository_id) VALUES ('app:agent', %s, 'push', 502, 'failed', %s, %s, %s)",
-            uuid7().hex,
+            str(uuid7()),
             self.now() + timedelta(seconds=skew),
             self.now(),
             github_id,
@@ -162,9 +161,17 @@ class Hub:
     def answered(self, began: Any, github_id: int, branch: str, tip: str, contained: list[str]) -> bool:
         """The reader kept a read that began at `began` (`reader._write_first`: `heads.answered` at the hub's time now,
         then the repository's row)."""
-        values = {"github_id": github_id, "branch": branch, "tip": tip, "bases": contained}
         with storing(self.desk.hub.pool) as connection:
-            found = heads.answered(connection, self.repo, began=began, now=self.now(), **values)
+            found = heads.answered(
+                connection,
+                self.repo,
+                github_id=github_id,
+                branch=branch,
+                tip=tip,
+                bases=contained,
+                began=began,
+                now=self.now(),
+            )
             connection.execute(
                 "UPDATE hub.core_repo SET default_branch = %s, github_id = %s WHERE id = %s",
                 (branch, github_id, self.repo),
@@ -273,7 +280,7 @@ class Run:
         """GitHub delivers a push of the default branch: on time, late, doubled, or lost (found by the ledger later,
         with GitHub's time an hour ahead or behind, or never found)."""
         world, rng = self.world, self.rng
-        data = {"branch": world.branch, "before": before, "after": after, "forced": forced}
+        data: dict[str, Any] = {"branch": world.branch, "before": before, "after": after, "forced": forced}
         data |= {"github_id": world.github_id, "step": step}
         fate = rng.random()
         if fate < 0.55:

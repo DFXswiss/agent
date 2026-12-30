@@ -21,7 +21,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -330,12 +330,20 @@ def test_the_hand_off_and_the_reader_of_one_repository_in_two_sessions(
                 for number in range(200):
                     began = scene.clock() + timedelta(seconds=number + 1)
                     with connection.transaction():
-                        waits(
-                            read_waits,
-                            lambda b=began: heads.answered(
-                                connection, repo, github_id=4242, branch="develop", tip=A, bases=[A], began=b, now=b
-                            ),
-                        )
+
+                        def answer(began: datetime = began) -> bool:
+                            return heads.answered(
+                                connection,
+                                repo,
+                                github_id=4242,
+                                branch="develop",
+                                tip=A,
+                                bases=[A],
+                                began=began,
+                                now=began,
+                            )
+
+                        waits(read_waits, answer)
                         connection.execute("UPDATE hub.core_branch SET read_at = %s WHERE repo_id = %s", (began, repo))
         except BaseException as error:  # reported by the test below
             failures.append(error)
