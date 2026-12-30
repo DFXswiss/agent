@@ -24,7 +24,9 @@ const RANKS = ['conflict', 'untold', 'stopped', 'checking', 'clean', 'ended'] as
 export function needRank(link: PullLink): number {
   const kept = link.watch?.state;
   const rank = (name: (typeof RANKS)[number]) => RANKS.indexOf(name);
-  if (endedOf(link) !== null || kept === 'merged' || kept === 'closed') return rank('ended');
+  // a kept end counts only where the hub sends no state of its own: a pull request opened again keeps it for a while
+  const keptEnd = link.state === undefined && (kept === 'merged' || kept === 'closed');
+  if (endedOf(link) !== null || keptEnd) return rank('ended');
   if (kept === 'conflict') return rank('conflict');
   if (link.untold !== undefined) return rank('untold');
   if (link.autoMerge?.state === 'stopped') return rank('stopped');

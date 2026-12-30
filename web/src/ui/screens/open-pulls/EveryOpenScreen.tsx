@@ -65,8 +65,13 @@ export function EveryOpenScreen() {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
   const { org } = useParams() as { readonly org: string };
-  const [kindValue] = useQueryParam(KIND_KEY);
+  const [kindValue, setKind] = useQueryParam(KIND_KEY);
   const kind = KINDS.find((id) => id === kindValue) ?? 'all';
+  // `all` in a typed address is no choice of the filter "Kind" but no filter: the address loses it, so no chip names it
+  const noKind = kindValue === 'all';
+  useEffect(() => {
+    if (noKind) setKind(null, 'effect');
+  }, [noKind, setKind]);
   const release = kind === 'release';
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();

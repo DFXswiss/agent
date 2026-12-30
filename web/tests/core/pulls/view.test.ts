@@ -251,6 +251,18 @@ describe('displayOf', () => {
     expect(displayOf(REF, null, merged, kept)).toMatchObject({ kind: 'ended', state: 'merged', at: null });
     expect(readsByItself(merged, kept)).toBe(false);
   });
+
+  it("lets the hub's stored state win over an outcome a device reported before", () => {
+    const closed = { outcome: 'closed' as const, outcomeAt: 'at' };
+    // opened again, or not known any more: no end, and the row says what the hub stores
+    const open = { ...closed, createdAt: 'linked', state: 'open' as const, stateReason: null };
+    expect(endedOf(open)).toBeNull();
+    expect(displayOf(REF, null, endedOf(open), null, storedOf(open))).toMatchObject({ kind: 'kept', state: 'open' });
+    expect(endedOf({ ...closed, state: 'unknown', stateReason: 'read_failed' })).toBeNull();
+    // the same end has the time of the outcome; a merge the hub knows of a link reported closed has none
+    expect(endedOf({ ...closed, state: 'ended', stateReason: 'closed' })).toEqual({ outcome: 'closed', at: 'at' });
+    expect(endedOf({ ...closed, state: 'ended', stateReason: 'merged' })).toEqual({ outcome: 'merged', at: null });
+  });
 });
 
 let seq = 0;

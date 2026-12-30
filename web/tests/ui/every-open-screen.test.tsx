@@ -139,6 +139,17 @@ describe('the list page', () => {
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Feature pull requests');
   });
 
+  it('takes "all" as the kind of a typed address for no filter: no chip, and the address loses it', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?kind=all&onext=session`);
+    await screen.findByTestId('pulls.every.row');
+    await waitFor(() => expect(router.state.location.search).toBe('?onext=session'));
+    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=2');
+    const chips = [...document.querySelectorAll<HTMLElement>('[data-testid$=".chip"]')];
+    expect(chips.map((chip) => chip.dataset.key)).toEqual(['onext']);
+  });
+
   it('names the workgroup whose list a chosen person has, and leaves it out without a person', async () => {
     const t = await taskWorld();
     const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));

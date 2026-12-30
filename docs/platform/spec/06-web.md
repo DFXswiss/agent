@@ -347,7 +347,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: pull requests of a workgroup, a secondary page of the one entry "Pull Requests" (owner decision of 2026-12-19): the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6); `/o/:org/pulls?people=1` of before is replaced by the default workgroup's `/o/:org/w/:wg/pulls?people=1`
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/all`
-  - Screen: its full list: every open pull request linked to a task of the workgroup with search, the filters age, responsible person, merge state and auto-merge and three orders, the newest first by default (§5.6);
+  - Screen: its full list: every open pull request linked to a task of the workgroup with search, the filters age, responsible person, merge state and auto-merge and three orders, the newest first by default while `pulls_one_page` is on, else what needs action first (§5.6);
     with `?held=unknown` the linked pull requests whose state the hub does not know, each with its reason, and `&reason=` for one reason (ADR-1516 section 15);
     with `?list=involved&epoch=&tag=` every task that worked on the link of that epoch and tag, for a link that names no pull request here (ADR-650)
   - Right: wg:read (link, fix: wg:write)
@@ -4142,7 +4142,8 @@ Beside the repositories, on the phone below them, stand the three newest nights 
   It then says how many linked pull requests have an unknown state, as a link to `?held=unknown`, which lists them with their reason (`state_reason`) and the filter "Why" (`?reason=not_core|not_tied|not_read_yet|read_failed`); they stand in no list and no figure of open pull requests (contracts/changes/PULLS-LINK-STATES.md).
   The filters are "Age" (`?age=stale`: older than 24 hours, the hub's `stale`), "Responsible" (`?person=mine|nobody|<user>`), "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`).
   "Age" stands in the bar, the other three behind "More filters"; a filtered list is an address that can be kept and sent.
-  The orders are "Newest first" (the default), "Oldest first" (`?sort=oldest`) and "Needs action first" (`?sort=need`), by the time GitHub opened the pull request (`opened_at`), else the link's `created_at`.
+  The orders are "Newest first", "Oldest first" (`?sort=oldest`) and "Needs action first", by the time GitHub opened the pull request (`opened_at`), else the link's `created_at`.
+  While `pulls_one_page` is on "Newest first" is the default and the other is `?sort=need`; with it off "Needs action first" is the default and the other is `?sort=newest`.
   While a filter or "Oldest first" is set the page reads every page of the open list (only open pull requests), so a figure and the filtered list it leads to agree and the oldest pull requests are among the rows.
   After a link or an unlink on the page it reads the hub's figures anew (the first page of one row); the client computes no figure.
   Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`, `core/tasks/people.ts`).
@@ -4155,8 +4156,9 @@ Beside the repositories, on the phone below them, stand the three newest nights 
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row has the same four columns as a row of `/o/:org/pulls/open`, and its actions after them (`ui/pulls/columns.tsx`, ADR-1516 section 15): the pull request, "State and what blocks it", "What happens next" and "Opened"; on a phone they stand below each other in this order.
   The first column holds `owner/name#n` as the link to GitHub, the title, the author, the task and the responsible person; the task is left out in the task's own tab.
-  Below them stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict and "Details".
-  The second column holds the state in words with its tone, the conflict state and the checks; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.
+  Its title opens "Details", and below them stands what asks for a step.
+  The second column holds the state in words with its tone and the conflict state; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.
+  Below them in the same column stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence and the review verdict.
   The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" only where the hub says that the time is GitHub's (`opened_known`), and "Linked …" else.
   Every state word, check and error text wraps inside its column, at every width.
   A link the hub stores as `ended` shows as merged or closed, never with a merge state kept from before.
@@ -4179,7 +4181,7 @@ Beside the repositories, on the phone below them, stand the three newest nights 
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
   `pulls.link.close`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
-  `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`; `.time`), `pulls.person`
+  `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-kind`: `opened` or `linked`; `.time`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
   `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
   (`.toggle`, `.panel`, `.overview` with `.show-all`, `.table`, `.link` with `data-person`), `pulls.people` (`.title`, `.back`, `.count`,
