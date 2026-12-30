@@ -4155,6 +4155,9 @@ wipe never changes the identity (legacy rule).
     Runner migration `20261230062000_operation_pull_branch` (#4461): partial index `operation_pull_branch` (`lower(params->>'repo')`, the branch a row names, `contexts.store.BRANCH_OF`) WHERE `state` = `succeeded` AND `type` IN (`github.create_pull_request`,`github.get_pull_request`,`github.merge_base`), the candidates of a branch.
     The branch is `params->>'head'` of a creation, `result->'head'->>'ref'` of a read and `result->>'branch'` of a merge preparation.
     Partial index `operation_pull_prepared` (`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.merge_base`, the merge preparations of a candidate.
+    Runner migration `20261230131500_operation_pull_seen` (Review 2 of #4461): partial index `operation_pull_named` (`lower(params->>'repo')`, `contexts.store.BRANCH_OF`, `contexts.store.NUMBER_OF`, `task_id`) on the rows of `operation_pull_branch` whose number is a JSON number, the candidates of a branch, one index step per number.
+    Partial index `operation_pull_seen` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's branch, state and head repository ID with '' for none, `task_id`, `created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`,`github.merge_base`) and a JSON number.
+    It serves the rows of a candidate, a long history by its classes (`contexts.store.ENOUGH`).
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`
