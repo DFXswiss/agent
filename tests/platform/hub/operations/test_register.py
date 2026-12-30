@@ -508,8 +508,8 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
-    # ADR-2852 (migration `20261230102058_measuring_nights`): a night in which a measured core repository got no run, with
-    # the reason, no pull request
+    # ADR-2852 (migration `20261230102058_measuring_nights`): a night in which a core repository
+    # got no measuring run, with the reason, no pull request
     "measuring_night",
     # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
     # class and who wrote it - with the text sealed in the operation's event, no pull request state
