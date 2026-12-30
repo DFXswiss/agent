@@ -33,7 +33,8 @@ WARM = 10
 OTHERS = 50_000
 LINKS = 200
 """The task links of the measured pull request, each of a task that was released once and taken back but the last."""
-REPO, NUMBER = "example-org/timed", 7
+OWNER, NAME, NUMBER = "example-org", "timed", 7
+"""Apart, so that `scripts/measure_response_time.py` finds the route in the path below."""
 TASKS = f"""
 WITH made AS (
   INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
@@ -66,7 +67,7 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     hub = desk.hub
     seed = Seed(hub.pool, desk.org, hub.clock())
-    repo = seed.repo(REPO)
+    repo = seed.repo(f"{OWNER}/{NAME}")
     seed.pull(repo, NUMBER)
     task = seed.task(str(desk.wg), str(scene.admin.id))
     values = {"org": scene.org, "wg": desk.wg, "admin": scene.admin.id, "now": hub.clock(), "repo": repo}
@@ -84,7 +85,7 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     paths = {
-        "pull": f"/v1/orgs/{scene.org}/pulls/{REPO}/{NUMBER}/merge-release",
+        "pull": f"/v1/orgs/{scene.org}/pulls/{OWNER}/{NAME}/{NUMBER}/merge-release",
         "task": f"/v1/tasks/{task}/merge-release",
     }
     measured: dict[str, list[float]] = {}

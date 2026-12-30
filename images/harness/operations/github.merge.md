@@ -13,5 +13,5 @@
   Whether the hub waits for Review 2 (waiting reason `review2`) is a setting of the organization per repository and
   target branch, for every pull request or only for those of admins; only an admin changes it, `agent-platform repo
   merge-rule list` shows it.
-  An admin may release one pull request or one task the same way; without a rule or release both reviews hold the merge.
+  An admin may release one pull request or task alike; without either both reviews hold the merge.
 <!-- switch end -->
