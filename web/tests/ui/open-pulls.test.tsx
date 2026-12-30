@@ -451,7 +451,8 @@ describe('the page "Open pull requests"', () => {
     const way = screen.getByTestId('open-pulls.unreadable.link');
     expect(way).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
     fireEvent.click(way);
-    expect(await screen.findByTestId('open-pulls.all.count')).toHaveAttribute('data-count', '154');
+    // the one number of that page is the hub's total, which counts none of them either
+    expect(await screen.findByTestId('open-pulls.all.total')).toHaveAttribute('data-total', '11175');
     // the page that holds the names leads nowhere for them
     expect(screen.getByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '4');
     expect(screen.queryByTestId('open-pulls.unreadable.link')).toBeNull();
