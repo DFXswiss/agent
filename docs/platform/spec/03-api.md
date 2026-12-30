@@ -6087,17 +6087,27 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `person` needs `form=2`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
+  - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
+    After those of the setting, in its order, follow the coordinated core repositories it does not name, then every covered repository: any other one of a GitHub owner with an active webhook into the hub.
+    Each of these two kinds is by name and holds only repositories the hub read completely at least once; at most 500 repositories in all.
+    They count in `total`, `uncounted`, `figures` and `repos_total` like those of the setting, and an organization without a setting has them alone.
+    Where this section says "the setting" of `open-counts`, `open-list`, `open-all` and `open-history`, it means all of these repositories.
+  - A covered repository's count stays current for 600 seconds after its newest read, or for twice its own reading interval where that is longer (ADR-4518 section 5).
+  - Also in the answer since ADR-4518: `unreadable_total`, the number of repositories the page would show and the hub does not read, and `unreadable`, `[{name, reason}]` by name.
+    `reason` is `archived`, `not_installed` or `forbidden`; none of these repositories is in `repos`, in a total or in `uncounted`.
+    A core repository GitHub refuses is one of them only while the setting does not name it; one it names keeps its place in `repos` with `open` null.
+    Only an admin of the organization gets the names (ADR-3765): `unreadable` is null for every other member, who still gets the number.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
-  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
+  - Query: `repo` (`owner/name` of a repository of `open-counts`, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
   - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next, counted_at}` (read resource `org.pull_open_list`; histogram label `open_list`)
   - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
   - `open` is that count, null while it is null in `open-counts`, and then `pulls` is empty.
-  - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
+  - A repository `open-counts` does not list is `404 not_found`, also one it counts as unreadable; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
   - Auth, right: browser, `org:member`; a route only while the feature `pulls_one_page` is on (contracts/changes/PULLS-EVERY-OPEN.md), off it does not exist.
-  - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` an entry of the setting (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`.
+  - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` a repository of `open-counts` (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`.
   - Its order and pages: `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
   - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
@@ -6106,6 +6116,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.
       A pull request without a first answer is in no list and in no figure yet; `work` is null only from a hub before #4386.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
+    - Of a pull request of a covered repository (ADR-4518) it is always the step `not_core`: the platform shows it and starts nothing on it.
+      The same job works such a row out when the pull request changed or its answer is older than a minute, at most 500 rows in a pass.
   - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
   - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
@@ -6126,7 +6138,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Where `work` is `hidden` it still names this one word, and no session, task or person (ADR-3368).
   - `wg` and `person` keep the pull requests of that scope (the filters of `open-counts`), `person=none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
   - While the feature `pulls_age_filter` is on, `age` takes `24h`, `3d` or `7d` instead (the age filter of the one page below, ADR-1516 section 11).
-  - A repository the setting does not name is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
+  - A repository `open-counts` does not list is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&wg=&person=&form=` **(ADR-1516 sections 8 and 13)**
   - Auth, right: browser, `org:member`
   - Query: `days` 1, 7 or 30 (default 30), else `400 request_invalid` at `/days`; `person` a person's ID or `mine` for the caller (the answer then names the caller's ID), absent for everyone, else `400 request_invalid` at `/person`; either needs `form=2` as in `open-counts`.
@@ -6139,6 +6151,26 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
   - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
   - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.
+  - Also in the answer since ADR-4518: `coverage`, `[{slot, repos}]`, how many repositories the points count.
+    The first entry holds for the start of the window, each later one for the slot from which another number of repositories counts; it is empty while the hub settled no window with it.
+    So a step of the line at such a slot comes from the repositories; a repository counts from its first complete read on, and no earlier slot is counted again.
+- Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
+  - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
+  - Query: `after` (optional), the `next` of the page before, which is the `id` of its last pull request.
+    That pull request may have ended meanwhile, its place stays; an `after` that is malformed or no pull request the hub keeps of the organization is `400 request_invalid` at `/after`.
+  - Answer: `{pulls:[{id, repo, number, title, author, state, draft, base, head, head_sha, mergeable, mergeable_current, ci, review1, review2, read_at, task, task_hidden, display_only}], repos:[{repo, reader, read_error, read_at}], next, more}` (read resource `org.pull_states`; histogram label `states`).
+  - `pulls` is one page of at most 100 open pull requests of the listed core repositories and the covered ones, as the hub's readers stored them, in the order of the repository's ID and the number.
+    The request reads nothing from GitHub and works nothing out (KONZEPT E-93, E-101).
+    `mergeable` is null while GitHub has not computed it, and `mergeable_current` is false while it is not of the present head and base; `review1` and `review2` are `{result, on_head}`.
+  - `state` is always `open`: a merged or closed pull request has no row, also while a link to it has no `outcome`.
+    The hub keeps such rows, but links without an outcome only grow in number, so a page that reads them would have no bound (ADR-1191).
+    A caller that misses the row of a repository `repos` names with a `read_at` and without a `read_error` knows that the hub has no open pull request of that number, and not whether it was merged or closed.
+  - `display_only` is true for a pull request of no coordinated core repository: the platform shows it and starts nothing on it, and no caller may take its repository for a core one.
+    The core repositories are those of `GET /v1/orgs/{org}/pulls/summary` alone, which this route does not widen.
+  - `task` (`{id, number}`) is the responsible task, only one in a workgroup the caller reads; `task_hidden` is true for one of another workgroup.
+  - `repos` stands on the first page alone and is empty on every later one: each of these repositories with the reader's state (`ok`, `throttled`, `not_configured`), its `read_error` and the time of its newest read.
+    A covered repository the hub cannot read (`not_installed`, `forbidden`) is in `repos` for an admin of the organization only (ADR-3765), and its pull requests are in no page.
+    Every other member cannot tell it from a repository the hub does not keep, and the answer says nothing of it; an archived one is in `repos` for nobody (`unreadable` of `open-counts` names it to an admin).
 - The age filter of the one page **(ADR-1516 section 11)**: while the feature `pulls_age_filter` is on, `open-counts`, `open-list`, `open-history` and the workgroup's `GET /v1/workgroups/{wg}/pr-links` (`state=open` or `state=obligation`, without `task`) take the query `age` (`24h`, `3d`, `7d`, else `400 request_invalid` at `/age`).
   - It keeps only the pull requests GitHub opened before the hub's time minus the bound, alone or with `person`; one opened exactly at the bound is not older.
   - The age of a sealed link is the one of the pull request its involvement rows name in the clear (`hub.core_pull_task`), else the link's own time.
@@ -6148,6 +6180,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
+  - The list, at most 50 entries, orders the page and no longer bounds it: `open-counts` lists further repositories after it (ADR-4518), so one an admin removes from it stays on the page while the hub reads it.
   - Also in the answer since ADR-1191 V51: `list_pending`, true while the reader's list lags the committed setting until a pass of the job `pulls.sync_overview` writes it, false once it follows, null for an organization whose setting feeds no reader's list (every one but `AGENT_HUB_CORE_REPOS_ORG`).
 - Method and path: `PUT /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:admin`

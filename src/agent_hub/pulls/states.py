@@ -4,7 +4,8 @@ read of a program that follows pull requests (`agent-platform pr list`), beside 
 It answers rows as the reader stored them and works out nothing: those of the listed core repositories and those of the
 other repositories of the GitHub owners with an active webhook into the hub (`agent_hub.pulls.covered`), in the order
 of the repository's ID and the number. A repository that is archived or closed to the hub's App has no row here,
-since nobody keeps its rows current.
+since nobody keeps its rows current. An ended pull request has none either, though the hub keeps its row: the links that
+name one without an outcome only grow in number, so a read of them had no bound (ADR-1191).
 
 - `pulls`: at most `STATES_MAX` per page; `after` is the ID of the last pull request of the page before, which may have
   ended meanwhile: its place stays. The review of a core repository is the one its pages show (`review_source.SHOWN`).
