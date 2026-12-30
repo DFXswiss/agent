@@ -1018,7 +1018,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     the hub's own state of it comes from its installation's read or a `pull_request` delivery (the newer `updated_at` wins; an equally old read only for its own claim), and a failed read keeps the state.
     A read or delivery writes only the rows of the organization it belongs to (the read's installation; for a delivery the organizations whose installation reaches the repository in `installation_reach`).
     The migration names the tags a device's involvement row named for a core repository before (`core_pull_task`).
-    The job gives a closed task's unnamed link without an `outcome` the name of the other links of its group marked same (`pr_link.same_epoch`, `same_tag`) where those all name one pull request, never over a stored name (`agent_hub.pulls.linked.spread`).
+    The job gives a closed task's unnamed link without an `outcome` the name of the other links of its group marked same (`pr_link.same_epoch`, `same_tag`) where those all name one pull request and the hub's records tie none of them to another one, never over a stored name (`agent_hub.pulls.linked.spread`).
     The hub deletes no row (E-66)
 - Table: `installation_reach` **(new, ADR-1316 D-2)**
   - Columns: `org_id` uuid PK, `repos` text[] (`owner/name` in lower case, sorted), `read_at` NULL (the hub's time of GitHub's last answer), `failed_at` NULL (the newest failed ask);
@@ -1050,6 +1050,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     The write reads its candidates by the partial index `pr_link_watch_reader` and each one's link, task, pull request and tie by key, never by a scan of `pr_link_watch` or `pr_link` (ADR-1191).
     Only `core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the timing seed), which the planner prefers to its primary key at that size.
     The second is the job `pulls.linked` (ADR-1316 D-2, at most 200 rows per pass): a link of a closed task without an `outcome` that no open task watches and whose pull request `pr_link_pull` names, by the reader's state where the reader holds that pull request current (`agent_hub.pulls.held.READER_HOLDS`) and by the hub's own read everywhere else.
+    It takes a link only by a name that says the pull request its links marked as one are: the only one they are tied to, without a tie the only one they are named as.
+    A member's corrected name sets the ends the old name put on the others of them back to `checking`, unless they are tied or have another name.
     It writes the same columns as the first, inserts a missing row, and writes `merged` or `closed` once that state ended and `checking` once a stored `closed` is open again; a stored `merged` is final.
     The two overlap on a link of a coordinated core repository both take: both read the same reader row and write the same row, and each leaves a row whose state is its target already, so the second writes nothing (module docstring of `agent_hub.pulls.linked`, "Two jobs").
     The third is the job `contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md): a link of a closed task without an `outcome` that no open task watches and whose pull request the hub holds as `merged` or `closed` takes that end, the same columns, also where the first two do not reach the link; a stored `merged` is final.

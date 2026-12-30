@@ -23,6 +23,7 @@ from agent_hub.contexts import jobs, linkstates, store
 from agent_hub.contexts.linkstates import Fact, LinkStates, age_class, rows_of
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
+from agent_hub.pulls import linked as linked_pulls
 from agent_hub.pulls.linked import from_delivery
 from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase
@@ -596,12 +597,42 @@ def beside(checkpoints: Checkpoints) -> tuple[str, str]:
 KEPT = "SELECT state, conflict_key IS NOT NULL, conflict_since IS NOT NULL FROM hub.pr_link_watch WHERE tag = %s"
 
 
+@pytest.fixture
+def no_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job `pulls.linked` without an App of its own: it spreads the names and settles by the reader's rows."""
+    monkeypatch.setattr(linked_pulls, "STATE", linked_pulls._State(made=True))
+
+
+def older_pass(checkpoints: Checkpoints) -> int:
+    """One pass of the older job `pulls.linked`; the number of links it settled."""
+    hub = checkpoints.outbox.hub
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(dfx_app=None))
+    return linked_pulls.run_pass(context)
+
+
+def names(checkpoints: Checkpoints) -> dict[str, tuple[str, int]]:
+    rows = checkpoints.outbox.desk.rows("SELECT tag, repo, number FROM hub.pr_link_pull")
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+def rename(checkpoints: Checkpoints, link: str, repo: str, number: int) -> None:
+    """A member's name of a link, by the route of `agent-platform pr name`."""
+    items = [{"epoch": 1, "tag": link, "repo": repo, "number": number}]
+    answer = checkpoints.scene.writer.browser.post(f"{path(checkpoints)}/pulls", json={"items": items})
+    assert error(answer) == (200, {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0})
+
+
+@pytest.mark.usefixtures("no_app")
 def test_a_member_link_named_as_another_pull_request_leaves_no_merge_on_the_tied_link(checkpoints: Checkpoints) -> None:
-    """The case of the review of ff0cc3f4: the merge of the wrongly named pull request ended both links, and the job
-    stored it on the watch row of the tied one, where it stayed final after the named link was removed."""
+    """The case of the reviews of ff0cc3f4 and cdb3350a: the merge of the wrongly named pull request ended both links,
+    and a job stored it on the watch row of the tied one, where it stayed final after the named link was removed - this
+    job by the group, the older one by the name it gave the tied link."""
     first, second = beside(checkpoints)
     wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
     for _pass in range(2):
+        link_pass(checkpoints)
+        assert older_pass(checkpoints) == 0
+        assert names(checkpoints) == {second: ("example-org/elsewhere", 2)}
         link_pass(checkpoints)
         assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None)] * 2
         assert agreed(checkpoints) == [second]
@@ -616,13 +647,93 @@ def test_a_member_link_named_as_another_pull_request_leaves_no_merge_on_the_tied
     assert checkpoints.outbox.desk.rows(KEPT, first) == [("conflict", True, True)]
 
 
+@pytest.mark.usefixtures("no_app")
+@pytest.mark.parametrize("by_watch", [False, True], ids=["by its involvement row", "by its watch row"])
+def test_a_wrong_first_name_of_a_tied_link_settles_nothing(checkpoints: Checkpoints, by_watch: bool) -> None:
+    """A member gives the tied link, which has no name of its own, the name of a merged pull request. Once the name says
+    the pull request the link is tied to, its end settles as before."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    [(repo, name)] = desk.rows(
+        "SELECT r.id, r.full_name FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id WHERE c.number = 1"
+    )
+    if by_watch:  # the record of the task without the link's involvement row, and the pull request its device reported
+        desk.execute("DELETE FROM hub.pr_involvement")
+        desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = 1 WHERE tag = %s", repo, first)
+    desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
+    rename(checkpoints, first, "example-org/elsewhere", 2)
+    for _pass in range(2):
+        assert older_pass(checkpoints) == 0
+        link_pass(checkpoints)
+        assert state_of(checkpoints, first) == ("open", None)
+        assert desk.rows(KEPT, first) == [("conflict", True, True)]
+    desk.execute("UPDATE hub.pr_link_pull SET repo = %s, number = 1 WHERE tag = %s", name, first)
+    desk.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = updated_at WHERE number = 1")
+    # tied and named as one, it takes its end beside a link named as another one too, which takes none
+    desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", first, second)
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'")
+    assert older_pass(checkpoints) == 1
+    assert desk.rows(KEPT, first) == [("closed", False, False)]
+    assert desk.rows(KEPT, second) == []
+
+
+@pytest.mark.usefixtures("no_app")
+@pytest.mark.parametrize("spread", [False, True], ids=["an unnamed link", "a link the job named"])
+def test_a_corrected_name_takes_back_the_ends_the_old_one_put_on_the_other_links(
+    checkpoints: Checkpoints, spread: bool
+) -> None:
+    """Two links marked as one, none tied: the only name, a merged pull request, ends both, and a job stores that on the
+    unnamed one. A member then corrects the name to an open pull request: both are open, and no later pass stores the
+    old end again."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    [(name,)] = desk.rows(
+        "SELECT r.full_name FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id WHERE c.number = 1"
+    )
+    desk.execute("DELETE FROM hub.pr_involvement")  # no link is tied any more
+    if spread:
+        assert older_pass(checkpoints) == 1
+        assert names(checkpoints) == dict.fromkeys((first, second), ("example-org/elsewhere", 2))
+    link_pass(checkpoints)
+    assert [state_of(checkpoints, link) for link in (first, second)] == [("ended", "merged")] * 2
+    assert desk.rows(KEPT, first) == [("merged", False, False)]
+    rename(checkpoints, second, name, 1)
+    assert desk.rows(KEPT, first) == [("checking", False, False)]
+    for _pass in range(2):
+        assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None)] * 2
+        assert older_pass(checkpoints) == 0
+        link_pass(checkpoints)
+    assert desk.rows(KEPT, first) == [("checking", False, False)]
+
+
+@pytest.mark.usefixtures("no_app")
+@pytest.mark.parametrize("own", ["tie", "name", "report"])
+def test_a_corrected_name_leaves_an_end_that_is_not_the_old_names(checkpoints: Checkpoints, own: str) -> None:
+    """The other link keeps an end of its own: it is tied to its pull request, it is named as a third one, or its watch
+    says another end than the hub holds of the old name's pull request."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    kept = "closed" if own == "report" else "merged"
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET state = %s, conflict_key = NULL, conflict_since = NULL, conflict_at = NULL", kept
+    )
+    if own != "tie":
+        desk.execute("DELETE FROM hub.pr_involvement")
+    if own == "name":
+        rename(checkpoints, first, "example-org/third", 3)
+    rename(checkpoints, second, "example-org/fourth", 4)
+    assert desk.rows(KEPT, first) == [(kept, False, False)]
+
+
+@pytest.mark.usefixtures("no_app")
 def test_an_end_is_stored_only_on_the_links_of_the_pull_request_that_ended(checkpoints: Checkpoints) -> None:
     """Links that say more than one pull request: the tied one takes the end the hub holds of its own, the one named as
-    another none, and where two ties contradict each other none does."""
+    another none, and where two ties contradict each other none does, by either job."""
     first, second = beside(checkpoints)
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'")
     desk.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = updated_at WHERE number = 1")
+    assert older_pass(checkpoints) == 0
     link_pass(checkpoints)
     assert [state_of(checkpoints, link) for link in (first, second)] == [("ended", "closed")] * 2
     assert desk.rows(KEPT, first) == [("closed", False, False)]
@@ -642,6 +753,7 @@ def test_an_end_is_stored_only_on_the_links_of_the_pull_request_that_ended(check
         second,
     )
     linkstates.ASKED.add(UUID(checkpoints.scene.wg), [(1, first)])
+    assert older_pass(checkpoints) == 0
     link_pass(checkpoints)
     assert [state_of(checkpoints, link) for link in (first, second)] == [("ended", "closed")] * 2
     assert [desk.rows(KEPT, link)[0][0] for link in (first, second)] == ["conflict", "clean"]
