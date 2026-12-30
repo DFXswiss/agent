@@ -5,7 +5,7 @@ planned."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -13,13 +13,26 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import dispatch, jobs, live, start, store
+from agent_hub.prflow import dispatch, jobs, live, measured, start, store
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.prflow import test_live as writes
 from tests.platform.hub.prflow.test_dispatch import Dispatching
-from tests.platform.hub.prflow.test_record_start import AGENT, APP, LIGHT, LISTED, _facts, _passes, _scene, lead
+from tests.platform.hub.prflow.test_record_start import (
+    AGENT,
+    APP,
+    LIGHT,
+    LISTED,
+    WALLET,
+    _asked,
+    _facts,
+    _passes,
+    _pull,
+    _scene,
+    lead,
+)
 from tests.platform.hub.prflow.test_shadow import Pool
 from tests.platform.hub.records.test_decide import FLOW
 from tests.platform.hub.records.test_store import HEAD, NUMBER, OTHER, Scene
@@ -90,6 +103,88 @@ def test_any_other_pull_request_waits_for_its_review(
         _run(owner, scene, **({"commit": OTHER} if other == "head" else {"number": NUMBER + 1}))
     assert _passes(hub_pool, now, monkeypatch, Dispatching(listed=LISTED), first=0, last=180) == {}
     assert "ci_dispatch" not in _kinds(owner, scene)
+
+
+def test_a_head_without_facts_is_built_reported_and_then_started(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DFXswiss/wallet-api#398 on 2026-12-30: no task, no review, no facts. Red before: no build was due, so nothing
+    started, and nothing said so."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    _run(owner, scene)
+    assert (scene.repo, NUMBER) in [(pull.repo_id, pull.number) for pull in hubfacts.due(owner, now)]
+    dispatcher = Dispatching(listed=LISTED)
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60) == {}
+    assert _asked(owner, scene) == []  # not yet two minutes
+    assert _passes(hub_pool, now, monkeypatch, dispatcher, first=120, last=300) == {}
+    assert _asked(owner, scene) == [start.NOT_STARTED]  # once, however many passes follow
+    _facts(owner, scene)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=300, last=420)) == [scene.org]
+    assert [(write.kind, write.head_sha) for write in dispatcher.writes] == [("ci_dispatch", HEAD)]
+
+
+def test_a_planned_start_that_cannot_leave_the_hub_is_reported(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    _facts(owner, scene)
+    _run(owner, scene)
+    held = Dispatching("no_provider", listed=LISTED)
+    assert _passes(hub_pool, now, monkeypatch, held, first=0, last=240) == {}
+    assert _asked(owner, scene) == [start.NOT_STARTED]
+    assert start.NOT_STARTED in measured.ASKS
+
+
+def test_nothing_is_reported_where_no_start_is_missing(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that was sent, light checks that ran, and a pull request that a commit of somebody else moved on."""
+    now = datetime.now(UTC)
+    sent, ran, other = (_scene(writer, owner, WALLET) for _ in range(3))
+    _facts(owner, sent)
+    _facts(owner, ran, light_missing=False, checks="success")
+    for scene in (sent, ran):
+        _run(owner, scene)
+    _run(owner, other, commit=OTHER)
+    begun = _passes(hub_pool, now, monkeypatch, Dispatching(listed=LISTED), first=0, last=300)
+    assert list(begun) == [sent.org]
+    assert [_asked(owner, scene) for scene in (sent, ran, other)] == [[], [], []]
+
+
+def test_the_two_minutes_run_anew_from_the_hub_s_newer_commit(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """The hub writes its commit anew when the pull request conflicts, long after the run ended."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, WALLET)
+    _run(owner, scene)
+    moved = now + timedelta(hours=5)
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, %s, %s, 'head', %s, %s, 'reconcile')",
+        (uuid7(), scene.org, scene.repo, NUMBER, moved, OTHER, HEAD),
+    )
+    pull, chain = _pull(owner, scene), jobs.chains()[WALLET]
+    late = moved + timedelta(seconds=start.START_SECONDS)
+    assert start.overdue(owner, pull, chain, None, late - timedelta(seconds=1)) is None
+    assert start.overdue(owner, pull, chain, None, late) is not None
+
+
+def test_a_head_without_a_start_is_planned_before_the_cycle_reaches_it(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
+    scenes = [_scene(writer, owner, WALLET) for _ in range(3)]
+    waiting = max(scenes, key=lambda scene: scene.repo)  # the last one of the cycle
+    _facts(owner, waiting)
+    _run(owner, waiting)
+    assert store.unstarted(owner, 5) == [(waiting.repo, NUMBER)]
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: now, config=SimpleNamespace(features=FLOW)))
+    assert "ci_dispatch" in _kinds(owner, waiting)
+    assert store.unstarted(owner, 5) == []
 
 
 def test_green_checks_bring_no_ready_and_no_merge(

@@ -562,11 +562,13 @@ def test_the_waits_after_the_limit_outlast_the_hourly_quota_however_they_are_sha
 
 
 def test_the_question_of_a_head_without_a_review_is_kept_and_nothing_else_of_a_person() -> None:
-    """`measured` and `unled`: red before, their heads ended in silence once every start was lost."""
+    """`measured` and `unled`: red before, their heads ended in silence once every start was lost or none came."""
     lost = planner.Intent("ask", "a", HEAD, {"reason": "ci_lost"})
+    late = planner.Intent("ask", "e", HEAD, {"reason": "light_not_started"})
     other = planner.Intent("ask", "b", HEAD, {"reason": "light_unreadable"})
     start, review = planner.Intent("ci_dispatch", "c", HEAD), planner.Intent("review_1", "d", HEAD)
-    assert measured.kept([lost, other, start, review]) == unled.kept([lost, other, start, review]) == (lost, start)
+    given = [lost, late, other, start, review]
+    assert measured.kept(given) == unled.kept(given) == (lost, late, start)
 
 
 def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:

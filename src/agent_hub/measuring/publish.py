@@ -8,6 +8,12 @@ the result of the night before. Only the newest `RUNS` count: an older result no
 The hub reads its rows and keeps the end each in a transaction of its own, and asks GitHub outside of every transaction
 (ADR-1191 section 3). A pass that fails is repeated by the next one; `GIVE_UP` after its last VM a run fails with the
 reason, so that it never holds a later start. A reason that no wait changes ends it at once (`_ends`).
+
+A row somebody renews on develop while the pull request is open puts it into conflict in a repository whose list has no
+entries (ADR-3245), and then a person could not merge it before the next night. So the same job writes the commit of
+that run anew on the newest develop as soon as GitHub reports the conflict (`_refresh`), where develop's newer row
+stays. It does so only while the hub's own commit is the head of the open pull request, never onto somebody else's, for
+a run younger than `SERVES`, and asks GitHub about one run at most every `AGAIN`.
 """
 
 from __future__ import annotations
@@ -16,7 +22,7 @@ import csv
 import io
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -36,17 +42,32 @@ NO_WRITER = frozenset({"not_configured", "environment_refused"})
 """The codes of a hub without DFX Agent's App: for good outside production, where no real credential exists (point 9),
 but in production also those of a hub that has just started."""
 RUNS = 5
+SERVES = timedelta(hours=72)
+"""How long the results of a run serve a release: an older pull request is not worth a new commit."""
+AGAIN = timedelta(minutes=10)
+"""The time between two looks at GitHub for the same conflict (`_refresh`)."""
+ASKED: dict[UUID, datetime] = {}
+"""When this process last looked at the conflict of a run."""
 BOUND_MS = 100.0
 ROUNDED_MS = 1.0
 """Less than this a repository's script may round a duration it enters."""
-_RUNS = (
+_RUN = (
     "SELECT m.id, m.org_id, m.repo_id, r.full_name, m.head, m.night IS NOT NULL, m.created_at,"
-    " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id), m.commit_sha"
+    " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id), m.commit_sha, m.number"
     " FROM hub.measuring_run m JOIN hub.core_repo r ON r.id = m.repo_id"
-    " WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
 )
+_RUNS = f"{_RUN} WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
+_CONFLICTS = (
+    f"{_RUN} JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
+    " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.mergeable = 'conflict'"
+    " AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
+    " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
+    " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
+)
+"""The newest run of each open pull request GitHub reports in conflict, as the hub read it. Whether the head is the
+hub's own says `_own`: a pass that broke off can leave the head one commit behind the one the run keeps."""
 _OF_PULL = (
-    "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s"
+    "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable"
@@ -73,8 +94,8 @@ Connection = store.Connection
 
 @dataclass(frozen=True)
 class Run:
-    """A run that waits for its pull request; `ended_at` is the end of its last VM, `commit` what an earlier pass wrote
-    for it."""
+    """A run that waits for its pull request, or has it (`number`); `ended_at` is the end of its last VM, `commit` what
+    an earlier pass wrote for it."""
 
     id: UUID
     org_id: UUID
@@ -85,6 +106,7 @@ class Run:
     created_at: datetime
     ended_at: datetime
     commit: str | None = None
+    number: int | None = None
 
 
 def parsed(name: str, line: str) -> lists.Row | None:
@@ -221,7 +243,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
 def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[str, list[store.Change]], int]:
     """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, and
     how many of them an earlier run brought."""
-    of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, RUNS - 1)).fetchall()
+    of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
     rows = connection.execute(_CHANGES, (run.repo_id, BASE, [run.id, *(row[0] for row in of_pull)])).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
@@ -237,11 +259,18 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     return found, earlier
 
 
-def _publish(context: Any, run: Run) -> writer.Written:
+def _repository(run: Run) -> writer.Repository:
     if run.full_name is None:
         raise writer.NotWritten("repository_unknown")
-    repository = writer.WRITER[0].repository(str(run.org_id), run.full_name)
-    standing = repository.standing()
+    found: writer.Repository = writer.WRITER[0].repository(str(run.org_id), run.full_name)
+    return found
+
+
+def _write(
+    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str], None]
+) -> writer.Written:
+    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` as in
+    `writer.Proposal`."""
     with transaction(context.pool) as connection:
         changed, earlier = changes(connection, run, standing.number)
         said = facts(run, connection.execute(_ROWS, (run.repo_id, BASE, run.id)).fetchall(), earlier)
@@ -252,13 +281,63 @@ def _publish(context: Any, run: Run) -> writer.Written:
         rows = [entry for entries in newer.values() for entry in entries]
         return text.title(run.head, run.night, run.created_at), text.body(said, rows)
 
+    return repository.write(standing, changed, writer.Proposal(text.message(run.head), words, run.commit, keep))
+
+
+def _publish(context: Any, run: Run) -> writer.Written:
     def keep(commit: str) -> None:
         with transaction(context.pool) as connection:
             store.wrote(connection, run.id, commit)
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep)
-    written: writer.Written = repository.write(standing, changed, proposal)
-    return written
+    repository = _repository(run)
+    return _write(context, run, repository, repository.standing(), keep)
+
+
+def _refresh(context: Any, run: Run) -> bool:
+    """Write the commit of an ended run anew on the newest develop, into its own open pull request (module docstring);
+    False when that is merged, closed or has another head by now. The run keeps the new commit before the branch moves
+    to it, so the hub knows the head as its own wherever a pass breaks off (`_own`)."""
+
+    def keep(commit: str) -> None:
+        with transaction(context.pool) as connection:
+            store.refreshed(connection, run.id, commit)
+
+    repository = _repository(run)
+    standing = repository.standing()
+    if standing.number != run.number or not _own(repository, run, standing.branch):
+        return False
+    _write(context, run, repository, standing, keep)
+    return True
+
+
+def _own(repository: writer.Repository, run: Run, head: str | None) -> bool:
+    """Whether the head of the branch is the hub's own commit: the one the run keeps, or the one before it when a pass
+    broke off after it kept its new commit and before the branch moved there."""
+    if head is None or run.commit is None:
+        return False
+    return head == run.commit or repository.follows(run.commit, head)
+
+
+def _refresh_conflicts(context: Any) -> None:
+    """Refresh each open pull request GitHub reports in conflict (`_refresh`). A failure holds nothing: the next look
+    is `AGAIN` later, and the next night writes the pull request anyway."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        found = [Run(*row) for row in connection.execute(_CONFLICTS, (now - SERVES,)).fetchall()]
+    for old in [ident for ident, at in ASKED.items() if now - at >= AGAIN]:
+        del ASKED[old]
+    for run in found:
+        if run.id in ASKED:
+            continue
+        ASKED[run.id] = now
+        try:
+            done = _refresh(context, run)
+        except (writer.NotWritten, DfxAppError) as error:
+            LOG.warning("measuring.publish run=%s pr=%s not_refreshed=%s", run.id, run.number, error.code)
+        except Exception:  # one pull request's failure never holds the others
+            LOG.exception("measuring.publish run=%s pr=%s: the refresh failed", run.id, run.number)
+        else:
+            LOG.info("measuring.publish run=%s pr=%s refreshed=%s", run.id, run.number, done)
 
 
 def _reason(code: str) -> str:
@@ -296,4 +375,5 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
+    _refresh_conflicts(context)
     return count
