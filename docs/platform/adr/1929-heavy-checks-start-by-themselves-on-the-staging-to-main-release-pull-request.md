@@ -5,6 +5,7 @@ Accepted before (2026-12-21, the owner's decision of that day); amended [ADR-889
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
 Amended 2026-12-28 (section "Amendment: a heavy check a restart cut runs again once"): point 2 and the second consequence no longer hold for a check a restart of the runner cut.
 Amended 2026-12-30 (section "Amendment: a check goes on over a restart of the runner"): a restart hands the checks over, and one it still cuts runs again each time.
+Amended 2026-12-30 (section "Amendment: no heavy check runs again by itself"): the repetition of heavy checks of the two amendments before is withdrawn; point 2 and the second consequence hold again without exception.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -98,7 +99,11 @@ Decision:
    A device that runs a check of another device's controller takes it up the same way, and reports its end.
 3. What this needs lies sealed in `<runner home>/run-files`, like the records of a test run ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)); it names no output and no credential in clear.
 4. Only a check that did not outlive the restart ends `error` (`runner_restarted`): the device rebooted, its VM or its job is gone, or its VM never answered the next runner.
-   A check whose time ran out meanwhile is asked once: a job that ended in time keeps its result, one that still runs is `timed_out`.
+   A check whose time ran out meanwhile is asked once, as long as its VM is still there: a job that ended in time keeps its result, one that still runs is `timed_out`.
+   After an outage longer than the life of the VM the VM may be deleted before that, and the check ends `runner_restarted`.
+   A check its controller cancelled ends `cancelled` in every one of these cases, so nothing runs it again.
+   A check handed to the hub whose placement was not kept has its ticket settled there before it runs again.
+   It runs here only when the hub answers that no device claimed it; a refusal or the time that passed proves nothing.
    A record that cannot be written changes nothing for the check; it then ends with its runner as before.
 5. The hub's schedule runs such a check again by itself, light or heavy, each time.
    `uncounted` of `ci_retry` names the reasons that use up no run, so a restart never takes a run from a check that has a real fault, and no number of restarts leaves a check in a final `error`.
@@ -109,3 +114,20 @@ Rejected:
 - A drain that waits for the checks, for the reasons above.
 - More runs in `heavy`: any number is used up by enough restarts, and it also repeats real faults more often.
 - An endless repetition of every reason: a VM that is lost each time is a fault that must show.
+
+## Amendment: no heavy check runs again by itself
+
+2026-12-30, by the owner's rule of that day: heavy checks are forbidden in the CI, which may only check that the documentation of the heavy runs meets the criteria.
+
+Context: what must not run in the CI must not be repeated there either.
+
+Decision:
+
+1. The hub sends no `heavy` in `ci_retry`, so no controller runs a heavy check again by itself, whatever ended it.
+   This withdraws points 1 to 3 of the amendment of 2026-12-28 and the word "heavy" in point 5 of the amendment before this one.
+2. A heavy check that a restart cut stays `error` (`runner_restarted`).
+3. A light check that a restart cut runs again each time, as decided before.
+4. The handover over a restart stays for every check of the runner: it goes on with a run and starts none a second time.
+5. The field `heavy` stays optional in the contract, and a controller still carries out the one an older hub sends.
+
+This amendment does not change which heavy checks start in the first place.

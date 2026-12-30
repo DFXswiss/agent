@@ -2328,7 +2328,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
-   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   A check handed to the hub whose placement was not kept has its ticket settled at the hub (section 18.1a step 2): it starts here only when no device claimed it, and a claimed one is followed.
+   Of several kept records that name the same run, VM or placement, of whatever queue, only one is taken up; the others are forgotten.
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2540,6 +2543,12 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
+   After a lost answer neither a refusal nor the time that passed proves that no placement exists.
+   Then, after a cancel, and after a restart that kept no placement, the area settles the ticket at the hub (`cancel` with the ticket instead of the ID), which the hub answers whatever the switch says.
+   A row no device claimed ends there, and a ticket the hub does not know gets an ended row, so a request still on its way is never placed: the check runs on the controller's device, or ends `cancelled`.
+   A row a device claimed stays as it is and is followed.
+   Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
+   A hub that does not know this form is asked with the order again, and its row is followed.
    No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2559,6 +2568,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The job decides each row in a transaction of its own under the row's lock (`FOR UPDATE SKIP LOCKED`) and checks the bound again under that lock, and every report and cancel locks the row too, so a report of the target that came in between is never overwritten.
 4. **Result**: The controller's area follows the placement (`POST /v1/device/ci-placements/poll`, a read), opens the result and answers `result`, `cancel` and `report` exactly as for a check of its own device, so the statuses, the audit rows `ci.job` and the events `ci.check` are written where they were before.
    A cancel of the controller reaches the target through the order (`POST /v1/device/ci-placements/cancel`).
+   A cancelled check ends `cancelled` also when the hub falls silent, its placement is `gone` or its target reports `error`, so nothing runs it again.
    A cancelled check whose VM the target then refuses ends `ended` with `cancelled` and its controller is told; it is never requested again, and the job ends a `requested` row that carries a cancel at once the same way, so a cancelled check is never placed again.
    A check whose order the hub no longer lists is cancelled in the target's area first, so its VM is deleted, and then forgotten; a device state without `ci_placements` (the switch off and no placement on the device open) counts as an empty list while the target still keeps a check or an end.
 
@@ -2644,6 +2654,7 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    No switch decides that, so stopping the service or losing its device hands over by itself.
    Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
    A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
+   That holds at once, also in the middle of a pass: the hub takes each head and each start only while it still leads, and a controller's question waits for that one step.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.

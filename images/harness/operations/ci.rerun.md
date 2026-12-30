@@ -9,5 +9,5 @@
   It needs the write right of the task's owner, and every named check must have a final result `agent/<check>` on the
   head: a check that never ran is refused (`not_ended`), and so is a heavy one.
   The CI controller takes the order with its next poll, and the new run shows in `get_task` with `ci` and on the head.
-  An order no controller took within an hour lapses and one it refused starts nothing: then no new run shows.
-  A check a runner restart cut before it ended is started again once by the platform itself.
+  An order no controller took within an hour lapses, one it refused starts no run.
+  A light check a restart cut (`runner_restarted`) runs again by itself, a heavy one never.
