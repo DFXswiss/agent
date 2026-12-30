@@ -201,13 +201,36 @@ final class NotifierTests: XCTestCase {
         XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("Question"))
 
         let restarted = Notifier(defaults: defaults, center: center)
-        restarted.refresh(summary: store.summary.value, questions: store.lists[.questions]?.rows,
+        restarted.refresh(pairing: "agent", summary: store.summary.value, questions: store.lists[.questions]?.rows,
                           settings: NoticeSettings())
         XCTAssertEqual(center.notices.count, 1)
-        restarted.refresh(summary: nil, questions: [row(1), row(2), row(3)], settings: NoticeSettings())
+        restarted.refresh(pairing: "agent", summary: nil, questions: [row(1), row(2), row(3)],
+                          settings: NoticeSettings())
         XCTAssertEqual(center.notices.count, 2)
         XCTAssertEqual(center.notices.last?.target,
                        .task(id: TaskFixture.taskID(3), organization: TaskFixture.groupID(1)))
+
+        // Paired anew while the app did not run: the questions of the other person are no news.
+        let other = Notifier(defaults: defaults, center: center)
+        other.refresh(pairing: "other", summary: nil, questions: [row(4)], settings: NoticeSettings())
+        XCTAssertEqual(center.notices.count, 2)
+        other.refresh(pairing: "other", summary: nil, questions: [row(4), row(5)], settings: NoticeSettings())
+        XCTAssertEqual(center.notices.count, 3)
+    }
+
+    func testNoRecoveryIsAnnouncedWhileATaskIsStillHeld() {
+        let center = CenterSpy()
+        let notifier = Notifier(defaults: isolatedDefaults(), center: center)
+        func read(_ free: Double, held: Int) {
+            var summary = Summary(free: free, thresholds: ["low": 12, "normal": 8, "high": 2])
+            summary.held = held
+            notifier.refresh(pairing: "agent", summary: summary, questions: nil, settings: NoticeSettings())
+        }
+        read(9, held: 1)
+        read(20, held: 1)
+        XCTAssertTrue(center.notices.isEmpty)
+        read(20, held: 0)
+        XCTAssertEqual(center.notices.map(\.title), ["Every urgency runs again"])
     }
 
     func testSettingsPersistAndSwitchedOffEventsAreConsumed() async {
@@ -224,7 +247,8 @@ final class NotifierTests: XCTestCase {
         XCTAssertEqual(restored.notices, NoticeSettings(questions: false, paused: false, resumed: false))
         XCTAssertEqual(restored.pollingMinutes, 30)
         Notifier(defaults: defaults, center: center)
-            .refresh(summary: store.summary.value, questions: store.lists[.questions]?.rows, settings: NoticeSettings())
+            .refresh(pairing: "agent", summary: store.summary.value, questions: store.lists[.questions]?.rows,
+                     settings: NoticeSettings())
         XCTAssertTrue(center.notices.isEmpty)
     }
 }

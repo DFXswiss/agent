@@ -2,6 +2,8 @@ import Foundation
 
 /// What the app reads. Every read goes through the paired agent tool `agent-platform`.
 protocol AgentReading: Sendable {
+    /// The ID of the paired agent. Every pairing has its own.
+    func fetchPairing() async throws -> String
     func fetchSummary() async throws -> Summary
     func fetchTokenUse() async throws -> TokenUse
     func fetchCounts() async throws -> TaskCounts
@@ -62,6 +64,13 @@ struct AgentClient: AgentReading {
             }
         }
         self.sleep = sleep
+    }
+
+    func fetchPairing() async throws -> String {
+        struct Agent: Decodable { let agentId: String }
+        let agent = try await readListResponse(["api", "GET", "/v1/agent/me"], decode: Envelope<Agent>.decode)
+        await directory.belong(to: agent.agentId)
+        return agent.agentId
     }
 
     func fetchSummary() async throws -> Summary {

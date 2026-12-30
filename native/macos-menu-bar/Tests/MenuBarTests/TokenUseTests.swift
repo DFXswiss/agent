@@ -102,7 +102,8 @@ final class TokenUseTests: XCTestCase {
         let hours = (0..<200).map { first.addingTimeInterval(Double($0) * 3600) }
         let use = TokenUse(hours: hours, tokens: ["one": hours.map { _ in 1_000_000 }, "two": hours.map { _ in 500_000 }],
                            prepared: prepared)
-        return TokenModel(Reading(value: use, fetchedAt: now ?? self.now), provider: provider, providers: ["one", "two"])
+        return TokenModel(Reading(value: use, fetchedAt: now ?? self.now), provider: provider, providers: ["one", "two"],
+                          at: now ?? self.now)
     }
 
     func testTheSwitchChangesTheBarsAndTheLine() {
@@ -172,14 +173,17 @@ final class TokenUseTests: XCTestCase {
         XCTAssertEqual(none.line, "0 so far today, 0 per day on average")
         XCTAssertTrue(none.hours.isEmpty)
 
-        func note(_ clock: Date, prepared: Bool = true) -> String? {
+        func note(_ clock: Date, prepared: Bool = true, failed: Bool = true) -> String? {
             let use = TokenUse(hours: [now], tokens: ["one": [1]], prepared: prepared)
-            return TokenModel(Reading(value: use, fetchedAt: now, failed: true), provider: nil, providers: ["one"],
+            return TokenModel(Reading(value: use, fetchedAt: now, failed: failed), provider: nil, providers: ["one"],
                               at: clock).note
         }
         let failed = "The token use cannot be read right now."
         XCTAssertEqual(note(now.addingTimeInterval(3600)), failed + " As of 13:30.")
         XCTAssertEqual(note(now.addingTimeInterval(86400)), failed + " As of Wed 13:30.")
+        XCTAssertNil(note(now.addingTimeInterval(3600), failed: false))
+        XCTAssertEqual(note(now.addingTimeInterval(43200), failed: false), "As of Wed 13:30.",
+                       "the today of the figures is over")
         XCTAssertEqual(note(now, prepared: false),
                        failed + " As of 13:30. The token use is still being added up: older hours may be missing.")
     }

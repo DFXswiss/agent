@@ -46,9 +46,9 @@ struct TokenModel {
         } else {
             line = t(use == nil && !reading.failed ? .loading : .usageMissing)
         }
-        let old = use != nil && reading.failed
-            ? "\(t(.usageMissing)) \(Format.asOf(reading.fetchedAt, offline: false, now: clock))." : nil
-        let notes = [old, use?.prepared == false ? t(.usageUnprepared) : nil].compactMap { $0 }
+        let old = use != nil && (reading.failed || Format.otherDay(now, now: clock) != nil)
+            ? "\(Format.asOf(reading.fetchedAt, offline: false, now: clock))." : nil
+        let notes = [use != nil && reading.failed ? t(.usageMissing) : nil, old, use?.prepared == false ? t(.usageUnprepared) : nil].compactMap { $0 }
         note = notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 

@@ -3,6 +3,31 @@ import XCTest
 
 final class TitleDirectoryTests: XCTestCase {
 
+    func testAnotherAgentStartsWithoutTheWorkgroupsAndTitlesOfTheOneBefore() async throws {
+        let row = TaskFixture.Row(1, "Known")
+        let (script, client) = try await warmTitleDirectory(rows: [row])
+        let command = ["api", "GET", "/v1/agent/me"]
+        func pair(_ agent: String) async throws -> String {
+            await script.set([command: .success(TaskFixture.json(["ok": true, "answer": ["agent_id": agent]]))])
+            return try await client.fetchPairing()
+        }
+        for _ in 0..<2 {
+            let agent = try await pair("first")
+            XCTAssertEqual(agent, "first")
+            let fast = TaskFixture.fast([row])
+            await script.set(fast)
+            _ = try await client.fetchList(scope: .all, situation: .person)
+            let calls = await script.calls
+            XCTAssertEqual(Set(calls), Set(fast.keys), "the same agent keeps them")
+        }
+        _ = try await pair("second")
+        let overview = TaskFixture.overviewCommand(.all, .person)
+        await script.set([overview: .success(TaskFixture.overview([row]))])
+        _ = try await client.fetchList(scope: .all, situation: .person)
+        let calls = await script.calls
+        XCTAssertEqual(calls, [overview])
+    }
+
     func testUnpairedFastReadClearsTheTitlesWithoutFallback() async throws {
         let old = TaskFixture.Row(1, "Previous account")
         let (script, client) = try await warmTitleDirectory(rows: [old])

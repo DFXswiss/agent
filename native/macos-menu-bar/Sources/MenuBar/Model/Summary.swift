@@ -47,8 +47,13 @@ struct Summary: Sendable {
     let subscriptions: [Double?]
     let groups: [ProviderGroup]
     let thresholds: [String: Double]?
+    /// The lowest free share of the organizations that hold a task now, over all of their quotas.
     let organizationFree: Double?
     var counts = TotalCounts()
+    /// How many tasks the hub holds now.
+    var held = 0
+    /// That lowest share is the one of the general quota, which the preview is about.
+    var generalDecides = true
 
     func group(_ provider: String?) -> ProviderGroup? { groups.first { $0.provider == provider } }
 
@@ -61,7 +66,8 @@ struct Summary: Sendable {
     }
 
     var urgencyKnown: Bool {
-        !paused.isEmpty || Self.pausable.allSatisfy { thresholds?[$0].asPercent != nil }
+        // A held task stays held for a while after its share has recovered.
+        !paused.isEmpty || held == 0 && Self.pausable.allSatisfy { thresholds?[$0].asPercent != nil }
     }
 
     /// The preview over every provider. The hub sends one line per provider and no line of the total.
@@ -85,6 +91,7 @@ struct Summary: Sendable {
     }
 
     var lowRunsAgain: Date? {
+        guard generalDecides else { return nil }
         if let organizationFree, let free, abs(organizationFree - free) >= 0.5 { return nil }
         guard paused.contains("low"), let mark = thresholds?["low"] else { return nil }
         return combined?.reach(mark)
@@ -142,7 +149,30 @@ struct SummaryResponse: Decodable {
         let orgs: [Org]?
         let thresholds: [String: Double]?
     }
-    struct Org: Decodable { let general: Double? }
+    /// An organization that holds tasks now.
+    struct Org: Decodable {
+        let held: Int
+        let general: Double?
+        /// The lowest share of its quotas. The hub judges each task by the quota it draws on, so every one counts.
+        let lowest: Double?
+
+        private struct Field: CodingKey {
+            let stringValue: String
+            var intValue: Int? { nil }
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Field.self)
+            let count = Field(stringValue: "held")
+            held = try fields.decodeIfPresent(Int.self, forKey: count) ?? 0
+            general = try fields.decodeIfPresent(Double.self, forKey: Field(stringValue: "general"))
+            // The other fields are the ID of the organization, which is no number, and one share per quota.
+            lowest = fields.allKeys.filter { $0.stringValue != count.stringValue }
+                .compactMap { try? fields.decode(Double.self, forKey: $0) }.min()
+        }
+    }
 
     static func decode(_ data: Data) throws -> Self {
         let decoder = JSONDecoder()
@@ -172,12 +202,14 @@ struct SummaryResponse: Decodable {
                                  subscriptions: group.subscriptions?.map(\.freePercent) ?? [], curve: curve,
                                  counts: group.counts)
         }
+        let orgs = answer.urgencyHolds?.orgs ?? []
+        let lowest = orgs.compactMap(\.lowest).min()
         return Summary(free: workspace.headline?.freePercent, total: workspace.total ?? 0,
                        usable: workspace.usable ?? 0,
                        subscriptions: workspace.subscriptions?.map(\.freePercent) ?? [], groups: groups,
                        thresholds: answer.urgencyHolds?.thresholds,
-                       organizationFree: answer.urgencyHolds?.orgs?.compactMap(\.general).min(),
-                       counts: workspace.counts)
+                       organizationFree: lowest, counts: workspace.counts, held: orgs.reduce(0) { $0 + $1.held },
+                       generalDecides: lowest == orgs.compactMap(\.general).min())
     }
 }
 

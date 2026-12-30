@@ -18,6 +18,11 @@ extension XCTestCase {
     }
 }
 
+/// Most tests read with one pairing.
+extension AgentReading {
+    func fetchPairing() async throws -> String { "agent" }
+}
+
 extension ProviderGroup {
     init(_ provider: String, accounts: Int = 3, free: Double?, curve: FreeCurve? = nil) {
         self.init(provider: provider, total: accounts, usable: accounts, accounts: accounts, free: free,

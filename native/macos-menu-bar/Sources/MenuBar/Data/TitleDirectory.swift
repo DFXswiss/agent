@@ -44,6 +44,7 @@ actor TitleDirectory {
         }
     }
 
+    private var agent: String?
     private var contents = Contents()
     private var generation: UInt64 = 0
     private var sequence: UInt64 = 0
@@ -103,8 +104,15 @@ actor TitleDirectory {
         contents.trimTitles()
     }
 
+    /// Another agent is another pairing: nothing of the one before stays.
+    func belong(to agent: String) {
+        if let known = self.agent, known != agent { clear() }
+        self.agent = agent
+    }
+
     func clear() {
         generation += 1
+        agent = nil
         contents = Contents()
     }
 }

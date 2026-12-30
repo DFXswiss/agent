@@ -2,6 +2,8 @@ import Foundation
 
 /// What the last notices were about. It is kept in the settings of the app and holds IDs and thresholds, no titles.
 struct NoticeState: Codable, Equatable {
+    /// The agent these were read with.
+    var pairing: String?
     // Each part establishes its own baseline with its first successful read.
     var questionIDs: Set<String>?
     var paused: [String: Double]?

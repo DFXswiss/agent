@@ -15,7 +15,7 @@ make menu-bar-app-uninstall    # end the app and remove it with its settings
 ```
 
 - Run the first command again to install a newer version.
-  It also removes the app under its first name, `DFX Agent Menu.app`, when that bundle has the identifier `swiss.dfx.agent.menu`; the settings stay.
+  It also removes the app under an earlier name, `DFX Agent Menu.app`, when that bundle has the identifier `swiss.dfx.agent.menu`; the settings stay.
 - The app reads through the agent tool: pair this Mac once with `agent-platform pair --hub https://agent.dfx.swiss --name "<name>"`, as for every other use of the tool.
   It looks for the tool at `~/.local/bin/agent-platform` and `~/.agent-platform-venv/bin/agent-platform`.
 - The app does not start by itself after a login; add it under System Settings > General > Login Items when you want that.
@@ -28,11 +28,11 @@ There is no download, no updater and no release workflow; a signed and notarised
 
 - It runs `agent-platform` with reading commands only and shows the hub's answers.
   Signing in, keys and requests stay in that tool; the app holds no credential.
-- Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends.
+- Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends; every refresh first asks whether the pairing is still the same.
   A notification about a question names no title, because macOS keeps it outside the app.
 - The tokens per hour, who used how many of them, and the names of these people it reads only while the page My subscriptions is shown.
   The names stay in memory as well and stand in no error text.
-- Its settings (how often it reads, which notifications it sends, what the last notification was about) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
+- Its settings (how often it reads, which notifications it sends, what the last notification was about and with which pairing) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
 - It logs nothing.
 
 ## Files

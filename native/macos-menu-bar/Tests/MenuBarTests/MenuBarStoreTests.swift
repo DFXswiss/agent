@@ -69,14 +69,25 @@ private struct Unpaired: AgentReading {
 
 /// A pairing that one of the reads finds ended. From then on every read fails, except a counter that was asked before.
 private actor Pairing: AgentReading {
-    enum Read: CaseIterable { case summary, counts, list, tokens, people }
+    enum Read: CaseIterable { case pairing, summary, counts, list, tokens, people }
     private var ended: Read?
     private var over = false
+    private var agent = "first"
+    private var unreachable = false
     private var gate: Gate?
 
     func end(_ read: Read, holdingCounts gate: Gate? = nil) {
         ended = read
         self.gate = gate
+    }
+
+    func pairAnew() { agent = "second" }
+    func fail(_ failing: Bool) { unreachable = failing }
+
+    func fetchPairing() throws -> String {
+        try check(.pairing)
+        if unreachable { throw ReadError.timeout }
+        return agent
     }
 
     private func check(_ read: Read) throws {
@@ -95,7 +106,7 @@ private actor Pairing: AgentReading {
     }
     func fetchList(scope: TaskScope, situation: TaskSituation, search: String) throws -> TaskList {
         try check(.list)
-        return TaskList(rows: [TaskRow(taskId: "a", orgId: nil, title: "Title")], total: 900)
+        return TaskList(rows: [TaskRow(taskId: agent, orgId: nil, title: "Title")], total: 900)
     }
     func fetchTokenUse() throws -> TokenUse {
         try check(.tokens)
@@ -243,6 +254,62 @@ final class MenuBarStoreTests: XCTestCase {
         }
     }
 
+    func testAPairingReplacedBetweenTwoReadsIsNoticedWithoutAnyError() async throws {
+        let client = Pairing()
+        let center = CenterSpy()
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true }, center: center)
+        defer { store.stop() }
+        func until(_ ready: () -> Bool) async throws {
+            for _ in 0..<400 where !ready() { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(ready())
+        }
+        let all = TaskListKey(scope: .all, situation: .person)
+        await store.refreshAll()
+        store.load(all)
+        store.showPeople(.week)
+        store.requestTokenUse()
+        try await until {
+            store.lists[all]?.rows.isEmpty == false && store.tokenUse.value != nil && store.people[.week]?.value != nil
+        }
+        store.hideList()
+        store.hidePeople()
+        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "first")
+
+        await client.fail(true)
+        await store.refreshAll()
+        XCTAssertTrue(store.offline)
+        XCTAssertEqual(store.summary.value?.free, 40, "without an answer nothing is known of another pairing")
+        await client.fail(false)
+        await store.refreshAll()
+        XCTAssertFalse(store.offline)
+        XCTAssertNotNil(store.tokenUse.value, "the same pairing keeps what was read")
+
+        await client.pairAnew()
+        await store.refreshAll()
+        XCTAssertFalse(store.unpaired)
+        XCTAssertEqual(store.lists[all]?.rows.count, 0)
+        XCTAssertTrue(store.people.isEmpty)
+        XCTAssertNil(store.tokenUse.value)
+        XCTAssertEqual(store.summary.value?.free, 40)
+        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "second")
+        XCTAssertTrue(center.notices.isEmpty, "the questions of another person are no news")
+    }
+
+    func testTokensReadBeforeMidnightAreReadAgainAfterIt() async throws {
+        read(as: .en)
+        var date = try XCTUnwrap(HubTime.parse("2026-12-30T22:50:00Z"))
+        let stub = Stub()
+        let store = store(stub, now: { date })
+        defer { store.stop() }
+        for (minutes, expected) in [(0.0, 1), (5, 1), (10, 2)] {
+            date = date.addingTimeInterval(minutes * 60)
+            store.requestTokenUse()
+            await store.tokenJob?.value
+            let calls = await stub.tokenCalls
+            XCTAssertEqual(calls, expected)
+        }
+    }
+
     func testSummaryAndBothCountersCanStartBeforeAnyResponse() async throws {
         let started = expectation(description: "Summary and two counters entered the injected runner")
         started.expectedFulfillmentCount = 3
@@ -253,6 +320,8 @@ final class MenuBarStoreTests: XCTestCase {
                  ["api", "GET", "/v1/me/tasks/counts"]:
                 started.fulfill()
                 await gate.wait()
+            case ["api", "GET", "/v1/agent/me"]:
+                return TaskFixture.json(["ok": true, "answer": ["agent_id": "agent"]])
             default: return TaskFixture.overview([])
             }
             if arguments[2].hasSuffix("summary") { return summaryAnswer }

@@ -1,13 +1,13 @@
 # ADR-4509: A native macOS menu bar app
 
 Status: Proposed (2026-12-30).
-The deviations below are named for the repository owner; this record changes no rule.
+The open points below are decisions of the repository owner; nothing here allows them.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-100](../KONZEPT.md#e-100), [E-101](../KONZEPT.md#e-101)
 - Deviates from DESIGN.md: no
 - Summary: `DFX Agent.app` shows in the menu bar of a Mac how much of the subscriptions is free, what becomes free next, who used how much, which urgencies are paused and which tasks wait for the person.
   It lies in `native/macos-menu-bar`, reads through the paired agent tool and is built on the Mac that uses it.
-  It derives the next releases and other figures itself, as the owner decided for this app, which deviates from E-101.
+  It derives the next releases and other figures itself, which contradicts E-101 and is open for the repository owner.
 
 ## Context
 
@@ -31,17 +31,17 @@ Three things already stand between the platform and a person's computer:
    `web/` is another stack, and `src/agent_platform` is a Python package.
 2. **Names.**
    The app is `DFX Agent.app` with the identifier `swiss.dfx.agent.menu`, beside `DFX Agent Link.app` with `swiss.dfx.agent.link`.
-   The person who gave the task chose the plain name for everything a person sees.
+   The person who ordered the app chose the plain name for everything a person sees.
    It is also the short name under which a browser can install the website into the same folder: the install then stops, says so and leaves that app as it is.
-   The first builds were called `DFX Agent Menu.app`; the identifier stayed, so settings and permissions stay as well.
 3. **Installing.**
    `make menu-bar-app` runs `scripts/menu_bar_app.py`, which builds with Apple's Command Line Tools, signs ad hoc and installs; `make menu-bar-app-uninstall` removes the app.
-   Both also remove a bundle under the first name, only when it carries exactly this identifier.
+   Both also remove a bundle named `DFX Agent Menu.app`, only when it carries exactly this identifier; the settings belong to the identifier and stay after an install.
    The script lies in `scripts/`, where the existing checks of lint, format and types cover it.
 4. **Data.**
    The app runs reading commands of `agent-platform` and nothing else.
    It holds no credential, logs nothing, and keeps answers and decrypted titles in memory only.
-   When the pairing ends it drops all of them and what the last notification was about, because the next pairing may belong to another person.
+   Every refresh first reads the ID of the paired agent.
+   When that is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people and the tokens per hour it reads only while their page is shown; a failure of these reads stays in its card.
    The names come from the member lists of the person's organizations and the person's own agents; anybody else is shown as "Name not known yet", never as an ID.
@@ -51,7 +51,7 @@ Three things already stand between the platform and a person's computer:
 6. **Look.**
    Colours, number and time forms and the logo are those of the web client ([06-web.md](../spec/06-web.md) section 12).
    The glass material of macOS for the overview, the window and the switches is kept on purpose.
-   The page My subscriptions follows a design of its own, which the person who gave the task approved.
+   The page My subscriptions follows a design of its own, which the person who ordered the app approved.
    Its head card shows the share that is free now as a ring, the next releases on a rail and a tile per provider; the light arc of the ring reaches to the share after the last release shown, or after the one under the pointer or the keyboard.
    Below stand the tokens per hour until now, who used how much and the distribution of the subscriptions.
 7. **Motion.**
@@ -59,29 +59,31 @@ Three things already stand between the platform and a person's computer:
    A read that changes nothing starts nothing, and with "Reduce motion" every state is there at once.
    Only the clock of the system redraws the card once a minute while it is on the screen, because the times left count in minutes; nothing moves with it, and it stops with the page.
 
-## Deviations from binding rules
+## Open for the repository owner
 
 ### Figures the app computes
 
 E-101 and CONTRIBUTING.md ("The frontend shows what the database holds") forbid a client to compute a shown figure, total, count, order or state.
-On 2026-12-30, with the acceptance of the app, the order of this task passed on this decision of the owner: "the app computes its figures itself and nothing of it moves to the hub".
-It changed neither E-101 nor CONTRIBUTING.md, so both stand as written and the places stay named here as deviations from them:
+The person who ordered the app wishes that it computes its figures itself and that nothing of it moves to the hub.
+That is no exception from the rule: only the repository owner can grant one, and nobody has.
+The app deviates in these eight places, and each is open until the repository owner decides:
 
 1. The next five releases: their times, what each adds and what is free afterwards, which only the light arc of the ring shows.
    The app reads them as the steps upwards of the hub's preview, whose lines it weights to one of all providers (`Release.swift`, `Summary.swift`).
    The hub names only the next release and no list.
    A step that rounds to zero counts with the next one, and the preview leaves out held subscriptions after now, so the first step can contain that change too.
 2. Which urgency is paused, for the overview and the notifications: the free share compared with the hub's thresholds (`Summary.swift`).
+   While the hub holds a task and no share is below a threshold, the app says that the state is unknown.
 3. When the urgency "low" runs again, read from the same preview (`Summary.swift`).
-4. The lowest free share over the organizations, which the thresholds are compared with (`Summary.swift`).
+4. The lowest free share over the organizations and all of their quotas, which the thresholds are compared with (`Summary.swift`).
 5. The tokens of today and the average per day over seven days, summed from the hub's hours (`TokenUse.swift`).
    The days are those of this Mac's time zone, and the average covers the seven days before today.
 6. How many subscriptions fall into each tenth of the distribution (`Histogram.swift`).
    A subscription without a figure is not in it.
 7. The tasks of several workgroups as one list, its orders, its filters and "20 more" (`Tasks.swift`, `AgentClient.swift`, `WindowState.swift`).
-8. Kept answers, which that decision does not name, so this place is open for the repository owner.
+8. Kept answers, in memory only.
    While the hub does not answer, the last good values stay visible: marked as offline (`MenuBarStore.swift`), the tokens with their time (`TokenModel.swift`), and the rows of the people above the reason of the failed read.
-   While it answers, the app keeps the workgroups it read and each opened title until the title's event changes (`TitleDirectory.swift`), the tokens per hour for 30 minutes, the use of the people for one minute, and a list of tasks for two minutes unless its count changes; every refresh reads the questions again.
+   While it answers, the app keeps the workgroups it read and each opened title until the title's event changes (`TitleDirectory.swift`), the tokens per hour for 30 minutes of the same day, the use of the people for one minute, their names until the next refresh of the page, and a list of tasks for two minutes unless its count changes; every refresh reads the questions again.
 
 Free shares, usable and total subscriptions, the tokens of an hour, the share and the order of the people, thresholds and the task counts are the hub's values.
 The hub orders the people by their estimated part of the quota, so their tokens need not fall from row to row.
@@ -91,7 +93,6 @@ Stored values of the hub for 1 to 7 would remove these places; this change touch
 
 E-50 wants every setting on agent.dfx.swiss.
 How often the app reads, which notifications it sends and what the last one was about lie in the preferences of the Mac.
-This is open for the repository owner.
 
 ### A download
 
@@ -109,14 +110,7 @@ A signed and notarised download, an updater and a release workflow are not part 
 
 ### Measured on a Mac
 
-The head `4226a89f44c48e31124bb831fc92675b1d024967` was checked on macOS 27.3.1 for the person who gave the task, who accepted the app there:
-
-- `swift test` ran 148 tests; one failed, because it expected the light blue of the ring more exactly than the renderer draws it.
-  With that test corrected and a first form of the centred dates below the chart, all 148 passed.
-- Install and uninstall worked with only the Command Line Tools and their Python 3.9.6, and the signature is valid.
-- The app showed real figures of the hub, five releases and the names of the people.
-- The dates below the chart stood too far right.
-  Their correction was rendered in both languages at both window sizes: every date is centred under its day.
+The head `c6c4578d539a7001735ca88fe083bbc8cc0504f0` was checked on macOS 27.3.1: all 154 tests passed, install and uninstall worked with only the Command Line Tools and Python 3.9.6, the signature is valid, the app read real figures after 3 seconds, and every demo state was rendered in both languages without a failure.
 
 Not checked: clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
@@ -125,8 +119,8 @@ Not checked: clicks and pointer movement in the running app, real notifications,
 - **A subcommand of `agent-platform`** like `window install`: the Python package can only carry files below `src/agent_platform`, so the Swift sources would leave `native/`, exist twice or need a build step of their own.
 - **Only the installed website:** it has no place in the menu bar and shows nothing while no window is open.
 - **A download:** it needs a certificate, notarisation and an update path, for a few employees who have a checkout.
-- **The course of the free share and an outlook:** earlier heads showed the last days as a chart with an estimated band for the next two.
-  The person who gave the task removed both, so the app no longer reads that course and estimates nothing.
+- **The course of the free share and an outlook:** the last days as a chart with an estimated band for the next two would add a figure the hub does not hold.
+  The person who ordered the app wants neither, so the app reads no course and estimates nothing.
 
 ## Deviation from DESIGN.md
 

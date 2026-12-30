@@ -72,6 +72,8 @@ final class MenuBarStore: ObservableObject {
     private var names: PeopleNames?
     /// Counts the pairings that ended, so an answer to an earlier one is known as such.
     private var pairing = 0
+    /// The agent everything here was read with.
+    private var agent: String?
 
     init(defaults: UserDefaults = .standard, client: any AgentReading = AgentClient(),
          locate: @escaping () -> Bool = { AgentClient.locate() != nil }, demo: DemoState? = nil,
@@ -166,10 +168,15 @@ final class MenuBarStore: ObservableObject {
         jobs.values.forEach { $0.cancel() }
     }
 
-    /// Drops everything read with the pairing that ended: the next one may belong to another person.
     private func endPairing() {
         unpaired = true
+        forgetPairing()
+    }
+
+    /// Drops everything read with the pairing before: the next one may belong to another person.
+    private func forgetPairing() {
         pairing += 1
+        agent = nil
         cancelReads()
         lists = Self.noLists
         summary = Reading()
@@ -209,14 +216,15 @@ final class MenuBarStore: ObservableObject {
 
     func refreshAll() async {
         checkAvailability()
-        if let visiblePeople, !unpaired {
-            requestPeople(visiblePeople, force: true)
-            requestTokenUse()
-        }
         guard available, !demo, refresh == nil else { return }
         timer?.invalidate()
         let job = Task {
             defer { refresh = nil }
+            guard await checkPairing() else { return }
+            if let visiblePeople, !unpaired {
+                requestPeople(visiblePeople, force: true)
+                requestTokenUse()
+            }
             async let summary: Void = updateSummary()
             async let counts: Void = updateCounts()
             _ = await (summary, counts)
@@ -230,6 +238,24 @@ final class MenuBarStore: ObservableObject {
         schedule()
     }
 
+    /// Every refresh first asks whose pairing it reads with: the tool can have been paired anew since the last read,
+    /// without any error. Without that answer nothing else is read.
+    private func checkPairing() async -> Bool {
+        let result = await result(client.fetchPairing)
+        guard !Task.isCancelled else { return false }
+        switch result {
+        case .success(let agent):
+            if let known = self.agent, known != agent { forgetPairing() }
+            self.agent = agent
+            return true
+        case .failure(let error):
+            note(error)
+            summary.update(.failure(error), now: now())
+            counts.update(.failure(error), now: now())
+            return false
+        }
+    }
+
     private func notify() async {
         guard let notifier else { return }
         // Wait for the list the counter asked for, so one refresh gives one notification.
@@ -237,8 +263,8 @@ final class MenuBarStore: ObservableObject {
         guard !Task.isCancelled, !unpaired else { return }
         let questions = lists[.questions]
         let valid = !counts.failed && questions?.failed == false && questions?.fetchedAt != nil
-        notifier.refresh(summary: summary.failed ? nil : summary.value, questions: valid ? questions?.rows : nil,
-                         settings: notices)
+        notifier.refresh(pairing: agent, summary: summary.failed ? nil : summary.value,
+                         questions: valid ? questions?.rows : nil, settings: notices)
     }
 
     private func schedule() {
@@ -292,10 +318,11 @@ final class MenuBarStore: ObservableObject {
         tokenJob = nil
     }
 
-    /// Reads the tokens per hour unless their last answer is younger than half an hour.
+    /// Reads the tokens per hour unless their last answer is of today and younger than half an hour.
     func requestTokenUse() {
         guard available, !demo, tokenJob == nil else { return }
-        if let fetchedAt = tokenUse.fetchedAt, now().timeIntervalSince(fetchedAt) < 1800 { return }
+        if let fetchedAt = tokenUse.fetchedAt, now().timeIntervalSince(fetchedAt) < 1800,
+           Reader.calendar.isDate(fetchedAt, inSameDayAs: now()) { return }
         tokenJob = Task { [weak self, client] in
             let result: Result<TokenUse, Error>
             do { result = .success(try await client.fetchTokenUse()) } catch { result = .failure(error) }

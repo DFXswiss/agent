@@ -88,6 +88,34 @@ final class SummaryTests: XCTestCase {
         XCTAssertNil(summary.lowRunsAgain)
     }
 
+    func testEveryQuotaOfAnOrganizationCountsAndAHeldTaskIsNeverCalledRunning() throws {
+        func summary(_ figures: String) throws -> Summary {
+            try SummaryResponse.decode(Data(#"""
+            {"ok":true,"answer":{"urgency_holds":{"thresholds":{"low":10,"normal":6,"high":3},
+            "orgs":[{"org_id":"a","held":2,\#(figures)}]},
+            "general":{"sections":[{"category":"workspace","headline":{"free_percent":50}}]}}}
+            """#.utf8)).summary()
+        }
+        for figures in [#""general":5,"second":60,"third":70"#, #""general":50,"second":5,"third":70"#,
+                        #""general":50,"second":null,"third":5"#] {
+            let found = try summary(figures)
+            XCTAssertEqual(found.paused, ["low", "normal"], figures)
+            XCTAssertEqual(found.generalDecides, figures.hasPrefix(#""general":5,"#), figures)
+        }
+        for figures in [#""general":50,"second":60"#, #""general":null,"second":null"#] {
+            let found = try summary(figures)
+            XCTAssertEqual(found.held, 2)
+            XCTAssertEqual(found.paused, [], figures)
+            XCTAssertFalse(found.urgencyKnown, figures)
+        }
+        let date = Date()
+        var other = Summary(free: 8, groups: [ProviderGroup("one", free: 8, curve: FreeCurve(dates: [date], values: [20]))],
+                            thresholds: ["low": 10], organizationFree: 8)
+        XCTAssertEqual(other.lowRunsAgain, date)
+        other.generalDecides = false
+        XCTAssertNil(other.lowRunsAgain, "the preview is about the general quota")
+    }
+
     func testUrgencyIsKnownWithEveryThresholdOrAPause() {
         func known(_ marks: [String: Double]) -> Bool { Summary(free: 50, thresholds: marks).urgencyKnown }
         XCTAssertFalse(known(["low": 10, "normal": 6]))
