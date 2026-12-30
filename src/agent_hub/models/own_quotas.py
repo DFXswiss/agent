@@ -25,6 +25,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import limits
 from agent_hub.subscription_kinds import SUBSCRIPTIONS, SubscriptionKind
+from agent_hub.subscriptions import order
 from agent_hub.subscriptions.reported import by_owner
 
 Connection = psycopg.Connection[Any]
@@ -39,37 +40,24 @@ RECORD_READINGS = (
 refusal: of a row whose refusal names none (`agent_hub.subscriptions.store`) the time of that reading."""
 
 
-def quota_rows(connection: Connection, user_id: UUID) -> list[dict[str, Any]]:
-    """The quota windows of the user that are kept with their owner, in the caller's connection."""
-    return kept_rows(connection, user_id)[0]
-
-
-def kept_rows(connection: Connection, user_id: UUID) -> tuple[list[dict[str, Any]], datetime | None]:
-    """`quota_rows`, and the time of the newest complete reading or refusal (`agent_hub.subscriptions.order`), None
-    where none is known: no window yet, only partial readings, or the rows of a hub before the column."""
-    rows = connection.execute(
-        'SELECT "window", used_percent, resets_at, severity, fetched_at, device_id, whole_at FROM hub.quota_snapshot'
-        ' WHERE owner_id = %s ORDER BY fetched_at DESC, "window"',
-        (user_id,),
-    ).fetchall()
-    found = [
+def of_owner(connection: Connection, user: UUID) -> dict[str, Any]:
+    """The windows of the user that stand in the reading that is kept with its owner (`agent_hub.subscriptions.order`),
+    and since when the provider refuses it (KOR-40), null if it does not."""
+    kept = order.of_owner(connection, user)
+    if kept is None:
+        return {"windows": [], "unreadable": None}
+    rows = [
         {
-            "window": window,
-            "used_percent": used,
-            "resets_at": None if resets is None else format_time(resets),
-            "severity": severity,
-            "fetched_at": format_time(fetched),
-            "device_id": str(device),
+            "window": window.name,
+            "used_percent": window.used,
+            "resets_at": None if window.resets is None else format_time(window.resets),
+            "severity": window.severity,
+            "fetched_at": format_time(window.at),
+            "device_id": str(window.device),
         }
-        for window, used, resets, severity, fetched, device, _whole in rows
+        for window in sorted(kept.windows, key=lambda window: (-window.at.timestamp(), window.name))
     ]
-    return found, max((row[6] for row in rows if row[6] is not None), default=None)
-
-
-def unreadable_since(connection: Connection, user: UUID) -> dict[str, str] | None:
-    """Since when the provider refuses the reading that is kept with its owner (KOR-40), None if it does not."""
-    row = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
-    return None if row is None else {"since": format_time(row[0])}
+    return {"windows": rows, "unreadable": None if kept.since is None else {"since": format_time(kept.since)}}
 
 
 def reported_limit(connection: Connection, user: UUID, now: datetime | None = None) -> dict[str, Any] | None:
@@ -97,7 +85,7 @@ def own_quotas(connection: Connection, user: UUID, now: datetime) -> tuple[list[
     read = {row[0]: row[1:] for row in connection.execute(RECORD_READINGS, (user, kinds)).fetchall()}
     keys = {entry.kind: _limit_key(entry, user) for entry in SUBSCRIPTIONS}
     held = limits.states(connection, keys.values(), now)
-    older = {"windows": quota_rows(connection, user), "unreadable": unreadable_since(connection, user)}
+    older = of_owner(connection, user)
     found = []
     for entry in SUBSCRIPTIONS:
         named: dict[str, Any] = {"windows": [], "unreadable": None, "limited": None}
@@ -125,7 +113,7 @@ def _record_reading(
     if fetched is None or since is None:
         return {}
     at = {"fetched_at": format_time(fetched), "device_id": str(device)}
-    rows = sorted(windows or [], key=lambda item: str(item["window"]))
+    rows = sorted(order.windows_of(windows), key=lambda item: str(item["window"]))
     return {
         "windows": [{**{name: item[name] for name in WINDOW}, **at} for item in rows],
         "unreadable": {"since": format_time(since)} if unreadable else None,

@@ -1,6 +1,6 @@
-// The merge managers of an organization (the owner's decision of 2026-12-18, amending ADR-1660 sections 1 and 6): the
-// people who set merge grants and the merge freeze, a dedicated right an admin of the organization gives and ends. A
-// part of the merge section of the workgroup's settings, shown only while the hub has the switch `merge_requests` on.
+// The merge managers of an organization (the owner's decisions of 2026-12-18 and 2026-12-29, amending ADR-1660): the
+// members who set merge grants and the merge freeze beside its admins, a right an admin gives and ends. A part of the
+// merge section of the workgroup's settings, shown only while the hub has the switch `merge_requests` on.
 //
 // Every reader sees who manages merges and whether the reader does (the hub's `can_manage`); the form and the end of
 // a manager are shown to an admin of the organization (the signed organization log), and the hub decides again and

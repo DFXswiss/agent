@@ -39,6 +39,7 @@ from agent_hub.capacity import later, starts
 from agent_hub.db.pool import left_unchanged, prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view, device_view_read
+from agent_hub.device.features import RENEWAL_HEADER, renewal_abilities
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
@@ -124,7 +125,9 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
     return await asyncio.to_thread(run)
 
 
-async def _read_state(context: HubContext, device: UUID, kind: str | None) -> dict[str, Any]:
+async def _read_state(
+    context: HubContext, device: UUID, kind: str | None, named: frozenset[str] | None = None
+) -> dict[str, Any]:
     """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
     prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
     it in place of a broken one, or a transaction or savepoint on it rolled back - plans them in the first request that
@@ -133,7 +136,7 @@ async def _read_state(context: HubContext, device: UUID, kind: str | None) -> di
 
     def work(connection: Any) -> dict[str, Any]:
         with prepared_at_first_use(connection):
-            return state.active_state(connection, device, context.config, now, device_kind=kind)
+            return state.active_state(connection, device, context.config, now, device_kind=kind, named=named)
 
     return await _read(context, work, STATE_SNAPSHOT)
 
@@ -187,11 +190,15 @@ class _StateFlight:
     """The running read, kept while it runs."""
 
 
-_FLIGHTS: dict[tuple[int, UUID], _StateFlight] = {}
-"""The flights of this process by event loop and device; an entry lives only while a read of that device runs."""
+_Key = tuple[int, UUID, frozenset[str] | None]
+_FLIGHTS: dict[_Key, _StateFlight] = {}
+"""The flights of this process by event loop, device and the abilities its requests name; an entry lives only while a
+read of that device runs."""
 
 
-async def _coalesced_state(context: HubContext, device: UUID, kind: str | None = None) -> dict[str, Any]:
+async def _coalesced_state(
+    context: HubContext, device: UUID, kind: str | None = None, named: frozenset[str] | None = None
+) -> dict[str, Any]:
     """The state of an active device, read for this request (ADR-1191, V1).
 
     A request that arrives while no read of the device runs starts one at once. A request that arrives while one runs
@@ -200,12 +207,12 @@ async def _coalesced_state(context: HubContext, device: UUID, kind: str | None =
     thread; no answer is ever given from a read that started before the request arrived, and nothing is kept after the
     read. Only requests of the same device of this process and event loop share a read: each was authenticated and
     checked by the pipeline (signature, nonce, the right `device:any`, the device's active state) and is read-logged on
-    its own; the state depends on nothing but the device, the hub's configuration and the clock. Each request gets its
-    own copy of the answer. A request that is cancelled leaves the read for the others; a read that fails fails the
-    requests of its batch alike. `kind` is the device's kind its key names (`keys.resolve_device`), the same for every
-    request of the device."""
+    its own; the state depends on nothing but the device, the abilities the request names (`named`: requests that name
+    others share no read), the hub's configuration and the clock. Each request gets its own copy of the answer. A
+    request that is cancelled leaves the read for the others; a read that fails fails the requests of its batch alike.
+    `kind` is the device's kind its key names (`keys.resolve_device`), the same for every request of the device."""
     loop = asyncio.get_running_loop()
-    key = (id(loop), device)
+    key = (id(loop), device, named)
     flight = _FLIGHTS.setdefault(key, _StateFlight())
     batch = flight.waiting
     first = batch is None
@@ -214,7 +221,7 @@ async def _coalesced_state(context: HubContext, device: UUID, kind: str | None =
         batch.answer.add_done_callback(_consume)
         flight.waiting = batch
     if not flight.reading:
-        _start(context, device, key, flight, kind)
+        _start(context, key, flight, kind)
     found = await asyncio.shield(batch.answer)
     return found if first else copy.deepcopy(found)
 
@@ -225,9 +232,7 @@ def _consume(answer: asyncio.Future[dict[str, Any]]) -> None:
         answer.exception()
 
 
-def _start(
-    context: HubContext, device: UUID, key: tuple[int, UUID], flight: _StateFlight, kind: str | None = None
-) -> None:
+def _start(context: HubContext, key: _Key, flight: _StateFlight, kind: str | None = None) -> None:
     """Read the waiting batch of the flight now, in the context of its first request."""
     batch = flight.waiting
     if batch is None:
@@ -237,7 +242,7 @@ def _start(
 
     async def read() -> None:
         try:
-            found = await _read_state(context, device, kind)
+            found = await _read_state(context, key[1], kind, key[2])
         except Exception as error:  # every failure reaches the requests of the batch alike
             batch.answer.set_exception(error)
         except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
@@ -248,17 +253,18 @@ def _start(
         finally:
             # only this read completes the batch's answer, and every request waits through `asyncio.shield`
             flight.reading, flight.task = False, None
-            _start(context, device, key, flight, kind)
+            _start(context, key, flight, kind)
 
     flight.task = asyncio.get_running_loop().create_task(read(), context=batch.origin)
 
 
 @router.get("/v1/device/state", auth="device", right="device:any", read_resource="device.state")
-async def get_state(context: Context, principal: AnyDevice) -> dict[str, Any]:
+async def get_state(request: Request, context: Context, principal: AnyDevice) -> dict[str, Any]:
     if principal.attributes.get("state") != ACTIVE:
         return state.pending_state(context.clock())
     kind = principal.attributes.get("kind")  # read with the key: no further statement (`keys.resolve_device`)
-    return await _coalesced_state(context, device_id(principal), kind)
+    named = renewal_abilities(request.headers.get(RENEWAL_HEADER))
+    return await _coalesced_state(context, device_id(principal), kind, named)
 
 
 @router.get("/v1/device/logs", auth="device", right="device", read_resource="device.logs")

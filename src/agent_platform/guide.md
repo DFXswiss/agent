@@ -1279,7 +1279,11 @@ While the switch `test_run_files` is on, a run can hand over named result files 
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
-In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there.
+In a repository the organization does not list, it is that record too once the hub keeps the pull request, because a task created, pushed to or rebased it through the platform.
+A session of that task, or of a task that belongs to an admin of the organization, gives a record that counts there; a verdict of any other task stores none (`other_task`), and a review comment does not take its place.
+Where the hub keeps no such pull request (`not_core`), it is the defect-free Review 1 comment of the head.
+A verdict refused `head_not_seen` stored nothing: the hub keeps another head and has not seen the verdict's yet, so the pull request is read again and the same verdict given again (ADR-4405).
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1383,10 +1387,10 @@ An admin's pull request is one that a task of an admin of the organization creat
 A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
+A person with a merge grant, or an admin of the organization without one into a base that is no release branch, asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
-Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+Grants and the freeze are set by every admin of the organization, and by a merge manager, a right an admin gives a member who is no admin and ends.
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's admin role or grant (ADR-1905).
 A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
@@ -1398,9 +1402,9 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
-You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
-When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
+Pass that step on to your user, or carry it out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
 Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
@@ -1436,12 +1440,17 @@ agent-platform pr merge --all --repo <owner>/<name>                 # every open
 
 **Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
-The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason and, as `next`, what to do about it.
+It serves every pull request the hub keeps, also one in a repository no organization of yours lists that a session created; the checks then belong to the workgroup of that session, which the command finds by itself.
+An admin of the organization starts checks in every workgroup of it that is not archived, and with `--past-review` also those of a head without its Review 1; the audit names it.
+Pass over the review only on your user's explicit order.
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
-`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`, `not_from_session`, `pull_request_left`).
+`waiting=head_not_synced` or `waiting=archive_not_synced` means that the controller's regular poll has not brought the head or its code yet; it reads nothing at GitHub for such a start, and the line below the list says what brings it.
+`unserved` means that a CI controller does not serve the repository: start its own GitHub workflows instead.
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
@@ -1449,6 +1458,7 @@ Start them only once every light check of the head is green (ADR-3478); the hub 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --rerun --check <check>  # run an ended check again whatever its end was (task ci-rerun reads the names from the run)
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --past-review --check <check>  # admins: although the Review 1 of that head is missing
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
@@ -1485,7 +1495,7 @@ agent-platform merge grants --wg <wg_id>                            # who may as
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
 agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
 agent-platform merge freeze --org <org_id>                          # shown; --on/--off freezes or thaws every merge of the organization
-agent-platform merge managers --org <org_id>                        # who sets grants and the freeze; can_manage: whether you do
+agent-platform merge managers --org <org_id>                        # who sets grants and the freeze beside the admins; can_manage: whether you do
 agent-platform merge manager-set --org <org_id> --person <user_id>  # an admin makes a person a merge manager
 agent-platform merge manager-end <manager_id> --org <org_id>        # an admin ends the right; ended, never deleted
 ```
@@ -1615,6 +1625,9 @@ checks`), which also says who can merge it when only a person can (`not_admin`, 
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
+Plain `pr list` holds only pull requests the hub holds as open.
+`pr list --unknown` (with `--wg`, `--task` or `--org`) lists the links whose state the hub does not know, each with `link_state_reason`: `not_core` (the hub does not read the repository), `not_tied` (nobody named the pull request to the hub, see `pr name`), `not_read_yet` or `read_failed`.
+Every link carries `link_state` (`open`, `ended`, `unknown`), its reason and `link_age` (`24h`, `3d`, `7d`: open for longer than that; null before) as the hub stored them, all null from an older hub.
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer.
@@ -1659,7 +1672,7 @@ The responsible person of a pull request is the person set for its link, else th
 (an agent account counts for its person).
 `people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
 configuration) and from an older hub, which sends no breakdown.
-`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+`--by-person` reads no link and no state, so `--task`, `--all`, `--unknown`, `--obligations`, `--fresh`, `--no-status` and `--wait`
 are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
@@ -1941,7 +1954,7 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
                                              # answer names that one, and its `use` stays as it is; when that leaves
-                                             # the own sessions out, `next` names the login that serves them first.
+                                             # the own sessions out, `next` names what releases it to them (`--own`).
                                              # When only the address matches and it is not clear whose login it is
                                              # (several with different uses, a released one of an unknown account, or
                                              # a released one while another subscription of your user does not open),
@@ -1962,6 +1975,11 @@ agent-platform claude sync                                       # store the loc
                                              # `unknown` may hold this login. While `waiting` names a released one, its
                                              # login goes stale: log each of `unknown` in again (`subscriptions login
                                              # --id <id>`) or let your user remove it; `claude connect` does not renew it
+                                             # `own_unproven`: nothing was stored, because the provider did not name the
+                                             # account of this login; the subscriptions in `waiting` keep their former one.
+                                             # Sync again later; if it stays, your user signs in to Claude Code again
+                                             # `renewed`: further equal subscriptions that got the login as well; one in
+                                             # `waiting` beside a stored login gets it from the next sync
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
@@ -2712,6 +2730,7 @@ agent-platform subscriptions login --id <subscription_id>        # log it in aga
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions, in every organization
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, update it first
@@ -2893,10 +2912,12 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any of them the same way; a primary one is one like any other after it.
-`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+`use` takes any of them the same way, also the one named `own sessions`: after it that one is like any other.
+Name every `--org` and `--pool` the subscription keeps with each `use`: what you do not name ends.
+Only the own sessions stay without being named; `--no-own` beside another place, or `--measure`, ends them.
+`mailbox` takes a subscription of either provider by its `--id` as well.
+The one named `own sessions` was written by `claude login`, `claude connect` or `program login` and serves your user's own sessions, unless its use leaves them out.
+`use --own` gives any number of your user's other ones that use too.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2910,8 +2931,8 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-A primary one gets the same login command as `next` as every other one, whichever its provider.
-A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+Every one gets the same login command as `next`, whichever its provider.
+One marked `duplicate` is of an account one of your user's organizations holds as well.
 A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
@@ -2964,7 +2985,7 @@ now, so nothing was written to it; look at it before you run the command again.
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
-Of several ChatGPT subscriptions `--program` moves the primary one, else the first of `subscriptions list`; name another
+Of several ChatGPT subscriptions `--program` moves the one named `own sessions`, else the first of `subscriptions list`; name another
 one with `--id <subscription>`.
 Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
 it up with `--job`); a new transfer while an earlier job's item is pending is

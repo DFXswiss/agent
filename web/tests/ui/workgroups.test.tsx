@@ -53,25 +53,25 @@ async function wgWorld(options: { as?: 'ada' | 'bob'; private?: boolean } = {}) 
 }
 
 /** What the hub answers for a workgroup with the outdated `vms` on `device`: all of them, or with `outdated` the first
- *  ones, each with its first holds and sessions, and the numbers of all (LISTS-ADMIN). */
+ *  ones, each with its first holds and sessions (LISTS-ADMIN); always with the numbers of all (VM-UPGRADE-SHOWN). */
 function outdatedAnswer(device: string, vms: readonly { readonly upgrade: Record<string, unknown> }[], target: string) {
   const most = new URL(target, 'https://hub.example').searchParams.get('outdated');
   const answer = (shown: readonly unknown[]) => ({ devices: [{ device_id: device, online: true, vms: shown }] });
-  if (most === null) return answer(vms);
   const lists = ['holds', 'sessions', 'without_state'];
-  const cut = (upgrade: Record<string, unknown>) =>
+  const shown = (upgrade: Record<string, unknown>, rows: number) =>
     Object.fromEntries(
       Object.entries(upgrade).flatMap(([name, value]) =>
         lists.includes(name)
           ? [
-              [name, (value as unknown[]).slice(0, Number(most))],
+              [name, (value as unknown[]).slice(0, rows)],
               [`${name}_total`, (value as unknown[]).length],
             ]
           : [[name, value]],
       ),
     );
-  const first = vms.slice(0, Number(most)).map((vm) => ({ ...vm, upgrade: cut(vm.upgrade) }));
-  return { ...answer(first), outdated_total: vms.length, members: [] };
+  const count = most === null ? Infinity : Number(most);
+  const first = vms.slice(0, count).map((vm) => ({ ...vm, upgrade: shown(vm.upgrade, count) }));
+  return most === null ? answer(first) : { ...answer(first), outdated_total: vms.length, members: [] };
 }
 
 const at = [
@@ -408,7 +408,12 @@ describe('workgroup screen', () => {
           status: 'held',
         }),
       },
-      { vm_id: 'vm-bbbbbbbb', state: 'stopped', sessions: 0, upgrade: status({ sessions: [s1, s2] }) },
+      {
+        vm_id: 'vm-bbbbbbbb',
+        state: 'stopped',
+        sessions: 0,
+        upgrade: status({ sessions: [s1, s2], sessions_total: 2 }),
+      },
       {
         vm_id: 'vm-cccccccc',
         state: 'running',
@@ -482,6 +487,14 @@ describe('workgroup screen', () => {
     expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
       'Paused sessions that move along: 2 (000000a1, 000000b2)',
     );
+    // without the hub's number the page names the sessions and counts none (KONZEPT E-101)
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.cancel'));
+    fireEvent.click(switchNow('vm-ffffffff')!);
+    expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
+      /^Paused sessions that move along: 000000a1, 000000b2$/,
+    );
+    fireEvent.click(screen.getByTestId('workgroups.vm-switch.dialog.cancel'));
+    fireEvent.click(switchNow('vm-bbbbbbbb')!);
     // the confirmation opens on "Cancel", not on the (i) that stands before it
     expect(screen.getByTestId('workgroups.vm-switch.dialog.cancel')).toHaveFocus();
     // what happens to the sessions stands in the dialog, how the platform does it behind the (i)
@@ -530,6 +543,44 @@ describe('workgroup screen', () => {
     expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(
       shared.upgrade.without_state.length,
     );
+  });
+
+  it('leads to all outdated VMs while the hub names no number of them, and only when there are more', async () => {
+    const { w, one } = await wgWorld();
+    const { dev1 } = w.others;
+    const upgrade = {
+      golden_version: 'g2',
+      golden_built_at: '2026-11-25T10:00:00.000Z',
+      state: 'waiting',
+      holds: [],
+      sessions: [],
+      status: 'moves',
+      without_state: [],
+    };
+    const vms = Array.from({ length: 11 }, (_, i) => ({
+      vm_id: `vm-${String(i).padStart(8, '0')}`,
+      state: 'stopped',
+      sessions: 0,
+      upgrade,
+    }));
+    // between a change and its count: the first ten VMs, more of them, and no number
+    const uncounted = (rows: typeof vms, more: boolean) => (_body: unknown, target: unknown) => ({
+      ...outdatedAnswer(dev1.id, rows, String(target)),
+      outdated_total: undefined,
+      outdated_more: more,
+    });
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, uncounted(vms.slice(0, 10), false));
+    w.client.on(`GET /v1/workgroups/${one}`, uncounted(vms, true));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
+    for (const wg of [one, w.world.defaultWg]) {
+      await waitFor(() => expect(within(row(wg)).getAllByTestId('workgroups.vm-switch.item')).toHaveLength(10));
+    }
+    const all = within(row(one)).getByTestId('workgroups.vm-switch.all.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${w.org}/workgroups/${one}/vms`);
+    expect(within(row(w.world.defaultWg)).queryByTestId('workgroups.vm-switch.all.show-all')).toBeNull();
   });
 
   it('shows ten outdated VMs, holds and sessions, and leads to the list page of all of them', async () => {

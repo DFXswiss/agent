@@ -3,6 +3,8 @@
   "loading": "Loading the connected agents…",
   "load-failed": "The agents could not be loaded: {reason}",
   "retry": "Try again",
+  "all.search": "Search by name or computer",
+  "all.reading": "The order by name and the search apply once every agent is loaded…",
   "empty": "No AI agent is connected.",
   "unknown": "Unknown agent",
   "host": "on {host}",

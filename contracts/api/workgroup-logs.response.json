@@ -34,116 +34,7 @@
     "queries": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "operation_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "attempt": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 4
-          },
-          "task_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "session_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "owner_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "triggered_by": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "query": {
-            "type": "string",
-            "pattern": "^[ -~]{1,2048}$"
-          },
-          "start": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "end": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 1000
-          },
-          "direction": {
-            "type": "string",
-            "enum": [
-              "backward",
-              "forward"
-            ]
-          },
-          "outcome": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "ok",
-                  "params_invalid",
-                  "upstream_error",
-                  "timeout"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "entries": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "started_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "finished_at": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "operation_id",
-          "attempt",
-          "task_id",
-          "session_id",
-          "owner_id",
-          "triggered_by",
-          "query",
-          "start",
-          "end",
-          "limit",
-          "direction",
-          "outcome",
-          "entries",
-          "started_at",
-          "finished_at"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/query"
       },
       "maxItems": 200
     },
@@ -154,7 +45,7 @@
       "const": true
     },
     "total": {
-      "description": "only with `before` or `limit`: the log queries of the workgroup; counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
+      "description": "only in an answer to a page (`before`, `limit` or `sort`) and never with `outcome` (LISTS-VIEWS): the log queries of the workgroup; counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
       "type": "integer",
       "minimum": 0,
       "maximum": 10001
@@ -167,5 +58,119 @@
     "configured",
     "queries"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "query": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "triggered_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query": {
+          "type": "string",
+          "pattern": "^[ -~]{1,2048}$"
+        },
+        "start": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "end": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "backward",
+            "forward"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "params_invalid",
+                "upstream_error",
+                "timeout"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entries": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "attempt",
+        "task_id",
+        "session_id",
+        "owner_id",
+        "triggered_by",
+        "query",
+        "start",
+        "end",
+        "limit",
+        "direction",
+        "outcome",
+        "entries",
+        "started_at",
+        "finished_at"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

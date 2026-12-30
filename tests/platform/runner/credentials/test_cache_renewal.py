@@ -440,14 +440,13 @@ def test_the_purge_of_an_empty_slot_never_deletes_a_record_cached_after_its_read
 
 
 @each_kind()
-def test_a_login_opened_while_another_record_replaces_it_names_the_record_of_its_secret(
+def test_a_login_another_record_replaces_while_it_is_opened_serves_nobody(
     store_dsn: str, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #2311 at 1c9925ac, L1 and C1, with the real cache: the owner's login A of version 1 is cached and
     opened; while it is open a fetch puts another record B of version 1 in its place (a login moved away and another
-    one moved in). What the opening answers (`access.owner_opened`, `source`) is A's ID
-    with A's secret - never B's ID with A's secret, which would make the next renewal take B for held. The next
-    opening answers B with B's secret, and its ID differs from the one the gateway holds, so B gets provisioned."""
+    one moved in). A left this device, so the opening gives it to nobody (`cache.serves`) - and never A's secret with
+    B's ID, which would make the next renewal take B for held. The next opening answers B with B's secret."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     from agent_runner.model import access  # noqa: PLC0415
@@ -472,15 +471,11 @@ def test_a_login_opened_while_another_record_replaces_it_names_the_record_of_its
         monkeypatch.setattr(cache, "_open", opening)
         session_env = SimpleNamespace(context=env.context, log=lambda _text: None)
         held = await access.owner_opened(session_env, ALICE, subscription_kind)
-        assert isinstance(held, access.Opened)
-        assert (held.secret, held.version, held.source) == ("access-a", 1, former["header"]["id"])
+        assert held == access.UNUSABLE
         assert _ids(await env.cache_rows()) == [(1, moved_in["header"]["id"])]
         renewed = await access.owner_opened(session_env, ALICE, subscription_kind)
         assert isinstance(renewed, access.Opened)
         assert (renewed.secret, renewed.version, renewed.source) == ("access-b", 1, moved_in["header"]["id"])
-        # the comparison of `gateways.owner_target`: the cached record is another one than the held stamp names
-        async with env.pool.connection() as conn:
-            assert access.record_of(await cache.cached(conn, ALICE, subscription_kind)) != held.source
 
     run(store_dsn, body)
 

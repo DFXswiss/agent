@@ -419,19 +419,54 @@ class VmStateBody(Strict):
         return self
 
 
+class WrittenHead(Strict):
+    """The head a succeeded `github.push`, `github.rebase` or `github.create_branch` published on a listed core
+    repository of the core organization (`agent_hub.automerge.heads`): the repository, the branch, the head and the head
+    the branch was at before (`before_sha`: null when the write created the branch, absent when the device cannot name
+    it), in the clear as the device names a pull request of such a repository in its involvement rows (ADR-1137 section
+    6)."""
+
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
+    branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    """Characters, as `hub.core_head_write.branch` counts them (`char_length`), so a name of letters outside ASCII the
+    model takes never fails the row and with it the operation's end."""
+    head_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+    before_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
+    boundaries: (
+        Annotated[
+            list[Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]], Field(max_length=4)
+        ]
+        | None
+    ) = None
+    """A push's boundary commits (`agent_runner.github.push.boundaries`), the proof of the head's content; absent: the
+    device could not name them, so the head has no proof."""
+    base_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
+    """The head of the default branch the walk of the boundaries passed over (`agent_runner.github.push.walked`): the
+    boundaries count only while it is one of the default branch's heads since its last rewrite
+    (`hub.core_default_head`); absent: they prove nothing."""
+
+
+class NoHead(Strict):
+    """`{}`: the write named no listed core repository of the core organization, or moved nothing."""
+
+
 class OperationTransitionBody(Strict):
-    """`operation_transition` with the fields each state requires (contract `oneOf`)."""
+    """`operation_transition` with the fields each state requires (contract `oneOf`); `written` only on `succeeded`
+    (`agent_hub.automerge.heads`)."""
 
     operation_id: Uuid7
     state: Literal["executing", "succeeded", "failed", "expired"]
     error_code: OperationErrorCode | None = None
     retryable: bool | None = None
     result_event_id: Uuid7 | None = None
+    written: WrittenHead | NoHead | None = None
     at: Time
 
     @model_validator(mode="after")
     def _fields_of_the_state(self) -> OperationTransitionBody:
-        _absent_not_null(self, ("error_code", "retryable", "result_event_id"))
+        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written"))
+        if self.written is not None and self.state != "succeeded":
+            raise ValueError("only a succeeded write names its head")
         given = {name for name in ("error_code", "retryable", "result_event_id") if getattr(self, name) is not None}
         required, allowed = {
             "executing": (set(), set()),
@@ -456,6 +491,17 @@ class UsageDelta(Strict):
     cache_write_tokens: Count
     thinking_tokens: Count
     cost_micro_usd: Count
+
+
+MAX_PARTS = 100
+"""The most requests one `usage` item names on its own (`UsageBody.parts`)."""
+
+
+class UsagePart(Strict):
+    """One request of a `usage` item that adds up several: when it was made and what it used."""
+
+    at: Time
+    delta: UsageDelta
 
 
 class UsageBody(Strict):
@@ -483,10 +529,27 @@ class UsageBody(Strict):
     subscription_unknown: Literal[True] | None = None
     """A subscription may have served the request and the runner cannot say which (ADR-103 section 1; only towards a hub
     with `subscriptions.usage_unknown`): the access kind of the request is not known either."""
+    parts: list[UsagePart] | None = Field(default=None, min_length=2, max_length=MAX_PARTS)
+    """The requests `delta` adds up, each with its time (only towards a hub with `subscriptions.usage_parts`): whether a
+    subscription was its owner's own is judged for each of them. Absent for a single request, where nothing is charged
+    by the subscription, and from an older runner. They are exactly the item: their counters add up to `delta`, capped
+    as the runner caps it, and the last one was made at `at`; else what is charged would not be what is counted."""
 
     @model_validator(mode="after")
-    def _unknown_is_true(self) -> UsageBody:
-        _absent_not_null(self, ("subscription_unknown",))
+    def _optional_not_null(self) -> UsageBody:
+        _absent_not_null(self, ("subscription_unknown", "parts"))
+        return self
+
+    @model_validator(mode="after")
+    def _parts_are_the_item(self) -> UsageBody:
+        if self.parts is None:
+            return self
+        if self.at != self.parts[-1].at:
+            raise ValueError("the item was made at the time of its last part")
+        for name in UsageDelta.model_fields:
+            total = sum(getattr(part.delta, name) for part in self.parts)
+            if getattr(self.delta, name) != min(total, MAX_SAFE_INTEGER):
+                raise ValueError("the parts do not add up to delta")
         return self
 
 
@@ -499,7 +562,14 @@ class RunUsageBody(Strict):
     delta: UsageDelta
     cost_basis: Literal["provider", "list_price", "subscription_equivalent"]
     access_origin: Literal["own", "operator", "platform"]
+    subscription_id: Uuid7 | None = None
+    """The subscription record that served the requests (only towards a hub with `subscriptions.run_usage_records`)."""
     at: Time
+
+    @model_validator(mode="after")
+    def _optional_not_null(self) -> RunUsageBody:
+        _absent_not_null(self, ("subscription_id",))
+        return self
 
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}

@@ -1359,8 +1359,9 @@ def _later(
     *,
     purged: str | None = None,
 ) -> None:
-    """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
-    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
+    """The purge of `session`, left to a task of its own by a listener that holds another session's lock or runs beside
+    a refresh of the pool, which may be waiting for it (`_purge_listed`) - started in a fresh context, so it does not
+    inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
     A task that fails before it decided the session (a store error, for example) leaves the purge as an obligation of
     the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
     next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9). The purge is

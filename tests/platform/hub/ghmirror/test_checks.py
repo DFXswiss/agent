@@ -685,6 +685,25 @@ def test_the_consumer_s_switches_are_both_needed() -> None:
     assert not ci.enabled_in(Features("github_mirror"))
 
 
+@pytest.mark.parametrize("conclusion", ["failure", None])
+def test_the_rows_name_the_run_the_state_leaves_out_for_a_newer_pass_of_another_app(
+    writer: Connection, conclusion: str | None
+) -> None:
+    """The state is the pull reader's rollup, which knows no App, and so a witness and no verdict (`ci`): every consumer
+    judges the rows."""
+    status_ = "completed" if conclusion else "in_progress"
+    with writer.transaction(force_rollback=True):
+        older = run(10, status_, 2, conclusion=conclusion, name="build", suite=501, app=(778, "other-ci"))
+        newer = run(11, "completed", 3, conclusion="success", name="build", suite=502)
+        deliver(writer, [Sent("check_run", older), Sent("check_run", newer)])
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert [(row.id, row.app_id, row.conclusion) for row in found.runs] == [
+            (11, 777, "success"),
+            (10, 778, conclusion),
+        ]
+
+
 def test_runs_of_one_name_in_two_workflows_both_count(writer: Connection) -> None:
     """The pull reader's rule: a newer run supersedes an older one of its name only in the same workflow, so a job name
     two workflows share counts in both, and the older one's failure is not hidden by the newer one's success."""

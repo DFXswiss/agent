@@ -1403,44 +1403,67 @@ def _github_id(value: object) -> int | None:
     return value if type(value) is int and 0 < value < 2**63 else None
 
 
-async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them;
-    None when they read only in part or not at all (`automerge._lists`)."""
-    try:
-        found_runs = await read.items(
-            f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", max_pages=CHECK_PAGES
-        )
-        combined = _obj(await read.get(f"/repos/{repo}/commits/{sha}/status", {"per_page": PAGE}))
-        found_statuses = combined.get("statuses")
-        if not isinstance(found_statuses, list):
+def _runs_in(found: Iterable[Any]) -> list[dict[str, Any]]:
+    """The check runs of a list in GitHub's form as `check_lists` names them; `GitHubAppError` for one out of form."""
+    runs: list[dict[str, Any]] = []
+    for raw in found:
+        run = _obj(raw) if isinstance(raw, dict) else None
+        if run is None:
             raise GitHubAppError("invalid_answer")
-        runs: list[dict[str, Any]] = []
-        for raw in found_runs:
-            run = _obj(raw) if isinstance(raw, dict) else None
-            if run is None:
-                raise GitHubAppError("invalid_answer")
-            suite = _obj(run.get("check_suite")).get("id") if isinstance(run.get("check_suite"), dict) else None
-            runs.append(
-                {
-                    "name": _name(run.get("name"), "check"),
-                    "status": _word(run.get("status")),
-                    "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
-                    "suite": suite if type(suite) is int else None,
-                    "id": _github_id(run.get("id")),
-                    **checks.marked(run),
-                }
-            )
-        statuses = []
-        for raw in found_statuses:
-            if not isinstance(raw, dict):
-                raise GitHubAppError("invalid_answer")
-            statuses.append(
-                {
-                    "context": _name(raw.get("context"), "default"),
-                    "state": _word(raw.get("state")),
-                    "id": _github_id(raw.get("id")),
-                }
-            )
+        suite = _obj(run.get("check_suite")).get("id") if isinstance(run.get("check_suite"), dict) else None
+        runs.append(
+            {
+                "name": _name(run.get("name"), "check"),
+                "status": _word(run.get("status")),
+                "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
+                "suite": suite if type(suite) is int else None,
+                "id": _github_id(run.get("id")),
+                **checks.marked(run),
+            }
+        )
+    return runs
+
+
+def _statuses_in(combined: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The statuses of a combined status in GitHub's form, as `_runs_in`."""
+    found = combined.get("statuses")
+    if not isinstance(found, list):
+        raise GitHubAppError("invalid_answer")
+    statuses = []
+    for raw in found:
+        if not isinstance(raw, dict):
+            raise GitHubAppError("invalid_answer")
+        statuses.append(
+            {
+                "context": _name(raw.get("context"), "default"),
+                "state": _word(raw.get("state")),
+                "id": _github_id(raw.get("id")),
+            }
+        )
+    return statuses
+
+
+def _rows_beside(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The check runs and statuses the hub's own rows name for the commit at `path` where it is the head and a delivery
+    of its checks was lost (`mirrored.Mirrored.beside`), none otherwise. `check_lists` adds them to GitHub's: these
+    show what was lost, and no row that holds the head is lost to them, since every rule judges both alike."""
+    held = HELD.get()
+    if not isinstance(held, mirrored.Mirrored):
+        return [], []
+    runs, combined = held.beside(f"{path}/check-runs", ()), held.beside(f"{path}/status", _query({"per_page": PAGE}))
+    return _runs_in(runs or []), [] if combined is None else _statuses_in(combined)
+
+
+async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
+    with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
+    (`automerge._lists`)."""
+    path = f"/repos/{repo}/commits/{sha}"
+    try:
+        runs = _runs_in(await read.items(f"{path}/check-runs", key="check_runs", max_pages=CHECK_PAGES))
+        combined = _obj(await read.get(f"{path}/status", {"per_page": PAGE}))
+        statuses = _statuses_in(combined)
+        own = _rows_beside(path)
     except GitHubAppError as error:
         _swallow(error)
         return None
@@ -1448,23 +1471,34 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
         return None
-    return runs, statuses
+    return (
+        [*runs, *(run for run in own[0] if run not in runs)],
+        [*statuses, *(status for status in own[1] if status not in statuses)],
+    )
 
 
 async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
     """The workflow runs of a commit; a run linked only to other pull requests is left out (`automerge._workflow_runs`).
     `GitHubAppError` when the list does not read."""
+    return (await _commit_runs(read, repo, sha, number))[0]
+
+
+async def _commit_runs(
+    read: Any, repo: str, sha: str, number: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The workflow runs of a commit: those `workflow_runs` gives, and those GitHub links only to other pull requests,
+    such as one stacked on this one's branch. The check runs of both stand at the commit (`_ignored_suites`)."""
     found = await read.items(
         f"/repos/{repo}/actions/runs", key="workflow_runs", params={"head_sha": sha}, max_pages=WORKFLOW_PAGES
     )
-    runs: list[dict[str, Any]] = []
+    own: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
     for raw in found:
         item = _obj(raw)
         links = item.get("pull_requests")
-        if isinstance(links, list) and links and not any(_obj(link).get("number") == number for link in links):
-            continue
+        other = isinstance(links, list) and links and not any(_obj(link).get("number") == number for link in links)
         ident, suite = item.get("id"), item.get("check_suite_id")
-        runs.append(
+        (others if other else own).append(
             {
                 "path": item.get("path"),
                 "status": item.get("status"),
@@ -1475,7 +1509,7 @@ async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dic
                 "attempt": item.get("run_attempt"),  # which attempt `status` and `conclusion` are of (`heavyrows`)
             }
         )
-    return runs
+    return own, others
 
 
 def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
@@ -1521,13 +1555,19 @@ def _required(
     return checks.worst((state, checks.required_state(names, check_runs, statuses))), state
 
 
-def _ignored_suites(ignored_names: set[str], runs: list[dict[str, Any]] | None) -> frozenset[int] | None:
-    """The check suites of the workflows the lifecycle ignores; None when the workflow runs did not read."""
+def _ignored_suites(
+    ignored_names: set[str], runs: list[dict[str, Any]] | None, others: list[dict[str, Any]]
+) -> frozenset[int] | None:
+    """The check suites of the workflows the lifecycle ignores; None when the workflow runs did not read. `others`, the
+    runs GitHub links only to other pull requests, count here: their check runs stand at the commit like every other,
+    so a canceller's skipped run of a stacked pull request held the head as `failure` (DFXswiss/front-api#173)."""
     if not ignored_names:
         return frozenset()
     if runs is None:
         return None
-    return frozenset(run["suite"] for run in runs if run["path"] in ignored_names and run["suite"] is not None)
+    return frozenset(
+        run["suite"] for run in (*runs, *others) if run["path"] in ignored_names and run["suite"] is not None
+    )
 
 
 def _stands_in(
@@ -1784,15 +1824,16 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
 
 async def _runs_of(
     read: Any, repo: str, number: int, shas: tuple[str, ...]
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
-    """The workflow runs of the head, the first of `shas`, and those of all of them; None both when one does not
-    read. The rows of the heavy runs belong to the head alone, so a run of the merge commit owes no verdict on them."""
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:
+    """The workflow runs of the head, the first of `shas`, those of all of them, and the runs of all of them GitHub
+    links only to other pull requests (`_commit_runs`); None, None and none when one does not read. The rows of the
+    heavy runs belong to the head alone, so a run of the merge commit owes no verdict on them."""
     try:
-        listed = [await workflow_runs(read, repo, sha, number) for sha in shas]
+        listed = [await _commit_runs(read, repo, sha, number) for sha in shas]
     except GitHubAppError as error:
         _swallow(error)
-        return None, None
-    return listed[0], [run for found in listed for run in found]
+        return None, None, []
+    return listed[0][0], [run for own, _ in listed for run in own], [run for _, others in listed for run in others]
 
 
 async def _check_facts(
@@ -1845,8 +1886,9 @@ async def _check_facts(
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
         runs: list[dict[str, Any]] | None = None
         own_runs: list[dict[str, Any]] | None = None
+        others: list[dict[str, Any]] = []
         if workflows or ignored_names or owes:
-            own_runs, runs = await _runs_of(read, repo, number, shas)
+            own_runs, runs, others = await _runs_of(read, repo, number, shas)
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
         )
@@ -1861,7 +1903,7 @@ async def _check_facts(
         unread = bool(workflows) and runs is None
         light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
-        ignored = _ignored_suites(ignored_names, runs)
+        ignored = _ignored_suites(ignored_names, runs, others)
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -3756,9 +3798,12 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
 
 
 def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -> bool:
-    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`)."""
+    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`),
+    and no delivery of the head's checks was lost: after a loss only a build asks GitHub for them (`mirrored`)."""
+    doubted = isinstance(job.held, mirrored.Mirrored) and job.held.doubted is not None
     return (
-        all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
+        not doubted
+        and all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
         and standing.STANDING.stood(job.pull.full_name, drafted.base, now) == drafted.stood
         and drafted.inputs == _inputs(context, job)
     )
@@ -4207,7 +4252,9 @@ it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_J
 values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
 columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
 until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
-every call is timed); the read itself takes about 10 ms."""
+every call is timed); the read itself takes about 10 ms. Since the probes of `owners.HEAD_OWN` in `holds.FACTS`
+(ADR-695, addendum of 2026-12-29) the estimate of `_KEPT_MANY` without the review columns passes it as well, and
+compiling took 330 to 365 ms of each call planned with its values (the measuring run of #4172)."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:

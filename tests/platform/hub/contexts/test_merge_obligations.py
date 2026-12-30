@@ -26,7 +26,7 @@ from agent_hub.pulls import handoff, store
 from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, links
 from tests.platform.hub.contexts.test_pr_links import post as link
 from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, item, report, task_row
@@ -67,6 +67,7 @@ def steps(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
 
 def listed(checkpoints: Checkpoints, state: str | None = None) -> list[dict[str, Any]]:
     params = {} if state is None else {"state": state}
+    link_pass(checkpoints)
     status, page = error(checkpoints.scene.reader.browser.get(links(checkpoints), params=params))
     assert status == 200, page
     return list(page["items"])

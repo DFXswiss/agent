@@ -34,13 +34,22 @@ An identity that may only read the repository pushes to its fork (HOT-33, the pr
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
 result names it (`fork`). A merge commit made in the repository itself never goes to a fork (`_merge_here`, #2596): the
 pre-check runs once more with the identity that writes the repository, else it is `repo_read_only`.
+
+The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
+the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
+where none named it. Where the response cache gave that answer without asking GitHub the result also names
+`head_repo_id_kept` (`ops.confirmed`: the name may name a repository made anew since; such an ID confirms, never
+excludes, Review 1 of #4448). Only this device's plain `result` column keeps both (`records.DEVICE_ONLY`): the session's
+answer
+and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
+names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -77,6 +86,10 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
+    if routed is None and (named := ops.repo_id(info)) is not None:
+        data["repo_id"] = named  # the repository's GitHub ID, the result's `head_repo_id`
+        if ops.kept_id(info):
+            data["repo_id_kept"] = True  # from the response cache: the result's `head_repo_id_kept`
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
 
 
@@ -358,10 +371,14 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     sha = ops.text(ctx.params["commit_sha"], ops.SHA_RE)
     url = ops.text(ctx.data.get("html_url"), ops.URL_RE)
     routed, forked = ctx.data.get("fork"), None
+    moved = ops.repo_id({"id": ctx.data.get("repo_id")})
+    kept = ctx.data.get("repo_id_kept") is True
     if isinstance(routed, dict):
-        forked, url = await fork.ensure(github, repo, routed)
+        forked, url, moved = await fork.ensure_identified(github, repo, routed)
+        kept = not routed.get("create") and ops.kept_id(routed)  # a fork made now names its ID fresh
         repo = forked
     current = await head(github, repo, branch)
+    before = _before(ctx.operation.id, current, sha)
     compared: dict[str, Any] = {}  # the commits the fast-forward's compare lists, taken by `brought`
     try:
         ahead = current is None
@@ -380,15 +397,150 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
     commits: list[dict[str, Any]] = []
+    # every commit of the task, also those made on another device before the session moved
+    operation = ctx.operation
+    mine = await results.own_commits(
+        ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
+    )
     if current != sha:
-        # every commit of the task the push brought, also those made on another device before the session moved
-        operation = ctx.operation
-        mine = await results.own_commits(
-            ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
-        )
         commits = await brought(github, repo, sha, current, mine, compared=compared)
-    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
+    bounds, base = (None, None) if forked is not None else await walked(github, repo, sha, mine)
+    _BEFORE.pop(ctx.operation.id, None)
+    result: dict[str, Any] = {
+        "branch": branch,
+        "sha": sha,
+        "url": f"{url}/tree/{_ref(branch)}",
+        "commits": commits,
+        "before": before,
+        "boundaries": bounds,
+        "base": base,
+    }
+    if moved is not None:
+        result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
+        if kept:
+            result["head_repo_id_kept"] = True  # from the response cache, device-only as well
     return result if forked is None else {**result, "fork": forked}
+
+
+BOUNDARIES_MAX = 4
+"""The boundary commits a push names at most (`boundaries`); more name none, so the head has no proof."""
+AHEAD_MAX = 250
+"""The commits GitHub's compare lists at most; a head further ahead of the default branch names no boundaries."""
+
+
+async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]) -> list[str] | None:
+    """The boundary commits of the head `sha` (`walked`)."""
+    return (await walked(github, repo, sha, mine))[0]
+
+
+async def walked(
+    github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
+) -> tuple[list[str] | None, str | None]:
+    """The boundary commits of the head `sha` and the head of the default branch the walk passed over (`base`, None
+    without boundaries). The hub counts the boundaries only while that head is one of its default branch's heads since
+    the branch was last rewritten (`hub.core_default_head`, ADR-695 addendum of 2026-12-29): a walk against a default
+    branch that was then forced back or replaced proves nothing.
+
+    The boundary commits (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
+    commits reachable from `sha` over all parents and not contained in the repository's default branch (`_ahead`),
+    those not made by the task (`mine`) that the head reaches through commits of the task alone, sorted. The hub proves
+    the head when each of them is itself a proven head of a merge owner's task, so whatever the branch carries besides
+    the default branch is the task's own work or proven work. None - no proof - when neither the Git protocol nor
+    GitHub's compare answers in full, the head is more than `AHEAD_MAX` commits ahead, the head itself is not one of
+    the task's own commits (it would name itself as its boundary, Review 1 of #4172 at 8cfe05ae), or more than
+    `BOUNDARIES_MAX` remain."""
+    ahead, base = await _ahead(github, repo, sha)
+    if ahead is None or base is None or len(ahead) > AHEAD_MAX:
+        return None, None
+    if sha in ahead and sha not in mine:
+        return None, None  # a head the task did not make proves nothing, not even itself
+    found_bounds: set[str] = set()
+    seen: set[str] = set()
+    todo = [sha]
+    while todo:
+        current = todo.pop()
+        if current in seen or current not in ahead:
+            continue  # contained in the default branch, or passed already
+        seen.add(current)
+        if current in mine:
+            todo.extend(ahead[current])
+        else:
+            found_bounds.add(current)
+    return (sorted(found_bounds), base) if len(found_bounds) <= BOUNDARIES_MAX else (None, None)
+
+
+Ahead = tuple[Mapping[str, Sequence[str]] | None, str | None]
+
+
+async def _ahead(github: GitHubClient, repo: str, sha: str) -> Ahead:
+    """The commits `sha` reaches over all parents that the repository's default branch does not, each with its parents
+    (`boundaries`), and the head of the default branch they were measured against. Over the Git protocol, which costs
+    nothing of the REST quota (ADR-370 addendum of 2026-12-26): the default branch's head (`gitdata.resolve` of
+    `HEAD`), then the commit graph (`gitdata.ahead`, complete or nothing; a commit it cannot place below the default
+    branch counts as ahead, so it may name more than the compare, never fewer). Only where the protocol does not
+    answer, GitHub's compare from the default branch over REST (`_compare`); None when that does not answer in full
+    either."""
+    try:
+        default = await gitdata.resolve(github, repo, "HEAD")
+        if default is not None:
+            return await gitdata.ahead(github, repo, sha, default), default
+    except (gitdata.Unavailable, GitHubError):
+        pass
+    return await _compare(github, repo, sha)
+
+
+async def _compare(github: GitHubClient, repo: str, sha: str) -> Ahead:
+    """`_ahead` from GitHub's compare of the default branch (`GET /repos/{r}`, `GET /repos/{r}/compare/{b}...{sha}`),
+    the head of the default branch from the compare's `base_commit`; None when GitHub does not answer, names no such
+    head, or lists fewer commits than are ahead (more than `AHEAD_MAX`)."""
+    try:
+        default = member(ops.obj((await github.request("GET", f"/repos/{repo}")).data), "default_branch")
+        if not isinstance(default, str) or not default:
+            return None, None
+        answer = await github.request("GET", f"/repos/{repo}/compare/{quote(default, safe='')}...{sha}")
+    except GitHubError:
+        return None, None
+    data = ops.obj(answer.data)
+    listed_commits = data.get("commits")
+    total = data.get("total_commits")
+    base = member(data.get("base_commit"), "sha")
+    if (
+        not isinstance(listed_commits, list)
+        or not isinstance(total, int)
+        or total > min(len(listed_commits), AHEAD_MAX)
+        or not isinstance(base, str)
+        or ops.SHA_RE.fullmatch(base) is None
+    ):
+        return None, None
+    found: dict[str, list[str]] = {}
+    for item in listed_commits:
+        commit, parents = member(item, "sha"), member(item, "parents")
+        if not isinstance(commit, str) or not isinstance(parents, list):
+            return None, None
+        found[commit] = [str(member(parent, "sha")) for parent in parents]
+    return found, base
+
+
+_BEFORE: dict[str, str | None] = {}
+"""Operation ID -> the head the branch was at when an attempt of the operation read it, other than the commit: the head
+a later attempt names as `before` when it finds the branch at the commit already, because the earlier attempt moved it
+and its answer was lost (`_before`). Kept in this process until the operation succeeds, at most `BEFORE_KEPT`."""
+BEFORE_KEPT = 1000
+"""The most operations `_BEFORE` keeps; the oldest goes first."""
+
+
+def _before(operation: str, current: str | None, sha: str) -> str | None:
+    """The head the branch was at before this push moved it (`before` of the result, ADR-695 addendum of 2026-12-29,
+    `agent_runner.contexts.involvement.written`): `current` when the push moves or creates it (None: no branch yet);
+    at the commit already, the head an earlier attempt of the same operation in this process read (`_BEFORE`), else
+    the commit itself - the push moved nothing, so it names no head before."""
+    if current != sha:
+        _BEFORE.pop(operation, None)
+        _BEFORE[operation] = current
+        while len(_BEFORE) > BEFORE_KEPT:
+            _BEFORE.pop(next(iter(_BEFORE)))
+        return current
+    return _BEFORE.get(operation, sha)
 
 
 async def _set(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> None:

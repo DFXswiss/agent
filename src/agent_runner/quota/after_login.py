@@ -14,42 +14,24 @@ regular round.
   a central executor - the device that measures both programs wherever one is eligible - fetches the desired state anew
   (the start part of a reconcile run, `reconcile.engine.Engine.begin`) and reads when it names the owner. Any other
   device reads with its next regular round, for both programs.
-- **One pass per daemon** (`Pass`) serves every notice: all owners that wait share one state read and one round. An
-  owner waits until a round that reads it has begun (`Round.run` holds its lock), so a notice before that is covered by
-  this round and one during the round gets the next. The pass runs in a task of its own (`after_limit.schedule`), so
+- **Ahead of the rest** (`quota.ahead`): from the notice to the end of that round the pollers read only logins they have
+  not read yet, so slow reads of other subscriptions do not hold the new one up.
+- **One pass per daemon** (`ahead.Pass`) serves every notice: all owners that wait share one state read and one round.
+  An owner waits until a round that reads it has begun (`Round.run` holds its lock), so a notice before that is covered
+  by this round and one during the round gets the next. The pass runs in a task of its own (`after_limit.schedule`), so
   neither a hint, nor the reconcile, nor the answer to a login waits for it; without the task `quota` (a device that is
   not enrolled) nothing happens.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.central import role
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import after_limit
+from agent_runner.quota import after_limit, ahead
 from agent_runner.quota.further import owners
 from agent_runner.reconcile.engine import engine_for
-
-ATTRIBUTE = "quota_after_login"
-
-
-@dataclass
-class Pass:
-    """The owners whose round has not begun yet, and whether the task that serves them runs (one per daemon)."""
-
-    waiting: set[str] = field(default_factory=set)
-    running: bool = False
-
-
-def _pass(context: Any) -> Pass:
-    found = getattr(context, ATTRIBUTE, None)
-    if isinstance(found, Pass):
-        return found
-    created = Pass()
-    setattr(context, ATTRIBUTE, created)
-    return created
 
 
 def _named(context: Any) -> set[str]:
@@ -79,12 +61,13 @@ def _failed(context: Any, exc: Exception) -> None:
 
 
 async def _serve(context: Any) -> None:
-    found = _pass(context)
+    found = ahead.of(context)
     due: set[str] = set()
 
     def begun() -> None:
         nonlocal due
         found.waiting -= _named(context)
+        found.reading = True
         due = set()
 
     try:
@@ -101,6 +84,8 @@ async def _serve(context: Any) -> None:
             except Exception as exc:
                 found.waiting -= due  # empty once the round began; one that failed before is not tried in a circle
                 _failed(context, exc)
+            finally:
+                found.reading = False
     finally:
         found.running = False
 
@@ -109,7 +94,7 @@ def soon(context: Any, owner: str) -> None:
     """Read the owner's new record versions now (module docstring)."""
     if getattr(context, after_limit.ROUND, None) is None:
         return
-    found = _pass(context)
+    found = ahead.of(context)
     found.waiting.add(owner)
     if not found.running:
         found.running = True

@@ -39,8 +39,10 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
@@ -48,6 +50,7 @@ from agent_hub.agents import choice, combinations, hosted_choice, pinning, sessi
 from agent_hub.agents.combinations import Combination
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, TASK_HANDLING
 from agent_hub.handling import settings as handling_settings
+from agent_hub.models import access
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler import health, settings
 from agent_hub.sessions import model_kinds
@@ -106,16 +109,8 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> bool:
     if not hosted and not model_kinds.of_both(preference):
         return False
     special = analysis or hosted
-    asked = choice.Asked(
-        task.owner_id,
-        task.org_id,
-        task.wg_id,
-        known.root_key,
-        now,
-        admin_on=known.features.enabled(ADMIN_PRIVATE_ACCESSES),
-        window=session_types.types(connection, [task.id]).get(str(task.id)) == session_types.WINDOW,
-        handling=None if special else handling,
-    )
+    window = session_types.types(connection, [task.id]).get(str(task.id)) == session_types.WINDOW
+    asked = _asked(task, known, now, window=window, handling=None if special else handling)
     if hosted:
         found = hosted_choice.combination(connection, asked)
         if found.kind == combinations.PLATFORM:
@@ -137,6 +132,58 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> bool:
             "UPDATE hub.task SET model_id = %s, model_by_role = %s WHERE id = %s", (role, role is not None, task.id)
         )
     return changed
+
+
+def _asked(
+    task: TaskRow, known: settings.AccessSettings, now: datetime, *, window: bool, handling: str | None = None
+) -> choice.Asked:
+    """For whom the hub chooses the program of the task again."""
+    return choice.Asked(
+        task.owner_id,
+        task.org_id,
+        task.wg_id,
+        known.root_key,
+        now,
+        admin_on=known.features.enabled(ADMIN_PRIVATE_ACCESSES),
+        window=window,
+        handling=handling,
+    )
+
+
+Failed = tuple[TaskRow, Mapping[str, Any], frozenset[str]]
+"""The task of a failed session, the session's facts (`model_kinds.FACTS`) and the own kinds that serve it
+(`model_kinds.own_kinds`)."""
+
+
+def takes(connection: Connection, failed: Mapping[UUID, Failed], now: datetime) -> dict[UUID, frozenset[str]]:
+    """Of the own kinds that serve each session of `failed` those its next attempt takes: no own API key for an
+    ordinary task whose program is chosen again while the choice leaves the key out beside an own subscription its
+    owner logged out of (`choice.bars_api_key`); a hosted orchestrator takes it. It reads one statement per owner of
+    such a task, and only beside such a subscription a few more, once for all tasks the choice asks the same for."""
+    found = {session: kinds for session, (_task, _facts, kinds) in failed.items()}
+    api_keys, kept = frozenset(choice.API_KEYS.values()), dict[Any, Any]()
+    beside = {
+        session: task
+        for session, (task, facts, kinds) in failed.items()
+        if not kinds.isdisjoint(api_keys)
+        and model_kinds._open(facts)
+        and not facts["hosted"]
+        and facts["preference"] in (None, "auto")
+        and access.logged_out(connection, task.owner_id, kept)
+    }
+    known = settings.access()
+    if known is None or not beside:
+        return found
+    types = session_types.types(connection, [task.id for task in beside.values()])
+    barred: dict[tuple[UUID, UUID, UUID, bool], bool] = {}
+    for session, task in beside.items():
+        asked = _asked(task, known, now, window=types.get(str(task.id)) == session_types.WINDOW)
+        same = (asked.user, asked.org, asked.wg, asked.window)
+        if same not in barred:
+            barred[same] = choice.bars_api_key(connection, asked)
+        if barred[same]:
+            found[session] -= api_keys
+    return found
 
 
 def _role_model(

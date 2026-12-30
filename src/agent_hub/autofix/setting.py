@@ -11,6 +11,7 @@ from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.merging import grants as merge_grants
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 
@@ -42,10 +43,14 @@ def set_setting(
     """`PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`ref` the repository in lower case and the
     number): the setting replaces the previous one in place; `off` outdates an open order not handed yet, a handed one
     runs to its end. The same setting changes nothing. The right is `wg:write` on the workgroup of the pull request's
-    newest task link; a pull request of the central state no task is linked to yet (no workgroup) is set by an admin of
-    the organization (`org:admin`), so the opt-out is stored before the first order exists (ADR-1088 section 7). A
-    pull request the central state does not hold in the organization, or no state bound, is `404`; a person without
-    the right `403 forbidden`; a session's request `403 forbidden`, audited by the pipeline as refused."""
+    newest task link, or an active admin of the organization while that workgroup is not archived
+    (`agent_hub.merging.grants.may_ask`, as for auto-merge); a pull request of the central state no task is linked to
+    yet (no workgroup) is set by an admin of the organization (`org:admin`), so the opt-out is stored before the first
+    order exists (ADR-1088 section 7). A pull request the central state does not hold in the organization, or no state
+    bound, is `404`; a member without the right `403 forbidden`; a session's request `403 forbidden`, audited by the
+    pipeline as refused. Whoever is no active member of the organization is answered `404` before the lookup, so the
+    answer never tells them whether the pull request exists."""
+    rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     state = port.bound()
     pull = None if state is None else state.find(connection, org, [ref]).get(ref)
     if pull is None:
@@ -55,7 +60,7 @@ def set_setting(
         # organization's admin decides
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     else:
-        rights.require(connection, user, rights.WG_WRITE, wg_id=pull.wg_id, write=True)
+        merge_grants.require_ask(connection, pull.wg_id, user)
     if session:
         raise HubError("forbidden")
     pull_id = pull.id

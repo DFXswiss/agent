@@ -693,7 +693,8 @@ commands and options as `agent-platform <group> --help` lists them):
     When the stored login replaced one that renewed itself, the result says so with `replaced` `oauth_login`, from the body that write replaced; the record does not renew itself any more (ADR-1882).
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
-    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when the profile endpoint names the account and its address, or names the account while the hub keeps an address beside a further record.
+    Otherwise the answer is `unchanged`, for `connect` as well, so there is never a write per round and the address of the local login alone is never added; a record stored without one gets it on the next sync
     A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync`, `setup-token` and `credentials set-subscription` of either program then write into the own record of the same token, else of the same address and account ID, else of the same address alone, by its ID.
     The address alone counts only while every record it finds names the same account ID, or none, and has the same use; where exactly one side names an account ID, only for a record that serves neither the pool nor an organization.
     While the account of an own record is not known (it does not open, or nothing names its address), the address alone never decides for a record that serves the pool or an organization.
@@ -701,9 +702,16 @@ commands and options as `agent-platform <group> --help` lists them):
     `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
     Without such a record `sync` answers `own_ambiguous`.
     Into a released record that holds a `login_token` `sync` also writes by the address alone beside a record that opens, holds another kind of login and has no known address; only one that does not open, or a `login_token` without a known address, holds that write back.
+    The address finds a record only when it is proven to be the one of this very token: the provider named the account and the address for it, the token names the address itself, or the person typed it with the token (`--email`).
+    The address of the local login is no proof, because the keychain may hold the login of another account; without a proof only the same token, or the account ID the token names, finds a record, whomever that one serves.
+    `sync` then stores nothing while the user has further records and no primary one (`own_unproven`), and `waiting` names those of the local address whose `login_token` it would renew; `connect` stores the login as the primary one.
+    The same token in a record whose address nothing names is not written while the provider refuses it or names the account without an address (`unchanged`).
+    `connect` and `sync` write a login token into every record of the address that holds a `login_token` and has the same use, each only in the state that was compared.
+    The answer names the further ones in `renewed`, and in `waiting` those that changed meanwhile or were refused, which the next `sync` writes; a record its owner logged out stays out beside another one.
+    The hub refuses an account twice for a primary record alone; `setup-token` and `credentials set-subscription` write one record.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
-    A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
+    A record that names no address gets one with the login (ADR-1892 §6e): the address the provider or the token itself named, else the one the hub keeps beside the record, else the one the person typed, and never the local login's.
     Before the login is stored no current address the hub keeps is written over: only the missing ones and those of an older epoch are added with the kept address (`PUT /v1/subscriptions/{id}/addresses`, at most 50 in one request), and a refusal there leaves the record as it was.
     Another address than the kept one goes with the write of the login itself, so a refused login changes no stored address.
     `sync` writes an unchanged token for that by the rule above; when that write gets no verified address, the answer `unchanged` still names the record, whom it serves and `next`.
@@ -734,6 +742,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
     It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
+    It says the same once while nothing proves whose login it is (`own_unproven`): it names the record that waits, that the provider is asked again every hour, and the new sign-in to Claude Code that helps when this stays
     For `own_unreadable` it names the IDs of `unknown` and `waiting` with `subscriptions login --id` and `subscriptions remove --id` for each of `unknown`, and says so again when they change; it advises `claude connect` only while no released record waits, because `sync` would leave that one stale after it
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
@@ -842,7 +851,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `subscriptions login --request <id>`);
     `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included, `mailbox` too;
     `use`, `rename`, `note`, `logout` and `remove` take the caller's own subscription of either program by its ID (ADR-1882 as amended on 2026-12-27), and `use --measure` seals the empty use, which serves nobody, also on an organization's subscription;
-    a use that names the user itself, the one for the own sessions, is shown as `own` true beside `orgs`, stays with every other `use` and ends with `--measure` (ADR-1882 as amended on 2026-12-28);
+    a use that names the user itself, the one for the own sessions, is shown as `own` true beside `orgs`; `use --own` gives it to any number of the user's subscriptions, without `--own` and `--no-own` it stays as it is, also that of the primary record, and `--no-own` or `--measure` ends it (ADR-1882 as amended on 2026-12-28);
     the user's own ID is no organization of `use`, `add` and `add-many`: it is `invalid_argument` with the reason `use`, before anything is sent;
     a login that names its subscription needs a device that keeps the records by their ID, else it is `hub_refused` with `program_device_outdated`; a new one always names its ID, also the organization's first; the primary one without a name, a note or a mailbox is a plain login, without its ID;
     every login of a stored record goes only to a device that takes the options (`program_parallel`, `subscription_parallel`), because an older one stores it without a mailbox the record holds;
@@ -1237,11 +1246,12 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: who runs the passes of the user's orchestrators, who leads which task or pull request until when, and which tasks the passes watch (`agent_platform.missionclaim`); `--as <name>` on every command, or `AGENT_PLATFORM_LEAD`, names this session among them; a refusal is `hub_refused` with `reason`, `holder` and `until`
 - Command: `mission passes show|pause|resume` **(ADR-2807)**
   - Effect: the state of the passes the platform starts for the hosted orchestrator, why they stand still and until when, the last and the next one; pauses and resumes them (`agent_platform.missionclaim`)
-- Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
+- Command: `pr list --wg|--task|--org [--all] [--unknown] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
   from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088),
-  `pr same --wg [--dry-run]` (contracts/changes/PR-LINK-SAME.md, `agent_platform/prsame.py`): reads the workgroup's open links, opens each body with the user's key of its epoch, and names the tags of every pull request with more than one open link (`POST .../pr-links/same`); `--dry-run` only prints them.
+  `pr same --wg [--dry-run]` (contracts/changes/PR-LINK-SAME.md, `agent_platform/prsame.py`): reads the workgroup's open links and those of unknown state (`state=open`, `state=unknown`; `pr name` reads the same), opens each body with the user's key of its epoch, and names the tags of every pull request with more than one open link (`POST .../pr-links/same`); `--dry-run` only prints them.
   - Effect: pull requests linked to tasks like the web client (`agent_platform/pulls.py`, `pullstate.py`): the index rows (`GET /v1/workgroups/{wg}/pr-links`, paged; `list` asks only for the open ones, `state=open` - of a workgroup the counted link of each open pull request, PR-LINK-SAME -, and `--all` for every link - contracts/changes/PR-LIST-OPEN.md;
+    `--unknown` asks for those whose state the hub does not know, `state=unknown`, and every link carries `link_state`, `link_state_reason` and `link_age` as the hub stored them, null from an older hub, contracts/changes/PULLS-LINK-STATES.md;
     `list` names its tasks from the list's `titles` - the newest stored title of each listed task, verified once and then taken from `titles.json` of the tool's state while that event is unchanged (`--fresh` verifies again;
     a hub without `titles`: every title event of the workgroup, `--task` only its own) -, answers from the hub's stored state alone and reads through a device only with `--fresh`:
     a kept state the hub does not call current is printed as kept with `state_current: false`, a link without one has `merge_state` null) opened with the user's key of each row's epoch (`crypto.context.open_pr_link`, which binds the body to the workgroup, epoch, tag, task and origin and recomputes the tag;
@@ -1270,7 +1280,7 @@ commands and options as `agent-platform <group> --help` lists them):
     while the feature is off it ends as `hub_refused` `auto_fix_conflicts_off` before any other request;
     `task follow` asks for the chat kind `pr.fix_instruction` only while the feature is on and gives each such event its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base ... at ...", null for a body of another form);
     `list --by-person` (`--wg` or `--org`, `pr_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) reads no link and no state: per workgroup `stale` and `people` `[{person_id, name, count}]` from the hub's `stale_people` of one read of one row, `name` from the member directory (null for a person it does not name), and `people` null when the hub sends none;
-    together with `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` or `--wait` it is refused as `invalid_argument` with the reason `by_person`
+    together with `--task`, `--all`, `--unknown`, `--obligations`, `--fresh`, `--no-status` or `--wait` it is refused as `invalid_argument` with the reason `by_person`
 - Command: `session show|stop|interrupt|terminal|workvm --session`
   - Effect: a session with transitions, usage, VM and children, its runtime and whether the hub reaches its device, a stop or interrupt that has not taken effect in time with its reason (`undelivered_control`, CONTROL-DELIVERY), why it runs on its subscription (`subscriptions.decision`, ADR-818 §8:
     the hub's newest decision - the chosen subscription named as `subscriptions list` names it, its figure "net free" as `subscriptions summary` writes it, the other candidates with their figure or the reason they were excluded, and `text`, the line of the session's page;
@@ -1534,7 +1544,7 @@ Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's p
 https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
 usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
 UUID, never the address) beside the sealed record.
-`401`/`403` stores the token without it; any other failure is
+`401`/`403` stores the token without it, but into no further record by the address of the local login (`own_unproven`, §8.4); any other failure is
 `claude_account_unreadable` and nothing is stored.
 A setup token has no profile scope and the usage endpoint refuses it
 too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device

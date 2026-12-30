@@ -7,7 +7,7 @@ whose work the reasons without facts change answer every single request within 1
   that alternates between them (every call a new reason: the state row, its audit row and the notice change).
 - `GET /v1/workgroups/{wg}/pr-links` and `GET /v1/device/pr-watch`: the link reads, which select `reason_detail`.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: a person's setting, which answers the link's
-  `auto_merge` with its detail.
+  `auto_merge` with its detail; set by an admin without write access of their own.
 
 The volume is the core pull requests' own timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), an involvement
@@ -49,7 +49,7 @@ from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, 
 from tests.platform.hub.automerge.support import LINK_ONLY, by_admin
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, stored_states
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links_timing import seed as seed_links
 from tests.platform.hub.contexts.test_pr_watch import TARGET
@@ -225,9 +225,16 @@ def prepare(
 
         return call
 
-    def flip() -> Any:
-        assert setting(checkpoints, next(flips), extensions=NOT_CONTRACT)[0] == 200
+    # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
+    owner.execute(
+        "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
+        {"wg": wg, "user": scene.admin.id},
+    )
 
+    def flip() -> Any:
+        assert setting(checkpoints, next(flips), actor=scene.admin, extensions=NOT_CONTRACT)[0] == 200
+
+    stored_states(checkpoints)
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     routes = {

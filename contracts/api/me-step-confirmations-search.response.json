@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmations-search.response.json",
+  "title": "POST /v1/me/step-confirmations/search response",
+  "description": "Body of a successful response to POST /v1/me/step-confirmations/search (03-api.md section 4.1, LISTS-VIEWS): one page of the caller's open confirmations whose method, route or target holds `q`, in the order asked for, as GET /v1/me/step-confirmations answers them and without a total, for the hub counts no hits.",
+  "type": "object",
+  "properties": {
+    "confirmations": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/step_confirmation"
+      },
+      "maxItems": 200
+    },
+    "cut": {
+      "type": "boolean",
+      "description": "true when more may follow"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; a page may hold fewer rows than `limit`, even none, while it is set"
+    }
+  },
+  "required": [
+    "confirmations",
+    "cut",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

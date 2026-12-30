@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["slot", "timestamp with time zone"],
+    ["state", "text"],
+    ["state_aged", "text"]
+  ],
+  "primary_key": ["org_id", "slot"],
+  "closed": [
+    ["state", ["complete", "partial", "missing"]],
+    ["state_aged", ["complete", "partial", "missing", "absent"]]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "slot": {"time": "now"},
+    "state": "complete",
+    "state_aged": "complete"
+  },
+  "notes": {
+    "columns": [
+      "a slot of the history of the open pull requests as the chart draws it, also one without a snapshot (ADR-1516",
+      "section 13, migration 20261229140500_pull_figures)"
+    ],
+    "append_only": ["settled once its snapshot is written or its time is over, and kept (E-66)"]
+  }
+}

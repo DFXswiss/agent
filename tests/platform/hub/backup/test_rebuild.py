@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any, cast
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -135,6 +136,36 @@ def test_the_rebuild_neither_locks_nor_digests_the_waiting_read_rows(estate: Est
     assert "audit_piece_window" not in tables  # each accepted piece of an upload writes it
     assert set(schema_tables_of(estate)) >= rebuild.NOT_PROJECTED
     assert run(estate, check=True).differences == ()
+
+
+FIGURE = "INSERT INTO hub.pr_link_figure (wg_id, person_id, age_hours, figure, links) VALUES (%s, %s, %s, 'open', %s)"
+
+
+def test_a_rebuild_leaves_the_figures_of_the_linked_pull_requests(estate: Estate, migrated_db: HubDatabase) -> None:
+    """The rebuild deletes and writes the rows of `hub.wg` again. `hub.pr_link_figure` is not projected, so nothing may
+    follow that deletion: a foreign key with a cascade deleted the figures of every workgroup here."""
+    workgroups = [row[0] for row in estate.rows("SELECT id FROM hub.wg ORDER BY id")]
+    assert workgroups
+    with estate.hub.pool.connection() as connection:
+        for number, wg in enumerate(workgroups):
+            for person in (UUID(int=0), uuid4()):
+                connection.execute(FIGURE, (wg, person, 24, number + 1))
+    before = table_rows_text(migrated_db, "pr_link_figure")
+    assert len(before) == 2 * len(workgroups)
+    assert "pr_link_figure" not in rebuild_tables(estate)
+    assert run(estate, check=False).differences == ()
+    assert table_rows_text(migrated_db, "pr_link_figure") == before
+
+
+def test_a_figure_is_stored_while_a_rebuild_holds_the_workgroups(estate: Estate, migrated_db: HubDatabase) -> None:
+    """The job stores figures under its own locks: waiting for the rebuild's lock of `hub.wg` there could close a circle
+    of two waiting transactions."""
+    wg = estate.rows("SELECT id FROM hub.wg LIMIT 1")[0][0]
+    with migrated_db.connect(migrated_db.writer_role) as holder, holder.transaction():
+        holder.execute("LOCK TABLE hub.wg IN EXCLUSIVE MODE")
+        with estate.hub.pool.connection() as connection:
+            connection.execute("SET LOCAL lock_timeout = '50ms'")
+            connection.execute(FIGURE, (wg, uuid4(), 0, 1))
 
 
 LEDGER_GAPS = "SELECT id, delivery_id, reason, closed_at, closed_by FROM hub.gh_delivery_gap ORDER BY id"

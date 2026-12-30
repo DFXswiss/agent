@@ -166,6 +166,8 @@ class FakeRepo:
     private: bool = False
     default_branch: str | None = "main"
     open_issues: int = 3
+    pushed_at: datetime | None = None
+    """`pushedAt` of the repository; None answers null."""
     guard: str | None = json.dumps({"one_review_authors": ["dev-one"]})
     branches: dict[str, FakeBranch] = field(default_factory=dict)
     pulls: dict[int, FakePull] = field(default_factory=dict)
@@ -265,6 +267,7 @@ class GitHub:
         }
         if variables["first"]:
             data["defaultBranchRef"] = None if repo.default_branch is None else {"name": repo.default_branch}
+            data["pushedAt"] = None if repo.pushed_at is None else iso(repo.pushed_at)
             data["issues"] = {"totalCount": repo.open_issues}
             index = 0
             while f"branch{index}" in variables:

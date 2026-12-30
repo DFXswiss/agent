@@ -69,7 +69,7 @@ This is for a finished pull request of your own task, out of draft, that the hub
 that no admin's task created, and that "What stays with a person" does not name.
 Request `github.merge` only when the task's instructions ask for the merge.
 "Draft only", "no merge", "Ready only", a person's hold and an opt-out win over every state that would allow a merge.
-After `no_grant` the merge stays undone: a merge manager alone gives a grant.
+After `no_grant` the merge stays undone: only an admin or a merge manager gives a grant.
 
 ## When a finished pull request still waits
 

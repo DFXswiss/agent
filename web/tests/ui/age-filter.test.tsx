@@ -63,7 +63,7 @@ async function scene(t: TaskWorld) {
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
     const open = OPEN[ageIn(target)]!;
-    return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: 0 };
+    return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: 0, counted_at: null };
   });
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => ({
     repo: 'example-org/app',
@@ -71,6 +71,7 @@ async function scene(t: TaskWorld) {
     pulls: [],
     more: false,
     next: null,
+    counted_at: null,
   }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => {
     const age = ageIn(target);
@@ -83,6 +84,7 @@ async function scene(t: TaskWorld) {
       slot_seconds: 1800,
       days: 30,
       person: null,
+      counts: {},
       first_at: new Date(START).toISOString(),
       latest_at: new Date(START + 2 * SLOT).toISOString(),
       points,
@@ -159,6 +161,7 @@ describe('the order of the one page: the filter, directly below it the chart', (
       slot_seconds: 1800,
       days: 30,
       person: people ? null : t.me.id,
+      counts: {},
       first_at: new Date(START).toISOString(),
       latest_at: new Date(START + SLOT).toISOString(),
       points: [0, 1].map((slot) => ({ at: new Date(START + slot * SLOT).toISOString(), open: 2, state: 'complete' })),
@@ -373,11 +376,11 @@ describe('the age in the core', () => {
       null,
     ]);
     expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
-    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p');
+    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p&form=2');
     const t = await taskWorld();
     await scene(t);
     expect((await loadOpenCounts(t.context, t.org, t.me.id, '7d')).total).toBe(0);
-    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&age=7d`);
+    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&form=2&age=7d`);
     expect((await loadOpenCounts(t.context, t.org)).total).toBe(2);
     expect(reads(t, '/open-counts').at(-1)!.endsWith('/open-counts')).toBe(true);
     expect((await loadOpenList(t.context, t.org, 'example-org/app', null, null, '3d')).open).toBe(1);

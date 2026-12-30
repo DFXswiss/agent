@@ -17,6 +17,7 @@ import { RowMenu } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { InviteErrors } from './InviteErrors';
 import { PagedNotes } from './PagedNotes';
 import { type PagedList, usePagedList } from './usePagedList';
 
@@ -31,8 +32,8 @@ export type InviteLabel = (row: InviteRow) => string;
 
 export interface OpenInviteList {
   readonly list: PagedList<OpenInvite>;
-  /** The code of the last failed revocation or read. */
-  readonly code: string | null;
+  /** The code of the last failed revocation; the one of a failed read is the list's (`InviteErrors`). */
+  readonly failed: string | null;
   readonly revoking: boolean;
   readonly revoke: (id: string) => void;
 }
@@ -62,7 +63,7 @@ export function useOpenInvites(org: string, version: string | null, limit?: numb
     },
     [app, org],
   );
-  return { list, code: failed ?? list.code, revoking, revoke };
+  return { list, failed, revoking, revoke };
 }
 
 /** The menu of an open invitation: "Revoke". */
@@ -92,17 +93,6 @@ export function InviteMenu(props: {
   );
 }
 
-/** Why the invitations could not be read or revoked. */
-export function InviteError({ code }: { readonly code: string | null }) {
-  const { error } = useI18n();
-  if (code === null) return null;
-  return (
-    <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid="devices.invites.error" data-code={code}>
-      {error(code).title}
-    </p>
-  );
-}
-
 /** The newest ten open device invitations in their card, with the link to every one (`allTo`). */
 export function OpenInvites(props: {
   readonly org: string;
@@ -112,7 +102,7 @@ export function OpenInvites(props: {
 }) {
   const { label } = props;
   const { t } = useI18n();
-  const { list, code, revoking, revoke } = useOpenInvites(props.org, props.version, PREVIEW);
+  const { list, failed, revoking, revoke } = useOpenInvites(props.org, props.version, PREVIEW);
   const rows = list.rows ?? NO_ROWS;
   const columns = useMemo(
     (): readonly Column<OpenInvite>[] => [
@@ -145,7 +135,7 @@ export function OpenInvites(props: {
     <Overview total={list.total} more={list.more} allTo={props.allTo} testId="devices.invites-list">
       {/* no number beside the card's title: the link below the card names the hub's total (rule E-58) */}
       <Card title={t('devices.invites.title')} testId={PREFIX}>
-        <InviteError code={code} />
+        <InviteErrors failed={failed} list={list} testId={PREFIX} />
         {list.rows !== null && rows.length === 0 && !list.more && (
           <p className="px-4 pb-4 text-sm text-gray-600" data-testid="devices.invites.empty">
             {t('devices.invites.empty')}

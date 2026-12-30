@@ -157,20 +157,31 @@ the 140 characters GitHub keeps; the post, its three tries and the end are those
 stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
-"""The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs,
-`checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes. A part of
-platform-pr-check that posts no status has `PART_PERMISSIONS`."""
+"""The job permissions of the job `check` of platform-pr-check, which posts every result: `actions: read` for the reads
+of its own run's jobs, `checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes."""
 
 PART_PERMISSIONS = {"contents": "read"}
-"""The job permissions of the job `static` of platform-static: it posts nothing."""
+"""The job permissions of the job `static` of platform-static and of the parts of platform-pr-check: they post nothing.
+The parts run code of the branch, which could take a token of a later step of the same job
+(tests/platform/test_ci_token_apart.py)."""
 
-WEB_PERMISSIONS = {"contents": "read", "statuses": "write"}
-"""The job permissions of the part `web` of platform-pr-check: it posts no result and only takes an earlier one off the
-commit when it runs again (`replace_steps`)."""
+BEGIN = "begin"
+BEGIN_PERMISSIONS = {"contents": "read", "statuses": "write"}
+"""The first job of platform-pr-check and its permissions: it posts no result and only takes earlier ones off the commit
+(`light_replace`)."""
+
+PLATFORM_OUTPUTS = {
+    "static": "${{ steps.static.outcome }}",
+    "judged": "${{ steps.lists.outputs.judged }}",
+    "job": "${{ job.check_run_id }}",
+    "attempt": "${{ github.run_attempt }}",
+}
+"""What the part `platform` hands to the job `check`, which posts it."""
 
 QUIET_LIGHT = ("platform-static.yml", "static")
-"""The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, which
-posts their context; its one job keeps its triggers and name for the readers of its run and ends within seconds."""
+"""The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, whose
+job `check` posts their context; its one job keeps its triggers and name for the readers of its run and ends
+within seconds."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -264,22 +275,61 @@ def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
 
 
 def not_refused(name: str) -> str:
-    """The condition besides of a step that posts the result of a suite: a refused start ran nothing, and its commit may
-    be the head of a pull request on another branch, so it posts no red there (ADR-3794)."""
+    """The condition besides of a step that posts the result of a suite, and of the aggregator's step that takes an
+    earlier one off: a refused start ran nothing, and its commit may be the head of a pull request on another branch, so
+    it posts no red there and leaves the result that stands (ADR-3794). A run is refused when one of its first jobs was
+    and none accepted the branch; one whose first jobs all ended before they asked is not, so it posts its red."""
     if name not in AGGREGATORS:
-        return "steps.branch.outcome != 'failure'"
-    asked = " || ".join(f"needs.{job}.outputs.branch != 'failure'" for job in BRANCH_JOBS[name])
-    return f"({asked})" if len(BRANCH_JOBS[name]) > 1 else asked
+        return OWN_ACCEPTED
+    jobs = BRANCH_JOBS[name]
+    none = " && ".join(f"needs.{job}.outputs.branch != 'failure'" for job in jobs)
+    if not says_accepted(name):
+        return none
+    accepted = [f"needs.{job}.outputs.accepted == 'yes'" for job in jobs]
+    return f"({' || '.join([f'({none})' if len(jobs) > 1 else none, *accepted])})"
+
+
+OWN_ACCEPTED = "(steps.branch.outcome == 'success' || inputs.commit != '')"
+"""What a job that asks for the branch wants of its own answer before it posts a result: a cancel can end the job before
+it asked, and another first job may have been refused by then. A suite with an aggregator leaves that case to its last
+job, which knows every answer; a job without one posts nothing, as when it is cancelled in the queue. A run that names
+its commit does not ask."""
+SHARDED = frozenset({("test.yml", "shard"), ("platform-web-e2e.yml", "shard")})
+"""The first jobs with a matrix. Each shard asks for the branch itself, and the job's output is that of the last shard
+that says something: so `branch` alone would call a run refused whose first shard ran and whose last one was refused."""
+
+
+def says_accepted(name: str) -> bool:
+    """Whether the first jobs of the suite file `name` say apart that they accepted the branch: several ask there."""
+    return any(file == name for file, _job in SHARDED)
+
+
+def none_accepted(name: str) -> str:
+    """The condition of the step that ends an aggregator before its checkout: a missing output is no acceptance."""
+    return " && ".join(f"needs.{job}.outputs.accepted != 'yes'" for job in BRANCH_JOBS[name])
+
+
+def branch_outputs(name: str, job_name: str) -> dict[str, str]:
+    """The outputs of a first job by which the jobs after it know whether the branch was refused. An empty output
+    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A job or shard that
+    ended before it asked says neither, so it hides no refusal of another one and accepts nothing; a run that
+    `heavy-results.yml` calls names its commit and does not ask."""
+    assert job_name in BRANCH_JOBS[name]
+    if not says_accepted(name):
+        return {"branch": "${{ steps.branch.outcome }}"}
+    return {
+        "branch": "${{ steps.branch.outcome == 'failure' && 'failure' || '' }}",
+        "accepted": "${{ (steps.branch.outcome == 'success' || inputs.commit != '') && 'yes' || '' }}",
+    }
 
 
 STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
 
 LIGHT_CONTEXTS = {
     ("platform-pr-check.yml", "check"): "platform-pr-check / check (workflow_dispatch)",
-    ("platform-pr-check.yml", "platform"): STATIC_CONTEXT,
 }
-"""The context of each light job that posts a result: the job `check` the run's, the part `platform` the one of its
-static checks, which platform-static posted before ADR-2775 and keeps its name."""
+"""The context of the light job that posts a result last: the job `check` the run's. It also posts the one of the static
+checks of the part `platform` (`static_result`), which platform-static posted before ADR-2775 and keeps its name."""
 
 GATE_CONTEXTS = {
     "platform-pr-check.yml": LIGHT_CONTEXTS[("platform-pr-check.yml", "check")],
@@ -287,13 +337,16 @@ GATE_CONTEXTS = {
 }
 """The context the gate names per light workflow file it dispatches. It posts one only when the workflow file at the
 head names it in a line `CONTEXT: <context>` (its `reports`): platform-pr-check does; platform-static does not since
-ADR-2775, so the gate posts nothing for it, and the part `platform` of platform-pr-check posts that context."""
+ADR-2775, so the gate posts nothing for it, and the job `check` of platform-pr-check posts that context."""
 
+STATIC_STEP = "Report the result of the static checks as a commit status"
 STATIC_RESULT = (
-    "${{ steps.static.outcome == 'success' && 'success' || job.status == 'cancelled' && 'cancelled' || 'failure' }}"
+    "${{ needs.platform.outputs.static == 'success' && 'success' || needs.platform.result == 'cancelled' && "
+    "'cancelled' || 'failure' }}"
 )
-"""The `RESULT` of the last step of the part `platform`: the result of its step `static`, also when a later step fails
-or the part is cancelled after it; `cancelled` when the part was cancelled before it passed; else `failure`."""
+"""The `RESULT` of the step `STATIC_STEP` of the job `check`: the result of the step `static` of the part `platform`,
+also when a later step of it fails or it is cancelled after that; `cancelled` when it was cancelled before; else
+`failure`."""
 
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
@@ -351,14 +404,18 @@ def replace_step(contexts: str, condition: str, *, head_input: bool = False, wor
 
 def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
     """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
-    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. A suite that
-    platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave out."""
+    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The
+    aggregator also runs after a refused start, which posts no result, so there the step leaves the earlier one
+    (`not_refused`). A suite that platform-runner.yml calls also takes off the result of that suite, whose own first job
+    a repeat may leave out."""
     if job_name == CANCELLED_JOB:
         return []
     context = HEAVY_STEPS[name][job_name][0]
     if name == "platform-guest-linux.yml":
         context += "\n${{ inputs.suite }}\n"
     condition = suite_condition(name, DISPATCH)
+    if job_name == AGGREGATORS.get(name):
+        condition = f"{not_refused(name)} && {condition}"
     if job_name not in BRANCH_JOBS[name]:
         condition = f"{AGAIN} && {condition}"
     return [replace_step(context, condition, workdir=workdir)]
@@ -376,9 +433,10 @@ AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform
 CANCELLED_JOB = "cancelled"
 """The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
 before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
-more to post its `cancel` step, so the head would keep the result of an earlier run. This job
-needs the aggregator and runs in every dispatched run (`always()`), also a cancelled one, so it never stands skipped
-next to a passed suite. Its one step (kind `not_run`) is the `cancel` step with another condition: the aggregator
+more to post its `cancel` step, so the head would keep the result of an earlier run. This job needs the aggregator and
+the first jobs, which say whether the branch was refused, and runs in every dispatched run (`always()`), also a
+cancelled one, so it never stands skipped next to a passed suite.
+Its one step (kind `not_run`) is the `cancel` step with another condition: the branch was not refused and the aggregator
 ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
 `!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
 same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
@@ -389,9 +447,19 @@ the aggregator's result is set before this job starts. It covers a suite's own r
 
 def not_run_condition(name: str) -> str:
     """The condition of the step of kind `not_run` in the suite file `name`: its aggregator ended without running to its
-    result, `skipped` or `cancelled`."""
+    result, `skipped` or `cancelled`, and the branch was not refused."""
     result = f"needs.{AGGREGATORS[name]}.result"
-    return suite_condition(name, f"({result} == 'skipped' || {result} == 'cancelled') && {DISPATCH}")
+    ended = f"({result} == 'skipped' || {result} == 'cancelled')"
+    return suite_condition(name, f"{ended} && {not_refused(name)} && {DISPATCH}")
+
+
+def cancel_condition(name: str, job_name: str) -> str:
+    """The condition of the step of kind `cancel` in the job `job_name` of the suite file `name`: a job that asks for
+    the branch posts only when it accepted it (`OWN_ACCEPTED`); the other jobs start only after such a job passed."""
+    condition = suite_condition(name, STEPS["cancel"][1])
+    if job_name not in BRANCH_JOBS[name]:
+        return condition
+    return condition.replace("cancelled()", f"cancelled() && {OWN_ACCEPTED}", 1)
 
 
 def final_condition(name: str) -> str:
@@ -407,14 +475,14 @@ def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) ->
     step = status_step("cancel" if kind == "not_run" else kind, context, workdir=workdir, called=True)
     if kind == "final":
         return {**step, "if": final_condition(name)}
-    return {**step, "if": not_run_condition(name) if kind == "not_run" else suite_condition(name, step["if"])}
+    return {**step, "if": not_run_condition(name) if kind == "not_run" else cancel_condition(name, job_name)}
 
 
 def cancelled_job(name: str) -> dict[str, Any]:
     """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
     return {
         "name": "cancelled run",
-        "needs": [AGGREGATORS[name]],
+        "needs": [*BRANCH_JOBS[name], AGGREGATORS[name]],
         "if": f"${{{{ always() && {DISPATCH} }}}}",
         "runs-on": "ubuntu-latest",
         "permissions": dict(PERMISSIONS),
@@ -446,16 +514,25 @@ RELEASE_SOURCE_OUTDATED_STEP = "Show the replaced head as not judged"
 
 
 LISTS_STEP = "The two lists of the release gate"
-"""The step of the part `platform` that posts the verdicts of the two list checks (ADR-2559, amendment of 2026-12-27) as
-commit statuses of their own, on a push to develop as well: a verdict, not the result of a run, so it is none of
-`STEPS`; tests/platform/test_list_checks.py runs its script."""
+"""The step of the part `platform` that judges the two lists (ADR-2559, amendment of 2026-12-27). It runs a script of
+the branch, so its job has no token that writes; tests/platform/test_list_checks.py runs its script and the one of
+`LISTS_POST_STEP`."""
+
+LISTS_POST_STEP = "Post the verdicts on the two lists of the release gate"
+"""The step of the job `check`, which holds the token and no file of the branch, that posts the verdicts as commit
+statuses of their own, on a push to develop as well. A verdict is not the result of a run, so it is none of `STEPS`."""
 
 LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
-"""Its condition: also after a failed consistency test, and never unless the static checks passed, which run only after
-the fail-closed head check (ADR-902)."""
+"""The condition of the first one: also after a failed consistency test, and never unless the static checks passed,
+which run only after the fail-closed head check (ADR-902)."""
+
+LISTS_POST_CONDITION = (
+    "${{ !cancelled() && needs.platform.result != 'cancelled' && needs.platform.outputs.static == 'success' }}"
+)
+"""The condition of the second one: the same, asked from the job `check`."""
 
 LISTS_CONTEXTS = ("heavy results check", "response times check")
-"""The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
+"""The contexts the second one posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
 
 ROWS_CONTEXT = "heavy test rows"
 """The context the same step posts on the head of a pull request (`ROWS` of scripts/list_checks.py, ADR-3478): the check
@@ -491,14 +568,14 @@ DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push
 
 
 def light_replace(job_name: str) -> list[dict[str, Any]]:
-    """The two steps of a part of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
-    The part `platform` begins every run and has them right after its head check; the part `web` has them after its step
-    `need`, for a repeat of its failed jobs alone, and the job `check` posts its result within seconds and has none."""
-    if job_name == "check":
+    """The two steps of a job of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
+    The job `BEGIN` starts with every run and has them right after its head check, and so has the job `check`, for a
+    repeat that leaves the job `BEGIN` out. The parts have none: they run code of the branch, so they hold no token."""
+    if job_name not in (BEGIN, "check"):
         return []
-    again = "" if job_name == "platform" else f"steps.need.outputs.needed == 'yes' && {AGAIN} && "
+    again = "" if job_name == BEGIN else f"{AGAIN} && "
     check = LIGHT_CONTEXTS[("platform-pr-check.yml", "check")]
-    dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == "platform" else check
+    dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == BEGIN else check
     develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}", head_input=True)
     return [
         replace_step(dispatched, again + DISPATCH, head_input=True),
@@ -588,18 +665,24 @@ def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
 
 
 def light_final(name: str, job_name: str) -> dict[str, Any]:
-    """The last step of a light job: its result as the commit status of a dispatched run; in the job `check` of
-    platform-pr-check `cancelled` when a part was cancelled (`PARTS_RESULT`), in its part `platform` the result of the
-    static checks (`STATIC_RESULT`)."""
+    """The last step of the job `check` of platform-pr-check: its result as the commit status of a dispatched run,
+    `cancelled` when a part was cancelled (`PARTS_RESULT`)."""
     step = _light("final", name, job_name)
-    if (name, job_name) == ("platform-pr-check.yml", "platform"):
-        step["env"]["RESULT"] = STATIC_RESULT
-    elif name == "platform-pr-check.yml":
-        step["env"]["RESULT"] = PARTS_RESULT
+    step["env"]["RESULT"] = PARTS_RESULT
+    return step
+
+
+def static_result() -> dict[str, Any]:
+    """The step of the job `check` that posts the result of the static checks of a dispatched run, also after a failed
+    or cancelled part. `OWN_JOB` is the check run of the part, whose failed step the description names."""
+    step = _light("final", *DEVELOP_RESULT)
+    step["name"] = STATIC_STEP
+    step["env"] |= {"CONTEXT": STATIC_CONTEXT, "RESULT": STATIC_RESULT, "FAILED_PART": ""}
+    step["env"]["OWN_JOB"] = "${{ needs.platform.outputs.job }}"
     return step
 
 
 def all_contexts() -> frozenset[str]:
     """Every context a status step or the gate posts."""
     heavy = {context for jobs in HEAVY_STEPS.values() for context, _kinds in jobs.values()}
-    return frozenset(LIGHT_CONTEXTS.values()) | frozenset(heavy)
+    return frozenset(LIGHT_CONTEXTS.values()) | {STATIC_CONTEXT} | frozenset(heavy)

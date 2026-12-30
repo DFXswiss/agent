@@ -26,12 +26,14 @@ While the switch is off the hub answers exactly as before and the web client sho
 ## Hub
 
 - One definition of age for the whole page: the time since GitHub opened the pull request, `hub.core_pull.created_at` of the central synchronizer (`agent_hub.pulls.age`).
-- A sealed link of a workgroup names no pull request in the clear; its age is the one of the pull request its involvement rows name in the clear through `hub.core_pull_task` (written under the involvement row's own ID, ADR-1137 section 6), else the time of the link itself, the closest time the hub holds (`agent_hub.contexts.store.link_opened_sql`).
+- A sealed link of a workgroup names no pull request in the clear; its age is the one of the pull request its involvement rows name in the clear through `hub.core_pull_task` (written under the involvement row's own ID, ADR-1137 section 6), else the time of the link itself, the closest time the hub holds.
+  Since PULLS-LINK-STATES.md the job `contexts.link_states` stores that time and the age class, and the filter compares the stored class, never the time of the request.
 - The counts and the lists read the stored `created_at` of the rows they read already; no statement is added.
 - The migration `20261222132551_core_pull_open_history_age` adds `older_24h`, `older_3d` and `older_7d` to `hub.core_pull_open_snapshot` and `hub.core_pull_open_person`, null in a snapshot written before it.
 - The job `pulls.open_history` counts them from the very rows it reads for each complete snapshot, whatever the switch, so the chart has figures once the switch is on.
 - `src/agent_hub/contexts/watch.py`, a protected path of auto-merge, is not changed.
 - The list of every open pull request reads the bound of either set in its one statement (`agent_hub.pulls.every.HOURS`) with the same definition of age; the route chooses the set by the switch.
+- Since #4386 the age class of a pull request and every figure by age are stored by a job, and no request compares a time ([PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md)).
 - Its timing with each age alone and with a person is in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68): at most 21.3 ms per request, 0 over 100 ms.
 - Tests: `tests/platform/hub/pulls/routes/test_age_filter.py`, `tests/platform/hub/contexts/test_pr_age_filter.py`, `tests/platform/hub/pulls/routes/test_pulls_open_all.py`, the timing in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 

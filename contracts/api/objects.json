@@ -5141,15 +5141,15 @@
         },
         "holds_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `holds` hold the first ones: the number of all"
+          "description": "the number of all holds, stored with the report (VM-UPGRADE-SHOWN); `holds` holds the first ones alone in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN); absent from an older hub"
         },
         "sessions_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `sessions` hold the first ones: the number of all"
+          "description": "the number of all sessions, as `holds_total`"
         },
         "without_state_total": {
           "$ref": "../common.json#/$defs/count",
-          "description": "only in an answer to `outdated` of GET /v1/workgroups/{wg} (LISTS-ADMIN), whose `without_state` hold the first ones: the number of all"
+          "description": "the number of all rows of `without_state`, as `holds_total`"
         }
       },
       "required": [
@@ -5496,6 +5496,19 @@
         "$ref": "#/$defs/pr_link_place"
       }
     },
+    "pr_link_state": {
+      "type": "string",
+      "enum": ["open", "ended", "unknown"],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: the stored state of the link's pull request - open while the hub holds it as open, ended when it is merged or closed, unknown when the hub never read it or cannot read it; absent from an older hub"
+    },
+    "pr_link_state_reason": {
+      "enum": ["merged", "closed", "not_core", "not_tied", "not_read_yet", "read_failed", null],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: null while open; merged or closed when ended; when unknown: not_core (the hub does not read its repository), not_tied (nobody named the pull request to the hub), not_read_yet or read_failed; absent from an older hub"
+    },
+    "pr_link_age": {
+      "enum": ["24h", "3d", "7d", null],
+      "description": "contracts/changes/PULLS-LINK-STATES.md: the stored age class, the largest bound the pull request is open for longer than, null within the first 24 hours; absent from an older hub"
+    },
     "pr_link_row": {
       "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
@@ -5567,7 +5580,24 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5655,7 +5685,24 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -5736,7 +5783,24 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
+              "description": "contracts/changes/PULLS-LINK-STATES.md: only in the list and in the read of one link - state is open and age is not null, so the pull request is open for longer than 24 hours (an open pull request should not be); one that ended or whose state is unknown is never flagged"
+            },
+            "state": {
+              "$ref": "#/$defs/pr_link_state"
+            },
+            "state_reason": {
+              "$ref": "#/$defs/pr_link_state_reason"
+            },
+            "opened_at": {
+              "$ref": "../common.json#/$defs/time",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: the start of the age - GitHub's time of opening of the pull request, else the time of its oldest link; absent from an older hub"
+            },
+            "opened_known": {
+              "type": "boolean",
+              "description": "contracts/changes/PULLS-LINK-STATES.md: true while opened_at is the time GitHub opened the pull request, false while it is the time a link of it was made; absent from an older hub"
+            },
+            "age": {
+              "$ref": "#/$defs/pr_link_age"
             },
             "person_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -6011,8 +6075,7 @@
             ],
             "additionalProperties": false
           },
-          "minItems": 0,
-          "maxItems": 16
+          "minItems": 0
         }
       },
       "required": [
@@ -6374,8 +6437,7 @@
             ],
             "additionalProperties": false
           },
-          "minItems": 0,
-          "maxItems": 16
+          "minItems": 0
         }
       },
       "required": [
@@ -12175,7 +12237,7 @@
     },
     "merge_grant": {
       "type": "object",
-      "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by a live merge manager of the organization (owner decision of 2026-12-18; before it by an admin), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
+      "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -12484,7 +12546,7 @@
     },
     "merge_manager": {
       "type": "object",
-      "description": "ADR-1660, owner decision of 2026-12-18: a merge manager of an organization - person_id may set and revoke merge grants and freeze and thaw the organization's merges while the row is live (ended_at null) and the person is an active member; appointed and ended by an admin of the organization, never by a session; an ended manager stays (ended_by, ended_at), and ending one ends no grant the manager set",
+      "description": "ADR-1660, owner decision of 2026-12-18: a merge manager of an organization - person_id may set and revoke merge grants and freeze and thaw the organization's merges while the row is live (ended_at null) and the person is an active member; an active admin has this right without a row (owner decision of 2026-12-29); appointed and ended by an admin of the organization, never by a session; an ended manager stays (ended_by, ended_at), and ending one ends no grant the manager set",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -14700,8 +14762,7 @@
             ],
             "additionalProperties": false
           },
-          "minItems": 0,
-          "maxItems": 100
+          "minItems": 0
         },
         "unreadable": {
           "anyOf": [

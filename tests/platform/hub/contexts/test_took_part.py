@@ -92,6 +92,34 @@ def test_the_pages_hold_every_task_once_the_newest_first(ops: Ops) -> None:  # n
     assert len(get(ops, before=get(ops, limit="1")["next_before"])["tasks"]) == 4
 
 
+def test_the_other_order_is_that_of_the_whole_list_the_other_way_round(ops: Ops) -> None:  # noqa: F811
+    """LISTS-TOOK-PART-SORT: the pages of `sort=oldest` together are those of the order without it, turned round."""
+    tasks = [ops.session() for _ in range(5)]
+    for index, (task, session) in enumerate(tasks):
+        # two of them took part last at the same time: the ID decides there in both orders
+        rows_of(ops, task, session, minutes=[max(index, 1)], epoch=1 + index % 2)
+    asked = (at(ops.scene.wg), at(ops.scene.wg, epoch=2))
+    newest = listed(across(ops, *asked, limit="20"))
+    assert listed(across(ops, *asked, limit="20", sort="newest")) == newest
+    seen: list[str] = []
+    before: dict[str, str] = {}
+    for size in (2, 2, 1):
+        page = across(ops, *asked, limit="2", sort="oldest", **before)
+        assert (page["total"], len(page["tasks"])) == (5, size)
+        seen += listed(page)
+        before = {"before": page["next_before"]} if page["next_before"] else {}
+    assert (seen, before) == (newest[::-1], {})
+    # the parameter alone asks for a page of ten
+    alone = across(ops, *asked, sort="oldest")
+    assert (listed(alone), alone["total"]) == (seen, 5)
+    # one that takes part again between two pages stands at the end now, and none of the others is missed
+    page = across(ops, *asked, limit="2", sort="oldest")
+    again, session = next(item for item in tasks if item[0] == seen[0])
+    rows_of(ops, again, session, minutes=[30])
+    rest = across(ops, *asked, limit="20", sort="oldest", before=page["next_before"])
+    assert listed(rest) == [*seen[2:], again]
+
+
 def test_without_the_parameters_the_answer_is_the_one_of_before(ops: Ops) -> None:  # noqa: F811
     task, session = ops.session()
     rows_of(ops, task, session, minutes=[1])

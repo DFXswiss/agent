@@ -168,8 +168,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          # the check reads commits only: the history without the blobs of old commits
-          filter: blob:none
+          # the check reads commits only: the history without trees and files, and of the head only the script it runs
+          # (run 52532924054: with the blobs of the head and its whole tree the checkout took 27 s and once over 58 s)
+          filter: tree:0
+          sparse-checkout: scripts/release-ancestry.sh
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: The head has one merge base with the base branch

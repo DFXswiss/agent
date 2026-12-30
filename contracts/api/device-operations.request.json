@@ -475,6 +475,28 @@
                   "type": "null"
                 }
               ]
+            },
+            "read": {
+              "type": "object",
+              "description": "only to a hub with limits.api >= 21 (ADR-4405): the newest succeeded github.get_pull_request of the pull request by the session's task on this device and the head GitHub showed it; absent without one. The hub checks in its own tables that the operation is a succeeded read of this pull request by the session's task; outside the core repositories the head then moves the row as the head of a registered push does. The head itself is the device's word, as there: the hub's next own read corrects it",
+              "properties": {
+                "operation_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "head_sha": {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                }
+              },
+              "required": [
+                "operation_id",
+                "head_sha"
+              ],
+              "additionalProperties": false
+            },
+            "details": {
+              "type": "boolean",
+              "const": true,
+              "description": "only to a hub with limits.api >= 21 (ADR-4405): the runner reads what the answer names beside a reason (head_sha, task_id); a hub names nothing beside it without the field"
             }
           },
           "required": [
@@ -740,6 +762,11 @@
             "digest": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "details": {
+              "type": "boolean",
+              "const": true,
+              "description": "the runner reads what the answer names beside the outcome (ADR-4405), only toward a hub of limits.api 21 or later; missing otherwise"
             }
           },
           "required": [

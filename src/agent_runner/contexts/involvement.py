@@ -46,14 +46,19 @@ the task's newest push or rebase of its branch before it (`head_of`); without a 
 without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
 without a pull request waits as above and names none.
 
-A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
+A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
+them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that
+the read a review record names was one of this pull request, and whether a read is late enough to count depends on
+registrations and reads this device does not know, so it leaves none out (ADR-4405). Such a row says no more than
+every read's: never the head, and the repository and the number in the clear only where the installation of the core
+organization reaches the repository (`_listed`, ADR-1316 D-2). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
-repositories while the hub keeps them the newest at or before the push or rebase, else the first after it, and never
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it; and never
 one the store knows closed by then, `store.OPEN_NOW`, so a branch name used again after its pull request was
 closed waits for the new pull request instead of giving the closed one its head). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
@@ -61,7 +66,26 @@ an operation of another task counts, the one nearest in time to the push (a bran
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
 resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
-rebase that found the branch up to date, a second read) is `skipped` at once.
+rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head may lie in
+the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
+and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache where `head_repo_id_kept`), by the
+table of `store.pull_of_branch`: by the identity of that repository alone - equal IDs first, then a creation in that
+repository by its name, then a read or a merge preparation without an ID for a write to the repository itself, last
+for a write to a fork a row whose ID differs from a kept one; two different IDs never match where the write's came
+from GitHub now or the write went to the repository itself, and a commit decides nothing.
+
+**The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
+repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
+and whether or not a round has work: the `succeeded` transition of the operation names `written` (`written`,
+`agent_runner.operations.pipeline`) - `{repo, branch, head_sha, before_sha}` for a listed core repository of the core
+organization, `{}` for any other or an up-to-date rebase. Which repositories those are only the hub's list says, so
+the pipeline reads it before every such transition unless this process read it less than `CORE_FRESH_S` ago
+(`core_known`, also right after a restart, before any round): a repository outside the list is never named in the
+clear (ADR-650). Only when the hub does not answer that read - the hub answered the operation's registration moments
+before - the field is left out (one log line; an older list is never taken, so a repository the hub unlisted since is
+not named), and the hub keeps no proof of the head. The repository is the one the write moved: a branch of a fork is no
+write to the repository the fork belongs to. The hub keeps the head as proof of who wrote it
+(`agent_hub.automerge.heads`); a head without that proof, and every head on top of it, gets no merge owner's exemption.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
@@ -71,7 +95,10 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 
 from __future__ import annotations
 
+import asyncio
 import re
+import time
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from typing import Any, cast
 
@@ -125,23 +152,7 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
                 if await store.own_creation(conn, touch.operation_id):
                     return "own_creation"
     elif touch.type in BRANCHED:
-        repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
-        branch, role = _text(params.get("branch")), BRANCHED[touch.type]
-        if repo is None or branch is None:
-            return "params"
-        # the task's own pull request first; another task's only once the wait is over, the one nearest the push
-        others = env.now() - touch.created_at > RESOLVE_WINDOW
-        timed = core[2] and not _core_repo(core, touch, repo)
-        async with env.sessions.transaction() as conn:
-            # outside, a pull request closed before the push never takes its head (a branch name used again)
-            number = await store.pull_of_branch(
-                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed, open_only=timed
-            )
-            if number is None and others:
-                number = await store.pull_of_branch(
-                    conn, touch.task_id, repo, branch, at=touch.created_at, others=True, open_only=timed
-                )
-        return repo, number, role
+        return await _branched(env, touch, core)
     else:
         repo, number = _text(params.get("repo")), _number(params.get("number"))
         if touch.type == "github.comment":
@@ -150,10 +161,43 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
             role = NUMBERED[touch.type]
     if repo is None or number is None:
         return "params"
-    if role == "read":
+    if role == "read" and not _shows_head(core, touch, repo):
         async with env.sessions.transaction() as conn:
             if await store.read_before(conn, touch, repo, number):
                 return "read_before"
+    return repo, number, role
+
+
+async def _branched(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | None, str] | str:
+    """`target` of a push or rebase (`BRANCHED`): the pull request of its branch whose head lies in the repository the
+    write moved (module docstring), or the reason it names none."""
+    params, result = touch.params, touch.result
+    repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
+    branch, role = _text(params.get("branch")), BRANCHED[touch.type]
+    # the repository the write moved, as `written` names it, and GitHub's ID of it where the result names one: only a
+    # pull request of its head counts, by the IDs where both sides name one, else by the names
+    moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
+    if repo is None or branch is None or moved is None:
+        return "params"
+    head: dict[str, Any] = {
+        "head_repo": moved,
+        "head_repo_id": _number(result.get("head_repo_id")),
+        "head_repo_kept": result.get("head_repo_id_kept") is True,  # from the cache: confirms, never excludes
+    }
+    # the task's own pull request first; another task's only once the wait is over, the one nearest the push
+    others = env.now() - touch.created_at > RESOLVE_WINDOW
+    timed = core[2] and not _core_repo(core, touch, repo)
+    async with env.sessions.transaction() as conn:
+        # a pull request known closed before the write never takes it (a branch name used again, a newer read of a
+        # closed one), in the core repositories too (Review 2 of #4439)
+        at = touch.created_at
+        number = await store.pull_of_branch(
+            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=True, **head
+        )
+        if number is None and others:
+            number = await store.pull_of_branch(
+                conn, touch.task_id, repo, branch, at=at, others=True, open_only=True, **head
+            )
     return repo, number, role
 
 
@@ -165,6 +209,124 @@ device), its listed repositories - its core repositories and those its installat
 absent: none). Only the hub's answer gives it; the device has no default of its own."""
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The roles whose row names the head of a pull request outside the core repositories (module docstring)."""
+LAST_CORE: list[tuple[Core, float]] = []
+"""The hub's newest answer of `core_repos` in this process (at most one) with the monotonic time it came, for
+`core_known`: empty until a round or a write read it."""
+CORE_FRESH_S = 300.0
+"""How long the pipeline takes the list of this process without reading it again for a write (`core_known`)."""
+CORE_WAIT_S = 2.0
+"""How long a write waits for the hub's list (`core_known`): a hung hub delays the answer of a write by no more."""
+CORE_PAUSE_S = 60.0
+"""How long after a failed read of the list no write asks again (`core_known`): one delayed write a minute."""
+CORE_FAILED: list[float] = []
+"""The monotonic time of the last failed read of `core_known` in this process (at most one)."""
+WRITTEN = frozenset({"github.push", "github.rebase", "github.create_branch"})
+"""The types that move a branch and name its head (`written`, `agent_hub.automerge.heads.WRITES`)."""
+HEADS = "refs/heads/"
+BRANCH_MAX = 255
+"""The characters of a branch `written` names at most, as the hub keeps it (`hub.core_head_write.branch`)."""
+
+
+def _kept(core: Core, clock: Callable[[], float]) -> Core:
+    LAST_CORE[:] = [(core, clock())]
+    return core
+
+
+def _answered(answer: Mapping[str, Any]) -> Core:
+    """The hub's answer of `GET /v1/device/core-repos` as `Core`."""
+    return (
+        cast(str | None, answer["org_id"]),
+        frozenset(cast(list[str], answer["repositories"])),
+        answer.get("all_repositories") is True,
+        frozenset(cast(list[str], answer.get("reached", []))),
+    )
+
+
+async def core_known(
+    hub: Any, log: Callable[[str], None], *, clock: Callable[[], float] = time.monotonic
+) -> Core | None:
+    """The hub's list for the head of a write (module docstring, "The head of a write"): the list of this process while
+    it is younger than `CORE_FRESH_S`, else read again (`GET /v1/device/core-repos`); None when the hub does not answer
+    (one log line): an older list is never taken, so a repository the hub unlisted meanwhile is not named in the clear
+    for as long as the hub stays out of reach, and the head of the write gets no proof (fail closed)."""
+    if LAST_CORE and clock() - LAST_CORE[0][1] < CORE_FRESH_S:
+        return LAST_CORE[0][0]
+    if CORE_FAILED and clock() - CORE_FAILED[0] < CORE_PAUSE_S:
+        return None
+    try:
+        return _kept(_answered(await asyncio.wait_for(hub.request("GET", CORE_TARGET), CORE_WAIT_S)), clock)
+    except (HubTransportError, HubRefusal, KeyError, TypeError, TimeoutError) as failed:
+        CORE_FAILED[:] = [clock()]
+        log(f"pr_involvement_written_list {type(failed).__name__}")
+    return None
+
+
+def written(
+    kind: str, org_id: str, params: Mapping[str, Any], result: Mapping[str, Any], core: Core | None
+) -> dict[str, Any] | None:
+    """What the `succeeded` transition of a write of a branch names of the head it published (`written`, ADR-695
+    addendum of 2026-12-29, `agent_hub.automerge.heads`), by the hub's list `core` (`core_known`):
+    `{repo, branch, head_sha, before_sha}` for a listed core repository of the core organization (`_core_repo`, as the
+    involvement rows name such a repository in the clear), `{}` for any other repository or a rebase that found the
+    branch up to date, None - the field is left out - for another type, without a list, or for a result that names no
+    head. `before_sha` is the head the branch was at before: null for a branch the write created, the head itself when
+    the branch was at it already (`github.push`'s `before`, `github.rebase`'s `old_sha`); it is left out when the
+    result does not name it. A push also names `boundaries` (`boundaries`), the only thing the hub's proof of the
+    head's content rests on, with `base_sha`, the head of the default branch the walk passed over (the result's
+    `base`), which the hub checks against the default branch's heads since its last rewrite; without both the head has
+    no proof. The branch without `refs/heads/`, as GitHub names a pull request's head, cut to its first `BRANCH_MAX`
+    characters.
+
+    The repository is the one the write moved: the fork a push or a branch was routed to (the result's `fork`, HOT-33)
+    and the fork a rebase rewrote (its `repo`; its `upstream` only gave the commits), never the repository the fork
+    belongs to, so a branch of a fork that bears the name of a branch of that repository is no write to it."""
+    if kind not in WRITTEN or core is None:
+        return None
+    before: str | None = None
+    if kind == "github.rebase":
+        if result.get("up_to_date") is True:
+            return {}
+        repo, head, before = _text(params.get("repo")), _sha(result.get("new_sha")), _sha(result.get("old_sha"))
+        named = before is not None
+    elif kind == "github.create_branch":
+        repo, head, named = _text(result.get("fork") or params.get("repo")), _sha(result.get("sha")), True
+    else:
+        repo = _text(result.get("fork") or params.get("repo"))
+        head = _sha(result.get("sha")) or _sha(params.get("commit_sha"))
+        raw = result.get("before")
+        before = _sha(raw)
+        named = "before" in result and (raw is None or before is not None)
+    branch = _text(params.get("branch"))
+    if repo is None or branch is None or head is None:
+        return None  # nothing the hub could tie: the head gets no proof
+    if org_id != core[0] or repo.lower() not in core[1] or repo.lower() in core[3]:
+        return {}
+    # cut, never left out: a cut name can only add a write of somebody else to the branch it names (no exemption),
+    # never hide one, and the head's own row still carries the proof (`agent_hub.automerge.heads`)
+    name = branch.removeprefix(HEADS)[:BRANCH_MAX]
+    found: dict[str, Any] = {"repo": repo, "branch": name, "head_sha": head}
+    if named:
+        found["before_sha"] = before
+    bounds = boundaries(result.get("boundaries")) if kind == "github.push" else None
+    base = _sha(result.get("base")) if kind == "github.push" else None
+    if bounds is None or base is None:
+        return found  # boundaries without the default branch's head they were measured against prove nothing
+    return {**found, "boundaries": bounds, "base_sha": base}
+
+
+BOUNDARIES_MAX = 4
+"""The boundary commits a push names at most (`agent_runner.github.push.boundaries`); more name none (no proof)."""
+
+
+def boundaries(value: object) -> list[str] | None:
+    """The boundary commits of a push's result (`agent_runner.github.push.boundaries`): the commits reachable from the
+    head, not in the repository's default branch and not made by the task, that no other such commit leads to through
+    the task's own commits; None - the field is left out, so the head has no proof - when the result names none or not
+    a list of at most `BOUNDARIES_MAX` full SHAs."""
+    if not isinstance(value, list) or len(value) > BOUNDARIES_MAX:
+        return None
+    found = [_sha(item) for item in value]
+    return sorted({item for item in found if item is not None}) if None not in found else None
 
 
 async def core_repos(env: ContextEnv) -> Core | str:
@@ -178,12 +340,7 @@ async def core_repos(env: ContextEnv) -> Core | str:
     except HubRefusal as refused:
         why = f"code={refused.code}"
     else:
-        return (
-            cast(str | None, answer["org_id"]),
-            frozenset(cast(list[str], answer["repositories"])),
-            answer.get("all_repositories") is True,
-            frozenset(cast(list[str], answer.get("reached", []))),
-        )
+        return _kept(_answered(answer), time.monotonic)  # also for the head of a write (`core_known`)
     env.line(f"pr_involvement_core_repos_retry {why}")
     return why
 
@@ -213,6 +370,16 @@ def _core_repo(core: Core, touch: Touch, repo: str) -> bool:
     """Whether the row names a listed core repository: a repository of the list the installation only reaches
     (`reached`, ADR-1316 D-2) counts as outside the core repositories for `all_repositories` (module docstring)."""
     return _listed(core, touch, repo) and repo.lower() not in core[3]
+
+
+def _shows_head(core: Core, touch: Touch, repo: str) -> bool:
+    """Whether the row is a `github.get_pull_request` outside the core repositories that showed a head, while the hub
+    keeps those (`all_repositories`): each is registered. Every other read counts once per session and pull
+    request."""
+    if touch.type != "github.get_pull_request" or not core[2] or _core_repo(core, touch, repo):
+        return False
+    head = touch.result.get("head")
+    return isinstance(head, Mapping) and _sha(head.get("sha")) is not None
 
 
 def _sha(value: object) -> str | None:

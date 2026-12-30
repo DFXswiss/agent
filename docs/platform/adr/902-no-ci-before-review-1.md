@@ -14,6 +14,8 @@ Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `p
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant.
 By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the light checks of a pull request no task leads start without a Review 1, and no ruleset of `develop` requires a check.
+Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) for the platform CI controller: an admin of the organization starts exactly the checks they order of a head without its Review 1, by an explicit, audited start.
+Every other check of that head, everything that starts by itself, and every start of anybody else still wait for Review 1.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
 conditions of its own.
@@ -27,7 +29,8 @@ The amendment "a heavy check a restart cut runs again once" of ADR-1929 lets the
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
-Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): neither the gate nor a light job posts `pending`; the gate posts only `error` for a refused dispatch, and each light job only its result, in its last step.
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): the gate posts only `error` for a refused dispatch, and each light job its result in its last step.
+A light job posts `pending` only over an earlier result of the same head, when a run repeats it (point 6 there).
 Amended by [ADR-2559, amendment "both lists are judged early"](2559-releases-need-fresh-results-of-the-heavy-tests.md): the step of the two lists in `platform tests` runs after a failed consistency test too, only when the static checks passed, which never run after a failed head check.
 Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
 Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a heavy run of a pull request starts only once every light check of its current head is green, and no start by hand goes around that order.
@@ -141,7 +144,8 @@ and the pull request through the API, check out no code of it and build or test 
    The step of the job `check` that posts the light result of a head of `develop` is one ([ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
    The other is the last step of each light job ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)): it posts the result of a dispatched run as a commit status with `if: always() && github.event_name == 'workflow_dispatch'`, runs no code of the head, and is allowed only compared whole and as the last step.
    The second step, before the checkout, posts that status `pending` for a dispatched run; it names no status function, so it runs only after the first step passed.
-   Since ADR-2775 the part `platform` of platform-pr-check also posts the status of its static checks, `pending` in its third step before the checkout and their result in its last step, and platform-static posts none.
+   Since ADR-2775 platform-pr-check also posts the status of the static checks of its part `platform`, and platform-static posts none.
+   Its job `check` posts that result, the light result of a head of develop and the verdicts on the two lists before its last step, each pinned in its one place; the parts run code of the branch, so they post nothing and their token only reads ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), "both lists are judged early", point 3).
 
    GitHub compares expressions and concurrency group names without case.
    So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,

@@ -102,9 +102,14 @@ NOT_PROJECTED = frozenset(
         "gh_delivery_gap",
         "github_held_total",
         "github_quota_identity",
+        "list_total",
+        "list_total_due",
         "model_name",
         "operation_count",
         "operation_count_delta",
+        "pr_link_figure",
+        "pr_link_state",
+        "pr_link_task_total",
         "session_figure",
         "session_figure_delta",
         "session_open_count",
@@ -137,7 +142,14 @@ fold of the job `analysis.session_figures`, migrations `20261226123000_session_f
 `20261227073010_session_figure_locked`).
 Neither is `task_figure` a projection to compare: the job `consumption.task_figures` computes the figures of the tasks
 again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
+Nor are the states and figures of the linked pull requests `pr_link_state`, `pr_link_figure` and `pr_link_task_total`:
+the job `contexts.link_states` works them out again all the time, their ages with the hub clock (migration
+`20261229143000_pr_link_state`). The rebuilder of the organizations deletes and writes the rows of `hub.wg` again, so
+the figures have no foreign key to it: a cascade would delete them here and wait for the job. The job deletes the
+figures of a workgroup that is gone.
 Nor is `model_name`: the job `models.names` writes it from the configuration (migration `20261229060700_model_name`).
+Nor are the totals of the device lists `list_total` and their marks `list_total_due`: a rebuild leaves marks through the
+triggers as every writer does, and the job `workgroups.list_totals` counts (migration `20261229204500_list_totals`).
 The same holds for the counts of the audit `audit_count_open`, `audit_count_closed` and `audit_prefix_count` and their
 cursor `audit_count_cursor` (the job `audit.counts`, migrations `20261226113000_audit_counts` and
 `20261227073011_audit_count_closed`), derived from the append-only `hub.audit` by the owner's functions.

@@ -8,76 +8,7 @@
     "invites": {
       "type": "array",
       "items": {
-        "type": "object",
-        "properties": {
-          "invite_id": {
-            "$ref": "../common.json#/$defs/invite_id"
-          },
-          "kind": {
-            "type": "string",
-            "const": "user"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "open",
-              "used",
-              "revoked",
-              "expired"
-            ]
-          },
-          "created_by": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "created_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "expires_at": {
-            "$ref": "../common.json#/$defs/time"
-          },
-          "registered": {
-            "type": "boolean"
-          },
-          "used_at": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "revoked_at": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "invite_id",
-          "kind",
-          "state",
-          "created_by",
-          "created_at",
-          "expires_at",
-          "registered",
-          "used_at",
-          "revoked_at"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/invite"
       },
       "minItems": 0,
       "maxItems": 1000
@@ -90,7 +21,7 @@
       "const": true
     },
     "total": {
-      "description": "only with `before` or `limit`: the invitations the caller may list (without the role only its own); counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
+      "description": "only in an answer to a page (`before`, `limit` or `sort`) (LISTS-VIEWS): the invitations the caller may list (without the role only its own); counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
       "type": "integer",
       "minimum": 0,
       "maximum": 10001
@@ -99,5 +30,79 @@
   "required": [
     "invites"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "invite": {
+      "type": "object",
+      "properties": {
+        "invite_id": {
+          "$ref": "../common.json#/$defs/invite_id"
+        },
+        "kind": {
+          "type": "string",
+          "const": "user"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "used",
+            "revoked",
+            "expired"
+          ]
+        },
+        "created_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "registered": {
+          "type": "boolean"
+        },
+        "used_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "invite_id",
+        "kind",
+        "state",
+        "created_by",
+        "created_at",
+        "expires_at",
+        "registered",
+        "used_at",
+        "revoked_at"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

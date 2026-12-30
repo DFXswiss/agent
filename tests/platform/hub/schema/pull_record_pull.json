@@ -29,7 +29,16 @@
     ["merge_facts", "jsonb"],
     ["merge_failure", "text"],
     ["merge_built_at", "timestamp with time zone"],
-    ["merge_asked", "text"]
+    ["merge_asked", "text"],
+    ["head_read_at", "timestamp with time zone"],
+    ["head_seen_at", "timestamp with time zone"],
+    ["head_confirmed_at", "timestamp with time zone"],
+    ["head_moved_at", "timestamp with time zone"],
+    ["left_read_at", "timestamp with time zone"],
+    ["registered_at", "timestamp with time zone"],
+    ["noted_by", "uuid"],
+    ["head_observed", "text"],
+    ["head_observed_at", "timestamp with time zone"]
   ],
   "unique": [
     "org_id, repo, number"
@@ -45,7 +54,8 @@
     "(merge_built_at, id) WHERE ((merge_head IS NOT NULL) AND (merge_failure IS NULL) AND (state = 'open'::text))",
     "(updated_at, id) WHERE (ready_outcome = ANY (ARRAY['claimed'::text, 'reverting'::text]))",
     "(updated_at, id) WHERE (light_outcome = 'claimed'::text)",
-    "(org_id, head_at)"
+    "(org_id, head_at)",
+    "(org_id, GREATEST(head_at, head_moved_at))"
   ],
   "defaults": [
     ["open_blockers", "0"],
@@ -55,6 +65,11 @@
     "repo"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["pull_record_pull_left", "O", ["row", "before", "update"], "pull_record_pull_left"],
+    ["pull_record_pull_observed", "O", ["row", "before", "update"], "pull_record_pull_observed"],
+    ["pull_record_pull_registered", "O", ["row", "before", "update"], "pull_record_pull_registered"]
+  ],
   "notes": {
     "columns": [
       "one pull request outside the core repositories of one organization, with its head and task as a device names",
@@ -67,7 +82,12 @@
       "outcome (light_head, light_at, light_outcome) and the time the hub's last read named for the next one",
       "(read_due_at), migration 20261224111500_pull_record_pull_light; the last build of its facts of auto-merge, why",
       "there is none, its time and the head the hub last asked its merge executor for (merge_head, merge_base,",
-      "merge_facts, merge_failure, merge_built_at, merge_asked), migration 20261224121328_pull_record_pull_merge"
+      "merge_facts, merge_failure, merge_built_at, merge_asked), migration 20261224121328_pull_record_pull_merge;",
+      "the hub's newest read of GitHub that named the kept head, the session's read that moved it, the newest one that confirmed it, the hub's",
+      "read that moved it and the operation of the newest registration (head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by),",
+      "the newest of those times the row lost with a head it left, which only orders the reads (left_read_at),",
+      "the time of the newest registration while a session's read alone names the head (registered_at),",
+      "the head and time of the hub's newest read that showed one, kept when a later read empties facts (head_observed, head_observed_at), migration 20261229161742_pull_record_pull_head_read"
     ],
     "indexes": [
       "the rows the reader pass reads, of one organization: not merged whose time named by the last read has come",

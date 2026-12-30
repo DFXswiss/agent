@@ -201,8 +201,9 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 - The setting is a record of the platform per pull request, `hub.pr_fix_setting (pull_id, setting, set_by, set_at)`, with `setting` `on` or `off`; a pull request without a row is `on`.
 - A person sets it with `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` `{setting}` (`auth=browser`, `wg:write` on the pull request's workgroup, I-1; `agent_hub.autofix.routes`), from the agent tool (`pr auto-fix <owner/name#n> on|off`) or the web.
   A pull request the central state holds and no task is linked to yet has no workgroup: an admin of the organization (`org:admin`) sets it, so the opt-out is stored before the first order exists.
-  Once a task is linked, `wg:write` on the workgroup of its newest task link applies, also for an admin.
-  A person without the right is `403 forbidden`, and a pull request the central state does not hold in the organization is `404 not_found`.
+  Once a task is linked, `wg:write` on the workgroup of its newest task link applies; since 2026-12-29 an admin also sets it by the role while that workgroup is not archived ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of that day).
+  A member without the right is `403 forbidden`, and a pull request the central state does not hold in the organization is `404 not_found`.
+  A person who is no active member of the organization gets `404 not_found` for every pull request, so the answer never tells them whether one exists.
   A session's request is refused (`forbidden`): a session neither switches it on nor off.
 - `off` takes effect at once: no new order, an open order not handed yet becomes `outdated` (and, never sent, cleared: section 4), and a handed one runs to its end.
 - `on` again takes effect with the next decision (the sweep of section 11): a conflict that is still open is ordered again, also on the same head and base, unless an order of that head and base was handed before (section 4).
@@ -345,7 +346,7 @@ Every field below exists only while the switch is on.
   The device holds back a link's conflict notice only for the pull request named in an open order's `chat {repo, number}`.
 - `auto_fix` is `{setting, effective, state, reason, last_ordered_at, order, step}`; `order` is `{id, state, at}` or null, `step` is `{reason, url}` or null, `url` `https://…` (the install link of the App) or null.
 - `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<number>` (`org:member`, `pull` 1 to 50 times, the `#` sent as `%23`) answers `{items: [{pull, auto_fix}]}` in the order asked, `pull` as `<owner>/<name>#<number>` in lower case, `auto_fix` null for a pull request the central state does not hold in the organization; a malformed or missing `pull` is `400 request_invalid` at `/pull`.
-- `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write` on the workgroup of the newest task link, `org:admin` while no task is linked; persons only) takes `{setting}` and answers the pull request's `auto_fix`; an unknown pull request is `404 not_found`, a session's request `403 forbidden`.
+- `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write` on the workgroup of the newest task link, or `org:admin` while that workgroup is not archived or no task is linked; persons only) takes `{setting}` and answers the pull request's `auto_fix`; an unknown pull request is `404 not_found`, a session's request `403 forbidden`.
 - The PUT and `POST /v1/device/fix-orders/{id}` answer `503 unavailable` with `Retry-After: 1` while another transaction holds the pull request longer than `store.LOCK_WAIT_MS` (section 14); nothing was taken, and the device reports the outcome again with its next fetch.
 - The link rows (the list, the single link read and the `link` of the involvement reads) and the frame `pr_watch` carry nothing of auto-fix: the clients name each link's pull request by repository and number from its opened body and read or set it with the two routes above.
 - The notification `pr.conflict_unfixable` names the task (`task_id`); its step is read with the pull request's `auto_fix`.

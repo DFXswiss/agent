@@ -2,10 +2,10 @@
 
 - `GET /v1/workgroups/{wg}/auto-merge` (`wg:read`) and `PUT /v1/workgroups/{wg}/auto-merge` (`org:admin`): the
   workgroup switch and its merge account (`store.release`, `store.set_release`).
-- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (`wg:write`): a person sets auto-merge of one link
-  (`store.set_link`); an agent that acts as a session (`modes.choice.session_agent`) may only set `off` without
-  conditions (ADR-695 section 1), anything else is `403 mode_needs_instruction`; the user's hosted orchestrator sets
-  it for its user (ADR-1528).
+- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (`wg:write`, or `org:admin` while the workgroup is not
+  archived): a person sets auto-merge of one link (`store.set_link`); an agent that acts as a session
+  (`modes.choice.session_agent`) may only set `off` without conditions (ADR-695 section 1), anything else is
+  `403 mode_needs_instruction`; the user's hosted orchestrator sets it for its user (ADR-1528).
 - `GET /v1/workgroups/{wg}/merge-orders` (`wg:read`), `POST /v1/workgroups/{wg}/merge-orders` and
   `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (`org:admin`, never a session: `403 mode_needs_instruction`;
   the user's hosted orchestrator for its user, ADR-1528): the merge orders of a person, set centrally and carried out
@@ -36,6 +36,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.automerge import hubdecide, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.models import LinkRequest, MergeOwnerRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
+from agent_hub.contexts import linkstates
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
@@ -61,6 +62,7 @@ def _put(context: HubContext, user: UUID, wg: UUID, body: ReleaseRequest) -> dic
         now = context.clock()
         answer = store.set_release(connection, user, wg, enabled=body.enabled, identity_id=identity, now=now)
     hubdecide.again(wg=wg)  # after the commit: a link the switch held is decided again at once
+    linkstates.wake()  # for the links beyond those the change stored itself (`linkstates.SWITCHED`)
     return answer
 
 
@@ -96,6 +98,7 @@ def _set_link(
 ) -> dict[str, Any]:
     wg, epoch, tag = link
     user = cast(UUID, principal.principal_id)
+    now, touched = context.clock(), list[tuple[int, str]]()
     with context.pool.connection() as connection, connection.transaction():
         # an agent that acts as a session is a session (as for a working mode, `modes.choice.session_agent`)
         session = session_agent(connection, principal)
@@ -107,9 +110,12 @@ def _set_link(
             tag,
             setting=setting,
             conditions=conditions,
-            now=context.clock(),
+            now=now,
             session=session,
+            touched=touched,
         )
+    # the lists show the stored auto-merge of the links (`agent_hub.contexts.linkstates`): stored before the answer
+    linkstates.store_later(context.pool, wg, touched, now=now, online=context.config.device_online_seconds)
     # after the commit: a taken-back `off`, new conditions or the end of a wait for a person (`personwaits.end`) let
     # the links be decided again at once - of every workgroup, since an `off` and a person's wait hold the pull request
     # for the links of every workgroup (`store.PULL_OFF`, `personwaits`)
@@ -258,7 +264,7 @@ async def put_merge_owner(
     return answer
 
 
-@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right="wg:write")
+@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right=("wg:write", "org:admin"))
 async def put_link_auto_merge(
     context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str, *, body: LinkRequest
 ) -> dict[str, Any]:

@@ -7,8 +7,9 @@
 //   `refusals` and the time; anything else is null. A link row whose field is present and
 //   malformed is refused as a whole (`isAutoMergeField`, used by `isLinkRow`). Nothing here computes whether the link
 //   is a candidate or what it waits for: the browser shows what the hub decided (KONZEPT E-58).
-// - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`; a
-//   session may only set `off`, which the hub enforces); the answer replaces the link's `autoMerge` in the store.
+// - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`, or an
+//   admin of the organization while the workgroup is not archived; a session may only set `off`, which the hub
+//   enforces); the answer replaces the link's `autoMerge` in the store.
 // - `conditionsOf`: the form's text fields as conditions (approvals 0-10, at most 20 named checks, a quiet time of
 //   0-1440 minutes; an empty field sets nothing), or the field that is out of range.
 import { HubError } from '../net/signedFetch';

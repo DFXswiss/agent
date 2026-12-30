@@ -28,7 +28,7 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, shown_now
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -103,6 +103,8 @@ def failed(checkpoints: Checkpoints, session: str, reason: str) -> None:
 
 
 def links(checkpoints: Checkpoints) -> list[dict[str, Any]]:
+    """The workgroup's links as the list shows them once what a row shows is stored anew (`shown_now`)."""
+    shown_now(checkpoints)
     path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
     status, body = error(checkpoints.scene.reader.browser.get(path))
     assert status == 200, body
@@ -463,6 +465,49 @@ def test_a_missing_access_starts_a_session_only_with_the_credential_that_serves_
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize("case", [access_cases.FIRST_PINNED, access_cases.SECOND], ids=access_cases.PROGRAMS)
+def test_an_own_api_key_beside_a_logged_out_own_subscription_starts_no_session(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, ended: bool
+) -> None:
+    """The hub chooses the program of the task again and never takes the key then, so the task takes no place of the
+    report's starts either (`_startable`). Without such a subscription the key starts it."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.device SET features = features || %s::text[]", [AGENT_CODEX, PROGRAM_SESSIONS])
+    task, session = scene(checkpoints)
+    access_cases.unpinned(desk, task)
+    assert case.pin is not None
+    desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, by_hub, created_at)"
+        " VALUES (%s, %s, %s, %s, true, %s)",
+        task,
+        *case.pin,
+        desk.hub.clock(),
+    )
+    desk.execute("UPDATE hub.session SET first_working_at = NULL WHERE task_id = %s", task)
+    desk.execute("UPDATE hub.task SET model_id = NULL, model_by_role = false WHERE id = %s", task)
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    settings.bind(desk.hub.config)
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    if ended:
+        access_cases.stored(desk, owner, case.kind, desk.hub.clock())
+        desk.execute("UPDATE hub.credential SET ended_version = version WHERE owner_id = %s", owner)
+    for key in (access_cases.FIRST, access_cases.SECOND_KEY):
+        access_cases.stored(desk, owner, key.kind, desk.hub.clock())
+    admitted: list[list[UUID]] = []
+    startable = hub_watch._startable
+
+    def judged(*asked: Any) -> list[UUID]:
+        admitted.append(startable(*asked))
+        return admitted[-1]
+
+    monkeypatch.setattr(hub_watch, "_startable", judged)
+    expected = answer("waits" if ended else "started")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
+    assert admitted == [[] if ended else [UUID(task)]]
+
+
 @pytest.mark.parametrize("release", access_cases.RELEASES.values(), ids=access_cases.RELEASES)
 @pytest.mark.parametrize("case", access_cases.WALKS.values(), ids=access_cases.WALKS)
 def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
@@ -723,7 +768,8 @@ def test_a_task_the_platform_gave_up_on_is_refused_by_the_one_read_of_the_report
             [row] = connection.execute(
                 "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (refused_task,)
             ).fetchall()
-            assert recovery._applies(connection, TaskRow(*row), UUID(given_up), model_kinds.REASONS[0])
+            now = desk.hub.clock()
+            assert recovery._applies(connection, TaskRow(*row), UUID(given_up), model_kinds.REASONS[0], now)
             assert recovery.attempt_number(connection, row[0]) == recovery.MAX_ATTEMPTS + 1
     counted: list[UUID] = []
     real = recovery.attempt_number

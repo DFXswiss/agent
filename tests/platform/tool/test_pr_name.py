@@ -33,6 +33,7 @@ def test_pr_name_names_every_opened_link_and_counts_the_rest(tool: Tool, hub: Hu
     wg = default_wg(hub, account)
     task = new_task(tool, wg)
     opened = device_link(hub, account, task, "Octo/Repo", 5)
+    opened.update(state="unknown", state_reason="not_tied")  # a link without a name is no open one for the hub
     device_link(hub, account, task, "Octo/Repo", 6, sealed=False)  # an older runner's link: nothing to open
     bodies = install(hub)
     code, done = tool.run("pr", "name", "--wg", wg)

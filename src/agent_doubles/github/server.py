@@ -498,7 +498,7 @@ GRAPHQL_MUTATIONS = ("convertPullRequestToDraft", "markPullRequestReadyForReview
 BACKGROUND_PULLS = "BackgroundPulls"
 """The operation name of the background rounds' query of many pull requests (ADR-809 section 3)."""
 BACKGROUND_FIELDS = (
-    "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
+    "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner databaseId }"
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
     " title body changedFiles author { __typename }"
 )
@@ -2460,7 +2460,8 @@ class _Handler(DoubleHandler):
         """The brief read of one pull request (`agent_runner.github.pullquery`): ``repository(owner, name) {
         pullRequest(number) }`` with its fields as GitHub answers them - ``mergeStateStatus`` REST's
         ``mergeable_state`` in upper case, ``mergeable`` computed as for ``GET …/pulls/{n}`` (the first read starts it)
-        - and its head commit (``commits(last: 1)``) with one check suite holding the newest check run of every name (as
+        - and the repository of its head (``headRepository { databaseId }``), its head commit
+        (``commits(last: 1)``) with one check suite holding the newest check run of every name (as
         ``GET …/check-runs`` lists them; no suite without a run) and its ``status`` with the newest status of every
         context (``null`` without any). The repository is checked as that REST read: ``null`` with ``NOT_FOUND`` where
         the token does not reach it, ``FORBIDDEN`` for an App's installation token without ``pull_requests`` read; a
@@ -2518,6 +2519,7 @@ class _Handler(DoubleHandler):
             "mergeStateStatus": state.upper(),
             "headRefName": pull.head,
             "headRefOid": head,
+            "headRepository": {"databaseId": (pull.source or repo).id},
             "baseRefName": pull.base,
             "baseRefOid": repo.recorded_base(pull),
             "commits": {"nodes": [{"commit": commit}] if head else []},
@@ -2601,7 +2603,7 @@ class _Handler(DoubleHandler):
             "mergeable": "UNKNOWN" if mergeable is None else "MERGEABLE" if mergeable else "CONFLICTING",
             "headRefName": pull.head,
             "headRefOid": head,
-            "headRepository": {"nameWithOwner": source.full_name},
+            "headRepository": {"nameWithOwner": source.full_name, "databaseId": source.id},
             "headRef": None if head_tip is None else {"target": {"oid": head_tip}},
             "baseRefName": pull.base,
             "baseRefOid": repo.recorded_base(pull),

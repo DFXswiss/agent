@@ -318,10 +318,14 @@ HAND_BACK_OUTSIDE = (
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
     " workflows run on their own triggers, Ready and the merge are refused to you there, so request neither: once"
     " both records of the head exist without a merge blocker, say in your answer that you did neither."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
-    " task of its row -, the review stays a comment."
-    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
-    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
+    " Where it refuses review_record=head_not_seen, it does not know the head you reviewed and stored nothing: read the"
+    " pull request again with github.get_pull_request, at least five minutes after its last push through the platform,"
+    " and give the same verdict again when GitHub still shows that head; it is decided anew. Where it refuses"
+    " review_record=stale_head, read the pull request as well and review the head it names, or give the verdict again"
+    " when that is the head you reviewed. No comment takes the place of the record after either."
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
@@ -365,10 +369,14 @@ HAND_BACK_OUTSIDE_HUB = (
     " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
     " person set it back to draft, and only a person's Ready ends that hold) it stays a draft: say so in your"
     " answer with the refusal, and ask nobody."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
-    " task of its row -, the review stays a comment."
-    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
-    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
+    " Where it refuses review_record=head_not_seen, it does not know the head you reviewed and stored nothing: read the"
+    " pull request again with github.get_pull_request, at least five minutes after its last push through the platform,"
+    " and give the same verdict again when GitHub still shows that head; it is decided anew. Where it refuses"
+    " review_record=stale_head, read the pull request as well and review the head it names, or give the verdict again"
+    " when that is the head you reviewed. No comment takes the place of the record after either."
 )
 """The step a hand-back adds in place of `HAND_BACK_OUTSIDE` while the hub also acts outside the core repositories
 (`agent_hub.records.outside_read.acting`, switch `pull_records_outside_hub`; docs/platform/pull-request-records.md, "The

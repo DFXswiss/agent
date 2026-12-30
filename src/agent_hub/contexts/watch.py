@@ -376,19 +376,19 @@ _WATCHER = (
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
 
-def watched_for(link: str) -> str:
-    """SQL that holds when the link `link` (an alias or the table name of `hub.pr_link`) of a closed task is watched
-    for the task given as the only parameter `%s` (`_WATCHER`, module docstring "Adopted links"): no outcome, no
-    pending auto-merge outcome, and that task is the open task with the newest `hub.pr_involvement` row of the link in
-    a working role. The task's own rows narrow it first, so a task's list never scans the links of its workgroup."""
+def watching_sql(link: str) -> str:
+    """The open task the link `link` (an alias of `hub.pr_link`) of a closed task is watched for (`_WATCHER`, module
+    docstring "Adopted links") as an SQL expression, null for any other link: no outcome, no pending auto-merge outcome,
+    and the open task with the newest `hub.pr_involvement` row of the link in a working role. The job
+    `contexts.link_states` stores it, and a task's list and its total read the stored value."""
     pending = automerge.OUTCOME_PENDING.format(link=link)
     roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
     return (
-        f"({link}.outcome IS NULL AND NOT {pending}"
+        f"CASE WHEN {link}.outcome IS NULL AND NOT {pending}"
         f" AND EXISTS (SELECT 1 FROM hub.task lt WHERE lt.id = {link}.task_id AND lt.state = 'closed')"
-        f" AND (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
+        " THEN (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
         f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag AND it.state <> 'closed'"
-        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) = %s)"
+        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) END"
     )
 
 
@@ -1194,7 +1194,7 @@ def _wake(
     stopped, _interrupted = failover.held(connection, session)
     return (
         "waits"
-        if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session)
+        if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session, now)
         else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects, later=True)
     )
 
@@ -1289,6 +1289,7 @@ def _restarts(
     task: TaskRow,
     session: UUID,
     facts: RestartFacts,
+    now: datetime,
     *,
     applies: Callable[[str | None], bool] | None = None,
     attempts: int | None = None,
@@ -1309,7 +1310,7 @@ def _restarts(
         return True
     if cause not in recovery.CAUSES and cause not in health.ACCESS_CAUSES:
         return False
-    found = recovery._applies(connection, task, session, cause) if applies is None else applies(cause)
+    found = recovery._applies(connection, task, session, cause, now) if applies is None else applies(cause)
     if not found:
         return False
     return (recovery.attempt_number(connection, task.id) if attempts is None else attempts) <= recovery.MAX_ATTEMPTS
@@ -1321,7 +1322,7 @@ class _Probed(Exception):
 
 
 def _startable(
-    connection: Connection, candidates: dict[UUID, UUID], noticed: Sequence[tuple[UUID, Item]]
+    connection: Connection, candidates: dict[UUID, UUID], noticed: Sequence[tuple[UUID, Item]], now: datetime
 ) -> list[UUID]:
     """The tasks of `candidates` (each task with its newest main session that ended, in the order of the report's
     items) the report may start, at most `STARTS_PER_REPORT`, the first in that order: the conditions of `_conflict`
@@ -1332,11 +1333,16 @@ def _startable(
     candidate (`start_facts`, with the facts of HOT-51's decision, `recovery.applies_on`, and HOT-51's count of
     attempts, `recovery.ATTEMPT_NUMBER_SQL`), run in a savepoint that is rolled back after its read, so its probe of the
     task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals - a few more
-    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`) -, and its one
-    read is bounded by the report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope:
-    `_conflict` and `_wake` decide every condition again under the report's locks, and a task whose facts changed in
-    between waits for the next report."""
-    from agent_hub.sessions import model_kinds, recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`), and for each owner
+    whose task without an access has its program chosen again (`rechoice.takes`) -, and its one read is bounded by the
+    report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope: `_conflict` and `_wake`
+    decide every condition again under the report's locks, and a task whose facts changed in between waits for the next
+    report."""
+    from agent_hub.sessions import (  # noqa: PLC0415 - recovery imports this area (contexts.store)
+        model_kinds,
+        rechoice,
+        recovery,
+    )
 
     if not candidates:
         return []
@@ -1364,7 +1370,11 @@ def _startable(
     # where a device uses one of its kind
     asked = {session: row[18] for session, row in facts.items() if row[18] is not None}
     pool = model_kinds.pooled(connection, asked)
-    kinds = {session: model_kinds.own_kinds(found, pool.get(session)) for session, found in asked.items()}
+    own = {
+        session: (TaskRow(*facts[session][1:7]), found, model_kinds.own_kinds(found, pool.get(session)))
+        for session, found in asked.items()
+    }
+    kinds = rechoice.takes(connection, own, now)
     counted = {session for session, found in pool.items() if found.counts}
     # whose owner has no own access that serves the session, but a subscription released to the task's organization, as
     # `recovery._applies` counts it: read at once for the whole report
@@ -1394,14 +1404,14 @@ def _startable(
 
         attempts = None if row[17] is None else int(row[17])
         facts_of = (row[7], row[8], row[9], bool(row[10]))
-        if _restarts(connection, task, session, facts_of, applies=applies, attempts=attempts):
+        if _restarts(connection, task, session, facts_of, now, applies=applies, attempts=attempts):
             chosen.append(task_id)
             if len(chosen) == STARTS_PER_REPORT:
                 break
     return chosen
 
 
-def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
+def _may_restart(connection: Connection, task: TaskRow, session: UUID, now: datetime) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
     (`recovery._applies`: a reason of `recovery.CAUSES`, a missing model access only while the owner holds a credential
@@ -1414,7 +1424,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     most one start per stop of a person-caused session; the notice then waits for the next session a person or HOT-51
     starts)."""
     row = connection.execute(_RESTART_FACTS, (session,)).fetchone()
-    return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])))
+    return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])), now)
 
 
 def _start_at(connection: Connection, task_id: UUID, now: datetime) -> datetime:
@@ -1926,7 +1936,7 @@ READER_ENDED_MAX = 200
 """The links one pass of `reader_ended` settles at most (the rest in the next pass)."""
 _READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
 """The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
-reader keeps open again - reopened after a pass stored `closed` - so the link is open again (`OPEN_FILTER`)."""
+reader keeps open again - reopened after a pass stored `closed` - so the link is open again."""
 _READER_ENDED = (
     "WITH ended AS (SELECT w.ctid AS row_id, c.state, c.org_id FROM hub.pr_link_watch w"
     f" CROSS JOIN LATERAL (SELECT {_READER_TARGET} AS state, t.org_id FROM hub.pr_link l"
@@ -1962,10 +1972,10 @@ Settled = list[tuple[UUID, str, int, str]]
 
 def reader_ended(connection: Connection, *, now: datetime) -> Settled:
     """Store the state the hub's reader keeps of every link of `_READER_ENDED` (read now): `merged` or `closed`, so it
-    leaves the open list and every figure (`contexts.store.OPEN_FILTER`), or `checking` for one reopened, so it is open
-    again; at most `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for
-    (its frames follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT
-    E-88, E-93); the link's task stays closed and nothing is audited, as for a report that confirms a state."""
+    has ended for every reader of the watch state, or `checking` for one reopened, so it is open again; at most
+    `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for (its frames
+    follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT E-88, E-93);
+    the link's task stays closed and nothing is audited, as for a report that confirms a state."""
     rows = connection.execute(_READER_ENDED, (READER_ENDED_MAX, now, now)).fetchall()
     return [(cast(UUID, row[3]), str(row[0]), int(row[1]), str(row[2])) for row in rows]
 
@@ -1998,7 +2008,7 @@ _KEY_SHARE = (
 """The key share of every reported link's row, in the order of the keys (`_lock`)."""
 
 
-def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
+def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item], now: datetime) -> frozenset[UUID]:
     """The locks of the report, taken before any other lock of the transaction: the prompt locks, then a key share of
     the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
     _prompt_time` takes the prompt lock, then the audit lock, then rows):
@@ -2037,7 +2047,7 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
         if scope is not None and scope.task_open and scope.session_state in ENDING:
             candidates.setdefault(scope.task_id, scope.session_id)
             ended.append((scope.session_id, item))
-    tasks = frozenset(_startable(connection, candidates, ended))
+    tasks = frozenset(_startable(connection, candidates, ended, now))
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     # one statement for every link (a report holds at least one item, `WatchRequest`), locked in the order of the keys
@@ -2089,7 +2099,7 @@ def report(
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). The pull request an
     item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
     state from the hub's reader")."""
-    locked = _lock(connection, view, device, items)
+    locked = _lock(connection, view, device, items, now)
     # each link's `untold` at the start, of the workgroups the device reads (no other link is framed)
     before = _untold_all(
         connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds
@@ -2184,7 +2194,9 @@ def watches(
         " CASE WHEN l.outcome IS NULL THEN w.conflict_since END, CASE WHEN l.outcome IS NULL AND w.state = 'conflict'"
         " AND w.told_key = w.conflict_key THEN w.told_at END, w.text_codes, w.text_at"
         " FROM hub.pr_link_watch w JOIN hub.pr_link l"
-        " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = %s"
+        # the workgroup as a subquery: the planner cannot take one newer than its statistics for empty and read every
+        # watch row of it (`agent_hub.contexts.linkstates._WG`)
+        " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = (SELECT %s::uuid)"
         " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))",
         (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
     ).fetchall()
@@ -2350,7 +2362,7 @@ def untold(
     # ones where the planner reads them, before the joins: else a planner that expected one link joined every open link
     # of the workgroup and matched the pairs last (ADR-1191; 800 links for a page of 200 of `GET .../pr-links`)
     scope = (
-        "l.wg_id = %(wg)s AND l.tag = ANY(%(tags)s::text[])"
+        "l.wg_id = (SELECT %(wg)s::uuid) AND l.tag = ANY(%(tags)s::text[])"
         " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
     )
     params = {
@@ -2418,12 +2430,6 @@ _SINCE = (
 READER_HOLDS = reader_rule.READER_HOLDS
 """`agent_hub.pulls.held.READER_HOLDS`, the one rule of what the job `agent_hub.pulls.linked` leaves to the reader: an
 older failed read of the job shows no cause for such a pull request."""
-_UNREAD_EXISTS = (
-    "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-    f" AND p.read_error IS NOT NULL AND NOT {READER_HOLDS})"
-)
-"""The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`), unless
-the reader holds it current (`READER_HOLDS`)."""
 _UNREAD_ANY = (
     f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, NULL, NULL, l.created_at, NULL, NULL,"
     " NULL, NULL, NULL, l.task_id, t.org_id, p.read_error, p.tried_at, p.read_reset_at"
@@ -2444,21 +2450,6 @@ it current again (`READER_HOLDS`: its state is the reader's, an older failed rea
 a hold of the budget kept it): shown with `untold` as a core link whose reader does not keep its repository current is
 (`reason` `reader`, `read` its cause, `_reader`), since `_SINCE`; audited and framed by the bound's pass
 (`untold_scan`, `untold_link`) as a core link is."""
-_UNTOLD_COUNT = (
-    f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
-    " WHERE l.wg_id = %(wg)s AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-    f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s AND ((({_OPEN})"
-    f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key))"
-    f" OR (NOT ({_OPEN}) AND {_UNREAD_EXISTS}))"
-)
-"""The number of the links of a workgroup `untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
-decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
-presence, which decide only the reason - and the closed task's links of `_UNREAD`.
-`agent_hub.contexts.store.untold_count_of` takes it, with the counted-link condition of `agent_hub.contexts.same`, for
-`untold` of the open list's `counts` (ADR-1191 section 6), so a pull request whose links of a closed task are marked
-same counts once there as well, by the link the open list shows."""
 
 
 TASKS_SCOPE = (

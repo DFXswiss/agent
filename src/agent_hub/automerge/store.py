@@ -7,7 +7,7 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
 - **Records.** `hub.auto_merge_release` is the workgroup switch with the merge account (`set_release`, an admin of the
   organization; without a row the switch is on and names no merge account - owner decision of 2026-12-14, below - so
   such a workgroup shows `no_merge_account`). `hub.pr_link_auto_merge` is the setting of one link - `on`, `off` or
-  `inherit` (the default without a row) - with its extra conditions (`set_link`, a person with `wg:write`).
+  `inherit` (the default without a row) - with its extra conditions (`set_link`, a writer or an admin).
   `hub.auto_merge_state` is the hub's decision (`decide`). No row is ever deleted by this module (rule E-66); the rows
   of a link go with the link.
 - **Candidate** (`Link.candidate`): every link a person did not set `off` - `on`, or `inherit` with or without the
@@ -157,8 +157,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   longer awaits (the attempt it last ordered, `State.ordered`, read with the locked row and never from the audit),
   because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
   (`refusals`; after `MAX_REFUSALS` refusals of one head the state is `stopped`) - except the executor's refusal for
-  the missing permission `workflows`, which says something about the installation (`Outcome.lacking`) and is ordered
-  again only on a new head or the grant (`LACKING_FACTS`) -, and the hub orders again only on new facts; `outdated`
+  the missing permission `workflows`, which says something about the installation (`Outcome.workflows`) -, and the
+  hub orders again only on new facts - that refusal, where the hub watches its grant (`Outcome.lacking`), only on a
+  new head or the grant (`LACKING_FACTS`); `outdated`
   drops the attempt and the hub decides again on the facts of the same report. Then, for a
   candidate without an open attempt: no facts -> `waiting` with the reason that says why ("Without facts");
   the first missing condition (`conditions.first_missing`) -> `waiting` with
@@ -235,6 +236,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.merging import freeze as merge_freeze
+from agent_hub.merging import grants as merge_grants
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
@@ -258,7 +260,8 @@ LACKING_FACTS = "workflows_permission_missing" + "_" * 14 + "A"
 `_against_head`) in place of the facts of the attempt: no facts are ever keyed so (the shape of a key,
 `hub.auto_merge_state.facts_key`, but no hash), so `_facts` orders nothing on any facts of the same head - also when
 develop moves and the facts key with it (Review 1 of #4187 at f012c1f7) -, only on a new head or once
-`automerge.granted.decide_again` cleared it after a verification that shows the grant (ADR-1759 section 3)."""
+`automerge.granted.decide_again` cleared it after a verification that shows the grant (ADR-1759 section 3). Kept only
+where the hub watches that grant (`merging_policy.grant_watched`, Review 2 of #4187 at 515e2272)."""
 PROTECTED_PATHS = (
     ".github/**",
     ".agent/ci.json",
@@ -518,8 +521,8 @@ PULL_OFF = (
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     + ")"
 )
-"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
+the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
 `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
@@ -683,38 +686,10 @@ def view(link: Link) -> dict[str, Any]:
 
 
 def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists."""
+    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists. The job `contexts.link_states`
+    (`agent_hub.contexts.linkstates`) stores it for the lists and counts by it which open links wait."""
     found = links(connection, ((str(wg_id), epoch, tag) for epoch, tag in keys))
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
-
-
-WAITING_JOINS = (
-    " JOIN hub.task wt ON wt.id = {link}.task_id"
-    " LEFT JOIN LATERAL (SELECT ws.setting FROM hub.pr_link_auto_merge ws"
-    " WHERE ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag LIMIT 1) ws ON true"
-    " LEFT JOIN LATERAL (SELECT wa.state FROM hub.auto_merge_state wa"
-    " WHERE wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag LIMIT 1) wa ON true"
-)
-"""The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
-setting `ws` and its stored state `wa`. The setting and the state are each one lookup of their table's primary key
-`(wg_id, epoch, tag)` per link (`LIMIT 1` keeps the planner from flattening the subquery into a join, and changes
-nothing: the key holds at most one row): as plain joins, a planner that expected one link read every stored state of the
-workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,329 rows dropped for 400 open links,
-22-30 ms of the first page of `GET .../pr-links?state=open`)."""
-WAITING_SQL = (
-    f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
-)
-"""SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
-own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
-setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
-(a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
-a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
-nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-`agent_hub.contexts.store.open_counts` counts the counted open links of a workgroup (one per pull request,
-`agent_hub.contexts.same.counted_link`) by it in one aggregate (ADR-1191 section 6), so the figure never reads `view` of
-every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
@@ -786,14 +761,16 @@ TELL_ORDER = (MERGED, STOPPED, "refused", READIED, NOT_READY, WAITING_EVENT)
 
 @dataclass(frozen=True)
 class Outcome:
-    """The outcome of an attempt the device reports. `lacking`: the hub's executor refused it for the missing permission
-    `workflows` (`merging_policy.WORKFLOWS_REFUSED`), which says something about the installation, not the head
-    (`_against_head`)."""
+    """The outcome of an attempt the device reports. `workflows`: the hub's executor refused it for the missing
+    permission `workflows` (`merging_policy.WORKFLOWS_REFUSED`), which says something about the installation, not the
+    head, so it counts nothing against the head (`_against_head`). `lacking`: such a refusal where the hub watches that
+    grant (`merging_policy.grant_watched`), so it waits for a new head or the grant instead of new facts."""
 
     id: UUID
     outcome: str
     code: str | None
     lacking: bool = False
+    workflows: bool = False
 
 
 @dataclass(frozen=True)
@@ -876,14 +853,16 @@ def _against_head(decision: Decision, state: State, outcome: Outcome) -> bool:
     link is `stopped` and the task told, so a GitHub that keeps failing gets no order every round; True when it stops.
     The facts of a refused attempt stay - the hub orders again only on new facts (ADR-695 section 7) -, while the same
     facts may be ordered again after an unclear answer: GitHub refused nothing about the head. A refusal for the missing
-    permission `workflows` (`Outcome.lacking`) is not counted: it says something about the installation, not the head,
-    so it never stops a head for good; the state keeps `LACKING_FACTS` in place of its facts, so no new facts of the
-    same head order it again - develop moving changes the facts key -, only a new head or a verification newer than the
-    refusal that shows the grant (`automerge.granted`), at most once per verification (ADR-1759 section 3)."""
+    permission `workflows` (`Outcome.workflows`) is not counted: it says something about the installation, not the head,
+    so it never stops a head for good, and a grant given later merges it at once (Review 1 of #4332 at 36cf67d7). Where
+    the hub watches that grant (`Outcome.lacking`) the state keeps `LACKING_FACTS` in place of its facts, so no new
+    facts of the same head order it again - develop moving changes the facts key -, only a new head or a verification
+    newer than the refusal that shows the grant (`automerge.granted`), at most once per verification (ADR-1759 section
+    3); elsewhere it keeps its facts, and new facts of the head order it again."""
     refused = outcome.outcome == "refused"
     name = "refused" if refused else "outdated"
     lacking = refused and outcome.lacking
-    refusals = state.refusals + (0 if lacking else 1)
+    refusals = state.refusals + (0 if refused and outcome.workflows else 1)
     decision.events.append((name, outcome.id, name, outcome.code))
     if refusals >= MAX_REFUSALS:
         decision.state = replace(state, state=STOPPED, reason=STOPPED, attempt=None, refusals=MAX_REFUSALS, method=None)
@@ -998,10 +977,15 @@ def _facts(
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key or (state.facts_key == LACKING_FACTS and not renewed):
+    if state.facts_key == facts.facts_key or (
+        state.facts_key == LACKING_FACTS and not renewed and merging_policy.grant_watched()
+    ):
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
         # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
-        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow
+        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow,
+        # but only while the hub watches the grant - a placeholder kept before an upgrade or before the move to the
+        # organization's own installation waits for no watcher, so the facts of the head order it again (Review 2 of
+        # #4332 at ac68ad7f, finding 4)
         decision.state = replace(state, state=WAITING, reason="refused")
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
@@ -1378,10 +1362,12 @@ workgroup's own criteria that refuse it on facts the hub read (`merging_policy.H
 `checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
 approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
-decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.lacking`,
-`_against_head`): no new facts of the same head order it again (`LACKING_FACTS`), only a new head or a newer
-verification that shows the grant (`automerge.granted`), at most once per verification, which bounds it instead
-(Review 2 of #4187 at 0e71c55e, Review 1 of #4187 at f012c1f7)."""
+decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.workflows`,
+`_against_head`; Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at 36cf67d7). Where the hub watches its grant
+(`merging_policy.grant_watched`), no new facts of the same head order it again (`Outcome.lacking`, `LACKING_FACTS`),
+only a new head or a newer verification that shows the grant (`automerge.granted`), at most once per verification,
+which bounds it instead (Review 1 of #4187 at f012c1f7); elsewhere new facts of the head order it again (Review 2 of
+#4187 at 515e2272)."""
 
 
 def _key_of(attempt: UUID) -> str:
@@ -1419,8 +1405,11 @@ def _executed(
     if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
-        lacking = ended == "refused" and reason == merging_policy.WORKFLOWS_REFUSED
-        return Outcome(attempt, "refused", "rights_denied", lacking=lacking)
+        # waiting for the grant only where the hub watches it (`merging_policy.grant_watched`): elsewhere nothing would
+        # ever clear `LACKING_FACTS`, so the refusal keeps its facts and new ones order again (Review 2 of #4187)
+        workflows = ended == "refused" and reason == merging_policy.WORKFLOWS_REFUSED
+        lacking = workflows and merging_policy.grant_watched()
+        return Outcome(attempt, "refused", "rights_denied", lacking=lacking, workflows=workflows)
     return Outcome(attempt, "outdated", UNCLEAR)
 
 
@@ -2267,7 +2256,11 @@ def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUI
 def set_release(
     connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup)."""
+    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup). What the lists
+    show of the workgroup's links and the figures change in this transaction
+    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
@@ -2289,6 +2282,8 @@ def set_release(
         " identity_id = EXCLUDED.identity_id, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
         (wg, org, enabled, identity_id, user, now),
     )
+    linkstates.hold(connection, wg)
+    linkstates.renew_auto(connection, wg)
     append_audit(
         connection,
         AuditRow(
@@ -2329,9 +2324,9 @@ _TAKE_BACK = (
 """A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
-held. An `off` of a link of another workgroup stays: the person has no say there. The other links are found by the
-pull request their setting row keeps (`merging.requests.off_at`), one probe of the partial index
-`pr_link_auto_merge_off`."""
+held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
+one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
+probe of the partial index `pr_link_auto_merge_off`."""
 
 
 def _take_back_offs(
@@ -2357,10 +2352,12 @@ def set_link(
     conditions: Conditions | None,
     now: datetime,
     session: bool = False,
+    touched: list[tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
-    previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
-    option, the web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
+    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write` or an active admin of the
+    organization, `agent_hub.merging.grants.may_ask`, as for a merge request). The setting replaces the previous one;
+    `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition option, the
+    web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
     attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals) or when it holds a
     refusal of the current head (`restarts`): the person decided again, and the hub decides on the next facts. A link
     that waits for the outcome of an attempt keeps that attempt for the report only (`restarted`, module docstring "A
@@ -2372,8 +2369,10 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
-    the setting stays as it is."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    the setting stays as it is. The changed links go into `touched`: the caller stores what the lists show of them and
+    the figures after the commit, when the audit lock is not held any more
+    (`agent_hub.contexts.linkstates.store_later`)."""
+    merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
     ).fetchone()
@@ -2424,6 +2423,8 @@ def set_link(
     if not changed and not restart and not taken_back and not woken:
         unchanged()
         return view(link)
+    if touched is not None:
+        touched += [(epoch, tag), *((other[0], other[1]) for other in taken_back)]
     for other_epoch, other_tag, other_task, other_conditions in taken_back:
         # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
         found = conditions_of(other_conditions)

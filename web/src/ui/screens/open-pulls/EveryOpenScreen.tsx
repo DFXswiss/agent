@@ -3,8 +3,9 @@
 // page "Pull Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
 // repository, the number, the title and the author, the filters and orders of the hub, and every row (`OpenRow`).
 //
-// - The filters are those of the one page and come with its link: the person (`person`) and the age (`age`), and the
-//   list's own (`EVERY_KEYS`). This page has no defaults: a filter the address does not name is "All".
+// - The filters are those of the one page and come with its link: the person (`person`) in the workgroup the page shows
+//   (`wg`), the age (`age`), and the list's own (`EVERY_KEYS`). This page has no defaults: a filter the address does
+//   not name is "All".
 // - The hub filters, orders and counts; the total stands in the introduction. The list reads its next page of 50 while
 //   scrolling, and only that one; every other read of the page (a live frame `pulls`, "Reload", the fallback) reads the
 //   pages asked for again, one after the other (`readOpenAll`), at most `MAX_PAGES`; beyond them the page says that it
@@ -26,8 +27,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { AgeFilter } from './age';
-import { EVERY_FILTER_KEYS, Head, KIND_KEY, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
-import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { EVERY_FILTER_KEYS, EVERY_KEYS, Head, KIND_KEY, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
+import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { onePageAddress } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
 
@@ -47,13 +48,14 @@ export function EveryOpenScreen() {
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const aged = useStore(pullsAgeFilterActive, app.store);
+  const wg = useWgChoice();
   const named = useNamedChoices();
   const { values } = useUrlFilters(EVERY_FILTER_KEYS);
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = SORTS.find((id) => id === sortValue) ?? SORTS[0];
   const query = useMemo(
-    () => queryOf(values, sort, person, kind, aged ? { age } : undefined),
-    [values, sort, person, kind, aged, age],
+    () => queryOf(values, sort, person, kind, aged ? { age } : undefined, wg),
+    [values, sort, person, kind, aged, age, wg],
   );
   const search = openAllQuery(query, null).toString();
   const [paging, setPaging] = useState({ search, pages: 1 });
@@ -82,7 +84,7 @@ export function EveryOpenScreen() {
   const more = next && (pages < MAX_PAGES || short);
   const capped = next && !more;
   const personFilter = usePersonFilter(org);
-  const own = useEveryFilters(org, person, !aged);
+  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state]);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   const sorts = useMemo(
     // the hub orders the list: a stable sort that compares nothing keeps its order
@@ -99,7 +101,7 @@ export function EveryOpenScreen() {
         </Info>
       }
       back={{
-        to: onePageAddress(org, null, withPerson('', named.person, named.age), '', 'open'),
+        to: onePageAddress(org, wg, withPerson('', named.person, named.age), '', 'open'),
         label: t('pulls.all.back'),
       }}
       searchLabel={t('pulls.all.search')}
@@ -110,7 +112,7 @@ export function EveryOpenScreen() {
       intro={
         <>
           <AgeFilter />
-          {answer !== null && (
+          {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>
               {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
                 count: formatNumber(answer.total, locale),

@@ -3,14 +3,18 @@
 // and the record of its sessions' log queries newest first - the LogQL text and metadata, never a log line.
 //
 // - `loadLogs`: `GET /v1/workgroups/{wg}/logs?limit=…[&before=…]` (ten beside anything else), checked by `parseLogs`
-//   (anything outside the contract is `response_invalid`).
+//   (anything outside the contract is `response_invalid`); the list page asks for its view with it (`lists/view.ts`:
+//   the order, the outcome, and `POST …/logs/search` for a search in the LogQL text).
 // - `setLogsRelease`: `PUT /v1/workgroups/{wg}/logs {enabled}` (an admin of the organization; the hub answers `403`
 //   to anybody else); the release as it is now.
+import { type HubView, readViewed, requestView } from '../lists/view';
 import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
 
 export const PAGE = 50;
+/** The outcomes the hub filters by: `running` for a query without one yet, else the stored word. */
+export const OUTCOMES = ['running', 'ok', 'params_invalid', 'upstream_error', 'timeout'] as const;
 
 export interface LogQuery {
   readonly operationId: string;
@@ -112,10 +116,11 @@ export async function loadLogs(
   wg: string,
   before: string | null = null,
   limit = PAGE,
-): Promise<LogsView> {
-  const page = before === null ? '' : `&before=${encodeURIComponent(before)}`;
-  return parseLogs(
-    await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/logs?limit=${limit}${page}`),
+  view?: HubView,
+): Promise<LogsView & { readonly viewed?: boolean }> {
+  const path = `/v1/workgroups/${encodeURIComponent(wg)}/logs`;
+  return readViewed(context.client, path, view, before, async (asked) =>
+    parseLogs(await requestView(context.client, path, asked, before, limit)),
   );
 }
 

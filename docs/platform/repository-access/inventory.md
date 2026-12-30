@@ -402,12 +402,12 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   `hub.merge_grant` (`M/20261218170000_merge_requests.sql:19-38`): workgroup, person, `repo text`, `base text`, `release boolean`, `until`, clear.
   The repository was limited to a fixed list at first and is any name of the form `owner/name` since `M/20261219110644_merge_repo_scope.sql`.
 - **Who writes.**
-  A merge manager of the organization, no session (`H/merging/managers.py:82-90`); an admin who is no merge manager gets `not_merge_manager`.
+  An admin or a merge manager of the organization, no session (`H/merging/managers.py`, `require`); a member who is neither gets `not_merge_manager` (ADR-1660, amendment of 2026-12-29).
 - **Read by.**
   Merge requests and the executor, only for a pull request linked to a task of the same workgroup (`H/merging/requests.py:200-205`, `H/merging/executor.py:295-315`).
 - **Does the description hold?**
   Yes: the grant is per workgroup.
-  The right to set one lies with a merge manager, not with every admin.
+  The right to set one lies with every admin and with a merge manager.
 - **Target.**
   The same table with `repository_id`; `wg_id` stays as the place of origin and no longer decides.
   The person needs the grant and must be allowed to write to the repository ("When a person may write"); reading it is not enough.
@@ -602,7 +602,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It is a history to which rows are only added, with many tasks of any workgroup.
   The one task is derived from it without looking at the workgroup (`H/pulls/tasks.py:29-38`) and stored in `responsible_task`.
 - **What hangs on it.**
-  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:45-58`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
+  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:53-63`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
 - **Target.**
   Still one responsible task per pull request, chosen only among tasks of workgroups the repository is assigned to.
   When the assignment of its workgroup ends, the next linked task becomes responsible, or none.
@@ -805,7 +805,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.measuring_run`, `hub.workflow_run_request`, `hub.workflow_run_outside`: per organization and repository; only who sees them changes (Part 3).
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
-- `hub.core_pull_next`: the next step of a pull request, computed by the hub; its column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
+  Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
 - `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
 - `hub.github_account`: per person, without a repository (item 25).
@@ -963,7 +965,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/github/{owner}` | `pulls/routes.py:579` | repositories of an owner, counts, lists of tests | Row, Count |
 | `GET /orgs/{org}/github/{owner}/entries` | `pulls/routes.py:599` | rows per repository and branch, number of the task | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}` | `pulls/routes.py:637` | the whole pull request, checks and reviews | Row |
-| `GET /orgs/{org}/pulls/auto-fix` | `autofix/routes.py:80` | state of auto-fix, and that the pull request exists | Row |
+| `GET /orgs/{org}/pulls/auto-fix` | `autofix/routes.py:81` | state of auto-fix, and that the pull request exists | Row |
 | `GET /orgs/{org}/person-acts` | `personacts/routes.py:53` | state, branches and open conditions of a pull request, who acted | Row |
 | `GET /orgs/{org}/pulls/{pull}/todos` | `records/routes.py:244` | to-dos with task ID | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}/records` | `records/routes.py:408` | head, reviews, models, GitHub login, session ID | Row, Task |
@@ -1082,7 +1084,7 @@ The two routes with the filter Platform name no repository and stay as they are.
 | `GET /device/pr-watch` | `contexts/routes.py:481` | watched pull requests and names of core repositories | Device |
 | `GET /device/pr-links/{wg}/{epoch}/{tag}` | `contexts/routes.py:468` | link with outcome, body sealed | Device |
 | `GET /device/ci-starts` | `cistart/routes.py:141` | repository, number, head, checks | Device |
-| `GET /device/fix-orders` | `autofix/routes.py:124` | repository, number, head, base | Device |
+| `GET /device/fix-orders` | `autofix/routes.py:125` | repository, number, head, base | Device |
 | `GET /device/notices` | `notices/routes.py:76` | texts with repository, number and head | exit 9 |
 | `GET /device/state` | `device/routes.py:257` | merge rules and repositories of open pull requests | Device |
 | `GET /device/pull` | `device/routes.py:362` | sealed events with parameters of operations | none, sealed |
@@ -1120,7 +1122,7 @@ RA-06 closes them, except where the table names another package.
 | Route | Handler in `H/` | What the answer tells today | Package |
 |---|---|---|---|
 | `POST /orgs/{org}/pulls/ignores` | `pulls/routes.py:341` | whether the pull request is known | RA-07 |
-| `PUT /orgs/{org}/pulls/{pull}/auto-fix` | `autofix/routes.py:108` | whether the pull request is known | RA-07 |
+| `PUT /orgs/{org}/pulls/{pull}/auto-fix` | `autofix/routes.py:109` | whether the pull request is known | RA-07 |
 | `PUT /orgs/{org}/pull-overview` | `pulls/routes.py:554` | list of repositories, to admins | none |
 | `PUT /orgs/{org}/merge-rules` | `automerge/routes.py:181` | whether a repository is listed, to admins | none |
 | `POST /orgs/{org}/measuring-runs` | `measuring/routes.py:162` | whether a repository is measured, to admins | none |
@@ -1152,14 +1154,14 @@ These write routes answer with the stored object, which names a repository or sh
 
 | Route | Handler in `H/` | Right today | What the answer reveals | Target | Package |
 |---|---|---|---|---|---|
-| `POST /workgroups/{wg}/merge-grants` | `merging/routes.py:132` | merge manager | person, repository, base | Row | RA-06 |
-| `POST /workgroups/{wg}/merge-grants/{grant}/revoke` | `merging/routes.py:147` | merge manager | the same, of a stored grant | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-grants` | `merging/routes.py:132` | `org:admin` or merge manager | person, repository, base | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-grants/{grant}/revoke` | `merging/routes.py:147` | `org:admin` or merge manager | the same, of a stored grant | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-orders` | `automerge/routes.py:133` | `org:admin` | person, repository, base | Row | RA-06 |
 | `POST /workgroups/{wg}/merge-orders/{order}/end` | `automerge/routes.py:147` | `org:admin` | the same, of a stored order | Row | RA-06 |
-| `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:216` | `wg:write` | repository, number, base, head, state | Row | RA-06 |
+| `POST /workgroups/{wg}/merge-requests/{request}/cancel` | `merging/routes.py:218` | `wg:write` or `org:admin` | repository, number, base, head, state | Row | RA-06 |
 | `POST /workgroups/{wg}/release-approvals` | `release/routes.py:150` | `wg:write`, release grant or own act | repository, number, head, merge request | Row | RA-06, RA-09 |
 | `POST /workgroups/{wg}/pr-links` | `contexts/routes.py:860` | `wg:write` | watch state, checks and outcome of a link | Task | RA-06 |
-| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:192` | `wg:write` | checks, conditions and merge order | Task | RA-06 |
+| `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:261` | `wg:write` or `org:admin` | checks, conditions and merge order | Task | RA-06 |
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
 | `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
 | `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:130` | admin or operator | the owner | none | none |

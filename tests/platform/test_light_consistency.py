@@ -55,6 +55,7 @@ LISTED = {
         "tests/platform/contracts/test_index.py",
         "tests/platform/contracts/test_kor74.py",
         "tests/platform/contracts/test_outbox_audit_rows.py",
+        "tests/platform/contracts/test_quota_windows.py",
         "tests/platform/contracts/test_session_transitions.py",
         "tests/platform/contracts/test_ticket_sizes.py",
         "tests/platform/contracts/test_vm_packages.py",
@@ -129,6 +130,7 @@ LISTED = {
         "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_small_writeback.py",
+        "tests/platform/test_ci_token_apart.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
@@ -397,7 +399,7 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     # their own)
     found = [
         (name, step.get("name"))
-        for name in (*PARTS, "check")
+        for name in ("begin", *PARTS, "check")
         for step in pr_job(name)["steps"]
         if "launcher-check" in str(step.get("run")) or "light_consistency.py launcher" in str(step.get("run"))
     ]
@@ -592,16 +594,16 @@ def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_web_and
 
 
 def run_verdict(
-    tmp_path: Path, results: tuple[str, str], run: str | None = None
+    tmp_path: Path, results: tuple[str, ...], run: str | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web` as its env gives
-    them; the result and what it wrote to `GITHUB_ENV`."""
+    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web`, and of the job
+    `begin` where it did not pass, as its env gives them; the result and what it wrote to `GITHUB_ENV`."""
     script = tmp_path / "verdict.sh"
     script.write_text(verdict_run() if run is None else run, encoding="utf-8")
     github_env = tmp_path / "github_env"
     github_env.write_text("", encoding="utf-8")
-    platform, web = results
-    env = {**os.environ, "PLATFORM": platform, "WEB": web, "GITHUB_ENV": str(github_env)}
+    platform, web, begin, *_none = (*results, "success")
+    env = {**os.environ, "PLATFORM": platform, "WEB": web, "BEGIN": begin, "GITHUB_ENV": str(github_env)}
     done = subprocess.run(
         ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
@@ -633,10 +635,14 @@ WEB = "web checks and release build"
         (("cancelled", "skipped"), "platform tests"),
         # a result that is no word of GitHub's is missing; it is never run as a command
         (("success", "$(touch x)"), WEB),
+        # the first job as well, named after the parts
+        (("success", "success", "failure"), "earlier results"),
+        (("success", "success", ""), "earlier results"),
+        (("failure", "success", "failure"), "platform tests"),
     ],
 )
 def test_the_job_check_is_green_only_when_every_part_is_green(
-    tmp_path: Path, results: tuple[str, str], failed: str
+    tmp_path: Path, results: tuple[str, ...], failed: str
 ) -> None:
     """The required check: a part that is missing, skipped, failed or cancelled makes it red, and the first such part
     goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
@@ -696,11 +702,12 @@ def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
         # a part is not judged
         (f'verdict "{WEB}" "$WEB"\n', "", ("success", "failure")),
         ('verdict "platform tests" "$PLATFORM"\n', "", ("cancelled", "success")),
+        ('verdict "earlier results" "$BEGIN"\n', "", ("success", "success", "failure")),
         # a failed part does not fail the step
         ("  exit 1\n", "  exit 0\n", SKIPPED),
     ],
 )
-def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, str]) -> None:
+def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, ...]) -> None:
     """Mutation: each change makes a run pass that the test above refuses."""
     script = verdict_run()
     assert script.count(old) == 1
@@ -780,38 +787,44 @@ def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> Non
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert set(step) == {"name", "id", "env", "run"}
     assert "${{" not in step["run"]
-    # the two that take an earlier result off a repeated run ask for the repeat besides (ADR-3794)
-    replaced, later = pr_job("web")["steps"][2:4], pr_job("web")["steps"][4:]
-    assert [str(item["if"]).startswith(f"{NEED_CONDITION} && ") for item in replaced] == [True, True]
+    later = pr_job("web")["steps"][2:]
     assert later
     assert [item.get("if") for item in later] == [NEED_CONDITION] * len(later)
 
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
-    """The results reach the script only through env, the job starts after every part in every run of the light
-    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the light result of
-    a head of develop (tests/platform/test_dispatch_status.py), the comparison of the whole event with the CI budget
+    """The results reach the script only through env, the job starts after the job `begin` and every part in every run
+    of the light checks (`always()`, so it never stands skipped), and its steps are the head check, the two that take an
+    earlier result off a repeated run (tests/platform/test_repeated_run.py), the verdict, the posts for the part
+    `platform` (tests/platform/test_list_checks.py, tests/platform/test_dispatch_status.py), the light result of a head
+    of develop (the latter as well), the comparison of the whole event with the CI budget
     (tests/platform/test_ci_budget.py) and the status."""
     job = pr_job("check")
-    assert job["needs"] == list(PARTS)
+    assert job["needs"] == ["begin", *PARTS]
     assert job["if"].startswith("always() && (")
     steps = job["steps"]
     assert [step.get("name") for step in steps] == [
         "The event, branch and head are the ones this job may run for",
+        "An earlier result counts no longer while this run goes",
+        "An earlier light result of this head of develop counts no longer while this run goes",
         VERDICT,
+        "Post the verdicts on the two lists of the release gate",
+        "Report the result of the static checks as a commit status",
         "Report the light result of this head of develop",
         "The running time of this event against the CI budget",
         "Report the result of the dispatched run as a commit status",
     ]
-    assert steps[1]["env"] == {
+    verdict = steps[3]
+    assert verdict["env"] == {
+        "BEGIN": "${{ needs.begin.result }}",
         "PLATFORM": "${{ needs.platform.result }}",
         "WEB": "${{ needs.web.result }}",
     }
-    assert set(steps[1]) == {"name", "env", "run"}
-    assert "${{" not in steps[1]["run"]
-    for name, title in PARTS.items():
+    assert set(verdict) == {"name", "env", "run"}
+    assert "${{" not in verdict["run"]
+    for name, title in {"begin": "earlier results", **PARTS}.items():
         assert pr_job(name)["name"] == title
-        assert f'verdict "{title}" "${name.upper()}"\n' in steps[1]["run"]
+        assert f'verdict "{title}" "${name.upper()}"\n' in verdict["run"]
 
 
 # What the web part of the job reads outside `web/` and `e2e/platform` (ADR-2546). The part leaves the web checks out

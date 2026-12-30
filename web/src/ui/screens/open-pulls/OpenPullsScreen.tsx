@@ -73,34 +73,37 @@ import { AGE_KEY } from '../../../core/pulls/age';
 import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
-import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { WG_KEY } from './onePage';
 
-/** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
- *  link keeps the choices ('' adds nothing). */
-export function withPerson(path: string, person: string, age = ''): string {
+/** `path` with the chosen person's query, the chosen age (ADR-1516 section 11) and the chosen workgroup as
+ *  `useNamedChoices` names them, so a link keeps the choices ('' adds nothing). */
+export function withPerson(path: string, person: string, age = '', wg = ''): string {
   const query = new URLSearchParams();
   if (person !== '') query.set(PERSON_KEY, person);
   if (age !== '') query.set(AGE_KEY, age);
+  if (wg !== '') query.set(WG_KEY, wg);
   return query.size === 0 ? path : `${path}?${query.toString()}`;
 }
 
 /** The address of the landing page of `org`: the one entry "Pull Requests" (owner decision of 2026-12-19). */
-export const openPullsPath = (org: string, person = '', age = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person, age);
+export const openPullsPath = (org: string, person = '', age = '', wg = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls`, person, age, wg);
 
 /** The address of the sub-page of every repository of the setting. */
-export const allReposPath = (org: string, person = '', age = ''): string =>
-  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age);
+export const allReposPath = (org: string, person = '', age = '', wg = ''): string =>
+  withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age, wg);
 
 /** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
  *  identifier without an owner has no page. */
-export function repoPullsPath(org: string, repo: string, person: string, age: string): string | null {
+export function repoPullsPath(org: string, repo: string, person: string, age: string, wg: string): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
   return withPerson(
     `/o/${encodeURIComponent(org)}/pulls/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
     person,
     age,
+    wg,
   );
 }
 
@@ -225,7 +228,8 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. The counts of a
+ *  person are those in the workgroup of the address (`useWgChoice`). */
 export function useOpenCounts(
   org: string,
   person: string | null,
@@ -233,8 +237,11 @@ export function useOpenCounts(
   ready = true,
   limit: number | null = null,
 ): OpenCountsRead {
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
+  const chosen = useWgChoice();
+  // without a person the workgroup changes nothing, so another one reads nothing anew
+  const wg = person === null ? null : chosen;
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit, wg);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''} ${wg ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -436,8 +443,8 @@ const REPO_LINK =
  *  link names the whole `owner/name` for a screen reader. */
 function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
   const { t } = useI18n();
-  const { person, age } = useNamedChoices();
-  const to = repoPullsPath(org, repo, person, age);
+  const { person, age, wg } = useNamedChoices();
+  const to = repoPullsPath(org, repo, person, age, wg);
   const { name } = splitRepo(repo);
   if (to === null) {
     return (
@@ -504,6 +511,7 @@ export function useColumns(org: string): Column<OpenCount>[] {
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { choice, person } = usePersonChoice();
+  const { wg } = useNamedChoices();
   const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
@@ -544,7 +552,7 @@ function Landing({ org }: { readonly org: string }) {
           inline
           total={answer?.reposTotal ?? 0}
           limit={OVERVIEW_LIMIT}
-          allTo={allReposPath(org, choice)}
+          allTo={allReposPath(org, choice, '', wg)}
           testId="open-pulls.overview"
         >
           {/* the filter of the table and of the chart above, directly above the table */}
@@ -668,7 +676,7 @@ function All({ org }: { readonly org: string }) {
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.title') }}
       intro={<AgeFilter />}
       filters={filters}
       filteredByHub

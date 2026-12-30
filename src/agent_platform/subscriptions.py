@@ -87,11 +87,14 @@ measure only). The token is created on the device and never printed here.
   provider, the user's or an organization's, the primary one included; `logout` keeps its name, note, address, mailbox
   and use, and in one of the second provider says why there is no login (`relogin` `logged_out`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
-  2026-12-27), a person's primary one too: with its first use it is no primary one any more, and it serves the user's
-  own sessions only where its use names their organization (amendment of 2026-12-28). An organization's subscription
-  serves its organization once its use names it. The hub names it for one of the second provider that comes without a
-  use; one of the first provider without a use is measured only. `use --measure` seals the empty use, which serves
-  nobody.
+  2026-12-27), a person's primary one too: with its first use it is no primary one any more (amendment of 2026-12-28).
+  The user's own sessions run on it with `--own` in every organization, and without it wherever the use releases it: in
+  the organizations it names, with the pool in those the pool serves, and in an admin's private organization while
+  ADR-1907 is switched on. The user's hosted orchestrator runs on the subscriptions released for an organization the
+  user is a member of, without an admin role, and on the own ones only where no organization serves it. Any number of
+  the user's subscriptions can have `--own`. An organization's subscription serves its organization once its use names
+  it. The hub names it for one of the second provider that comes without a use; one of the first provider without a use
+  is measured only. `use --measure` seals the empty use, which serves nobody.
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note, mailbox and use stay);
   `subscriptions login --request <id> [--code]` follows the login of either provider an earlier call started.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
@@ -102,15 +105,17 @@ measure only). The token is created on the device and never printed here.
   The user's own primary record of either provider is written where the hub takes it (`sublist.store`), a new use of
   either by its ID. The provider offers no revocation of a setup token: `logout` answers `revoke_at` (where the user
   revokes it).
-- `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
-  the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
+- `subscriptions use --id (--measure | [--own | --no-own] [--pool] [--org <org_id>]...)`: which sessions may use the
+  subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
   the record was not released to before brings the account's address sealed for its members (`_released`). A record
-  whose use also names the user itself is one for the user's own sessions (ADR-1882, "Built: the clients name the own
-  sessions in a use"): it is shown as `own` true, never as an organization, and stays so until `--measure`; the
-  user's own ID is refused as an organization of `use`, `add` and `add-many` (`_only_organizations`).
+  whose use also names the user itself serves the user's own sessions (ADR-1882, "Built: the own sessions as a use"):
+  it is shown as `own` true, never as an organization. `--own` gives it that use, and the write says so to the hub
+  (`own`), so a hub from before it refuses the write. Without `--own` and `--no-own` the own sessions stay as they
+  are, also those of the primary record, which it serves without a use; `--no-own` and `--measure` end them.
+  The user's own ID is refused as an organization of `use`, `add` and `add-many` (`_only_organizations`).
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
@@ -189,6 +194,7 @@ subscriptions do not replace each other:
 
 from __future__ import annotations
 
+import argparse
 import base64
 import contextlib
 import hashlib
@@ -215,6 +221,7 @@ from agent_platform.credentials import (
     OAUTH_FIELDS,
     OAUTH_OPTIONAL,
     PROGRAM_SUBSCRIPTION_FIELDS,
+    serves_own,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -738,7 +745,7 @@ def open_shown(
 
 
 OWN_SESSIONS = "own_sessions"
-"""What `OwnRecord.shown` names for the record that serves the user's own sessions until its owner chooses a use."""
+"""What the tool names as the use of a record that serves the user's own sessions and nobody else (`shown_own`)."""
 
 
 @dataclass(frozen=True)
@@ -777,11 +784,18 @@ class OwnRecord:
     def serves(self) -> bool:
         """Whether any session may use the record; one that is only measured serves none."""
         use = self.use()
-        return self.primary or bool(use["pool"] or use["orgs"])
+        return self._marked() or bool(use["pool"] or use["orgs"])
 
     def shown(self, account: Account) -> object:
-        """The use as the tool shows it (`shown_use`), `OWN_SESSIONS` for a record without a chosen one."""
-        return OWN_SESSIONS if self.primary else shown_use(account, self.use())
+        """The use as the tool shows it (`shown_own`)."""
+        return shown_own(account, self.use(), marked=self._marked())
+
+    def _marked(self) -> bool:
+        """The record is the primary one and serves the own sessions (`serves_own`); one that does not open is taken for
+        one that does."""
+        if self.body is None or self.header is None:
+            return self.primary
+        return self.primary and serves_own(self.kind, str(self.header["owner"]), self.body)
 
 
 def _serves(use: object) -> bool:
@@ -968,7 +982,7 @@ def _entry(
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if primary else shown_use(account, use or {"pool": False, "orgs": []}),
+        use=shown_own(account, use, marked=primary and serves_own(meta["kind"], account.user_id, body)),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -1317,9 +1331,17 @@ def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
 
 
+def shown_own(account: Account, use: dict[str, Any] | None, *, marked: bool) -> object:
+    """The use of one of the user's records as the tool shows it: `OWN_SESSIONS` for a primary one that serves the own
+    sessions (`marked`) and nobody else; every other one names whom it serves (`shown_use`), so nobody who names its use
+    anew ends a release the tool did not show."""
+    shown = shown_use(account, use or {"pool": False, "orgs": []})
+    return OWN_SESSIONS if marked and not (shown["pool"] or shown["orgs"]) else shown
+
+
 def _only_organizations(account: Account, orgs: list[str]) -> None:
     """Refuses the user's own ID among the organizations of `--org` or an entry: it stands for the own sessions, which
-    no option gives (ADR-1882, "Built: the clients name the own sessions in a use")."""
+    only `use --own` gives (ADR-1882, "Built: the own sessions as a use")."""
     if account.user_id in orgs:
         raise PlatformError("invalid_argument", reason="use")
 
@@ -1338,6 +1360,7 @@ def _seal_put(
     same_login: bool = False,
     logout: bool = False,
     after: object = None,
+    own: bool = False,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
@@ -1348,7 +1371,8 @@ def _seal_put(
     `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
     `after` is the `ts` of the version it replaces, before which it is never signed (`sublist.signed_at`).
-    The answer is the hub's with the signature of the record written (`sig`)."""
+    `own`: this write gives the record the own sessions of the user, which its mirror says. The answer is the hub's with
+    the signature of the record written (`sig`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1363,7 +1387,7 @@ def _seal_put(
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
     own_kind = kind if primary and org is None else None
     if own_kind is None and (org is None or "use" in body):
-        put["use"] = body.get("use", {"pool": False, "orgs": []})
+        put["use"] = {**body.get("use", {"pool": False, "orgs": []}), **({"own": True} if own else {})}
     stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login, logout=logout)
     return {**stored, "sig": record["sig"]}
 
@@ -1379,10 +1403,11 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
-def _beside_own(account: Account, body: dict[str, Any], orgs: list[str]) -> list[str]:
-    """What a new use of a record for `orgs` names: the user itself as well where the use of its `body` does by then.
-    The own sessions stay a use of the record whatever else is chosen; only `use --measure` ends them."""
-    named = sorted({*orgs, account.user_id}) if account.user_id in _used_orgs(body) else orgs
+def _beside_own(account: Account, body: dict[str, Any], orgs: list[str], *, own: bool | None = None) -> list[str]:
+    """What a new use of a record for `orgs` names: the user itself as well for the own sessions. `own` gives or ends
+    them; without it (None) they stay as the use of the record's `body` has them by then."""
+    kept = account.user_id in _used_orgs(body) if own is None else own
+    named = sorted({*orgs, account.user_id}) if kept else orgs
     if len(named) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
     return named
@@ -2048,6 +2073,14 @@ def _first_words(account: Account, kind: str, before: set[str], body: dict[str, 
     body["use"] = own_use(account.user_id)
 
 
+def _last_words(account: Account, kind: str, body: dict[str, Any], *, left_out: bool) -> None:
+    """An edit took the last name and note from the user's primary record that `left_out` the own sessions only because
+    it had one without a use (`serves_own`): without words it would give them to the own sessions, which nobody chose.
+    So the use it had is sealed with it, nobody."""
+    if left_out and "use" not in body and serves_own(kind, account.user_id, body):
+        body["use"] = {"pool": False, "orgs": []}
+
+
 def _comparing(compared: sublist.Compared | None) -> dict[str, Any]:
     """The field `compared` of a write that holds only while another record is in its state (`change`)."""
     if compared is None:
@@ -2071,6 +2104,23 @@ def _explain_write(error: PlatformError) -> None:
         error.fields["reason"] = "renewal_running"
 
 
+def _mark_as_use(account: Account, body: dict[str, Any], *, marked: bool) -> None:
+    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions. One that
+    leaves them out (`serves_own`) is none: no runner gives it to them, so the edit starts from the use it holds,
+    and only `--own` gives them."""
+    if marked:
+        body["use"] = own_use(account.user_id)
+
+
+def _gives_own(account: Account, body: dict[str, Any], before: list[str], org: str | None) -> bool:
+    """The edited `body` names the user itself, which its use `before` did not: the write gives the own sessions. A
+    record of an organization (`org`) cannot, it has none."""
+    own = account.user_id in _used_orgs(body) and account.user_id not in before
+    if own and org is not None:
+        raise PlatformError("invalid_argument", reason="use")
+    return own
+
+
 def change(
     account: Account,
     record_id: str,
@@ -2091,14 +2141,14 @@ def change(
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     either provider is changed like a further one. `released`: the edit names whom the record serves, which the owner
     chooses for every record: the primary one of either provider is written by its ID with that use, and the hub ends
-    its mark. The first name or note of a primary record seals the owner's permission with it (`_first_words`); the
-    request names no use, which would end the mark. Every write names the signature of the record it opened, so one
-    deleted and created again meanwhile is `version_conflict` like a newer version. The change is repeated once after
-    that, and only over a later version of the record it opened first (`continues`); another record under the ID is
-    never changed (`REPLACED`). `only`: the change is made to the record in this state alone, in every attempt;
-    `compared`: and only while that other record is in its state (`sublist.Compared`). `_own_addresses` decides how the
-    address an edit gives to a record that named none is stored. `ends`: the edit ends the login (`logout`), which the
-    hub is told."""
+    its mark; the edit finds in it the use the mark stands for, the own sessions (`_mark_as_use`). The first name or
+    note of a primary record seals the owner's permission with it (`_first_words`); the request names no use, which
+    would end the mark. Every write names the signature of the record it opened, so one deleted and created again
+    meanwhile is `version_conflict` like a newer version. The change is repeated once after that, and only over a later
+    version of the record it opened first (`continues`); another record under the ID is never changed (`REPLACED`).
+    `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while that
+    other record is in its state (`sublist.Compared`). `_own_addresses` decides how the address an edit gives to a
+    record that named none is stored. `ends`: the edit ends the login (`logout`), which the hub is told."""
     opened: ReadRecord | None = None
     for _attempt in range(2):
         answer = fetch(account, record_id)
@@ -2117,16 +2167,22 @@ def change(
             raise unverified(error.code) from None
         version, sig = int(str(header["version"])), str(answer["record"]["sig"])
         opened = _continued(opened, read_record(kind, (version, sig), body), body)
-        if released and org is None and answer.get("primary") is True and body.get("use") == own_use(account.user_id):
+        first = released and org is None and answer.get("primary") is True
+        marked = first and serves_own(kind, account.user_id, body)
+        if marked and body.get("use") == own_use(account.user_id):
             del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
         before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
+        left_out = not serves_own(kind, account.user_id, body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
+        _mark_as_use(account, body, marked=marked)
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         try:
+            own = _gives_own(account, body, before, org)
             if primary and org is None:
                 _first_words(account, kind, fields, body)
+                _last_words(account, kind, body, left_out=left_out)
             said = Addressed(email, _released(account, header, body, before, org), [])
             if org is None:
                 new_login = primary and not same
@@ -2147,6 +2203,7 @@ def change(
                 same_login=same,
                 logout=ends,
                 after=header["ts"],
+                own=own,
             )
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
@@ -2217,13 +2274,14 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
-    if args.measure == bool(args.pool or orgs) or len(orgs) > MAX_ORGS:
+    if args.measure == bool(args.pool or orgs or args.own) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
     _only_organizations(account, orgs)
     wanted: dict[str, Any] = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        wanted["orgs"] = orgs if args.measure else _beside_own(account, body, orgs)
+        # nobody loses the own sessions unasked: without `--own` and `--no-own` they stay as they are
+        wanted["orgs"] = _beside_own(account, body, orgs, own=False if args.measure else args.own)
         # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 
@@ -3136,13 +3194,19 @@ def register(tree: Tree) -> None:
         group,
         "use",
         use,
-        "which sessions may use a subscription: --measure (only measured), the shared pool of DFX or organizations",
+        "which sessions may use a subscription: --measure (only measured), your own, the shared pool of DFX or"
+        " organizations",
         writes=True,
         example="agent-platform subscriptions use --id <subscription_id> --org <org_id>",
-        words="verwendung freigeben nutzen messen organisation pool use share measure organization",
+        words="verwendung freigeben nutzen messen eigene organisation pool use share measure own organization",
     )
     sub.add_argument("--id", required=True)
     sub.add_argument("--measure", action="store_true", help="only measure it (the default of a new subscription)")
+    sub.add_argument(
+        "--own",
+        action=argparse.BooleanOptionalAction,
+        help="your own sessions, in every organization (without it they stay as they are)",
+    )
     sub.add_argument("--pool", action="store_true", help="the shared pool of DFX (platform role `operator` only)")
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
     sub = tree.command(

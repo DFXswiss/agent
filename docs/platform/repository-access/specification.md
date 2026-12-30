@@ -700,8 +700,11 @@ From RA-06 on only bound reviews take a place:
     - the registration of `github.create_pull_request`, `github.push` or `github.rebase`, the three that write it today (`src/agent_hub/contexts/involvement.py`, `src/agent_hub/records/outside.py`);
     - a new link of the pull request to a task, which names repository ID and number; its head is the one GitHub answers for that ID, and before that answer there is no row.
   - The checks of today then run against the bound row alone (`src/agent_hub/operations/review_records.py`).
-    Without one, and for a session of another task than the row's, the reason is `not_core`: the verdict is accepted without a record and the review stays a comment.
-    A session of the row's own task that names another head is refused with `stale_head`.
+    Without one the reason is `not_core`: the verdict is accepted without a record and the review stays a comment.
+    For a session of another task than the row's it is `other_task`: the verdict is accepted without a record and names the row's task, and no comment takes its place.
+    A task an admin of the organization owns gives the record of the row all the same ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
+    A verdict that names another head than the row's is taken when a proven read of its session named that head; else it waits for a read the hub makes anyway, until its first repetition at or after three minutes.
+    It is refused with `stale_head` when that read names another head, and with `head_not_seen` when nothing named the verdict's.
     `not_kept` and `not_reviewer` stay reasons of the core repositories only.
 - The insert names exactly the columns and the condition of its index as conflict target, and the lookups for a duplicate and for the counts of a head use the same condition.
   So an ambiguous or settled review is never found as a duplicate, and a second bound one is refused as today.
@@ -1408,7 +1411,7 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 - A merge grant and a merge order name person, repository and base; the workgroup column stays as the place of origin and no longer decides.
   They have effect only while the person may write to the repository by the same decision.
   Every open one is kept: the same person, repository and base in two workgroups become one with the later end, and the proposal names each whose effect gets wider.
-  Who may set a grant stays as it is: a merge manager, not every admin (`src/agent_hub/merging/managers.py`).
+  Who may set a grant stays as it is: an admin or a merge manager (`src/agent_hub/merging/managers.py`, ADR-1660, amendment of 2026-12-29).
 - Auto-merge of one pull request has one setting and one state per pull request (`hub.repository_pull_merge`); the setting per task (ADR-695) stays with the task.
 - Auto-merge takes a pull request only while at least one of its links belongs to a workgroup the repository is assigned to; a link of another workgroup neither starts nor holds it.
 - The responsible task of a pull request is chosen among the tasks of workgroups the repository is assigned to; when that assignment ends, the next linked task becomes responsible, or none.
@@ -1525,7 +1528,7 @@ The groups in short; the numbers in brackets are the notes below the table:
 | the other reads of a device (6) | device right | RA-06: the session's workgroup; without a session the workgroups of the device |
 | `/v1/device/github-events` | platform devices, sealed | the same devices, with the filter Device |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
-| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
+| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write`, for the auto-merge also `org:admin` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
 | `PUT /v1/workgroups/{wg}/merge-constraints` | `wg:write` | no filter; decides nothing from RA-05 on, removed by RA-10 |
 | writes of a to-do, `POST /v1/tasks/{task}/todos` and below it `/done`, `/drop`, `/reopen` | `task:write` | the task's workgroup; without the assignment `404` as for an unknown pull request |
 | task lists, boards, backlog, session starts, attention, milestones, main agents and their counts (8) | as today | filter Task and Count; a milestone's state and figures are those of the reach (section 2.17) |
@@ -2128,7 +2131,7 @@ Its first use after the cutover is held and can be released in one step.
 - The revert is deployed only while the first two queries are 0.
 - `hub.auto_merge_state` is stale after the time without writes.
   So the migration of the revert writes state, reason, both keys, attempt and refusals of `hub.repository_pull_merge` back to the row of each live link (`repository_off` becomes `workgroup_off`); a running attempt and the refused ones are not forgotten.
-- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and a merge manager sets them again.
+- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and an admin or a merge manager sets them again.
 
 **RA-07**
 
@@ -2352,8 +2355,8 @@ Deployed before RA-05.
   - a record or task link settled with "none of these" counts for no repository: a pull request still open is not merged on that review, and a new review and a new link count as always;
   - each of these in a core repository and outside: a new review at the same head and run as the settled one is stored and decides; the same one submitted twice, also at the same time, is stored once and the second is refused as a duplicate;
   - outside the core repositories a review after "none of these" gets `not_core` until a registration or a new link made the bound row: it is accepted, no record is stored and it stays a comment;
-    then one of another task than the bound row's gets `not_core` too, also when it is the task of the settled row, and stores nothing;
-    one of the bound row's task with another head is refused with `stale_head`, also when it is the head of the settled row;
+    then one of another task than the bound row's gets `other_task`, also when it is the task of the settled row, and stores nothing, unless an admin of the organization owns that task: its record is stored;
+    one with another head than the bound row's is stored when a proven read of its session named that head, else it is refused with `stale_head` or `head_not_seen`, also when it is the head of the settled row;
   - a later R28 there writes one row whatever the number of reviews, no review changes its `pull_id`, and those of the current head count through the superseded row;
     a superseded row is never built, marked ready or merged, and a merge blocker in one of its reviews of the current head holds Ready and the merge of the active row, also after a new review and in `open_blockers`;
   - an active row and a superseded one with the same name and number but different tasks: a to-do of a new review opens in the task of the active row only;

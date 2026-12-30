@@ -18,6 +18,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
 import { MergeManagersSection } from '../../src/ui/merges/MergeManagersSection';
@@ -409,6 +410,26 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.approve')).toBeNull();
   });
 
+  it('offers an admin the approval without write access of their own, until the workgroup is archived', async () => {
+    const t = await taskWorld();
+    const other = '0193002d-0000-7000-8000-0000000000fe';
+    serveApi(t);
+    t.client.on(`GET /v1/workgroups/${other}/merge-requests`, () => ({ requests: [], cut: false }));
+    t.client.on(treePath(t, other, 'DFXswiss/api'), () => treeAnswer(metPoints(), { repo: API, base: 'main' }));
+    await t.world.batch(t.me, [{ type: 'wg_create', wg: other, epoch: 1 }]);
+    await t.world.batch(t.me, [{ type: 'grant', subject: t.me.id, wg: other, access: 'read' }]);
+    setLog(t.store, t.org, t.world.log!);
+    expect(t.world.state.canWriteWg(t.me.id, other)).toBe(false);
+    const view = renderApi(t, other);
+    expect(await screen.findByTestId('merge.approve')).toBeVisible();
+    view.unmount();
+    await t.world.batch(t.me, [{ type: 'wg_archive', wg: other }]);
+    setLog(t.store, t.org, t.world.log!);
+    renderApi(t, other);
+    await screen.findByTestId('merge.conditions');
+    expect(screen.queryByTestId('merge.approve')).toBeNull();
+  });
+
   it('reads the target again on a stale head; the next approval is of the new one', async () => {
     const t = await taskWorld();
     let head = HEAD;
@@ -672,6 +693,21 @@ describe('merge by the hub: states and lists', () => {
     expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
     expect(await screen.findByTestId('merge.history.attempt')).toHaveTextContent('attempt 2');
     expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
+  });
+
+  it('says that the facts decide a requested stop of a merge GitHub may have made already', async () => {
+    const t = await taskWorld();
+    t.client.on(pullPath(t), () => row());
+    t.client.on(`GET ${requestsPath(t)}`, () => ({
+      requests: [request(t, { state: 'queued', reason: 'merge_unconfirmed', cancel_requested: true })],
+      cut: false,
+    }));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    renderSection(t);
+    const stop = await screen.findByTestId('merge.request.cancel_requested');
+    expect(stop).toHaveTextContent(
+      'ends it merged if its own facts show the merge, else stopped at the latest after 10 minutes',
+    );
   });
 
   it('names a person by name or in words, never by the bare ID, and shows the newest transition first', async () => {
@@ -1129,12 +1165,12 @@ describe('merge grants', () => {
     }));
     const { unmount } = renderGrants(t);
     expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
-    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only an admin or a merge manager');
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
     // the freeze is said to every reader
     expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
-    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only an admin or a merge manager');
     unmount();
     // the hub ended the right meanwhile: its refusal is said in words, the code on request
     manage = true;
@@ -1145,10 +1181,10 @@ describe('merge grants', () => {
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     const failed = await screen.findByTestId('merge.freeze.failed');
     expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('Only a merge manager of the organization sets merge grants and the freeze');
+    expect(failed).toHaveTextContent('Only an admin or a merge manager of the organization sets merge grants');
   });
 
-  it('takes the right from the hub, not from a role: an admin who is no merge manager gets no control', async () => {
+  it('takes the right from the hub, never from a role it reads: without can_manage no control', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));

@@ -96,6 +96,31 @@ def test_another_device_never_shares_a_read(reads: Reads) -> None:
     asyncio.run(scene())
 
 
+def test_requests_that_name_other_abilities_never_share_a_read(reads: Reads) -> None:
+    """After a rollback two runners of one device may ask at the same time: neither gets the other's answer."""
+
+    async def scene() -> None:
+        named = (None, frozenset[str](), frozenset({"central.renewal_freshness"}))
+        tasks = [
+            asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE, "platform", item))  # type: ignore[arg-type]
+            for item in (*named, *named)
+        ]
+        await _settle()
+        assert reads.started == [0, 1, 2]
+        for number in range(3):
+            reads.finish(number)
+        await _settle()
+        assert reads.started == [0, 1, 2, 3, 4, 5]
+        for number in range(3, 6):
+            reads.finish(number)
+        answers = [answer["read"] for answer in await asyncio.gather(*tasks)]
+        assert answers[:3] == [0, 1, 2]
+        assert sorted(answers[3:]) == [3, 4, 5]
+        assert routes._FLIGHTS == {}
+
+    asyncio.run(scene())
+
+
 def test_a_failed_read_fails_its_batch_and_the_next_batch_reads_again(reads: Reads) -> None:
     async def scene() -> None:
         first = asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE))  # type: ignore[arg-type]
@@ -120,7 +145,7 @@ def test_a_cancelled_read_cancels_its_batch_and_the_next_batch_reads_again(reads
         await _settle()
         second = asyncio.create_task(routes._coalesced_state(CONTEXT, DEVICE))  # type: ignore[arg-type]
         await _settle()
-        flight = routes._FLIGHTS[(id(asyncio.get_running_loop()), DEVICE)]
+        flight = routes._FLIGHTS[(id(asyncio.get_running_loop()), DEVICE, None)]
         running = flight.task
         assert running is not None
         running.cancel()  # the read itself is cancelled, as when the hub stops

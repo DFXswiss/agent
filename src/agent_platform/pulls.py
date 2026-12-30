@@ -21,7 +21,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 - `pr list --wg|--task|--org` pages through `GET /v1/workgroups/{wg}/pr-links?state=open` (newest first, `cursor`;
   only the links the hub keeps as open, contracts/changes/PR-LIST-OPEN.md, of a workgroup the counted link of each
   pull request, PR-LINK-SAME; `--all` every link, also of pull requests
-  that ended, and a hub before PR-LIST-OPEN, which refuses `state`, answers every link as well; `--obligations`
+  that ended, and a hub before PR-LIST-OPEN, which refuses `state`, answers every link as well; `--unknown`
+  `state=unknown`, the links whose state the hub does not know, contracts/changes/PULLS-LINK-STATES.md; `--obligations`
   `state=obligation`, the merged pull requests whose merge obligation is open, ADR-1153), for `--org` in every
   workgroup of the org the user can read, and adds each task's verified title (for `--task` read from that task's
   title events alone; `--fresh` verifies every title again). It answers from the hub alone and asks no device.
@@ -169,7 +170,10 @@ AUTO_MERGE_CLASS_REASONS = (
 )
 """`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276 and its correction of 2026-12-16): why a head is in
 no class, also why the class its pull request declares does not hold."""
-_ASKED = "a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders)"
+_ASKED = (
+    "an admin or a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order"
+    " (wg merge-orders)"
+)
 AUTO_MERGE_PERSON = {
     "not_admin": f"the hub could not confirm that a task of an admin created it: {_ASKED}",
     "not_eligible": _ASKED,
@@ -405,6 +409,22 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
     return text
 
 
+LINK_STATES = ("open", "ended", "unknown")
+
+
+def _link_state(row: dict[str, Any]) -> dict[str, Any]:
+    """The state the hub stored for the link, its reason and its age class (contracts/changes/PULLS-LINK-STATES.md) as
+    it serves them; all null from a hub before it. The tool decides none of them (KONZEPT E-58)."""
+    state, reason, age = row.get("state"), row.get("state_reason"), row.get("age")
+    if state not in LINK_STATES:
+        return {"link_state": None, "link_state_reason": None, "link_age": None}
+    return {
+        "link_state": state,
+        "link_state_reason": reason if isinstance(reason, str) else None,
+        "link_age": age if isinstance(age, str) else None,
+    }
+
+
 def open_row(
     org: str, wg: str, epoch: object, tag: object, row: dict[str, Any], *, ring: KeyRing
 ) -> dict[str, Any] | None:
@@ -441,6 +461,7 @@ def open_row(
         "created_at": row.get("created_at"),
         "outcome": outcome,
         "outcome_at": outcome_at,
+        **_link_state(row),
         "repo": None,
         "number": None,
         "watch": _watch(row.get("watch")),
@@ -484,9 +505,13 @@ def _older_hub(error: PlatformError) -> bool:
     return error.fields.get("hub_error") == "request_invalid" and not error.detail
 
 
-OPEN, OBLIGATION = "open", "obligation"
-"""The lists of `pr list` besides every link (`state` of `GET /v1/workgroups/{wg}/pr-links`): the links the hub keeps
-as open (PR-LIST-OPEN) and the links whose merge obligation is open (ADR-1153, `--obligations`)."""
+OPEN, UNKNOWN, OBLIGATION = "open", "unknown", "obligation"
+"""The lists of `pr list` besides every link (`state` of `GET /v1/workgroups/{wg}/pr-links`): the links whose pull
+request the hub holds as open (PR-LIST-OPEN), those it cannot say a state of (PULLS-LINK-STATES, `--unknown`) and the
+links whose merge obligation is open (ADR-1153, `--obligations`)."""
+GOING = (OPEN, UNKNOWN)
+"""The lists of every link nobody knows an end of: what `pr name` and `pr same` read, since a link the hub has no name
+of yet is an unknown one."""
 
 
 def _pages(
@@ -498,9 +523,11 @@ def _pages(
 ) -> Iterator[dict[str, Any]]:
     """The rows of the workgroup's list, page by page; `listed` `OPEN`: only the links the hub keeps as open
     (`state=open`, PR-LIST-OPEN; of a workgroup the counted link of each pull request, PR-LINK-SAME), or every link
-    from a hub before it; `OBLIGATION`: only the links whose merge obligation is open (`state=obligation`, ADR-1153);
-    None every link. `titles` collects the hub's `titles` of every page (the newest stored `task.meta` of each listed
-    task) and is emptied with `None` under `OLDER` when a page has none (a hub before it)."""
+    from a hub before it; `UNKNOWN`: only those whose state the hub does not know (PULLS-LINK-STATES), none from a hub
+    before it, whose open list holds them (`titles` gets the mark `NO_STATES`); `OBLIGATION`: only the links whose merge
+    obligation is open (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every
+    page (the newest stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has
+    none (a hub before it)."""
     cursor: str | None = None
     state = {} if listed is None else {"state": listed}
     while True:
@@ -508,6 +535,9 @@ def _pages(
         try:
             answer = _page(account, wg, query)
         except PlatformError as error:
+            if listed == UNKNOWN and error.fields.get("hub_error") == "request_invalid":
+                titles[NO_STATES] = None
+                return
             if listed != OPEN or not state or not _older_hub(error):
                 raise
             state = {}
@@ -526,6 +556,10 @@ def _pages(
 
 OLDER = ""
 """The mark in the collected titles of a list page without `titles` (a hub before PR-LIST-OPEN)."""
+NO_STATES = "no-states"
+"""The mark in the collected titles of a hub that refuses `state=unknown` (one before PULLS-LINK-STATES)."""
+NO_STATES_NOTE = "this hub does not store the state of a link yet: `pr list` shows every link without a known end"
+"""Why `pr list --unknown` lists nothing there."""
 
 
 def title_key(task_id: str, stored: dict[str, Any]) -> str:
@@ -582,9 +616,25 @@ def _titled(
         item["title"] = names[str(item["task_id"])]
 
 
+def _rows(
+    account: Account, wg: str, task: str | None, lists: tuple[str | None, ...], titles: dict[str, Any]
+) -> Iterator[dict[str, Any]]:
+    """The rows of several lists (`_pages`), without a link an earlier list held already: its state may change between
+    the reads. Within one list every row stays, so one that does not verify is counted."""
+    before: set[tuple[str, str]] = set()
+    for listed in lists:
+        seen: set[tuple[str, str]] = set()
+        for row in _pages(account, wg, task, listed, titles):
+            key = (str(row.get("epoch")), str(row.get("tag")))
+            seen.add(key)
+            if key not in before:
+                yield row
+        before |= seen
+
+
 def raw_pages(account: Account, wg: str) -> Iterator[dict[str, Any]]:
-    """The rows of the workgroup's open list as the hub sends them, page by page (`_pages` with `OPEN`; `pr same`)."""
-    return _pages(account, wg, None, OPEN, {})
+    """The rows of the workgroup's links that go on as the hub sends them, page by page (`GOING`; `pr same`)."""
+    return _rows(account, wg, None, GOING, {})
 
 
 def wg_links(
@@ -593,19 +643,18 @@ def wg_links(
     wg: str,
     task: str | None,
     *,
-    open_only: bool = False,
+    lists: tuple[str | None, ...] = (None,),
     fresh: bool = False,
-    obligations: bool = False,
+    collected: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """The opened links of a workgroup (of one task; `open_only`: those the hub keeps as open, of a
-    workgroup the counted link of each pull request; `obligations`: those
-    whose merge obligation is open) and the number of rows left out, each with its task's title (`_titled`)."""
+    """The opened links of a workgroup (of one task) in `lists` (`_pages`; without it every link) and the number of rows
+    left out, each with its task's title (`_titled`). `collected`, an empty dictionary of the caller, takes the titles
+    and marks of the pages (`_pages`)."""
     ring = account.keys(org)
     items: list[dict[str, Any]] = []
     skipped = 0
-    sent: dict[str, Any] = {}
-    listed = OBLIGATION if obligations else OPEN if open_only else None
-    for row in _pages(account, wg, task, listed, sent):
+    sent: dict[str, Any] = {} if collected is None else collected
+    for row in _rows(account, wg, task, lists, sent):
         opened = open_row(org, wg, row.get("epoch"), row.get("tag"), row, ring=ring)
         if opened is None or (task is not None and opened["task_id"] != task):
             skipped += 1
@@ -739,14 +788,14 @@ def pr_list(
     status: bool,
     *,
     fresh: bool = False,
-    every: bool = False,
-    obligations: bool = False,
+    listed: str | None = OPEN,
 ) -> dict[str, Any]:
-    """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state: the
-    open ones the hub keeps (`state=open`), with `every` every link (also those that ended), with `obligations` the
-    merged ones whose merge obligation is open (`state=obligation`, ADR-1153: "merged, review pending" or "merged, fix
-    pending", the open work a merge left). The state is the hub's row of each pull request (module docstring); `fresh`
-    verifies every title again and adds the note `fresh`."""
+    """The links of a workgroup, a task or an org (`where = (wg, task, org)`, exactly one set) with their state:
+    `listed` `OPEN` the open ones the hub keeps (`state=open`), None every link (also those that ended), `UNKNOWN` those
+    whose state the hub does not know, each with its reason (`link_state_reason`), `OBLIGATION` the merged ones whose
+    merge obligation is open (`state=obligation`, ADR-1153: "merged, review pending" or "merged, fix pending", the open
+    work a merge left). The state is the hub's row of each pull request (module docstring); `fresh`
+    verifies every title again and adds the note `fresh`; the note `unknown` says that a hub stores no states yet."""
     wg, task, org = where
     if task is not None:
         row = _task_row(account, task)
@@ -754,18 +803,20 @@ def pr_list(
     else:
         groups = _groups(account, wg, org)
     links: list[dict[str, Any]] = []
-    skipped = 0
+    skipped, stateless = 0, False
     for place_org, place_wg in groups:
-        items, left_out = wg_links(
-            account, place_org, place_wg, task, open_only=not every, fresh=fresh, obligations=obligations
-        )
+        sent: dict[str, Any] = {}
+        items, left_out = wg_links(account, place_org, place_wg, task, lists=(listed,), fresh=fresh, collected=sent)
         links.extend(items)
         skipped += left_out
+        stateless = stateless or NO_STATES in sent
     if status:
         _with_states(Hub(account), links)
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
     noted = {"fresh": FRESH_NOTE} if fresh and status else {}
+    if stateless:
+        noted["unknown"] = NO_STATES_NOTE
     return {"links": _with_urls(account, links), "unverified": skipped, **fix, **noted}
 
 
@@ -1048,7 +1099,7 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
 def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.by_person:
         # the breakdown reads no link and no state: an option of the list of links is refused, never ignored
-        if args.all or args.obligations or args.fresh or args.no_status:
+        if args.all or args.unknown or args.obligations or args.fresh or args.no_status:
             raise PlatformError("invalid_argument", reason="by_person")
         return pr_by_person(account, (args.wg, args.task, args.org))
     return pr_list(
@@ -1056,8 +1107,7 @@ def _list(account: Account, args: argparse.Namespace, context: Context) -> dict[
         (args.wg, args.task, args.org),
         not args.no_status,
         fresh=args.fresh,
-        every=args.all,
-        obligations=args.obligations,
+        listed=None if args.all else UNKNOWN if args.unknown else OBLIGATION if args.obligations else OPEN,
     )
 
 
@@ -1093,7 +1143,8 @@ def register(tree: Tree) -> None:
         "list",
         _list,
         "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the hub keeps"
-        " (--all lists the ended ones too, --obligations the merged ones whose reviews or fixes are still owed)",
+        " (--all lists the ended ones too, --unknown those the hub knows no state of, --obligations the merged"
+        " ones whose reviews or fixes are still owed)",
         example="agent-platform pr list --wg <wg_id>",
         words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",
@@ -1106,6 +1157,11 @@ def register(tree: Tree) -> None:
     which = sub.add_mutually_exclusive_group()
     which.add_argument("--all", action="store_true", help="every link, also of pull requests that ended")
     which.add_argument(
+        "--unknown",
+        action="store_true",
+        help="only the pull requests whose state the hub does not know, each with the reason (link_state_reason)",
+    )
+    which.add_argument(
         "--obligations",
         action="store_true",
         help="only the merged pull requests whose merge left reviews or fixes owed (merged, review or fix pending)",
@@ -1116,7 +1172,7 @@ def register(tree: Tree) -> None:
         "--by-person",
         action="store_true",
         help="instead of the links: the open pull requests older than 24 hours per responsible person, as the hub"
-        " counts them (--wg or --org; not with --task, --all, --obligations, --fresh or --no-status)",
+        " counts them (--wg or --org; not with --task, --all, --unknown, --obligations, --fresh or --no-status)",
     )
     sub = tree.command(
         group,

@@ -511,6 +511,23 @@
     },
     {
       "method": "POST",
+      "path": "/v1/platform/invites/search",
+      "name": "platform-invites-search",
+      "section": "4.2",
+      "auth": "browser",
+      "rights": [
+        "platform:inviter"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-invites-search.request.json",
+      "response": "api/platform-invites-search.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LISTS-VIEWS"
+    },
+    {
+      "method": "POST",
       "path": "/v1/platform/invites/{id}/revoke",
       "name": "platform-invites-revoke",
       "section": "4.2",
@@ -1448,7 +1465,8 @@
       "section": "4.6",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid",
@@ -1488,7 +1506,8 @@
       "section": "4.6",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid",
@@ -3872,6 +3891,25 @@
       "owner": "LOKI-01"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/logs/search",
+      "name": "workgroup-logs-search",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-logs-search.request.json",
+      "response": "api/workgroup-logs-search.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LISTS-VIEWS"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/logs",
       "name": "workgroup-logs-put",
@@ -4127,7 +4165,8 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid"
@@ -4146,7 +4185,8 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "wg": "uuid",
@@ -4490,6 +4530,23 @@
       "read_resource": "me.step_confirmations",
       "streaming": false,
       "owner": "ADR-1750"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/step-confirmations/search",
+      "name": "me-step-confirmations-search",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-step-confirmations-search.request.json",
+      "response": "api/me-step-confirmations-search.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "LISTS-VIEWS"
     },
     {
       "method": "POST",

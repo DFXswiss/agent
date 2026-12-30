@@ -141,6 +141,7 @@ from typing import Any
 import psycopg
 
 from agent_runner import registry
+from agent_runner.contexts import involvement
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -477,6 +478,8 @@ class Pipeline:
         self.notify = notify
         self.sleep = sleep
         self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
+        self.client = client
+        """The hub, also for its list of core repositories at the end of a write (`involvement.core_known`)."""
         self.trigger = asyncio.Event()
         self.running: dict[str, asyncio.Task[None]] = {}
         self.finished: set[str] = set()
@@ -1476,13 +1479,18 @@ class Pipeline:
         self, op: Operation, *, result: dict[str, Any] | None = None, failure: OperationFailed | None = None
     ) -> Operation:
         """`operation.result` event, then the transition, and the stored answer, in one transaction."""
+        core = None
+        if failure is None and op.type in involvement.WRITTEN:
+            # the hub's list before the transaction, so a write names its head also before any round read the list
+            core = await involvement.core_known(self.client, self.line)
         at, event_id = self.env.at(), uuid7()
         connection = _connection_of(op)
+        shown = None if result is None else records.stripped(result)  # device-only keys: the plain column alone
         if failure is None:
-            assert result is not None
+            assert shown is not None
             # the event carries the result's stored form, without file contents; the session's answer below and the
             # sealed row keep the whole result on this device (`contentfree.result`, owner decision of 2026-12-12)
-            kept = contentfree.result(op.type, result)
+            kept = contentfree.result(op.type, shown)
             draft = self._result_draft(
                 op, event_id, {"operation_id": op.id, "status": "succeeded", **connection, "result": kept}, at
             )
@@ -1492,9 +1500,13 @@ class Pipeline:
                 failure = OperationFailed("size_exceeded", message="The result is too large.")
         if failure is None:
             assert result is not None
+            assert shown is not None
             status = "duplicate" if result.get("existing") is True else "succeeded"
-            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": result}
+            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": shown}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}
+            head = involvement.written(op.type, op.org_id, op.params, result, core)
+            if head is not None:  # the head a write of a branch published (ADR-695 addendum of 2026-12-29)
+                transition["written"] = head
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)
@@ -1593,8 +1605,9 @@ class Pipeline:
                 "operation_id": op.id,
                 "status": "duplicate",
                 "duplicate_of": op.duplicate_of,
-                # an original of another device is known by its stored form only (`contentfree.answer`)
-                "result": contentfree.answer(op.type, outcome.result or {}),
+                # an original of another device is known by its stored form only (`contentfree.answer`); never a
+                # device-only key, whatever form the original is known by (`records.DEVICE_ONLY`)
+                "result": contentfree.answer(op.type, records.stripped(outcome.result or {})),
             }
         assert outcome.error is not None
         return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error, refused=False)}

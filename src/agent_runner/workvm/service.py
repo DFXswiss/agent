@@ -113,6 +113,7 @@ from agent_runner.workvm.manager import (
     GuestState,
     HubImpossible,
     Identity,
+    ScopeRefused,
     Settings,
     WorkVms,
 )
@@ -436,7 +437,22 @@ class HubLink:
         start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
         device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
         `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
-        `placed_source`); every other answer as its state."""
+        `placed_source`); every other answer as its state.
+
+        The one place of the fallback for the field `scope`, which every sender of a work start uses (the polls, the
+        refusals and the close of `WorkVms`, the polls of a placed VM's ticket in `placed_source`): a request that names
+        `scope` and is refused `400 request_invalid` (a hub before `work_start_scope`, a rollback) is sent once more
+        without it, and that answer or refusal counts. Only for that one request: the next one names the scope again
+        while the device state carries `work_start_scope`, so a hub that comes back with it gets it at once, and no
+        request is sent more than twice."""
+        try:
+            return await self._start_request(body)
+        except ScopeRefused:
+            return await self._start_request({name: value for name, value in body.items() if name != "scope"})
+
+    async def _start_request(self, body: Mapping[str, Any]) -> str | Mapping[str, Any]:
+        """One request of `start_request`; `manager.ScopeRefused` for a body naming `scope` that the hub refuses
+        `400 request_invalid`."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -444,6 +460,13 @@ class HubLink:
         except HubRefusal as exc:
             if exc.status == 429 or exc.status >= 500:
                 return NO_ANSWER
+            if "scope" in body and exc.status == 400 and exc.code == "request_invalid":
+                raise ScopeRefused(
+                    "workvm_unavailable",
+                    retryable=True,
+                    retry_after=ASK_AGAIN_S,
+                    message="Central VM admission unavailable.",
+                ) from exc
             raise OperationFailed(
                 "workvm_unavailable",
                 retryable=True,
@@ -1496,6 +1519,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         log=shell_log,
         announced=functools.partial(_work_placed_announced, context),
         ask=HubLink(context).start_request,
+        names_scope=lambda: work_cap.names_scope(service.env.desired),
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
@@ -1624,6 +1648,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
         reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
+        names_scope=lambda: work_cap.names_scope(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

@@ -42,6 +42,8 @@ export interface ListPage<T, M = unknown> {
   readonly total?: number | null | undefined;
   /** What the answer says beside its rows (the prices in force, the span of a sum): the view takes it with them. */
   readonly meta?: M | undefined;
+  /** Whether the hub applied the view the page asked for (`core/lists/view.ts`); absent for a read without one. */
+  readonly viewed?: boolean;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -68,7 +70,8 @@ const unpaged = new WeakSet<object>();
 /** Whether the hub behind `client` is known not to page the organization lists (old hub). */
 export const lacksListPaging = (client: Client): boolean => unpaged.has(client);
 
-function hubPage(body: unknown, key: string): HubPage {
+/** The answer `body` as a page of the array `key` (`unavailable` for one without it). */
+export function hubPage(body: unknown, key: string): HubPage {
   if (!isRecord(body) || !Array.isArray(body[key])) throw new HubError('unavailable', 200);
   const next = body.next_before;
   // absent: an unpaged answer (the whole list)

@@ -7,9 +7,9 @@
 //   link that names no pull request here (an older version registered it, or its body does not open): it reads by the
 //   epoch and the tag of the link, as the row does.
 //
-// The same rows in the hub's order, the task that took part last first, read page by page while the reader scrolls: no
-// other order, for the browser holds only the pages read so far. The search looks through those, over the titles the
-// browser holds and the models. While the key it needs is not held yet the page says so and reads nothing; an address
+// The same rows in one of the hub's two orders (`taken.ts`), the task that took part last first or the other way round,
+// read page by page while the reader scrolls. The search looks through the pages read, over the titles the browser holds
+// and the models. While the key it needs is not held yet the page says so and reads nothing; an address
 // without a valid organization, workgroup or link finds nobody.
 import '../../core/i18n/lazy/pulls';
 import { useCallback, useMemo } from 'react';
@@ -29,6 +29,7 @@ import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { useAppEnv } from '../shell/context';
 import { involvedAttributes, type InvolvedItem, involvedKey, InvolvedNotes, InvolvedRow } from './Involved';
+import { atLastPlace, useTakenOrder } from './taken';
 
 /** The titles of the tasks the browser holds ('' without one), read as one text that stays equal while none changes. */
 function useTitlesOf(items: readonly InvolvedItem[]): ReadonlyMap<string, string> {
@@ -66,13 +67,18 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
   const { app } = useAppEnv();
   const { t } = useI18n();
   const on = target !== null && held > 0;
+  const { oldest, sorts } = useTakenOrder<InvolvedItem>();
   const read = useHubPages<Involvement>(
-    `involved ${org} ${wg} ${JSON.stringify(target)} ${held}`,
-    target !== null && held > 0 ? (before) => readInvolvement(app.tasks, org, wg, target, before) : null,
+    `involved ${org} ${wg} ${JSON.stringify(target)} ${held} ${oldest}`,
+    target !== null && held > 0 ? (before) => readInvolvement(app.tasks, org, wg, target, before, oldest) : null,
   );
   const { pages } = read;
   const items = useMemo(
-    () => pages.flatMap(({ tasks }) => tasks.map((task): InvolvedItem => ({ org, task, own: false }))),
+    () =>
+      atLastPlace(
+        pages.flatMap(({ tasks }) => tasks.map((task): InvolvedItem => ({ org, task, own: false }))),
+        involvedKey,
+      ),
     [pages, org],
   );
   const titles = useTitlesOf(items);
@@ -98,6 +104,7 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
       }
       searchLabel={t('pulls.involved.all.search')}
       searchPlaceholder={t('pulls.involved.all.search')}
+      sorts={sorts}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
       // the last page read, and still more: the oldest epochs are left out, which the notes say

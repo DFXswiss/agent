@@ -184,9 +184,10 @@ The one exception is an operator's decision for a DEV or STG organization: a pro
 3. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
    The executor still refuses every request with `merge_criteria` until the switch `merge_criteria_hub` is on for the environment in the same way and the hub keeps the request's workgroup's own merge criteria, separate duties and protected branches (ADR-1316 D-7; they live in device-held settings, and the hub's own conditions never stand for them).
 4. Restart the hub: no line `merging.writer_not_wired`; at the executor's first pass (30 seconds after the start) the log line `merging.execute wired the shared provider` says the executor runs with it.
-5. **The merge managers**: an admin of the organization appoints at least one merge manager (`POST /v1/orgs/{org}/merge-managers` `{person_id}`, ADR-1660 as amended on 2026-12-18); only a live merge manager sets grants (`merge-grants`) and freezes, everyone else is refused with `not_merge_manager`.
+5. **Who manages merges**: every admin of the organization sets grants (`merge-grants`) and freezes by the role (ADR-1660 as amended on 2026-12-29), and nothing has to be set up for it.
+   An admin may give a member who is no admin the same right (`POST /v1/orgs/{org}/merge-managers` `{person_id}`); everyone else is refused with `not_merge_manager`.
 
-Emergency stop: a merge manager (step 5) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
+Emergency stop: an admin or a merge manager (step 5) sends `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
 Taking the shared provider away stops every write within the life of the last token it gave.
 
 ### 2.3 A DEV or STG organization's installation on the GitHub double (ADR-1778 section 5)

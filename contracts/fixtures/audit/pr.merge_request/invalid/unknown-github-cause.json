@@ -1,0 +1,9 @@
+{
+  "event": "refused",
+  "origin": "owner",
+  "state": "refused",
+  "reason": "github_refused",
+  "attempts": 0,
+  "github_status": 405,
+  "github_cause": "Pull Request is not mergeable"
+}

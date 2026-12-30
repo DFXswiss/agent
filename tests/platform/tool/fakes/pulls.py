@@ -84,6 +84,8 @@ class Index:
     """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
     older_list: bool = False
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
+    older_states: bool = False
+    """A hub before PULLS-LINK-STATES: the list refuses `state=unknown` with its pointer."""
     list_queries: list[Json] = field(default_factory=list)
     """The query of every answered list read, in order."""
     pulls: dict[str, Json] = field(default_factory=dict)
@@ -211,11 +213,14 @@ def listed(row: Json) -> Json:
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
     owed = {"obligation": row["obligation"]} if "obligation" in row else {}
-    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed}
+    # the stored state once a test set it (PULLS-LINK-STATES; absent like from a hub before it)
+    kept: Json = {key: row[key] for key in ("state", "state_reason", "age") if key in row}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed, **kept}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:
     """The rows of a list read newest first (`state=open`: the links the hub keeps as open, PR-LIST-OPEN;
+    `state=unknown`: those a test gave that state, PULLS-LINK-STATES;
     `state=obligation`: the links whose merge obligation is open, ADR-1153 - as the hub, never a link without an
     outcome), or the refusal of a malformed query (`Index.older_list`: `state` is unknown, as to a hub before
     PR-LIST-OPEN)."""
@@ -224,13 +229,16 @@ def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple
     if not 1 <= limit <= 200 or set(query) - known:
         return 400, {"error": "request_invalid"}
     state = query.get("state")
-    if state not in (None, "open", "obligation"):
+    if state not in (None, "open", "obligation") and (state != "unknown" or found.older_states):
         return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
     task = query.get("task")
     rows = [r for r in reversed(found.rows) if r["wg"] == wg and (task is None or r["task_id"] == task)]
     if state == "open":
         ended = ("merged", "closed")
         rows = [r for r in rows if r["outcome"] is None and (r.get("watch") or {}).get("state") not in ended]
+        rows = [r for r in rows if r.get("state") != "unknown"]
+    if state == "unknown":
+        rows = [r for r in rows if r.get("state") == "unknown"]
     if state == "obligation":
         rows = [r for r in rows if (r.get("obligation") or {}).get("state") in ("review", "fix")]
     return rows
@@ -248,6 +256,17 @@ def newest_title(hub: HubFake, task_id: str) -> Json | None:
         if item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task_id
     ]
     return stored[-1] if stored else None
+
+
+def sets_as_admin(hub: HubFake, request: Request, wg: str) -> bool:
+    """An active admin of the workgroup's organization while the workgroup is not archived: the hub lets them set
+    auto-merge and auto-fix without `wg:write` (`agent_hub.merging.grants.may_ask`)."""
+    org = hub.org_of_wg(wg)
+    member = None if org is None else hub._member(request, org)
+    if member is None:
+        return False
+    state = member.log.state
+    return bool(state.is_admin(cast(str, request.user)) and state.writable(wg))
 
 
 def install(hub: HubFake) -> None:
@@ -480,8 +499,8 @@ def install_auto_fix(
       `400 request_invalid` at `/pull`): `{items: [{pull, auto_fix}]}` in the order asked, `pull` in lower case,
       `auto_fix` null for one `Index.pulls` does not hold in that org (counted in `Index.fix_reads`);
     - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (`wg:write` on the pull request's
-      workgroup, `404` for one `Index.pulls` does not hold in that org): the pull request's `auto_fix`, in effect for
-      `on`, an `off` one's order not handed yet outdated."""
+      workgroup or `sets_as_admin`, `404` for one `Index.pulls` does not hold in that org): the pull request's
+      `auto_fix`, in effect for `on`, an `off` one's order not handed yet outdated."""
     found = index(hub)
 
     def member(request: Request, org: str) -> bool:
@@ -511,7 +530,7 @@ def install_auto_fix(
         known = found.pulls.get(f"{pull['owner']}/{pull['name']}#{pull['number']}".lower())
         if known is None or known["org"] != org:
             return 404, {"error": "not_found"}
-        refused = place(request, known["wg"], True)
+        refused = None if sets_as_admin(hub, request, known["wg"]) else place(request, known["wg"], True)
         if refused is not None:
             return refused
         if set(body) != {"setting"} or body["setting"] not in ("on", "off"):
@@ -608,14 +627,14 @@ def install_auto_merge(
     place: Callable[[Request, str, bool], tuple[int, Json] | None],
     find: Callable[[str, str, str], Json | None],
 ) -> None:
-    """The routes of ADR-695 (contracts/changes/ADR-695.md): `PUT .../pr-links/{epoch}/{tag}/auto-merge` (`wg:write`;
-    `{setting, conditions?}`, answer the link's `auto_merge`: in effect for `on` while the workgroup's switch is on with
-    a merge account, else waiting for `workgroup_off`/`no_merge_account`), `GET`/`PUT /v1/workgroups/{wg}/auto-merge`
-    (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise)."""
+    """The routes of ADR-695 (contracts/changes/ADR-695.md): `PUT .../pr-links/{epoch}/{tag}/auto-merge` (`wg:write`
+    or `sets_as_admin`; `{setting, conditions?}`, answer the link's `auto_merge`: in effect for `on` while the
+    workgroup's switch is on with a merge account, else waiting for `workgroup_off`/`no_merge_account`), `GET`/`PUT
+    /v1/workgroups/{wg}/auto-merge` (`wg:read`; the `PUT` an admin of the organization, `403 forbidden` otherwise)."""
     found = index(hub)
 
     def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
-        refused = place(request, wg, True)
+        refused = None if sets_as_admin(hub, request, wg) else place(request, wg, True)
         if refused is not None:
             return refused
         known = find(wg, epoch, tag)

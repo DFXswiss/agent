@@ -298,6 +298,15 @@ def test_a_pull_request_of_the_query_in_the_form_of_rest() -> None:
     assert gone is not None
     assert gone[0]["head"]["repo"] is None
     assert gone[2] == {"main": B}
+    # GitHub's ID of the repository of the head where the answer names one (REST's `head.repo.id`)
+    named = pullbatch.rest(REPO, node(headRepository={"nameWithOwner": REPO, "databaseId": 2001}))
+    assert named is not None
+    assert named[0]["head"]["repo"] == {"full_name": REPO, "id": 2001}
+    assert pulls.head_repo(named[0]) == {"head_repo_id": 2001}
+    for unnamed in (None, "2001", True, 0):
+        found = pullbatch.rest(REPO, node(headRepository={"nameWithOwner": REPO, "databaseId": unnamed}))
+        assert found is not None
+        assert (found[0]["head"]["repo"], pulls.head_repo(found[0])) == ({"full_name": REPO}, {})
 
 
 @pytest.mark.parametrize(

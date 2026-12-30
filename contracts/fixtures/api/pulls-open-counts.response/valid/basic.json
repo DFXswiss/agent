@@ -5,5 +5,50 @@
     { "repo": "example-org/unread", "open": null }
   ],
   "total": 12,
-  "uncounted": 1
+  "uncounted": 1,
+  "figures": {
+    "all": {
+      "open": 12,
+      "states": {
+        "draft": 3,
+        "conflict": 1,
+        "red": 2,
+        "review_defects": 1,
+        "review_missing": 3,
+        "waiting": 1,
+        "ready": 1
+      },
+      "next": { "session": 5, "person": 1, "author": 3, "merge": 0, "ci": 1, "hub": 1, "release": 1 },
+      "no_task": 4
+    },
+    "feature": {
+      "open": 11,
+      "states": {
+        "draft": 3,
+        "conflict": 1,
+        "red": 2,
+        "review_defects": 1,
+        "review_missing": 3,
+        "waiting": 1,
+        "ready": 0
+      },
+      "next": { "session": 5, "person": 1, "author": 3, "merge": 0, "ci": 1, "hub": 1, "release": 0 },
+      "no_task": 3
+    },
+    "release": {
+      "open": 1,
+      "states": {
+        "draft": 0,
+        "conflict": 0,
+        "red": 0,
+        "review_defects": 0,
+        "review_missing": 0,
+        "waiting": 0,
+        "ready": 1
+      },
+      "next": { "session": 0, "person": 0, "author": 0, "merge": 0, "ci": 0, "hub": 0, "release": 1 },
+      "no_task": 1
+    }
+  },
+  "counted_at": "2026-12-22T09:05:05.000Z"
 }

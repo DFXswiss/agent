@@ -236,7 +236,7 @@ def _json_time(value: str | None) -> str | None:
 
 
 def _problem(row: Sequence[Any], now: datetime) -> str | None:
-    """Why the facts of a repository of `REPOS` are not current (`pull_overview.CURRENT`), None when they are."""
+    """Why the facts of a repository of `REPOS` are not current (`agent_hub.pulls.shown.SETTING`), else None."""
     read_at, read_error, read_failure, reconciled_at = row[3:7]
     if read_error is not None or read_failure is not None:
         return str(read_error or read_failure)

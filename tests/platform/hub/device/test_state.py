@@ -58,7 +58,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `follows` of the core reviews (16); what a read of
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
         # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20)
-        "api": 20,
+        "api": 21,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -96,6 +96,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "addresses": True,
         "admin_private": True,
         "usage_unknown": True,
+        "usage_parts": True,
+        "run_usage_records": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
@@ -195,7 +197,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 20,
+        "api": 21,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -432,6 +434,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        # ML-18: this hub takes the scope of a work start and names it in a placement's order
+        "work_start_scope": True,
         "report_vm_assignment": True,
         "report_job_disk": True,
         "transition_resets": True,

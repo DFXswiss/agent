@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["age", "text"],
+    ["kind", "text"],
+    ["name", "text"],
+    ["key", "text"],
+    ["value", "integer"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "indexes": ["(org_id, wg_id, person_id, age, kind, name, key) NULLS NOT DISTINCT"],
+  "closed": [
+    ["age", ["all", "24h", "3d", "7d"]],
+    ["kind", ["all", "feature", "release"]],
+    ["name", ["open", "state", "next", "repo", "no_task"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the figures of the page Pull Requests per scope, age and kind (ADR-1516 section 13, KONZEPT E-101, migration",
+      "20261229140500_pull_figures)"
+    ]
+  }
+}

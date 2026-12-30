@@ -139,11 +139,18 @@ PLACES: Mapping[str, str] = {
     "order_ended": "last_attempt",
     "task_closed": "last_attempt",
     "link_conditions": "last_attempt",
+    "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
+    "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
+    # a refusal that may hide a merge waits for the hub's own facts (`merging.executor.UNCONFIRMED`, KONZEPT E-93); it
+    # ends `failed` with `merge_unconfirmed` when the reader shows a merge the mirror holds no commit of
+    "merge_unconfirmed": "last_attempt",
+    "merge_unconfirmed_workflows": "last_attempt",
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
+    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
@@ -187,10 +194,12 @@ ATTEMPT_REASONS = frozenset(
         "task_closed",
         "github_refused",
         "workflows_permission_missing",
+        "merge_unconfirmed",
         "not_found",
         "attempts_exhausted",
         "read_failed",
         "cancelled",
+        "superseded",
         "review_not_connected",
         "review_no_access",
         "review_refused",
@@ -214,7 +223,7 @@ holds no merge of auto-merge, and the entries of the extra conditions say which 
 not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
-WAIT_REASONS = frozenset({"github_approval_pending"})
+WAIT_REASONS = frozenset({"github_approval_pending", "merge_unconfirmed", "merge_unconfirmed_workflows"})
 """The reasons a queued merge request waits for that no other entry says."""
 RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
 """The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,

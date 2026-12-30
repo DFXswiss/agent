@@ -502,6 +502,44 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
   });
 
+  describe('of a list the hub orders and searches', () => {
+    const byHub = (total: number | null, narrowed = false) => ({ byHub: { searched: true, narrowed, total } });
+    const said = () => screen.queryByTestId('calm.list.count')?.textContent ?? null;
+    const size = () =>
+      screen.getByTestId('calm.list.rows').querySelector('[aria-setsize]')!.getAttribute('aria-setsize');
+
+    it('states the number of the hub, never that of the loaded rows', () => {
+      const view = mount(page({ ...byHub(57), hasMore: true }));
+      expect(names()).toHaveLength(3);
+      expect([said(), size()]).toEqual(['57 entries', '57']);
+      view.update(page(byHub(57)));
+      expect([said(), size()]).toEqual(['57 entries', '57']);
+      view.update(page({ ...byHub(1), items: [SUBS[0]!] }));
+      expect(said()).toBe('1 entry');
+      // above its bound the hub's number is none of the list
+      view.update(page(byHub(10_001)));
+      expect([said(), size()]).toEqual(['more than 10,000 entries', '-1']);
+    });
+
+    it('states none where the hub names none, also when every row is read', () => {
+      const view = mount(page(byHub(null)));
+      expect(names()).toHaveLength(3);
+      expect([said(), size()]).toEqual([null, '-1']);
+      view.update(page({ ...byHub(null), hasMore: true }));
+      expect([said(), size()]).toEqual([null, '-1']);
+    });
+
+    it('states none under a search or a filter, whatever the answer names', () => {
+      const view = mount(page(byHub(3, true)));
+      expect(names()).toHaveLength(3);
+      expect([said(), size()]).toEqual([null, '-1']);
+      view.update(page({ ...byHub(0, true), items: [] }));
+      expect(said()).toBeNull();
+      expect(screen.getByTestId('calm.list.none')).toBeVisible();
+      expect(screen.queryByTestId('page.empty')).toBeNull();
+    });
+  });
+
   it('reads on and says nothing of the whole list when no loaded item is shown and the hub has more', () => {
     const onLoadMore = vi.fn();
     const props: Partial<FullListPageProps<Sub>> = { text, filters: FILTERS, matches, hasMore: true, onLoadMore };

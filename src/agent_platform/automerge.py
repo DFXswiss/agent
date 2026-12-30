@@ -9,9 +9,10 @@ protected path.
 - `task create --auto-merge` is the short form of `--mode auto_merge` (`with_auto_merge`): the working mode of the task.
 - `pr auto-merge --task <task> --pr <owner/name#n | address | n> on|off|inherit [--approvals N] [--check NAME ...]
   [--quiet-minutes M]`: the setting of the task's link to the pull request (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/
-  {tag}/auto-merge`, `wg:write`) with the optional extra conditions of decision D1; the link is found as `pr show`
-  finds it (its tag under every epoch the user holds of the task's workgroup), a bare number among the task's own
-  links. `pr show` and `pr list` print the link's `auto_merge` as the hub serves it (`pulls.open_row`).
+  {tag}/auto-merge`, `wg:write` or an admin of the organization) with the optional extra conditions of decision D1; the
+  link is found as `pr show` finds it (its tag under every epoch the user holds of the task's workgroup), a bare number
+  among the task's own links. `pr show` and `pr list` print the link's `auto_merge` as the hub serves it
+  (`pulls.open_row`).
 - `wg auto-merge --wg <wg>`: the workgroup's switch and merge account (`GET /v1/workgroups/{wg}/auto-merge`);
   with `--on`/`--off`, `--identity <id>` or `--no-identity` the same route's `PUT` (an admin of the organization; the
   value not given stays as the hub has it).

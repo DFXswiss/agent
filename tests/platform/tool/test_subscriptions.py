@@ -1020,6 +1020,20 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     assert (again["status"], "revoke_at" in again) == ("removed", False)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_marked_login_without_its_last_note_gives_the_own_sessions_nothing_new(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """Review 2 of #4447: without a use the note alone keeps the first provider's record from the own sessions. Taking
+    it away seals that nobody uses it; the second provider's serves them with the note and without it."""
+    rid = own_login(hub, account, kind, note="measured only")
+    login = {name: value for name, value in held(hub, account, kind).items() if name != "note"}
+    assert tool.run("subscriptions", "note", "--id", rid, "--clear")[1]["version"] == 2
+    nobody = {"use": {"pool": False, "orgs": []}} if kind == KIND else {}
+    assert held(hub, account, kind) == {**login, **nobody}
+    assert not any("use" in put for put in state_of(hub).kind_puts)
+
+
 @pytest.mark.parametrize("command", [("rename", "--name", "Seat"), ("note", "--note", "reviews"), ("logout",)])
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_older_hub_changes_no_own_login_of_either_provider(
@@ -1067,13 +1081,24 @@ def test_a_name_never_gives_a_record_without_a_use_the_own_sessions(
 def test_a_chosen_use_replaces_the_permission_sealed_with_a_name(
     tool: Tool, hub: HubFake, account: User, kind: str
 ) -> None:
-    """A chosen use ends the mark of the primary record, so the permission a name sealed for it ends as well: the
-    record does not go on to say that it serves the own sessions."""
+    """A chosen use ends the mark of the primary record, so the permission a name sealed for it ends as well: the own
+    sessions stay as a use the write tells the hub, and with `--no-own` the record does not go on to say them."""
     rid = own_login(hub, account, kind)
     tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")
     row = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}[rid]
     assert row["use"] == "own_sessions"  # shown as before
-    assert tool.run("subscriptions", "use", "--id", rid, "--org", ORG)[1]["use"] == {"pool": False, "orgs": [ORG]}
+    chosen = tool.run("subscriptions", "use", "--id", rid, "--org", ORG)[1]["use"]
+    assert chosen == {"pool": False, "orgs": [ORG], "own": True}
+    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": sorted([ORG, account.id]), "own": True}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_chosen_use_without_the_own_sessions_ends_the_permission_sealed_with_a_name(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    rid = own_login(hub, account, kind)
+    tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")
+    tool.run("subscriptions", "use", "--id", rid, "--no-own", "--org", ORG)
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
 
 
@@ -1853,8 +1878,9 @@ def test_use_seals_the_choice_and_sends_its_mirror(tool: Tool, hub: HubFake, acc
 def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
     tool: Tool, hub: HubFake, account: User, kind: str
 ) -> None:
-    """ADR-1882, "Built: the clients name the own sessions in a use": the user in `orgs` is no organization to the tool,
-    and naming other ones takes the own sessions away from nobody; only `--measure` ends them."""
+    """ADR-1882, "Built: the own sessions as a use": the user in `orgs` is no organization to the tool, and naming other
+    ones takes the own sessions away from nobody; only `--no-own` and `--measure` end them. The write that gives them
+    says so to the hub (`own`), and no other one does."""
     login = login_of(kind, name="Team", use={"pool": False, "orgs": [account.id]})
     record_id = add(hub, account.id, sealed(hub, account, login, kind=kind))
     listed = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
@@ -1867,20 +1893,29 @@ def test_a_use_for_the_own_sessions_is_shown_as_one_and_stays(
     many = [part for _ in range(MAX_ORGS) for part in ("--org", uuid7())]
     assert tool.run("subscriptions", "use", "--id", record_id, *many)[1]["reason"] == "use"
     assert stored(hub, account, record_id)["use"] == kept
+    ended = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG, "--no-own")[1]
+    assert ended["use"] == state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
+    given = tool.run("subscriptions", "use", "--id", record_id, "--own")[1]
+    assert given["use"] == {"pool": False, "own": True, "orgs": []}
+    alone = {"pool": False, "orgs": [account.id]}
+    assert (stored(hub, account, record_id)["use"], state_of(hub).puts[-1]["use"]) == (alone, {**alone, "own": True})
     assert tool.run("subscriptions", "use", "--id", record_id, "--measure")[1]["use"] == {"pool": False, "orgs": []}
     assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": []}
+    for argv in (("--measure", "--own"), ("--no-own",)):
+        assert tool.run("subscriptions", "use", "--id", record_id, *argv)[1]["reason"] == "use", argv
 
 
 @BOTH
 def test_the_own_id_is_no_organization_to_release_a_subscription_to(
     tool: Tool, hub: HubFake, account: User, program: Program
 ) -> None:
-    """No hub and no runner serves the own sessions by it yet, so it is refused before anything is sent."""
+    """It stands for the own sessions, which only `use --own` gives, so it is refused before anything is sent."""
     login = login_of(program.kind, name="Team", use={"pool": False, "orgs": [ORG]})
     record_id = add(hub, account.id, sealed(hub, account, login, kind=program.kind))
     entries = json.dumps([program.entry(name="a"), program.entry(name="b", orgs=[ORG, account.id])])
     for argv, stdin, entry in (
         (("use", "--id", record_id, "--org", ORG, "--org", account.id), "", None),
+        (("use", "--id", record_id, "--own", "--org", account.id), "", None),
         (("add", "--name", "x", *program.flag, "--org", account.id), "", None),
         (("add-many", "--file", "-"), entries, 1),
     ):
@@ -1891,10 +1926,50 @@ def test_the_own_id_is_no_organization_to_release_a_subscription_to(
     assert stored(hub, account, record_id)["use"] == {"pool": False, "orgs": [ORG]}
 
 
+@pytest.mark.parametrize(
+    ("kind", "words"),
+    [
+        *((kind, {"use": {"pool": pool, "orgs": []}}) for kind in KINDS for pool in (False, True)),
+        ("claude_subscription", {"name": "Team"}),  # a runner takes one with a name and no use for one that is measured
+    ],
+)
+def test_a_first_record_that_leaves_the_own_sessions_out_gets_them_only_when_named(
+    tool: Tool, hub: HubFake, account: User, kind: str, words: dict[str, Any]
+) -> None:
+    """The mark stands for the own sessions only where the record serves them (`credentials.serves_own`)."""
+    record = sealed(hub, account, login_of(kind, **words), kind=kind)
+    record_id = record["header"]["id"]
+    for argv, own in (([], False), (["--own"], True)):
+        state_of(hub).records.pop(record_id, None)
+        hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+        done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG, *argv)[1]
+        assert done["use"] == {"pool": False, **({"own": True} if own else {}), "orgs": [ORG]}
+        use = {"pool": False, "orgs": sorted([ORG, account.id]) if own else [ORG]}
+        assert state_of(hub).puts[-1]["use"] == {**use, **({"own": True} if own else {})}
+        assert stored(hub, account, record_id)["use"] == use
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("own", [False, True], ids=["left-out", "served"])
+@pytest.mark.parametrize("pool", [False, True], ids=["alone", "pool"])
+def test_the_list_names_whom_the_first_record_serves(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, own: bool, pool: bool
+) -> None:
+    """Review 1 of #4447: `own_sessions` stands only for a record that serves them and nobody else. Else whoever names
+    the use anew, as the answer of a login asks for, would end a release the list hid."""
+    use = {"pool": pool, "orgs": [account.id] if own else []}
+    record = sealed(hub, account, login_of(kind, use=use), kind=kind)
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    rows = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
+    shown = {"pool": pool, "orgs": [], **({"own": True} if own else {})}
+    assert rows[record["header"]["id"]]["use"] == ("own_sessions" if own and not pool else shown)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: HubFake, account: User, kind: str) -> None:
     """No record of a person is excepted from its use (ADR-1882, amendment of 2026-12-28): the one stored first is
-    written by its ID with the use, keeps its login and is one like any other after it."""
+    written by its ID with the use, keeps its login and is one like any other after it. The own sessions it served by
+    its mark stay a use of it until `--no-own`."""
     login = login_of(kind)
     record = sealed(hub, account, login, kind=kind)
     record_id = record["header"]["id"]
@@ -1902,16 +1977,29 @@ def test_the_first_record_gets_its_use_like_every_other_one(tool: Tool, hub: Hub
     state_of(hub).renewal_running = True
     refused = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
     assert (refused["hub_error"], refused["reason"]) == ("conflict", "renewal_running")
-    assert "15 minutes" in refused["next"]
+    assert "once the renewal is stored" in refused["next"]
+    assert "minutes" not in refused["next"], "nobody knows how long a device takes"
     state_of(hub).renewal_running = False
     done = tool.run("subscriptions", "use", "--id", record_id, "--org", ORG)[1]
-    assert (done["version"], done["use"]) == (2, {"pool": False, "orgs": [ORG]})
-    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
+    assert (done["version"], done["use"]) == (2, {"pool": False, "own": True, "orgs": [ORG]})
+    both = {"pool": False, "orgs": sorted([ORG, account.id])}
+    assert state_of(hub).puts[-1]["use"] == {**both, "own": True}
     assert state_of(hub).kind_puts == []
-    assert stored(hub, account, record_id) == {**login, "use": {"pool": False, "orgs": [ORG]}}
+    assert stored(hub, account, record_id) == {**login, "use": both}
     assert (account.id, kind) not in hub.credentials
     tool.run("subscriptions", "rename", "--id", record_id, "--name", "Team")
     assert stored(hub, account, record_id)["name"] == "Team"
+    assert state_of(hub).puts[-1]["use"] == both
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_first_record_loses_the_own_sessions_only_when_asked(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    record = sealed(hub, account, login_of(kind), kind=kind)
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    done = tool.run("subscriptions", "use", "--id", record["header"]["id"], "--org", ORG, "--no-own")[1]
+    assert done["use"] == state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
 
 
 def test_malformed_and_refused_records_end_with_their_code(

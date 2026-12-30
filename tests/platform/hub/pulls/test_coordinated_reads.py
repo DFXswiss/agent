@@ -18,16 +18,17 @@ READER = {
     "pulls/store.py": "the reader's list of the repositories it reads, every listed one (ADR-1137 sections 2 and 3)",
     "pulls/handoff.py": "the webhook hand-off writes every listed repository the reader reads (ADR-1137 section 3)",
     "pulls/sync.py": "the job that writes the reader's list itself, with `coordinated` (ADR-1516 section 2)",
-    "pulls/overview.py": (
-        "the counts of the overview and the page of one repository's open pull requests, which take the repositories"
-        " of the setting (ADR-1516 sections 3 and 5)"
+    "pulls/shown.py": (
+        "the facts and figures of the overview, stored for the repositories of the setting (ADR-1516 sections 3 and 13)"
     ),
-    "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
     "pulls/linked.py": "the end of a linked pull request (ADR-1316 D-2): every listed repository, also an overview-only"
     " one, is left to the reader's state, and only a repository without any listed row is read by the job itself",
     "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"
     " `pulls/linked.py`, which leaves those to the reader, and the open list of `contexts/watch.py`: every listed"
     " repository, also an overview-only one, as `pulls/linked.py` takes it",
+    "contexts/linkstates.py": "the stored state of a linked pull request: the row of every listed repository the reader"
+    " can read says whether it is open, also of an overview-only one, as `pulls/linked.py` takes it; whether the hub"
+    " merges there asks `coordinated` itself (`_facts_sql`, `_going_sql`)",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
     "records/outside.py": "the review records outside the core list: every listed repository, also an overview-only"
@@ -38,6 +39,9 @@ READER = {
     "personwaits.py": "the end of a pull request's wait for a person: the migration filled it for every listed"
     " repository and the situation of a task names it there, so a person's setting ends it in an overview-only one"
     " too (ADR-1517 section 8)",
+    "automerge/heads.py": "the heads the platform's writes published (ADR-695, addendum of 2026-12-29): kept for every"
+    " listed repository, also an overview-only one, so one that is coordinated later still knows who wrote its"
+    " branches; the merge owner's exemption that reads them asks `coordinated` itself (`owners.holds`)",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 
