@@ -27,10 +27,12 @@ A registration whose verdict waits for an observation of the hub is answered `50
 
 Hub:
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at`, `noted_by`, `head_observed` and `head_observed_at` to `hub.pull_record_pull`.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at`, `registered_at`, `noted_by`, `head_observed` and `head_observed_at` to `hub.pull_record_pull`.
   They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when it accepted the newest one that named the head the row kept already, when the hub's own read moved the row to its head, and the operation of the newest registration.
   The trigger `pull_record_pull_observed` keeps the head and time of the hub's newest read that showed one in the last two when a later read empties `facts`, whichever version of the hub reads.
   `head_at` stays the time of the newest registration, so a registration that arrives after a read of its head still gives the row its task.
+  While a session's read alone names the head, `registered_at` holds that time and `head_at` is 1970, so the hub before this change, after a rollback, compares no reviews of the row and reads nothing of GitHub for it.
+  The trigger `pull_record_pull_registered` keeps the order of the registrations that hub writes meanwhile.
 - Migration `20261229224200_pull_record_wait` adds the table `hub.pull_record_wait`: when a waiting verdict first came.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
 - A session's read moves it with the trust of a registered push and no more, only when the verdict that names it is accepted, and never sets `head_read_at`.

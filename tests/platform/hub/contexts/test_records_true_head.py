@@ -20,7 +20,9 @@ through the device API on a real PostgreSQL:
 - a read of the hub that showed a head stands against every older read as well, also one the previous hub code wrote,
   before the migration or in a rollback, and one a failed read followed; a read without a head stands against nothing;
 - a registration that arrives after the hub read its head still gives the row its task, also on a row from before the
-  migration and one the previous hub code wrote.
+  migration and one the previous hub code wrote;
+- the previous hub code, after a rollback, reads nothing of GitHub for a head only a session's read named, and takes and
+  passes over the registrations of such a row as of any other.
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -46,6 +48,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, fresh_budget, noted, rows
+from tests.platform.hub.contexts.test_review_carry_outside import Outside, judge
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import (
@@ -336,11 +339,34 @@ def chosen(ops: Ops) -> tuple[list[Any], list[Any]]:
     return rows_due, compared
 
 
+PREVIOUS_DUE_OUTSIDE = (
+    "SELECT p.org_id, p.id, p.repo, p.number, '', p.head_sha, x.run, x.id, x.head_sha, true FROM"
+    " hub.pull_record_pull p CROSS JOIN LATERAL (SELECT n.*, bool_or(n.blockers > 0) OVER () AS blocked FROM"
+    " (SELECT DISTINCT ON (y.run) y.run, y.id, y.head_sha, y.blockers, y.at FROM hub.pull_record y WHERE"
+    " y.pull_id = p.id AND y.kind = 'review' ORDER BY y.run, y.at DESC, y.id DESC) n) x WHERE p.org_id = %(org)s"
+    " AND p.head_at > %(since)s AND p.state IS DISTINCT FROM 'merged' AND NOT x.blocked AND x.head_sha <>"
+    " p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = p.org_id AND r.full_name = p.repo"
+    " AND r.unlisted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM hub.pull_record_comparison c WHERE c.pull_id ="
+    " p.id AND c.head_sha = p.head_sha AND c.run = x.run) ORDER BY x.at DESC, p.number DESC, x.run LIMIT"
+    " %(limit)s"
+)
+"""The runs the hub before ADR-4405 compares (`review_carry.DUE_OUTSIDE` there), word for word."""
+
+
+def previously(ops: Ops) -> list[tuple[int, str, str]]:
+    """The runs that hub compares by reading GitHub, each with the reviewed head and the row's."""
+    since = ops.hub.clock() - review_carry.OUTSIDE_WINDOW
+    with ops.hub.pool.connection() as connection:
+        found = connection.execute(PREVIOUS_DUE_OUTSIDE, {"org": ops.desk.org, "since": since, "limit": 200}).fetchall()
+    return [(row[6], row[8], row[5]) for row in found]
+
+
 def test_neither_a_wait_nor_a_moved_head_makes_the_hub_read(ops: Ops) -> None:
     """KONZEPT E-93, asked of the statements that choose what the hub reads: the row's turn stays half an hour away
     while a verdict waits, after its refusal and after the write that moves the head to the one a session's read
-    named."""
+    named. The hub before ADR-4405 reads nothing for it either."""
     _task, session = created(ops)
+    assert told(ops.register(verdict(ops, session, **{**PULL, "run": 2})).json()) == ACCEPTED
     now = ops.hub.clock()
     ops.desk.execute("UPDATE hub.pull_record_pull SET read_at = %s, read_due_at = %s", now, now + timedelta(minutes=30))
     ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
@@ -357,6 +383,7 @@ def test_neither_a_wait_nor_a_moved_head_makes_the_hub_read(ops: Ops) -> None:
         assert outside.seen(connection, pull, NEWER, began=ops.hub.clock())
     assert ops.desk.rows("SELECT head_sha FROM hub.pull_record_pull") == [(NEWER,)]
     assert chosen(ops) == ([], [])
+    assert previously(ops) == []
 
 
 @pytest.mark.parametrize("then", ["read of the hub", "push"])
@@ -523,19 +550,25 @@ PREVIOUS_NOTE = (
     "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
     " updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s, %(at)s, %(now)s, %(now)s)"
     " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, head_sha = EXCLUDED.head_sha,"
-    " task_id = EXCLUDED.task_id, head_at = EXCLUDED.head_at, updated_at = EXCLUDED.updated_at"
+    " task_id = EXCLUDED.task_id, head_at = EXCLUDED.head_at, updated_at = EXCLUDED.updated_at,"
+    " open_blockers = CASE WHEN p.head_sha = EXCLUDED.head_sha THEN p.open_blockers ELSE"
+    " COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = EXCLUDED.head_sha"
+    " AND r.kind = 'review' AND r.run = 1), 0)"
+    " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = EXCLUDED.head_sha"
+    " AND r.kind = 'review' AND r.run = 2), 0) END"
     " WHERE p.head_at < EXCLUDED.head_at RETURNING id"
 )
-"""The registration as the hub before ADR-4405 writes it, without the count of merge blockers."""
+"""The registration as the hub before ADR-4405 writes it (`outside.NOTE` there), word for word."""
 
 
-def previous(ops: Ops, session: str, head: str, at: datetime) -> None:
-    """A registration of the session's task that the previous hub code writes, so without any column of ADR-4405."""
+def previous(ops: Ops, session: str, head: str, at: datetime, *, taken: bool = True) -> None:
+    """A registration of the session's task that the previous hub code writes, so without any column of ADR-4405;
+    whether its statement changed the row (`taken`)."""
     task, wg = ops.scene.sessions[session]
     values = {"id": uuid4(), "org": ops.desk.org, "wg": wg, "task": task, "repo": REPO.lower(), "number": 544}
     with ops.hub.pool.connection() as connection, connection.transaction():
         written = connection.execute(PREVIOUS_NOTE, {**values, "head": head, "at": at, "now": ops.hub.clock()})
-        assert written.fetchone() is not None
+        assert (written.fetchone() is not None) == taken
 
 
 @pytest.mark.parametrize("before", ["older row", "new row", "head a session's read named"])
@@ -894,6 +927,7 @@ def test_a_late_registration_yields_only_to_a_read_of_the_previous_hub_that_show
 
 EVIDENCE = {
     "head_at": "head_at = %(at)s - interval '5 minutes'",
+    "registered_at": "registered_at = %(at)s - interval '5 minutes', head_at = 'epoch'",
     "head_read_at": "head_read_at = %(at)s",
     "head_seen_at": "head_seen_at = %(at)s",
     "head_confirmed_at": "head_confirmed_at = %(at)s",
@@ -918,8 +952,103 @@ def test_the_statement_and_the_registration_order_every_time_of_the_row_alike(op
             held = outside.held(connection, UUID(str(ops.desk.org)), REPO, 544)
         assert row is not None
         assert held is not None
-        moves = seconds > 0 or evidence == "a read that failed" or (seconds == 0 and evidence == "head_at")
+        moves = (
+            seconds > 0
+            or evidence == "a read that failed"
+            or (seconds == 0 and evidence in ("head_at", "registered_at"))
+        )
         assert (row[0], held.moves(values["began"])) == (moves, moves)
+
+
+def named_by_a_session(ops: Ops, *runs: int) -> tuple[str, str]:
+    """The task and session of a pull request reviewed clean at `HEAD` in `runs`, whose row a session's read with a
+    clean Review 1 moved to `NEWER`, ten minutes after its registration."""
+    task, session = created(ops, read=False)
+    for run in runs:
+        assert told(ops.register(verdict(ops, session, **{**PULL, "run": run})).json()) == ACCEPTED
+    ops.hub.clock.advance(600)
+    body = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    return task, session
+
+
+@pytest.mark.parametrize("runs", [(1, 2), (2,), ()], ids=["both", "Review 2", "none"])
+@pytest.mark.parametrize("since", ["nothing", "failed read", "registration that ended before the read"])
+def test_the_previous_hub_reads_nothing_for_a_head_only_a_session_named(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, runs: tuple[int, ...], since: str
+) -> None:
+    """A rollback before the hub read the new head: the previous hub's pass compares reviews before it reads its rows
+    (`agent_hub.pulls.reader`), by its own statement, and that comparison starts with GitHub's pull request. Red on the
+    old state: the verdict had moved the head, so Review 2 of the head before was compared at once."""
+    task, session = named_by_a_session(ops, *runs)
+    if since == "registration that ended before the read":
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            ended = ops.hub.clock() - timedelta(seconds=400)
+            wg = ops.scene.sessions[session][1]
+            place: dict[str, Any] = {"org": ops.desk.org, "wg": wg, "task": UUID(task), "pull": (REPO, 544)}
+            assert outside.note(connection, **place, head="7" * 40, at=ended, now=ops.hub.clock(), by=uuid4())
+        assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    elif since == "failed read":
+        observes(ops, None, state=None)
+    monkeypatch.setattr(review_carry, "DUE_OUTSIDE", PREVIOUS_DUE_OUTSIDE)
+    github = Outside()
+    assert judge(ops, github, review_carry.Pace()) == 0
+    assert (github.asked, previously(ops)) == ([], [])
+
+
+@pytest.mark.parametrize("then", ["a push", "the hub's read"])
+def test_the_previous_hub_compares_again_once_a_registration_or_the_hub_names_the_head(ops: Ops, then: str) -> None:
+    """As for every row: only the head a session alone named is left out."""
+    _task, session = named_by_a_session(ops, 1, 2)
+    ops.hub.clock.advance(1)
+    if then == "a push":
+        previous(ops, session, "7" * 40, ops.hub.clock())
+        assert sorted(previously(ops)) == [(1, NEWER, "7" * 40), (2, HEAD, "7" * 40)]
+    else:
+        due(ops)
+        assert reads(ops, NEWER) == 1
+        assert previously(ops) == [(2, HEAD, NEWER)]
+    assert ops.desk.rows("SELECT registered_at FROM hub.pull_record_pull") == [(None,)]
+
+
+def test_the_previous_hub_orders_the_registrations_of_such_a_row_as_of_any_other(ops: Ops) -> None:
+    """Its statement compares `head_at`, which the row has put aside: a registration that ended before the newest one or
+    with it still changes nothing, a later one gives the row its task and head. The same on this hub."""
+    task, _session = named_by_a_session(ops, 1, 2)
+    [(registered,)] = ops.desk.rows("SELECT registered_at FROM hub.pull_record_pull")
+    other, pusher = ops.session()
+    kept = ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p")
+    for ended in (registered - timedelta(seconds=1), registered):
+        previous(ops, pusher, "7" * 40, ended, taken=False)
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            wg = ops.scene.sessions[pusher][1]
+            place: dict[str, Any] = {"org": ops.desk.org, "wg": wg, "task": UUID(other), "pull": (REPO, 544)}
+            assert not outside.note(connection, **place, head="7" * 40, at=ended, now=ops.hub.clock(), by=uuid4())
+    assert ops.desk.rows("SELECT p::text FROM hub.pull_record_pull p") == kept
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    later = registered + timedelta(seconds=1)
+    previous(ops, pusher, "7" * 40, later)
+    assert rows(ops) == [(REPO.lower(), 544, "7" * 40, other, 0, 0)]
+    assert ops.desk.rows("SELECT head_at, registered_at FROM hub.pull_record_pull") == [(later, None)]
+
+
+def test_an_unreadable_repository_keeps_and_shows_the_record_of_the_head_a_session_read(ops: Ops) -> None:
+    """The case this decision began with: the App does not reach the repository, and a push outside the platform moved
+    the head. The record counts for a device at once, and a rollback and the hub's vain read change nothing of it."""
+    created(ops, read=False)
+    observes(ops, None, state=outside_read.OUT_OF_SCOPE)
+    ops.hub.clock.advance(GRACE_S)
+    other, stranger = ops.session()
+    by_admin(ops, other)
+    body = verdict(ops, stranger, **PULL, head_sha=NEWER, read=seen(ops, stranger, NEWER))
+    assert told(ops.register(body).json()) == ACCEPTED
+    for statement in (PREVIOUS_READ, outside_read.WRITE):
+        answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{NEWER}?number=544").json()
+        assert (answer["pull"], answer["review1"]["counts"]) == ({"number": 544, "head_sha": NEWER}, True)
+        assert (chosen(ops)[1], previously(ops)) == ([], [])
+        ops.hub.clock.advance(1)
+        observes(ops, None, state=outside_read.OUT_OF_SCOPE, statement=statement)
 
 
 def test_a_registration_of_the_previous_hub_is_the_newest_one_after_the_upgrade(ops: Ops) -> None:

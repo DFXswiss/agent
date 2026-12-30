@@ -53,9 +53,10 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 `agent_hub.records.outside.MOVED`: a push of another account, GitHub's own update of a branch or a merge published
 another way names no registration, and the row would keep the old head for good. No verdict, start or other request
 asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
-reads this schedule makes anyway (`agent_hub.operations.review_records`), and the head a session's read named writes
-neither `updated_at` nor `head_at`, so that move makes no row due. The hub's own read leaves `head_at` as well, the time
-of the newest registration, and names its own time in `head_moved_at`.
+reads this schedule makes anyway (`agent_hub.operations.review_records`), and the head a session's read named leaves
+`updated_at` and puts `head_at` aside (`outside.ASIDE`), so that move makes no row due, on this hub or the one before.
+The hub's own read of a head puts the time of the newest registration back into `head_at` and names its own time in
+`head_moved_at`.
 The hub before ADR-4405 writes `facts` and `read_at` alone; both versions' reads that showed a head stand against every
 older read (`outside._OBSERVED`), and one that failed or showed none stands against nothing.
 

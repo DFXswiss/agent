@@ -11,9 +11,13 @@
 --   apart from `head_seen_at`, for it moved nothing, and makes no row due for a read or a comparison.
 -- - `head_moved_at`: the start of the hub's own read that moved the row to its head, or confirmed one a session's read
 --   had moved it to; null while a registration named the head. `head_at` stays the time of the newest operation of the
---   platform that registered the row (created, adopted, pushed, rebased), as before: no read writes it, so a
---   registration that arrives late never loses to a read, on a row from before this migration and beside the previous
---   hub code as well.
+--   platform that registered the row (created, adopted, pushed, rebased), as before, so a registration that arrives
+--   late never loses to a read, on a row from before this migration and beside the previous hub code as well.
+-- - `registered_at`: that time while a session's read alone names the head; null otherwise. `head_at` is then 1970, so
+--   the previous hub code, which compares the reviews of every row with a `head_at` within a day and knows nothing of
+--   `head_seen_at`, reads nothing from GitHub because of a verdict. The trigger `pull_record_pull_registered` compares a
+--   registration of the previous hub code with `registered_at`: one that ended no later changes nothing, as its own
+--   condition on `head_at` says, and a newer one takes the row and puts its time into `head_at`.
 -- - `noted_by`: the operation of the newest registration. Its row of `hub.pr_involvement` carries the opaque tag of the pull request, by which a
 --   session's read of the same pull request is known; null on a row from before this column.
 -- - `head_observed`, `head_observed_at`: the head and the time of the hub's newest read that showed one, kept when a
@@ -31,6 +35,7 @@ ALTER TABLE hub.pull_record_pull
   ADD COLUMN head_seen_at timestamptz NULL,
   ADD COLUMN head_confirmed_at timestamptz NULL,
   ADD COLUMN head_moved_at timestamptz NULL,
+  ADD COLUMN registered_at timestamptz NULL,
   ADD COLUMN noted_by uuid NULL,
   ADD COLUMN head_observed text NULL,
   ADD COLUMN head_observed_at timestamptz NULL;
@@ -48,6 +53,20 @@ REVOKE ALL ON FUNCTION hub.pull_record_pull_observed() FROM PUBLIC;
 CREATE TRIGGER pull_record_pull_observed BEFORE UPDATE ON hub.pull_record_pull
   FOR EACH ROW WHEN (OLD.facts ->> 'head_sha' IS NOT NULL AND NEW.facts ->> 'head_sha' IS NULL)
   EXECUTE FUNCTION hub.pull_record_pull_observed();
+
+CREATE FUNCTION hub.pull_record_pull_registered() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.head_at <= OLD.registered_at THEN
+    RETURN NULL;
+  END IF;
+  NEW.registered_at := NULL;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.pull_record_pull_registered() FROM PUBLIC;
+CREATE TRIGGER pull_record_pull_registered BEFORE UPDATE ON hub.pull_record_pull
+  FOR EACH ROW WHEN (NEW.registered_at = OLD.registered_at AND NEW.head_at <> OLD.head_at)
+  EXECUTE FUNCTION hub.pull_record_pull_registered();
 
 CREATE INDEX pull_record_pull_head_named ON hub.pull_record_pull (org_id, (GREATEST(head_at, head_moved_at)));
 

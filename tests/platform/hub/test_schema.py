@@ -372,6 +372,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the head and time of the hub's newest read that showed one (ADR-4405, migration
             # 20261229161742_pull_record_pull_head_read)
             ("pull_record_pull_observed",),
+            # a registration of the hub before it is compared with the true time of the newest one (the same migration)
+            ("pull_record_pull_registered",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
@@ -801,6 +803,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
         "pull_record_pull_observed",  # migration 20261229161742_pull_record_pull_head_read
+        "pull_record_pull_registered",
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
