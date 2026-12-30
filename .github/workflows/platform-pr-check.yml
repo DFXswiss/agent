@@ -738,8 +738,7 @@ jobs:
           }
           web_static() {
             web_paths=(web e2e/platform contracts src/agent_platform/guide.md
-              docs/platform/calm-pages-work-packages.md docs/platform/measurements/response-times.csv
-              docs/platform/measurements/page-times.csv scripts/list_entries.py tests/platform/light-consistency.json
+              docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json
               scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml
               .editorconfig e2e/.editorconfig)
             if unchanged "${web_paths[@]}"; then

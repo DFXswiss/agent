@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -96,6 +97,26 @@ def test_the_list_of_the_repository_holds_every_held_page_with_a_maximum_that_pa
     # the list has exactly the rows of the held pages (`--pages`)
     assert set(held) == set(wanted)
     assert {name: pages.maximum_problem(name, held) for name in held} == dict.fromkeys(held, "")
+
+
+def test_the_volume_gate_reads_the_maxima_of_the_repository_and_holds_no_copy_of_one() -> None:
+    """The web test of `maximum.ts` gets its texts handed over, so the files of the repository are held here to what
+    `maximum.ts` expects of them: its header, a row of its form for every maximum, and the line of the default."""
+    gate = {name: pages.BUDGET.with_name(name).read_text(encoding="utf-8") for name in ("page-budget.ts", "maximum.ts")}
+    copy = re.compile(rf"(?<![\d_.])(50|100|400|{MAX:g})(?![\d_])")
+    assert {name: copy.findall(text) for name, text in gate.items()} == {"page-budget.ts": [], "maximum.ts": []}
+    expected = gate["maximum.ts"]
+    assert f"const HEADER = '{HEADER.strip()}';" in expected
+    row = r'^([^,"]+),[^,]*,[^,]*,[^,]*,([0-9.]+),'
+    assert f"const ROW = /{row}/;" in expected
+    for path in (pages.FILE, pages.times.FILE):
+        header, *lines = path.read_text(encoding="utf-8").splitlines()
+        assert f"{header}\n" == HEADER
+        assert [line for line in lines if line and not re.match(row, line)] == [], path.name
+    default = r"^DEFAULT_MAX_MS = ([0-9.]+)$"
+    assert f"/{default}/m.exec(source)" in expected
+    source = (ROOT / "scripts" / "list_entries.py").read_text(encoding="utf-8")
+    assert [float(value) for value in re.findall(default, source, re.MULTILINE)] == [MAX]
 
 
 @pytest.mark.parametrize(

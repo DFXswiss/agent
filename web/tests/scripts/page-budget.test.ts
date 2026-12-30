@@ -1,6 +1,7 @@
 // The page budget of the volume gate (06-web.md section 12.2a, `e2e/volume/page-budget.ts`): the maximum of each page and
-// endpoint and where it comes from (`e2e/volume/maximum.ts`), the start page of an in-app visit, what a visit breaks and
-// how its times over a maximum are reported (ADR-3753).
+// endpoint from the text of a list (`e2e/volume/maximum.ts`), the start page of an in-app visit, what a visit breaks and
+// how its times over a maximum are reported (ADR-3753). It reads no list of the repository, whose change does not run
+// this light test (ADR-2546): `tests/platform/test_page_times.py` checks those.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -23,10 +24,9 @@ const list = (...rows: string[]): string => `${[HEADER, ...rows].join('\n\n').re
 const volume = join(WEB_DIR, 'e2e', 'volume');
 
 describe('the maximum response times', () => {
-  it('reads the default from its one place', () => {
+  it('takes the default from the text of its one place', () => {
     expect(defaultMaxMs('A = 1\nDEFAULT_MAX_MS = 250.0\n')).toBe(250);
     expect(() => defaultMaxMs('OTHER = 250.0\n')).toThrow('names no DEFAULT_MAX_MS');
-    expect(defaultMaxMs()).toBeGreaterThan(0);
   });
 
   it('gives each page the maximum of its row on each project, and the default to one without a row', () => {
@@ -39,9 +39,6 @@ describe('the maximum response times', () => {
     expect(maximum('volume-mobile', 'route:/a')).toBe(900);
     expect(maximum('volume', 'route:/new')).toBe(250);
     expect(() => pageMaximaOf('endpoint,duration_ms\n', 250)).toThrow('page-times.csv has another header');
-    // the list of the repository: every held page on both projects, the phone never below the desktop
-    const own = pageMaximaOf(undefined, NaN);
-    for (const id of HELD.keys()) expect(own('volume-mobile', id), id).toBeGreaterThanOrEqual(own('volume', id));
   });
 
   it('gives a request the maximum of the endpoint it calls, by its method and address', () => {
@@ -59,14 +56,6 @@ describe('the maximum response times', () => {
     expect(maximum('GET', '/assets/a/b.js')).toBe(100);
     expect(() => maximum('GET', '/v1/tasks/7/more')).toThrow('no row of GET /v1/tasks/7/more');
     expect(() => maximaOf('endpoint\n')).toThrow('response-times.csv has another header');
-    expect(maximaOf()('GET', '/v1/community')).toBeGreaterThan(0);
-  });
-
-  it('has no copy of a maximum in the gate: neither the default nor a former bound stands in its code', () => {
-    for (const name of ['page-budget.ts', 'maximum.ts'])
-      expect(readFileSync(join(volume, name), 'utf8'), name).not.toMatch(
-        new RegExp(`(?<![\\d_.])(50|100|400|${defaultMaxMs()})(?![\\d_])`),
-      );
   });
 });
 

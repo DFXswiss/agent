@@ -870,8 +870,11 @@ WEB_NOT_READ = {
         "e2e/platform/specs/e2e-46-billing.spec.ts",
         "e2e/platform/specs/e2e-61-no-approval.spec.ts",
     },
+    "docs/platform/measurements/page-times.csv": {"web/e2e/volume/maximum.ts"},
+    "docs/platform/measurements/response-times.csv": {"web/e2e/volume/maximum.ts"},
     "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
     "scripts/hub_test_server.py": {"web/e2e/fixtures/global-setup.ts"},
+    "scripts/list_entries.py": {"web/e2e/volume/maximum.ts"},
     "src/agent_hub/static": {"web/e2e/fixtures/env.ts", "web/scripts/build.mjs", "web/vite.config.ts"},
     "tests/vectors/passkey.json": {"web/tests/core/net/signing.test.ts"},
 }
@@ -1016,14 +1019,14 @@ def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
 def test_the_light_job_stays_light() -> None:
     """Every job of the light check keeps its safety net of 10 minutes against a hung job on every event, which is no
     budget (CONTRIBUTING.md, "Default CI budget", tests/platform/test_ci_budget.py), and none calls another script of
-    the repository. The `web_paths` are compared, not called."""
+    the repository."""
     jobs = [pr_job(name) for name in (*PARTS, "check")]
     assert all(job["timeout-minutes"] == 10 for job in jobs)
     scripts = {
         found
         for job in jobs
         for step in job["steps"]
-        for found in re.findall(r"scripts/[\w./-]+", re.sub(r"web_paths=\([^)]*\)", "", str(step.get("run") or "")))
+        for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
 

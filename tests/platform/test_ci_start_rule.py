@@ -7591,9 +7591,6 @@ WEB_STATIC_PATHS = (
     "contracts",
     "src/agent_platform/guide.md",
     "docs/platform/calm-pages-work-packages.md",
-    "docs/platform/measurements/response-times.csv",
-    "docs/platform/measurements/page-times.csv",
-    "scripts/list_entries.py",
     "tests/platform/light-consistency.json",
     "scripts/light_consistency.py",
     "Makefile",
@@ -7608,8 +7605,6 @@ since its merge base with develop runs only the Python checks of the E2E harness
 - `e2e/platform`: the E2E harness, whose TypeScript ESLint, Prettier and tsc check;
 - `contracts`: the fixtures and vectors the tests import or read;
 - `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`: what two listed tests read;
-- the lists of the response and page times and `scripts/list_entries.py`: the maxima a listed test reads through
-  `web/e2e/volume/maximum.ts`;
 - `tests/platform/light-consistency.json` and `scripts/light_consistency.py`: which tests run, and how;
 - `Makefile`: the targets of the static checks;
 - the workflow: the part itself;
@@ -7624,8 +7619,7 @@ WEB_STATIC_EQUAL = "the branch changes nothing the web checks read: only the Pyt
 """The one line such a part prints before that command."""
 WEB_STATIC_SKIP = (
     "web_paths=(web e2e/platform contracts src/agent_platform/guide.md\n"
-    "  docs/platform/calm-pages-work-packages.md docs/platform/measurements/response-times.csv\n"
-    "  docs/platform/measurements/page-times.csv scripts/list_entries.py tests/platform/light-consistency.json\n"
+    "  docs/platform/calm-pages-work-packages.md tests/platform/light-consistency.json\n"
     "  scripts/light_consistency.py Makefile .github/workflows/platform-pr-check.yml\n"
     "  .editorconfig e2e/.editorconfig)\n"
     'if unchanged "${web_paths[@]}"; then\n'
@@ -7986,9 +7980,6 @@ WEB_STATIC_FILES = (
     "contracts/common.json",
     "src/agent_platform/guide.md",
     "docs/platform/calm-pages-work-packages.md",
-    "docs/platform/measurements/response-times.csv",
-    "docs/platform/measurements/page-times.csv",
-    "scripts/list_entries.py",
     "tests/platform/light-consistency.json",
     "scripts/light_consistency.py",
     "Makefile",
@@ -8316,7 +8307,7 @@ def test_both_checks_of_the_web_part_decide_with_one_merge_base(
             (f"{path}-dropped", f"{path}{end}", end.strip(" "), {"changed": file})
             for path, end, file in zip(
                 WEB_STATIC_PATHS[1:],
-                (" ", " ", "\n", " ", "\n", " ", " ", "\n", " ", " ", "\n", " ", ")"),
+                (" ", " ", "\n", " ", "\n", " ", " ", "\n", " ", ")"),
                 WEB_STATIC_FILES[1:],
                 strict=True,
             )

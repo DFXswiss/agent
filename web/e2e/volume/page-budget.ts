@@ -10,7 +10,7 @@
 // not show, when the visit read nothing from the hub or when a request names no hub time.
 import { expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import { reportTimes } from '../helpers/time-report.ts';
-import { maximaOf, pageMaximaOf } from './maximum.ts';
+import { gateMaxima } from './maximum.ts';
 import { slowdown } from './speed.ts';
 
 /** The CPU throttling the phone profile applies on purpose (`budget.ts`), which is no slowdown of the test device. */
@@ -196,12 +196,13 @@ export async function checkPageBudget(page: Page, info: TestInfo, id: string, pa
   const selector = HELD.get(id);
   if (selector === undefined) return true;
   const factor = await slowdown(page, phone(info) ? PHONE_THROTTLE : 1);
-  const pageMax = Math.round(pageMaximaOf()(info.project.name, id) * factor);
+  const maxima = gateMaxima();
+  const pageMax = Math.round(maxima.page(info.project.name, id) * factor);
   const at = new Date();
   const { ms, waited } = await inAppVisit(page, path, selector, Math.max(10_000, pageMax * 20));
   console.log(pageTimeLine(at, info.project.name, id, ms));
   const found = violations(ms, waited);
-  const slow = overruns(ms, waited, pageMax, maximaOf());
+  const slow = overruns(ms, waited, pageMax, maxima.endpoint);
   const hub = waited.map((request) => `${request.method} ${request.name} ${request.hubMs ?? '-'} ms`).join(', ');
   console.log(
     `PAGE-BUDGET ${info.project.name} ${id}: in-app ${ms === null ? 'not shown' : `${ms} ms`} (maximum ${pageMax} ms), hub [${hub}]` +

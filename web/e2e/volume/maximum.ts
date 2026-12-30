@@ -1,13 +1,13 @@
 // The maximum response times the volume gate judges by, read from their one place each (owner's rule of 2026-12-30): the
 // default from `scripts/list_entries.py` (`DEFAULT_MAX_MS`), the maximum of an endpoint from its row in
 // `docs/platform/measurements/response-times.csv` and the maximum of a page from its row in `page-times.csv` beside it
-// (`max_ms`). No number of them stands in the web tests.
+// (`max_ms`). No number of them stands in the web tests. Only the gate reads these files (`gateMaxima`): the light checks
+// of the web client run for no change of them (ADR-2546), so a light test hands its own text to the functions here, and
+// `tests/platform/test_page_times.py` checks the files themselves against what this one expects.
 import { readFileSync } from 'node:fs';
 
-const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
-
 /** The maximum in ms the text of `scripts/list_entries.py` names. */
-export function defaultMaxMs(source: string = read('../../../scripts/list_entries.py')): number {
+export function defaultMaxMs(source: string): number {
   const found = /^DEFAULT_MAX_MS = ([0-9.]+)$/m.exec(source);
   if (found === null) throw new Error('scripts/list_entries.py names no DEFAULT_MAX_MS');
   return Number(found[1]);
@@ -42,9 +42,7 @@ const addresses = (template: string): RegExp =>
 /** The maximum in ms of the endpoint a request `method pathname` calls, by the list of the response times: of several
  *  templates that match, the one with the fewest parameters (`/v1/tasks/rank` before `/v1/tasks/{task}`). An address of
  *  no row throws: every endpoint has one. */
-export function maximaOf(
-  list: string = read('../../../docs/platform/measurements/response-times.csv'),
-): (method: string, pathname: string) => number {
+export function maximaOf(list: string): (method: string, pathname: string) => number {
   const rows = [...maximaIn(list, 'response-times.csv')].map(([name, ms]) => {
     const [method = '', template = ''] = name.split(' ');
     return { method, matches: addresses(template), free: template.split('{').length, ms };
@@ -58,12 +56,21 @@ export function maximaOf(
 }
 
 /** The maximum in ms of the in-app visit of a page in a project of the volume gate, by its row `<project> <page> visit`
- *  in the list of the page times; the default for a page that has no row yet (`scripts/page_times.py --pages` gives it
+ *  in the list of the page times; `otherwise` for a page that has no row yet (`scripts/page_times.py --pages` gives it
  *  one). */
-export function pageMaximaOf(
-  list: string = read('../../../docs/platform/measurements/page-times.csv'),
-  otherwise: number = defaultMaxMs(),
-): (project: string, page: string) => number {
+export function pageMaximaOf(list: string, otherwise: number): (project: string, page: string) => number {
   const maxima = maximaIn(list, 'page-times.csv');
   return (project, page) => maxima.get(`${project} ${page} visit`) ?? otherwise;
+}
+
+/** The maxima of the repository, read from their files: for the volume gate alone, never for a light test. */
+export function gateMaxima(): { page: ReturnType<typeof pageMaximaOf>; endpoint: ReturnType<typeof maximaOf> } {
+  const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+  return {
+    page: pageMaximaOf(
+      read('../../../docs/platform/measurements/page-times.csv'),
+      defaultMaxMs(read('../../../scripts/list_entries.py')),
+    ),
+    endpoint: maximaOf(read('../../../docs/platform/measurements/response-times.csv')),
+  };
 }
