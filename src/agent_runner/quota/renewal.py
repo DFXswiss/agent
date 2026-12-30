@@ -410,6 +410,7 @@ async def flush(context: Any, item: Pending) -> bool:
             if not await ended(context, item.base_record):
                 stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
+                ahead.stored(context, item.id, stored)
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
                 return True

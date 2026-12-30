@@ -196,13 +196,16 @@ def test_a_round_that_makes_up_renews_one_login_that_is_only_due(store_dsn: str,
         found = ahead.of(scene.env.context)
         found.running, found.rounds = True, ahead.MOST_ROUNDS
         found.waiting.add("somebody else")
-        asked = []
-        for step in range(4):
+        made = []
+        for step in range(8):
             ahead.begin_round(scene.env.context)
             await scene.tick(NOW + step)
             ahead.end_round(scene.env.context, done=True)
-            asked.append(provider.asked)
-        assert asked == [1, 1, 2, 2]
+            made.append((len(provider.reads), provider.asked))
+        # the first round renews one and reads the other login, which is new; then every other round makes one read or
+        # renewal, and the read of a renewed login is one of them (Review 2 of #4459)
+        assert [sum(one) for one in made] == [2, 2, 3, 3, 4, 4, 5, 5]
+        assert (provider.asked, sorted(provider.reads[1:])) == (2, ["access-1", "access-2"])
 
     run(store_dsn, kind, ORG_A, body, login=due("0"))
 
@@ -264,9 +267,22 @@ def test_a_renewal_that_keeps_failing_leaves_the_others_their_turn(store_dsn: st
     run(store_dsn, kind, ORG_A, body, login=due("0"))
 
 
+def test_logins_that_become_due_anew_do_not_push_in() -> None:
+    """Review 2 of #4459: before each round another login in front became due, and the one behind them never had its
+    turn. What is no longer due leaves the queue."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running, found.waiting = True, {ORG_A}
+    for step in range(6):
+        ahead.begin_round(context)
+        taken += [name for name in (f"front-{step}", "behind") if ahead.takes(context, name)]
+        ahead.end_round(context, done=True)
+        assert len(found.queue) <= 3
+    assert "behind" in taken
+
+
 def test_the_rounds_that_make_up_take_turns() -> None:
-    """Each of three that are always due is taken before one is taken again; the round that finds none left begins
-    again with the next one."""
+    """Each of three that are always due is taken before one is taken again."""
     context, taken = SimpleNamespace(), list[str]()
     found = ahead.of(context)
     found.running, found.waiting = True, {ORG_A}
@@ -282,7 +298,7 @@ def test_the_rounds_that_make_up_take_turns() -> None:
     ahead.begin_round(context)
     assert all(ahead.takes(context, name) for name in ("a", "b", "c"))
     ahead.end_round(context, done=True)
-    assert (found.rounds, found.served) == (0, set())
+    assert (found.rounds, found.queue) == (0, [])
 
 
 def test_a_round_that_fails_after_its_one_read_lets_a_new_login_go_first() -> None:
@@ -307,7 +323,7 @@ def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch
     async def tick(*_args: Any) -> None:
         if fails[0] and ahead.of(context).whole:
             raise OSError("the store is away")
-        asked.append(ahead.only_new(context))
+        asked.append(ahead.takes(context, "a"))
 
     async def main() -> None:
         monkeypatch.setattr(tasks, "tick", tick)
@@ -320,6 +336,6 @@ def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch
         fails[0] = False
         await rounds.run()
         await rounds.run()
-        assert asked == [True, True, False, True]
+        assert asked == [False, False, True, False]
 
     asyncio.run(main())

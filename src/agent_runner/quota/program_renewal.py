@@ -919,6 +919,7 @@ class ProgramRenewer(OwnLogins):
                     _line(self.context, f"program_pending_resealed {slot} reason=epoch_stale")
                     continue
                 if stored is not None:
+                    ahead.stored(self.context, item.id, stored)
                     await _drop(self.context, item, renewal.WRITTEN)
                     self.retry_at.pop(slot.key, None)
                     _line(self.context, f"program_renewed {slot} version={stored}")
