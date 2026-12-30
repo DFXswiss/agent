@@ -944,7 +944,8 @@ def test_the_proof_takes_the_newest_row_on_the_line_of_each_head_once(checkpoint
     desk = checkpoints.outbox.desk
     repo, _branch = scene_repo(checkpoints)
     for case, (name, way, tasks) in enumerate(CHAIN_CASES):
-        sha = [f"{case + 1:02x}{index:038x}" for index in range(len(way))]
+        named = set(way) | {bound for rows in way.values() for _t, _b, bounds in rows for bound in bounds or []}
+        sha = [f"{case + 1:02x}{index:038x}" for index in range(max(named) + 1)]
         for index, rows in way.items():
             for order, (task, base, bounds) in enumerate(rows):
                 desk.execute(

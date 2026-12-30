@@ -27,7 +27,9 @@
 -- `base_sha` only as a row of that line up to its `checked` read row, by one probe of the new index (`repo_id`,
 -- `sha`). It reads the newest such row of each head of the proof once and keeps that row's task with the head, where
 -- it read every head a second time for its task before (the measuring run tr-aa033694d01e of #4440: 105.4 ms for
--- `hubdecide._FINISHED_PULLS`); the heads, the tasks and every refusal stay the same.
+-- `hubdecide._FINISHED_PULLS`); `line + 0` and `id + 0` keep the planner from walking the repository's rows by `id`
+-- (`core_default_head_newest`) for each head instead (tr-6fc3e945df57: 61.9 ms against 8.4 ms for 100 proofs); the
+-- heads, the tasks and every refusal stay the same.
 --
 -- Every row kept so far came from a delivery and has no read row (`checked` null), so no head of it counts after this
 -- migration. Such rows look like the rows of a chain (a line, neither `read` nor `clean`): the first read of each
@@ -90,7 +92,7 @@ BEGIN
         SELECT x.task_id, x.boundaries FROM hub.core_head_write x
         WHERE x.repo_id = repo AND x.head_sha = head AND x.boundaries IS NOT NULL
           AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
-            AND d.line = kept_line AND d.id <= kept_checked)
+            AND d.line + 0 = kept_line AND d.id + 0 <= kept_checked)
         ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
       ) n ON true
       UNION ALL
@@ -99,7 +101,7 @@ BEGIN
         SELECT x.task_id, x.boundaries FROM hub.core_head_write x
         WHERE x.repo_id = repo AND x.head_sha = b.sha AND x.boundaries IS NOT NULL
           AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
-            AND d.line = kept_line AND d.id <= kept_checked)
+            AND d.line + 0 = kept_line AND d.id + 0 <= kept_checked)
         ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
       ) n ON true
     ) CYCLE sha SET looped USING way, bounded AS MATERIALIZED (
