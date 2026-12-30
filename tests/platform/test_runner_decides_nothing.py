@@ -153,6 +153,7 @@ ALLOWED: dict[str, str] = {
     "ci/controller.py::Controller._orders": "the manual CI commands of a repository in the order of their comments",
     "ci/controller.py::PollOnly.entry": "the names of ordered checks in a stable order in the CI controller's ledger",
     "ci/controller.py::Controller._seed": "the manual CI commands marked handled in the order of their comments",
+    "ci/keep.py::rank": "which of several kept records of one CI check is taken up after a restart, no access",
     "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",
     "cfpages/files.py::_functions": "the unknown function files of a Pages upload, listed in an error",
     "cfpages/files.py::digest_of": "the digest of a Pages upload over its files in path order",
