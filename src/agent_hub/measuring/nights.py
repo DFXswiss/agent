@@ -4,10 +4,10 @@ reason of the fixed list `REASONS`, so that a silent night is seen.
 
 - The row of the coming night is open. One found open without `left_at` after its window shows that the repository was
   measured, so a night in which the hub never ran is named afterwards, as is every night between.
-- One call of `keep` adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row; a pass
-  calls it once, and up to three times for what earlier passes could not record. While more are missing, the newest one
-  it added stays open as the marker: the next call goes on after it, over the nights that have their row already, until
-  every night of the gap has one.
+- One call of `keep` adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row. A pass
+  calls it once, or up to three times for every night it writes when earlier passes could not record theirs
+  (`agent_hub.measuring.observed`). While more are missing, the newest one it added stays open as the marker: the next
+  call goes on after it, over the nights that have their row already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
 - A night that has passed and is closed never changes: the marker is always a row of the same pass. Only what a
@@ -155,7 +155,7 @@ def leave(connection: store.Connection, left: Mapping[UUID, datetime], over: dat
 
 def _missing(connection: store.Connection, oldest: dict[UUID, date], over: date) -> dict[UUID, list[date]]:
     """The nights up to `over` without a row, per repository from its `oldest` open night on: at most one more than a
-    pass adds, which says that more are missing. Nothing is read while every open night is a coming one."""
+    call of `keep` adds, which says that more are missing. Nothing is read while every open night is a coming one."""
     behind = {repo_id: night for repo_id, night in oldest.items() if night < over}
     found: dict[UUID, list[date]] = {}
     if behind:
