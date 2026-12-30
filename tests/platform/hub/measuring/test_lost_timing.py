@@ -9,6 +9,7 @@ longest line. The tests judge no time: marked `timing`, they run only in a measu
 from __future__ import annotations
 
 import time
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -100,7 +101,7 @@ def test_the_start_of_a_restarted_runner_at_volume(scene: Moves, lost: list[stor
 def test_the_report_of_a_lost_vm_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
     bodies = []
     for placement in lost:
-        rows = written(scene, lambda connection, job=placement.job_id: store.open_rows(connection, job))
+        rows = written(scene, partial(store.open_rows, job_id=placement.job_id))
         lines = [line(row, size=rules.MAX_LINE_BYTES) for row in rows[1:]]
         bodies.append({"outcome": "lost", "reason": "vm_lost", "rows": lines})
     answers = answered(scene, "/v1/device/measuring-jobs/{}/end", lost, bodies)
