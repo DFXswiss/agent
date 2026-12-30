@@ -1091,7 +1091,7 @@ A stale second run does not set or clear a signal.
 If no second run covers the head, unreadable ancestry is reported first, then the stale reason naming both heads, and only then `second review comment missing`; a one-review opener does not fail for a stale second run alone.
 A declared head that is not this pull request gives `review head does not match the pull request (review head <12>, current head <12>)`, naming both heads.
 An older well-formed second run on this head remains the signal.
-The rendered one-run sentence `Two reviews are required.` means Ready needs both review comments.
+The rendered one-run sentence `Two reviews are required.` means the guard's Ready needs both review comments.
 It does not mean this comment contains both runs.
 A comment that still says `The second run may be omitted.` stays readable; the guard checks the lane pair, not that tail.
 A second-run comment's titles are `Second review with <model>` / `Zweiter Review mit <model>`.
