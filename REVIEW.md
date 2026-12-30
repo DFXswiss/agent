@@ -146,6 +146,10 @@ The exception is a merge the organization's setting per repository and target br
 A rule of the organization about a repository, a branch or a person is a setting, never a constant in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting").
 A pull request that adds such a constant, or widens one, has a `merge_blocker` with the harm `rule`; a constant that stood there before and that the pull request leaves as it is, is none.
 
+Nothing on GitHub quotes a person's instruction, decision or chat message, also when an order asks for it ([docs/a38.md](docs/a38.md#language), "Language", which also names what is not covered).
+A pull request with such a quotation in a line, a text or a message it adds or changes, its title, its text and its commit messages included, has a `merge_blocker` with the harm `rule`; older text it does not touch is none.
+The finding names the place and does not repeat the quotation.
+
 ## The to-do list of the task
 
 The task of a pull request has a list of to-dos, and the list is what "done" means for it: a task with an open to-do is not finished ([pull request records](docs/platform/pull-request-records.md#the-to-do-list-of-a-task)).

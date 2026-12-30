@@ -233,10 +233,11 @@ The review does not change files.
 - Public repository: English for commits and comments.
   Everything in this repository is written in English: documentation, rule texts, ADRs, code comments, commit messages, pull request titles and texts.
   A rule is stated as a rule, in the present tense, with what applies and to whom.
-  It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
-  The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
+  It names no speaker; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
+  Nothing on GitHub quotes a person, also when an order asks for it; [docs/a38.md](docs/a38.md#language), "Language", holds the full rule and what it does not cover.
+  The only exceptions to English are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
-  The entries of [KONZEPT](docs/platform/KONZEPT.md) part B are an exception as well: each keeps its date and, under `Wortlaut`, the words of the decision in their language, as part D point 1 there requires.
+  A new entry of [KONZEPT](docs/platform/KONZEPT.md) part B carries the date of its rule, as part D point 1 there says, and quotes nobody either.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
   The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
