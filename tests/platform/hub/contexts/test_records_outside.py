@@ -371,40 +371,61 @@ def test_a_merge_a_device_reported_does_a_todo_of_another_task_outside(ops: Ops)
     assert done_rows(ops, other) == [("done", True, True, 544, HEAD)]
 
 
+def named(ops: Ops, tag: str, number: int, source: str) -> None:
+    """The name `REPO#number` the hub keeps of the link `tag`, not read yet."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, %s, %s)",
+        *(ops.scene.wg, tag, ops.desk.org, REPO.lower(), number, source, ops.hub.clock()),
+    )
+
+
 def test_a_merge_is_known_after_the_key_of_the_workgroup_changed(ops: Ops) -> None:
     """`todos.OUTSIDE_PULL`: a push after a rotation registers a tag of the new epoch without a link; the merge is then
-    known by the pull request's name (`hub.pr_link_pull`): the hub's own read of it, or the outcome of the link a device
-    named - not that of a link a member named, and not of another organization's or another pull request's."""
+    known by the hub's own read of the pull request by its name (`hub.pr_link_pull`), whoever named it - not by a name
+    that is not read, nor by the read of another pull request or for another organization."""
+    _task, session = ops.session()
+    _other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    named(ops, OTHER, 544, "member")
+    todo, refusal = added(ops, stranger), {"error": "not_found", "reason": "pull"}
+    assert marked(ops, stranger, todo) == refusal
+    ops.desk.execute("UPDATE hub.pr_link_pull SET state = 'merged', read_at = now(), github_at = now(), number = 545")
+    assert marked(ops, stranger, todo) == refusal
+    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544, org_id = %s", new_id())
+    assert marked(ops, stranger, todo) == refusal
+    ops.desk.execute("UPDATE hub.pr_link_pull SET org_id = %s", ops.desk.org)
+    assert marked(ops, stranger, todo)["todo"]["state"] == "done"
+
+
+def test_a_name_a_member_gave_a_link_makes_no_merge(ops: Ops) -> None:
+    """`todos.OUTSIDE_PULL`: the hub books a link's outcome and settles its watch from its read of the pull request the
+    link is named by. So neither says that the row's pull request is merged when a member gave the name, or when the
+    name is another pull request; the outcome of a link a device named by this one does."""
     _task, session = ops.session()
     _other, stranger = ops.session()
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     device = ops.fleet.client(ops.device)
     link = {"session_id": session, "epoch": 1, "tag": TAG}
     assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
+    todo, refusal = added(ops, stranger), {"error": "not_found", "reason": "pull"}
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'merged', now(), now())"
+        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = 'merged'",
+        ops.scene.wg,
+        TAG,
+    )
+    assert marked(ops, stranger, todo) == refusal  # the watch alone says nothing
     ops.hub.clock.advance(1)
     item = {**link, "outcome": "merged", "at": format_time(ops.hub.clock())}
     assert device.post("/v1/device/pr-outcomes", json={"items": [item]}).status_code == 200
-    # the row's newest registration carries a tag no link has
-    ops.desk.execute("UPDATE hub.pr_involvement SET tag = %s WHERE tag = %s", OTHER, TAG)
-    refusal, now = {"error": "not_found", "reason": "pull"}, ops.hub.clock()
-    ops.desk.execute(
-        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
-        " VALUES (%s, 1, %s, %s, %s, 544, 'member', %s)",
-        *(ops.scene.wg, TAG, ops.desk.org, REPO.lower(), now),
-    )
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull") == [(1,)]
-    assert marked(ops, stranger, added(ops, stranger)) == refusal
-    told_so = ("source = 'device'", "state = 'merged', read_at = now(), github_at = now()")
-    for change in told_so:
-        reset = "source = 'member', state = NULL, read_at = NULL, github_at = NULL"
-        ops.desk.execute(f"UPDATE hub.pr_link_pull SET {reset}, number = 545")
-        ops.desk.execute(f"UPDATE hub.pr_link_pull SET {change}")
-        todo = added(ops, stranger)
-        assert marked(ops, stranger, todo) == refusal
-        ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544, org_id = %s", new_id())
-        assert marked(ops, stranger, todo) == refusal
-        ops.desk.execute("UPDATE hub.pr_link_pull SET org_id = %s", ops.desk.org)
-        assert marked(ops, stranger, todo)["todo"]["state"] == "done"
+    named(ops, TAG, 545, "member")
+    for source, number in (("member", 545), ("member", 544), ("device", 545)):
+        ops.desk.execute("UPDATE hub.pr_link_pull SET source = %s, number = %s", source, number)
+        assert marked(ops, stranger, todo) == refusal, (source, number)
+    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544")
+    assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 
 def test_a_todo_of_another_task_answers_outside_as_one_that_does_not_exist(ops: Ops) -> None:

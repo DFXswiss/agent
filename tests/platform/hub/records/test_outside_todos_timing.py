@@ -10,8 +10,8 @@ them (`PULLS` x `RECORDS` / 2 to-dos that name a row instead of a repository) -,
 
 Measured, `ROUNDS` times each, on a new head of the measured pull request pushed by its task (not measured), through
 `POST /v1/device/operations`: a Review 1 record whose `task_todo` finding opens a to-do of the row's task (the listing
-with the responsible task, `review.RESPONSIBLE_LISTED`, which finds none, then the task of the row read by keys without
-a lock, `review.RESPONSIBLE_OUTSIDE`, held with the session's task, the listing of the decision,
+with the responsible task, `review.RESPONSIBLE_LISTED`, which finds none, then the task of the row read by keys
+without a lock, `review.RESPONSIBLE_OUTSIDE`, held with the session's task, the listing of the decision,
 `review_records.REPO_LISTED`, its facts and the row held after them), the same verdict of a session of another task
 (`other_task`, the row's task read and held as well), a verdict of a pull request without a row (`not_core`, the task
 of a row read and found none), `task.todo_list` of the measured task with to-dos outside on its first page (the names
@@ -19,11 +19,11 @@ of their rows, `store.OUTSIDE_NAMES`, one statement by primary key), `task.todo_
 pull request outside at the row's head, and a Review 2 record that opens it again; `GET /v1/tasks/{task}/todos`, its
 first page (to-dos outside) and the page of the round's to-dos; and `task.todo_done` and the person's `POST
 /v1/tasks/{task}/todos/{todo}/done` of another task's review to-do, both naming a pull request outside that the
-measured task merged (`todos.OUTSIDE_PULL`: the row, its newest registration, the link and the outcome a device
-reported, then the to-do and the name of its pull request of origin, each by key). Every request and every statement of
-those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the hub call
-inventory (docs/platform/hub-call-inventory/V33.md and P-PR2291.md, the entries of the two routes). Marked `timing`: it
-runs only in a measuring run."""
+measured task merged (`todos.OUTSIDE_PULL`: the row, the links kept by its name, its newest registration and the
+outcome of its link, then the to-do and the name of its pull request of origin, each by key). Every request and every
+statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
+hub call inventory (docs/platform/hub-call-inventory/V33.md and P-PR2291.md, the entries of the two routes). Marked
+`timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 
