@@ -2,16 +2,17 @@
 `20261230102058_measuring_nights` and `20261230123852_measuring_night_left`), kept by the job `measuring.night` with a
 reason of the fixed list `REASONS`, so that a silent night is seen.
 
-- The row of the coming night is open. Whoever finds it open after its window knows that the repository was measured, so
-  a night in which the hub never ran is named afterwards, as is every night between.
+- The row of the coming night is open. One found open without `left_at` after its window shows that the repository was
+  measured, so a night in which the hub never ran is named afterwards, as is every night between.
 - One pass adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row. While more are
   missing, the newest one it added stays open as the marker: the next pass goes on after it, over the nights that have
   their row already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
-- A night that has passed and is closed never changes, nor does one with a reason: the marker is always a row of the
-  same pass. Only a coming night closed without a reason opens again for a measured repository: the hub before
-  `left_at` closed the coming night of a repository that left.
+- A night that has passed and is closed never changes: the marker is always a row of the same pass.
+- A closed night whose window has not passed is one the hub before `left_at` closed too early, because its repository
+  had left. It opens again for a measured repository, without its reason: `waits` keeps what the last pass had found.
+  What a pass does with every other state of a row stands in the table of ADR-2852.
 - The coming night of a repository that is not measured any more stays open and keeps since when (`left_at`). One a pass
   finds back before the window ended has its night again. One that is back later has only the reason a pass within the
   window found, and none of the nights between, which begin again with the coming one.
@@ -61,10 +62,11 @@ so they are one per `PER_PASS` nights of the gap at most."""
 _OPEN = (
     "INSERT INTO hub.measuring_night AS n (id, org_id, repo_id, night)"
     " SELECT * FROM unnest(%(ids)s::uuid[], %(orgs)s::uuid[], %(repos)s::uuid[], %(nights)s::date[])"
-    " ON CONFLICT (repo_id, night) DO UPDATE SET closed_at = NULL"
-    " WHERE n.closed_at IS NOT NULL AND n.reason IS NULL AND n.night > %(over)s"
+    " ON CONFLICT (repo_id, night) DO UPDATE SET closed_at = NULL, reason = NULL, left_at = NULL"
+    " WHERE n.closed_at IS NOT NULL AND n.night > %(over)s"
 )
-"""A row that is there already stays as it is, but for a coming night that is closed without a reason."""
+"""A row that is there already stays as it is, but for a closed one whose window has not passed: it opens as that of a
+measured repository. `waits` stays, which a closing copied to `reason`, until a pass finds another reason."""
 _SEEN = (
     "UPDATE hub.measuring_night SET left_at = CASE WHEN repo_id = ANY(%(measured)s::uuid[]) THEN NULL"
     " ELSE %(now)s::timestamptz END WHERE closed_at IS NULL AND night > %(over)s"

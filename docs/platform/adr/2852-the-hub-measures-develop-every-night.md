@@ -97,6 +97,35 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
 
+### The rows of the nights
+
+A pass of the job `measuring.night` meets a row of `hub.measuring_night` in one of these states, also one an earlier version of the hub wrote or a rollback left (point 2).
+The window is ahead until 05:00 of the night, so a night that is under way counts as ahead.
+"Closed" stands for a closed row with or without `reason` and with or without `left_at`.
+"Away" is a repository this pass does not find among the measured ones.
+
+| Window | Row | Repository | What the pass does |
+|---|---|---|---|
+| ahead | none | measured | opens the row |
+| ahead | none | away | nothing |
+| ahead | open | measured | nothing |
+| ahead | open | away | sets `left_at` |
+| ahead | open, `left_at` | measured | empties `left_at` |
+| ahead | open, `left_at` | away | nothing |
+| ahead | closed | measured | opens it, empties `reason` and `left_at` |
+| ahead | closed | away | nothing |
+| passed | none, after an open row without `left_at` | measured | adds it, 30 a pass |
+| passed | none, any other | any | nothing |
+| passed | open, the night had a run | any | closes it without a reason |
+| passed | open | measured | closes it with `waits`, else `no_pass` |
+| passed | open, a later row exists | away | closes it with `waits`, else `no_pass` |
+| passed | open, no later row | away | closes it with `waits`, else without a reason |
+| passed | open, `left_at` | any | closes it with `waits`, else without a reason |
+| passed | closed | any | nothing |
+
+A pass within the window also writes why no run of a measured repository began to `waits` of its open row, in place of what stood there.
+While more than 30 nights are missing, the newest one a pass adds stays open for the next pass.
+
 ## Consequences
 
 - A night adds one row per test run and endpoint of every repository, about 1,900 at the five repositories of today; no row is deleted (E-66).

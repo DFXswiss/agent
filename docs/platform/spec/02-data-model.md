@@ -1819,7 +1819,8 @@ The backup exports none of them: a restored hub projects its audit again.
     After an outage of the hub every missed night gets its row, at most 30 per repository and pass, the oldest first; until then the newest one added stays open beside the coming night, and the next pass goes on after it with the nights that have no row.
     `left_at` is when a pass found the repository of the coming night not measured any more; a pass that finds it measured again before the window ended empties it.
     A night that closes with `left_at` has a reason only when a pass within the window had found one, and no night after it is added as missed.
-    A closed row of a night that has passed never changes, nor does one with a `reason`; the row of a coming night that is closed without a `reason`, as the hub before `left_at` left it, opens again once the repository is measured.
+    A closed row of a night that has passed never changes; a closed row whose window has not passed, as the hub before `left_at` left it, opens again without its `reason` and `left_at` once the repository is measured.
+    What a pass does with every state of a row stands in [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md), "The rows of the nights".
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL

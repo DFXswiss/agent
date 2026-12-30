@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
@@ -285,11 +285,16 @@ def test_a_night_with_a_run_is_none_whatever_became_of_it(desk: Desk, seed: Seed
     assert kept(desk)[0] == (date(2027, 1, 14), None, None, False)
 
 
-def test_a_run_that_started_after_all_leaves_no_silent_night(desk: Desk, seed: Seed) -> None:
+@pytest.mark.parametrize("here", [True, False])
+def test_a_run_that_started_after_all_leaves_no_silent_night(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, here: bool
+) -> None:
     start(desk, CORE)
     assert begun(desk) == 0
     stop(desk, listed(desk)["runs"][0]["id"])
     assert begun(desk, NIGHT.replace(minute=1)) == 1
+    if not here:
+        measure(monkeypatch)
     begun(desk, MORNING)
     assert silent(desk) == []
 
@@ -405,25 +410,103 @@ def test_a_coming_night_the_hub_before_closed_opens_again(
 
 
 @pytest.mark.parametrize(
-    ("reason", "back"),
+    ("setup", "runs", "expected"),
     [
-        (None, MORNING),  # the night has passed
-        (plan.NOT_READ, EVENING.replace(hour=20)),  # it is named already
+        (None, 1, []),  # it has its run after all
+        (NO_HEAD, 0, [(CORE, DAY, plan.NOT_READ)]),  # it waits for something else
     ],
 )
-def test_a_night_that_has_passed_or_has_a_reason_never_opens_again(
-    desk: Desk, seed: Seed, reason: str | None, back: datetime
+def test_a_night_the_hub_before_closed_with_a_reason_within_the_window(
+    desk: Desk, seed: Seed, setup: str | None, runs: int, expected: list[tuple[str, str, str]]
 ) -> None:
+    """The hub before `left_at` closed the night of a repository that left at once, with what its last pass found."""
     begun(desk, EVENING)
     seed.run(
-        "UPDATE hub.measuring_night SET closed_at = %(now)s, reason = %(reason)s", {"now": EVENING, "reason": reason}
+        "UPDATE hub.measuring_night SET waits = %(reason)s, reason = %(reason)s, closed_at = %(now)s",
+        {"reason": plan.NO_TASK, "now": NIGHT.replace(minute=20)},
     )
-    before = closed(desk)
-    named = [] if reason is None else [(CORE, DAY, reason)]
-    for moment in (back, MORNING.replace(minute=1), MORNING.replace(minute=2)):
-        begun(desk, moment)
-        assert before <= closed(desk)
-        assert silent(desk) == named
+    assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+    if setup is not None:
+        seed.run(setup, {})
+    assert begun(desk, NIGHT.replace(hour=2)) == runs
+    assert silent(desk) == []
+    for minute in (0, 1):
+        begun(desk, MORNING.replace(minute=minute))
+        assert silent(desk) == expected
+
+
+def test_an_outage_after_a_rollback_leaves_no_night_out(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub before `left_at` closed the row of a repository this one had seen leave, which is back since."""
+    begun(desk, EVENING)
+    measure(monkeypatch)
+    begun(desk, EVENING.replace(hour=20))
+    seed.run("UPDATE hub.measuring_night SET closed_at = %(now)s", {"now": EVENING.replace(hour=21)})
+    measure(monkeypatch, CORE)
+    begun(desk, EVENING.replace(hour=22))
+    assert desk.fleet.rows("SELECT closed_at, reason, left_at FROM hub.measuring_night") == [(None, None, None)]
+    begun(desk, noon(2))
+    assert every(desk) == missed(0, 2)
+    assert kept(desk)[-1] == (noon(3).date(), None, None, True)
+
+
+class Row(NamedTuple):
+    """The row of `DAY` as a pass of the job meets it."""
+
+    opened: bool
+    waits: str | None = None
+    reason: str | None = None
+    left: bool = False
+
+
+AHEAD, PASSED = date(2027, 1, 13), date(2027, 1, 14)
+"""The last night whose window has passed, before and after that of `DAY`."""
+FOUND = plan.NOT_READ
+CLOSED = [
+    Row(False, waits, reason, left)
+    for waits, reason in ((None, None), (FOUND, None), (FOUND, FOUND), (None, nights.NO_PASS))
+    for left in (False, True)
+]
+
+
+def after(desk: Desk, row: Row, over: date, *, here: bool) -> Row:
+    """What one pass makes of the row, taken back afterwards."""
+    with desk.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        [(org_id, repo_id)] = connection.execute("SELECT org_id, repo_id FROM hub.measuring_night").fetchall()
+        connection.execute(
+            "UPDATE hub.measuring_night SET waits = %(waits)s, reason = %(reason)s,"
+            " closed_at = CASE WHEN %(opened)s THEN NULL ELSE %(now)s::timestamptz END,"
+            " left_at = CASE WHEN %(left)s THEN %(now)s::timestamptz END",
+            {**row._asdict(), "now": EVENING},
+        )
+        nights.keep(connection, [(org_id, repo_id)] if here else [], over, MORNING)
+        [found] = connection.execute(
+            "SELECT closed_at IS NULL, waits, reason, left_at IS NOT NULL FROM hub.measuring_night WHERE night = %s",
+            (PASSED,),
+        ).fetchall()
+    return Row(*found)
+
+
+def test_a_pass_knows_every_state_of_a_row(desk: Desk, seed: Seed) -> None:
+    """The table of ADR-2852, "The rows of the nights", but for the rows about a night without a row, with a run or
+    with a later one, which have tests of their own."""
+    begun(desk, EVENING)
+    for waits in (None, FOUND):
+        stays, away = Row(True, waits), Row(True, waits, left=True)
+        assert after(desk, stays, AHEAD, here=True) == stays
+        assert after(desk, stays, AHEAD, here=False) == away
+        assert after(desk, away, AHEAD, here=True) == stays
+        assert after(desk, away, AHEAD, here=False) == away
+        assert after(desk, stays, PASSED, here=True) == Row(False, waits, waits or nights.NO_PASS)
+        assert after(desk, stays, PASSED, here=False) == Row(False, waits, waits)
+        for here in (True, False):
+            assert after(desk, away, PASSED, here=here) == Row(False, waits, waits, left=True)
+    for row in CLOSED:
+        assert after(desk, row, AHEAD, here=True) == Row(True, row.waits)
+        assert after(desk, row, AHEAD, here=False) == row
+        for here in (True, False):
+            assert after(desk, row, PASSED, here=here) == row
 
 
 def test_a_gap_behind_many_nights_that_have_their_row_is_found(desk: Desk, seed: Seed) -> None:
