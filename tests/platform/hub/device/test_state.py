@@ -152,6 +152,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "start_failed",
             "runner_restarted",
         ],
+        "uncounted": ["runner_restarted"],
         "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     },
 }

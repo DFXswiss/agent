@@ -127,7 +127,7 @@ def test_a_spent_release_starts_one_check_whatever_the_runner_forgot(
     link.area.finish()
     if forgot == "the end long ago":
         link.now[0] += link.area.keep_s + 1.0
-        link.area._prune()
+        asyncio.run(link.area._prune())
         assert link.area.checks == {}
     elif forgot == "everything":
         link.restart()

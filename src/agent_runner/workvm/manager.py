@@ -1649,8 +1649,11 @@ class WorkVms:
         (`Deps.monotonic`) - its row inserted with a slot, or a ready pool entry assigned - until it is deleted
         (`allocated_at`, ADR-1849)."""
         self.kept_runs: set[str] = set()
-        """The VMs of the test runs that go on after a restart of the daemon (`TestRuns.reconcile`): the work VM
-        reconciliation takes them up instead of deleting them (`_adoptable`); until the VM is deleted."""
+        """The VMs of the test runs (`TestRuns.reconcile`) and CI checks (`checkkeep.spare`) that go on after a restart
+        of the daemon: the work VM reconciliation takes them up instead of deleting them (`_adoptable`); until the VM
+        is deleted."""
+        self.kept_checks: dict[str, datetime] = {}
+        """The end of the time of each VM of a CI check in `kept_runs` (`checkkeep.untaken_pass`)."""
         self.resume_failures: dict[str, int] = {}
         """Failed starts in a row of a stopped VM that was kept with its disk (`_keep_stopped`, HOT-42)."""
         self.unavailable: set[str] = set()
@@ -4510,6 +4513,7 @@ class WorkVms:
         self.silent.pop(vm.id, None)
         self.allocated.pop(vm.id, None)
         self.kept_runs.discard(vm.id)
+        self.kept_checks.pop(vm.id, None)
         if vm.remote_placement is None:  # the guest link of a placed VM is its own device's
             await self._end_guest_link(vm)
         self.alerted.discard(vm.id)
@@ -6577,12 +6581,12 @@ class WorkVms:
         the restart (default: every live VM) is taken up again as Lima finds its instance (`_adopt`): a running one
         stays running with its jobs and files, a stopped one stays stopped with its disk, and one the hub placed here
         is stopped with its disk until the hub's list judges it (`placed_target`). Deleted (`restart`) are only
-        the VMs whose owner went with the old daemon (browser, login and CI VMs, and the VM of a test run that does not
-        go on, `kept_runs`), the start of a new VM or a deletion the restart cut off (the cut start of a stopped VM
-        keeps it, `_resumed`), a VM whose instance is gone, and a VM of a slot beyond the daemon's count (HOT-57: marked
-        deleted without Lima when `workvm install` retired the slot, `_retired`; otherwise kept `deleting` with its RAM
-        counted until a daemon that has the slot again deletes it, `_remove`; one of a placement is not deleted but left
-        to the hub's word, `_out_of_reach`). A VM a session obtained while the
+        the VMs whose owner went with the old daemon (browser and login VMs, and the VM of a test run or CI check that
+        does not go on, `kept_runs`), the start of a new VM or a deletion the restart cut off (the cut start of a
+        stopped VM keeps it, `_resumed`), a VM whose instance is gone, and a VM of a slot beyond the daemon's count
+        (HOT-57: marked deleted without Lima when `workvm install` retired the slot, `_retired`; otherwise
+        kept `deleting` with its RAM counted until a daemon that has the slot again deletes it, `_remove`; one of a
+        placement is not deleted but left to the hub's word, `_out_of_reach`). A VM a session obtained while the
         test-run reconciliation kept the logs of the runs is not in `left` and stays; own `wvm-` instances without a
         live row are deleted. Requests that waited for a slot before the restart are gone with their operations' turns:
         their mirror rows are removed.
@@ -6700,8 +6704,8 @@ class WorkVms:
         """A leftover that is taken up again while its instance exists (`_adopt`); the others go in any case. A placed
         VM is taken up only when its row names its placement: the hub may have stopped that one while this device was
         away, so only its list says whether the disk goes (`placed_target`, "After a restart"). A `starting` one only
-        when it was a stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run goes on with
-        its run (`kept_runs`)."""
+        when it was a stopped VM before (`_resumed`): its disk may hold unsaved work. The VM of a test run or a CI
+        check goes on with it (`kept_runs`)."""
         if vm.id in self.kept_runs:
             return vm.state == "running"
         if vm.scope in OWNED_SCOPES or (vm.scope == PLACED_SCOPE and vm.placement is None):

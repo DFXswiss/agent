@@ -279,6 +279,9 @@ def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> No
         {"heavy": {"attempts": 0, "reasons": ["runner_restarted"]}},
         {"heavy": {"attempts": 2, "reasons": []}},
         {"heavy": {"attempts": 2}},
+        {"uncounted": None},
+        {"uncounted": []},
+        {"uncounted": ["Runner Restarted"]},
     ],
 )
 def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
@@ -290,10 +293,11 @@ def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) ->
         "reasons": ["vm_lost", "workvm_unavailable"],
     }
     heavy = {"attempts": 2, "reasons": ["runner_restarted"]}
-    assert schedule_of({**HUB_SCHEDULE, "heavy": heavy}) == {
+    assert schedule_of({**HUB_SCHEDULE, "uncounted": ["runner_restarted"], "heavy": heavy}) == {
         "attempts": 3,
         "backoff_s": [60, 300],
         "reasons": ["vm_lost", "workvm_unavailable"],
+        "uncounted": ["runner_restarted"],
         "heavy": heavy,
     }
 

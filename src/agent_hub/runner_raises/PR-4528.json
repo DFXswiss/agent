@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner ends its checks at a restart, reads past ci_retry.uncounted and counts every run its restart cut"}
