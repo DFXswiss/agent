@@ -1,11 +1,11 @@
 // The list pages of a workgroup's pull requests while the hub has the feature `pulls_one_page` on (ADR-1516 section 12):
-// the pages "Show all {n}" of the one page `/o/:org/pulls` leads to, each with one list as its single purpose.
+// the pages the figures of the overview `/o/:org/pulls` lead to, each with one list as its single purpose.
 //
 // - `HubAll` (`/o/:org/w/:wg/pulls/all`): the open pull requests linked to tasks of the workgroup, with the filters
 //   "Responsible person" and "Age" of the one page, "State" and "Auto-merge", and the orders. With `?held=unknown` it
 //   lists the linked ones whose state the hub does not know, which stand in no open list and no open figure
 //   (contracts/changes/PULLS-LINK-STATES.md), with the filter "Why" (`reason`); the open list names their number and
-//   leads there.
+//   leads there. A writer links a further pull request on the open list (`LinkControl`), whose rows it adds to.
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
 //   newest first or the oldest first.
 // - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each, in the hub's
@@ -49,6 +49,7 @@ import { useLinkFilters } from '../open-pulls/LinkedPulls';
 import { onePageAddress, type Section } from '../open-pulls/onePage';
 import { usePersonFilter, withPerson } from '../open-pulls/OpenPullsScreen';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { LinkControl } from './LinkControl';
 import { Levels, type PullsPage, type PullsScope, useLocked } from './parts';
 import { PERSON_LINK } from './StalePeople';
 
@@ -73,7 +74,7 @@ function useBack(scope: PullsScope, section: Section) {
 export const HELD_KEY = 'held';
 export const UNKNOWN = 'unknown';
 /** The key of the filter why the state is unknown. */
-const REASON_KEY = 'reason';
+export const REASON_KEY = 'reason';
 
 /** The scope whose level bar leads to the same list of another workgroup with the chosen person and age. */
 function useListScope(scope: PullsScope): PullsScope {
@@ -138,16 +139,20 @@ function LinkListPage({
   empty,
   own = NO_FILTERS,
   sorts,
+  control,
 }: {
   readonly scope: PullsScope;
   readonly page: 'all' | 'obligations';
   /** The list's own part of the query; the person, the age and the page's size are added here. */
   readonly query: Pick<LinkQuery, 'obligations' | 'unknown' | 'sort' | 'kept' | 'auto'>;
   readonly title: string;
-  readonly info?: string;
+  readonly info: string;
   readonly empty: string;
   readonly own?: readonly FilterDef[];
   readonly sorts: readonly SortDef<LinkEntry>[];
+  /** What a writer does with the whole list, not shown while the workgroup is being unlocked: a link is sealed with the
+   *  key of its current epoch. */
+  readonly control?: ReactNode;
 }) {
   const { t } = useI18n();
   const { org, wg, writer } = scope;
@@ -171,16 +176,15 @@ function LinkListPage({
   return (
     <FullListPage<LinkEntry>
       title={title}
-      {...(info !== undefined && {
-        info: (
-          <Info topic={title} testId={`pulls.${page}.info`}>
-            {info}
-          </Info>
-        ),
-      })}
+      info={
+        <Info topic={title} testId={`pulls.${page}.info`}>
+          {info}
+        </Info>
+      }
       back={back}
       intro={
         <Intro scope={scope} page={page} links={links} locked={locked}>
+          {control !== undefined && writer && !locked && <div className="flex min-w-0">{control}</div>}
           <UnknownLink scope={scope} count={list.counts?.unknown ?? 0} />
         </Intro>
       }
@@ -284,9 +288,11 @@ function HubOpen({ scope }: { readonly scope: PullsScope }) {
       page="all"
       query={{ sort: linkSort(sortValue), kept, auto }}
       title={t('pulls.all.title', { wg: scope.wgName(scope.wg) })}
+      info={t('pulls.every.linked.intro')}
       empty={t('pulls.empty')}
       own={own}
       sorts={sorts}
+      control={<LinkControl scope={scope} />}
     />
   );
 }

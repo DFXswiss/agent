@@ -107,7 +107,7 @@ export function Overview(props: OverviewProps) {
             ) : (
               <div
                 key={figure.id}
-                className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 has-[[aria-pressed=true]]:border-blue-700 has-[[aria-pressed=true]]:bg-blue-50 has-[button:hover]:border-gray-400 md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4"
+                className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 has-[[aria-current=true]]:border-blue-700 has-[[aria-pressed=true]]:border-blue-700 has-[[aria-current=true]]:bg-blue-50 has-[[aria-pressed=true]]:bg-blue-50 has-[button:hover]:border-gray-400 md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4"
                 data-testid={`${testId}.figure.${figure.id}`}
               >
                 <dt className="flex min-w-0 items-start gap-2 text-xs leading-4 text-gray-600 md:min-h-8">

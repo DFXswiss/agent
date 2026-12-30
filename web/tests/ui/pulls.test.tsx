@@ -427,7 +427,7 @@ describe('Pull requests screen', () => {
     expect(levels[0]).toHaveAttribute('aria-current', 'page');
     expect(levels[0]).toHaveTextContent('Main');
     // the workgroup is named by its tab, the heading is the page's
-    expect(screen.getByTestId('pulls.title')).toHaveTextContent(/^Pull requests$/);
+    expect(screen.getByTestId('pulls.title')).toHaveTextContent(/^Pull Requests$/);
     expect(levels[1]).toHaveTextContent('Unnamed workgroup');
     fireEvent.click(levels[1]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${one}/pulls`));

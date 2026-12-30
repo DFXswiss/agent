@@ -3,11 +3,13 @@
 // Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
 // repository, the number, the title and the author, the filters and orders of the hub, and every row (`OpenRow`).
 //
-// - The filters are those of the one page and come with its link: the person (`person`) and the age (`age`), and the
+// - The filters come with the link of a figure of the one page: the person (`person`) and the age (`age`), and the
 //   list's own (`OPEN_FILTER_KEYS`). This page has no defaults: a filter the address does not name is "All".
 // - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, the one the
-//   address names (`wg`, the default workgroup without it): the page names it and leads to the others (`Levels`).
-//   Without a person it holds every repository of the setting.
+//   address names (`wg`, the default workgroup without it): the page names it and leads to the others
+//   (`PersonWorkgroup`). Without a person it holds every repository of the setting.
+// - The list of the release pull requests holds the entry of the production release (`ReleaseCard`) for a person who may
+//   release: it acts on these pull requests.
 // - The hub filters, orders and counts. The one number of the page is the total the hub stored for exactly these
 //   filters; where it stores none (`total` null) the page shows no number, and it never counts its rows. The list reads
 //   its next page of 50 while scrolling, and only that one; every other read of the page (a live frame `pulls`,
@@ -16,8 +18,8 @@
 // - The search takes the rows that are read and reads on while none matches (`WindowedList`): the hub has no search.
 import '../../../core/i18n/lazy/pulls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useParams } from 'react-router-dom';
-import { SORT_KEY, withAddress } from '../../../core/calm/query';
+import { useParams } from 'react-router-dom';
+import { SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import {
@@ -36,22 +38,15 @@ import { ReadState } from '../../calm/ReadState';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { ReleaseCard } from '../../release/ReleaseCard';
 import { useAppEnv } from '../../shell/context';
-import { Levels, usePullsScope } from '../pulls/parts';
+import { usePullsScope } from '../pulls/parts';
 import { AgeFilter } from './age';
-import {
-  everyOpenPath,
-  EVERY_KEYS,
-  Head,
-  KIND_KEY,
-  OPEN_FILTER_KEYS,
-  OpenRow,
-  queryOf,
-  useEveryFilters,
-} from './EveryOpenPull';
+import { EVERY_KEYS, Head, KIND_KEY, OPEN_FILTER_KEYS, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
-import { onePageAddress, WG_KEY } from './onePage';
+import { onePageAddress } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
+import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** The most pages the list loads (2,000 pull requests): beyond them the page says that it shows a part. */
 export const MAX_PAGES = 40;
@@ -59,25 +54,11 @@ export const MAX_PAGES = 40;
 /** What the search matches (module comment). */
 const searchText = (item: OpenAllPull): string => `${item.repo}#${item.number} ${item.title} ${item.author}`;
 
-/** The workgroup a chosen person's list holds (module comment): its name in one sentence and the tabs of the others. */
-function PersonWorkgroup({ org, wg }: { readonly org: string; readonly wg: string }) {
-  const { t } = useI18n();
-  const location = useLocation();
+/** The entry of the one-step production release for a person who may release in the workgroup the address names, on the
+ *  list of the release pull requests alone, also while none is open. */
+function Release({ org, wg }: { readonly org: string; readonly wg: string }) {
   const found = usePullsScope(wg);
-  if (found.kind !== 'ready') return null;
-  const { scope } = found;
-  const path = (id: string) => {
-    const next = withAddress(location, { [WG_KEY]: id });
-    return `${everyOpenPath(org)}${next.search}${next.hash}`;
-  };
-  return (
-    <>
-      <Levels scope={{ ...scope, path }} />
-      <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="pulls.open.wg" data-wg={scope.wg}>
-        {t('pulls.every.wg', { wg: scope.wgName(scope.wg) })}
-      </p>
-    </>
-  );
+  return found.kind === 'ready' ? <ReleaseCard org={org} wg={found.scope.wg} /> : null;
 }
 
 export function EveryOpenScreen() {
@@ -131,7 +112,7 @@ export function EveryOpenScreen() {
   const more = next && (pages < MAX_PAGES || short);
   const capped = next && !more;
   const personFilter = usePersonFilter(org);
-  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state], true);
+  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state]);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   const sorts = useMemo(
     // the hub orders the list: a stable sort that compares nothing keeps its order
@@ -144,7 +125,7 @@ export function EveryOpenScreen() {
       title={title}
       info={
         <Info topic={title} testId="pulls.open.info">
-          {t(release ? 'pulls.every.release.intro' : 'pulls.every.info')}
+          {release ? t('pulls.every.release.intro') : t('pulls.every.info')}
         </Info>
       }
       back={{
@@ -159,7 +140,8 @@ export function EveryOpenScreen() {
       sorts={sorts}
       intro={
         <>
-          {person !== null && <PersonWorkgroup org={org} wg={named.wg} />}
+          {release && <Release org={org} wg={named.wg} />}
+          {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
           {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>

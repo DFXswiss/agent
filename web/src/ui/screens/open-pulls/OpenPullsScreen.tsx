@@ -76,6 +76,7 @@ import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { REPO_KEY, WG_KEY } from './onePage';
+import { PersonWorkgroup } from './PersonWorkgroup';
 
 /** `path` with the chosen person's query, the chosen age (ADR-1516 section 11) and the chosen workgroup as
  *  `useNamedChoices` names them, so a link keeps the choices ('' adds nothing). */
@@ -691,9 +692,11 @@ function All({ org }: { readonly org: string }) {
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       intro={
         <>
+          {/* the hub counts a person within one workgroup, which the page names (ADR-1516 section 15) */}
+          {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
           {total !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>

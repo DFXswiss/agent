@@ -1,10 +1,10 @@
-// U-WEB-ui-every-open-screen (ADR-1516 section 12): the preview of ten on the one page "Pull Requests" and the list page
-// of the open pull requests (`/o/:org/pulls/open`) in jsdom against the core task world and a fake hub. The page asks
-// the hub for ten rows and leads to the list page with the hub's total and the chosen filters; the list page reads its
-// pages while scrolling, keeps its rows when a page fails and says when it shows a part. The one number of the list page
-// is the hub's stored total: shown as answered, also where it disagrees with the rows, and none where the hub has none.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+// U-WEB-ui-every-open-screen (ADR-1516 section 12): the list page of the open pull requests (`/o/:org/pulls/open`) in
+// jsdom against the core task world and a fake hub. It reads its pages while scrolling, keeps its rows when a page fails
+// and says when it shows a part. Its one number is the hub's stored total: shown as answered, also where it disagrees
+// with the rows, and none where the hub has none. The list of the release pull requests holds the entry of the
+// production release.
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { MAX_PAGES } from '../../src/ui/screens/open-pulls/EveryOpenScreen';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
@@ -14,6 +14,13 @@ import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 import { readOn } from './reach';
+
+// the entry of the production release reads the person's grant by itself (`release-keys.test.tsx`); here it is the
+// workgroup it is given
+vi.mock('../../src/ui/release/ReleaseCard', async (original) => ({
+  ...(await original<object>()),
+  ReleaseCard: ({ wg }: { readonly wg: string }) => <p data-testid="entry" data-wg={wg} />,
+}));
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 
@@ -78,59 +85,6 @@ function serve(
   });
   return asked;
 }
-
-describe('the preview on the one page', () => {
-  it('asks for ten rows and leads to the list page with the total and the chosen filters', async () => {
-    const t = await taskWorld();
-    const asked = serve(t, () => ({
-      total: 137,
-      uncounted: 0,
-      pulls: Array.from({ length: 10 }, (_, index) => row(index + 1)),
-      more: true,
-      next: id(10),
-    }));
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=red&osort=oldest`);
-    const feature = await screen.findByTestId('pulls.every.feature');
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
-    expect(asked.every((query) => query.get('limit') === '10' && query.get('after') === null)).toBe(true);
-    const all = within(feature).getByTestId('pulls.every.feature.overview.show-all');
-    expect(all).toHaveTextContent('137');
-    const target = new URL(all.getAttribute('href')!, 'https://hub.example');
-    expect(target.pathname).toBe(`/o/${t.org}/pulls/open`);
-    expect(target.searchParams.get('ostate')).toBe('red');
-    expect(target.searchParams.get('sort')).toBe('oldest');
-    expect(target.searchParams.get('kind')).toBe('feature');
-    // the same view on the list page: the hub gets the same filter and order, without the limit of the preview
-    await act(() => router.navigate(`${target.pathname}${target.search}`));
-    await screen.findByTestId('pulls.open.rows');
-    const query = asked.at(-1)!;
-    expect([query.get('kind'), query.get('state'), query.get('sort'), query.get('limit')]).toEqual([
-      null,
-      'red',
-      'oldest',
-      null,
-    ]);
-    expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Feature pull requests');
-  });
-
-  it('has no link where the ten rows are the whole list', async () => {
-    const t = await taskWorld();
-    serve(t, () => ({ total: 1, uncounted: 0, pulls: [row(1)], more: false, next: null }));
-    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
-    const feature = await screen.findByTestId('pulls.every.feature');
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
-    expect(within(feature).queryByTestId('pulls.every.feature.overview.show-all')).toBeNull();
-  });
-
-  it('shows no number where the hub stores no total', async () => {
-    const t = await taskWorld();
-    serve(t, () => ({ total: null, uncounted: 0, pulls: [row(1)], more: false, next: null }));
-    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=red&orepo=Example-Org%2FApp`);
-    const feature = await screen.findByTestId('pulls.every.feature');
-    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
-    expect(within(feature).queryByTestId('pulls.every.feature.total')).toBeNull();
-  });
-});
 
 describe('the list page', () => {
   it('states the total of the hub, reads on while scrolling and says when it shows a part', async () => {
@@ -295,6 +249,21 @@ describe('the list page', () => {
     expect(await screen.findByTestId('pulls.open.empty')).toHaveTextContent('No open pull request matches.');
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Open pull requests');
     expect(kinds.at(-1)).toBe('all');
+  });
+
+  it('holds the entry of the production release on the list of the release pull requests alone', async () => {
+    const t = await taskWorld();
+    serve(t, () => NOTHING);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?kind=release`);
+    // of the workgroup the address names, the default one without it, also while no release pull request is open
+    expect(await screen.findByTestId('entry')).toHaveAttribute('data-wg', t.wg);
+    cleanup();
+    for (const search of ['?kind=feature', '', `?kind=release&wg=${id(999)}`]) {
+      mount(t, ROUTES, `/o/${t.org}/pulls/open${search}`);
+      await screen.findByTestId('pulls.open.empty');
+      expect(screen.queryByTestId('entry'), search).toBeNull();
+      cleanup();
+    }
   });
 
   it('asks for the age of the address where the pages have the filter "Age"', async () => {
