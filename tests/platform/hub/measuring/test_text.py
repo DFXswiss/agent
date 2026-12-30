@@ -57,7 +57,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         slow=[Row("GET /slow", "130.0 ms")],
         worse=[Row("hub/tasks"), Row("GET /slow", "130.0 ms")],
         unfinished=[Row("hub/pulls"), Row("hub/wide", text.WHY[rules.NO_DEVICE])],
-        kept=[Row("GET /device", "production 164.0 ms, test VM 12.0 ms")],
+        kept=[Row("GET /device", "kept 164.0 ms, test VM 12.0 ms")],
         earlier=2,
     )
     body = text.body(facts, ["GET /newer"])
@@ -66,7 +66,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         "From good to bad: 2",
         "Red test runs: 1",
         "Over 100 ms: 1",
-        "Production value kept: 1",
+        "Slow value kept: 1",
         "Not finished: 2",
         "Newer on develop: 1",
     ]
@@ -79,7 +79,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         "| Row | Why |",
         "| `hub/pulls` |  |",
         "| `hub/wide` | no device had room within 12 hours |",
-        "| `GET /device` | production 164.0 ms, test VM 12.0 ms |",
+        "| `GET /device` | kept 164.0 ms, test VM 12.0 ms |",
         "| `GET /slow` | 130.0 ms |",
         "| `GET /newer` |",
     ):

@@ -2950,7 +2950,13 @@ A hub that went back to a version from before them gets none: what waits is writ
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
   find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
   the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
-  lies in, and a closing before a newer one not known opened counts against both; the head's repository only
+  lies in, and a closing without an ID or a branch counts against every one of its number that may be open then
+  (begun by then and not ended by a newer one before it, or a newer one not known opened; Review 2 of #4461), and a
+  reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
+  with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
+  class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
+  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
+  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
   excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a

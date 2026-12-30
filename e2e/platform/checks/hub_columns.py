@@ -903,7 +903,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
-  beside_heads:codes
+  beside_heads:codes follows_sha:code text_base:code
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
@@ -1053,12 +1053,13 @@ release_exception: deploys | id:uuid approval_id:uuid release_id:uuid org_id:uui
   number:number head:code checks:clear role:code rules_read_at:time at:time
 release_fact: deploys | org_id:uuid number:number head_sha:code main_sha:code merge_sha:code parent_base:code
   parent_head:code tree:code read_at:time read_error:code error_at:time approved_by:numbers approved_no_access:numbers
+release_gesture: deploys | fingerprint:code gesture:bytes approval_id:uuid org_id:uuid wg_id:uuid at:time parsed:flag
 release_overview: deploys | org_id:uuid number:number head_sha:code base_sha:code contained:numbers
   contained_total:number migrations:clear switches:codes read_at:time read_error:code error_at:time required:clear
   rules_read_at:time rules_error:code rules_error_at:time
 release_request: deploys | id:uuid request_id:code org_id:uuid wg_id:uuid number:number base:code head:code tree:code
   target:uuid seq:number text:clear proposal_sig:clear issued:time not_after:time state:code reason:code
-  merge_request_id:uuid created_by:uuid created_at:time updated_at:time
+  merge_request_id:uuid created_by:uuid created_at:time updated_at:time merge_owner:flag
 release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid merge_request_id:uuid person_id:uuid
   device_id:uuid outcome:code outcome_at:time written_at:time writes:number created_at:time
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear

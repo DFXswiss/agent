@@ -103,7 +103,7 @@ INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name,
   FROM hub.core_repo r, generate_series(1, {CLOSED}) n WHERE r.id = %(repo)s;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at) SELECT r.id, 1000 + n, r.org_id, repeat('a', 40), 'develop', jsonb_build_object(
-  'heavy_rows', 'success', 'text', repeat('x', 2000)), true, r.reconciled_at, r.reconciled_at
+  'heavy_rows_v2', 'success', 'text', repeat('x', 2000)), true, r.reconciled_at, r.reconciled_at
   FROM hub.core_repo r, generate_series(1, {FACTS}) n
   WHERE r.id = %(repo)s
 """

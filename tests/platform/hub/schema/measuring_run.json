@@ -15,7 +15,9 @@
     ["ended_at", "timestamp with time zone"],
     ["lists", "ARRAY"],
     ["beside", "ARRAY"],
-    ["beside_heads", "ARRAY"]
+    ["beside_heads", "ARRAY"],
+    ["follows_sha", "text"],
+    ["text_base", "text"]
   ],
   "indexes": [
     "(repo_id) WHERE (ended_at IS NULL)",
@@ -33,7 +35,8 @@
   "notes": {
     "columns": [
       "ADR-2852, migration 20261226105500_measuring_runs: one measuring run of develop of a core repository; `lists`",
-      "since 20261226190000_measuring_placements, `beside` and `beside_heads` since 20261227073000_measuring_sources"
+      "since 20261226190000_measuring_placements, `beside` and `beside_heads` since 20261227073000_measuring_sources,",
+      "`follows_sha` and `text_base` since 20261230155500_measuring_refresh"
     ],
     "writer": [
       "a run moves from state to state and is never deleted (E-66)"

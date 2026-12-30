@@ -709,7 +709,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
     `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
     It does so only while the row holds nothing back until the next night's values can be merged: the ignore still holds 48 hours ahead, or the value is at most 24 hours old.
-    After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production.
+    After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production, and that of `volume-values.csv`, whatever the row holds.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -929,7 +929,9 @@ What exists only here:
 - The check `heavy test rows` says the same of a pull request, and also names a new run without a row and a red row the change enters; it is red only when every due run has its row and one failed, and open without a commit status before ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   It is no light check: `platform-pr-check` shows it as a commit status and stays green when it is red, so the heavy runs can start after fully green light checks.
   The hub reads the result from that run itself, and it holds Ready and every merge through the hub, also while there is no result.
-  GitHub shows a commit status only for a final result, none while a run is open, and holds nobody's merge by hand on it, so whoever merges by hand reads it, or without it the annotation of `platform tests`.
+  GitHub shows a commit status only for a final result, none while a run is open, and holds nobody's merge by hand on it.
+  A status an earlier run posted stays at the commit when a later run finds a run open, and nothing takes it back.
+  So whoever merges by hand reads the annotation of the latest `platform tests` job at the head, also with a green status, and merges only when that job has ended and its annotation is green.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `python3 scripts/last_test_results.py --ignore "<run>" <time> <task ID>` ignores a row until then, `--unignore "<run>"` takes that back.
