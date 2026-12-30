@@ -1,6 +1,7 @@
 """U-HUB-sessions (timing, ADR-1191 sections 2 and 6): the two statements that decide whether a task works (ADR-4581)
-answer within 100 ms in every single run for a task with `SESSIONS` subagent sessions of `STEPS` transitions each,
-beside `ROWS` operations of another task, and read no table by a sequential scan.
+are measured in every single run for a task with `SESSIONS` subagent sessions of `STEPS` transitions each, beside
+`ROWS` operations of another task, and read no table by a sequential scan. The figures go to the row
+`WORK taskstate.works` of the response times, which alone judges them (ADR-3753).
 
 `taskstate._WORKS` is the one statement `refresh_task` runs at every session transition: whether the task works and
 the stop by the model provider that holds it. `taskstate._SETTLE` is the one statement a registration, a reported step
@@ -25,12 +26,12 @@ from psycopg_pool import ConnectionPool
 from agent_hub.sessions import taskstate
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = 0.1
-"""Every call within 100 ms, each single one: a fifth of the default maximum of an endpoint, since a push of a device
-and a registration run further statements beside this one."""
+WORK = "taskstate.works"
+"""The row `WORK taskstate.works` of the response times (`measured-work.csv`): the slowest figure of this test."""
 TRIES = 20
 SESSIONS = 500
 """Subagent sessions of the measured task: far above the 100 waiting ones a device takes for one parent."""
@@ -106,9 +107,7 @@ def _seed(database: HubDatabase) -> tuple[UUID, UUID]:
         stopped = admin.execute("SELECT md5('child-1')::uuid").fetchone()
         assert stopped is not None
         admin.execute(_STEPS, {**values, "task": measured, "steps": STEPS, "stopped": stopped[0]})
-        admin.execute(
-            _OPERATIONS, {**values, "task": other, "session": mains[other], "rows": ROWS, "running": RUNNING}
-        )
+        admin.execute(_OPERATIONS, {**values, "task": other, "session": mains[other], "rows": ROWS, "running": RUNNING})
     return measured, other
 
 
@@ -176,5 +175,5 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
                 figures[f"_SETTLE generic ({name})"] = _slowest(partial(_settle, connection, [task], prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")
-    print("\n".join(f"ADR-4581 {name}: {seconds * 1000:.2f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    for name, seconds in figures.items():  # the row `WORK taskstate.works` takes the slowest; no test judges it
+        measured(WORK, seconds, name)

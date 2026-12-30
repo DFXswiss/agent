@@ -14,9 +14,9 @@ running operation expired no longer works) and the attention records of their ta
 in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and
 one refresh per operation held the audit lock longer than all other writes together (#3049). The task rows are taken
 under the audit lock the job holds; only a transaction without that lock can hold one (a job that tries the lock, a
-work start, a placement), each for a bounded time and none of them waiting for this job. A later `operation_transition` of the
-runner for such an operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is
-refused as `rejected`).
+work start, a placement), each for a bounded time and none of them waiting for this job. A later
+`operation_transition` of the runner for such an operation is answered by the outbox's state rules (`expired` again
+changes nothing; any other step is refused as `rejected`).
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the

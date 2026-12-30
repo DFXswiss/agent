@@ -749,9 +749,7 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(credit, inputs.main_id)
     if inputs.assigned_to is not None and inputs.main_id is None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
-    if inputs.task_reason in MODEL_STOP_REASONS:
-        return _session(MODEL_REFUSED, inputs.main_id)
-    held = _held_pulls(inputs)
+    held = MODEL_REFUSED if inputs.task_reason in MODEL_STOP_REASONS else _held_pulls(inputs)
     if held is not None:
         return _session(held, inputs.main_id)
     if inputs.pull is not None:

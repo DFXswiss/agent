@@ -422,9 +422,7 @@ def settle(connection: Connection, task_id: UUID | str, now: datetime, actor: Ac
     settle_all(connection, [UUID(str(task_id))], now, actor, effects)
 
 
-def settle_all(
-    connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects
-) -> None:
+def settle_all(connection: Connection, task_ids: Sequence[UUID], now: datetime, actor: Actor, effects: Effects) -> None:
     """After an operation of each task began or ended (ADR-4581): the task state follows, then the attention record.
 
     A running operation of a live session makes its task `working`, and its end leaves the task to its sessions

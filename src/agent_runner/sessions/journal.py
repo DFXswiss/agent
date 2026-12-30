@@ -420,6 +420,15 @@ def _resumed_ready(session: LocalSession, fields: dict[str, object]) -> str:
     return "prompt_delivering"
 
 
+def _ended_by(target: str, reason: str | None, record: JournalRecord) -> str | None:
+    """The reason of the transition to `target`: for an `idle` without one, the class of a turn the model provider
+    refused (`MODEL_STOPS`, ADR-4581), so the hub names the stop on the session and on its task; the runner only
+    carries the guest's error class."""
+    if target == "idle" and reason is None:
+        return MODEL_STOPS.get(str(record.body.get("stop_error")))
+    return reason
+
+
 async def _apply_state(
     journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
 ) -> None:
@@ -447,10 +456,7 @@ async def _apply_state(
         elif session.depth == 0 and target in TURN_ENDS:
             # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
             moves_of(journal.env.context).turns.pop(session.id, None)
-        if target == "idle" and reason is None:
-            # ADR-4581: a turn the model provider refused is reported as such, so the hub names the stop on the
-            # session and on its task; the runner only carries the guest's error class
-            reason = MODEL_STOPS.get(str(record.body.get("stop_error")))
+        reason = _ended_by(target, reason, record)
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None
