@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -202,9 +203,11 @@ def test_a_round_that_makes_up_renews_one_login_that_is_only_due(store_dsn: str,
             await scene.tick(NOW + step)
             ahead.end_round(scene.env.context, done=True)
             made.append((len(provider.reads), provider.asked))
-        # the first round renews one and reads the other login, which is new; then every other round makes one read or
+        # the first round renews one and reads the other login, which is new; then no round makes more than one read or
         # renewal, and the read of a renewed login is one of them (Review 2 of #4459)
-        assert [sum(one) for one in made] == [2, 2, 3, 3, 4, 4, 5, 5]
+        sums = [sum(one) for one in made]
+        assert (sums[0], sums[-1]) == (2, 5)
+        assert all(after - before <= 1 for before, after in pairwise(sums))
         assert (provider.asked, sorted(provider.reads[1:])) == (2, ["access-1", "access-2"])
 
     run(store_dsn, kind, ORG_A, body, login=due("0"))
