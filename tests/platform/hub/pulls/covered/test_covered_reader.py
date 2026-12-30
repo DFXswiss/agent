@@ -277,11 +277,14 @@ def test_the_reader_stops_below_the_floor_beside_the_core_repositories(scene: Sc
     assert scene.run(5) == 0
     assert scene.asked() == []
     assert scene.reader.app.guard.admits(scene.world.clock().timestamp())  # the core reader goes on
-    assert scene.failure() == ("covered", None, None)
+    assert scene.failure() == ("covered", None, "rate_limited")
+    assert scene.world.pending() == [(NAME, "budget_pause"), (QUIET, "budget_pause")]
     # GitHub's next window
     scene.world.clock.advance(3600)
     scene.github.remaining, scene.github.reset_at = 4990, "2026-11-21T14:00:00Z"
     scene.run()
+    assert scene.failure() == ("covered", None, None)
+    assert scene.world.pending() == []
     assert dict(scene.world.countable()) == {NAME: True, QUIET: True}
 
 

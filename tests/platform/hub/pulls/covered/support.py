@@ -120,6 +120,9 @@ class World:
     def unreadable(self) -> list[tuple[str, str]]:
         return repos.unreadable(self.writer, UUID(ORG))
 
+    def pending(self) -> list[tuple[str, str]]:
+        return repos.pending(self.writer, UUID(ORG))
+
     # --- rows of the platform about a pull request
 
     def task(self, number: int = 1) -> UUID:

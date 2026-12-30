@@ -415,6 +415,11 @@ REFUSED: LiteralString = (
     " WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
 )
 FAILED: LiteralString = "UPDATE hub.covered_repo SET read_failure = %(code)s, due_at = %(due)s WHERE id = %(id)s"
+PAUSED: LiteralString = (
+    "UPDATE hub.covered_repo SET read_failure = CASE WHEN id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
+    " WHERE org_id = %(org)s AND state = 'covered' AND reconciled_at IS NULL"
+    " AND (id = ANY(%(held)s::uuid[])) <> (read_failure IS NOT DISTINCT FROM 'rate_limited')"
+)
 
 
 def write_listed(
@@ -442,6 +447,13 @@ def write_failed(connection: Any, repo: Repo, code: str, now: datetime) -> None:
     known = code if code in core.FAILURES else "invalid_answer"
     due_at = now + timedelta(seconds=CLAIM_SECONDS)
     connection.execute(FAILED, {"id": repo.id, "code": known, "due": due_at})
+
+
+def write_paused(connection: Any, org_id: UUID | str, held: Collection[UUID]) -> None:
+    """The budget holds the reader before the first complete reconciliation of the repositories `held`, and of no other
+    one of the organization any more: `rate_limited`, the one failure `write_failed` never gets, since a held read is no
+    failed one. A repository that was read once shows a pause by the age of its count."""
+    connection.execute(PAUSED, {"org": org_id, "held": list(held)})
 
 
 # --------------------------------------------------------------------------------------- what other tables say of them

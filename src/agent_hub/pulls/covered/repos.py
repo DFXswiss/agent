@@ -63,6 +63,16 @@ NOT_READ: LiteralString = (
     + UNLISTED
     + " ORDER BY c.full_name"
 )
+NOT_READ_YET, READ_FAILING, BUDGET_PAUSE = "not_read_yet", "read_failing", "budget_pause"
+PENDING_MAX = 1000
+"""The repositories `pending` names at most."""
+PENDING: LiteralString = (
+    "SELECT c.full_name, CASE WHEN c.read_failure IS NULL THEN 'not_read_yet'"
+    " WHEN c.read_failure = 'rate_limited' THEN 'budget_pause' ELSE 'read_failing' END"
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL AND "
+    + UNLISTED
+    + " ORDER BY c.full_name LIMIT %(limit)s"
+)
 
 
 def countable(connection: Any, org_id: UUID, now: datetime) -> list[tuple[str, UUID, bool]]:
@@ -76,6 +86,14 @@ def countable(connection: Any, org_id: UUID, now: datetime) -> list[tuple[str, U
 def unreadable(connection: Any, org_id: UUID) -> list[tuple[str, str]]:
     """The repositories of the covered owners the hub does not read, by name, each with its reason (`UNREADABLE`)."""
     rows = connection.execute(NOT_READ, {"org": org_id, "states": list(UNREADABLE)}).fetchall()
+    return [(str(name), str(reason)) for name, reason in rows]
+
+
+def pending(connection: Any, org_id: UUID) -> list[tuple[str, str]]:
+    """The covered repositories of which the hub never read every open pull request yet, by name, each with its reason:
+    `READ_FAILING` while the newest read failed, `BUDGET_PAUSE` while the budget of its installation holds the reader
+    (`store.write_paused`), else `NOT_READ_YET`."""
+    rows = connection.execute(PENDING, {"org": org_id, "limit": PENDING_MAX}).fetchall()
     return [(str(name), str(reason)) for name, reason in rows]
 
 

@@ -288,6 +288,38 @@ def test_a_count_is_current_only_after_a_complete_recent_reading(
     assert repos.countable(world.writer, UUID(ORG), world.clock()) == [("a/b", world.repo("a/b").id, current)]
 
 
+def test_a_repository_never_read_whole_is_pending_with_its_reason(covered: World) -> None:
+    covered.pass_()
+    names = ("fourth-org/app", "home-org/tool", "second-org/app", "third-org/app")
+    assert covered.pending() == [(name, "not_read_yet") for name in names]
+    failing = "UPDATE hub.covered_repo SET read_failure = %s WHERE full_name = %s"
+    covered.writer.execute(failing, ("timeout", "home-org/tool"))
+    held = covered.repo("second-org/app").id
+    store.write_paused(covered.writer, ORG, [held])
+    covered.writer.execute(
+        "UPDATE hub.covered_repo SET reconciled_at = %s WHERE full_name = 'third-org/app'", (covered.clock(),)
+    )
+    assert covered.pending() == [
+        ("fourth-org/app", "not_read_yet"),
+        ("home-org/tool", "read_failing"),
+        ("second-org/app", "budget_pause"),
+    ]
+    # the pause ends: only its own mark is taken back
+    store.write_paused(covered.writer, ORG, [])
+    assert dict(covered.pending()) == {
+        "fourth-org/app": "not_read_yet",
+        "home-org/tool": "read_failing",
+        "second-org/app": "not_read_yet",
+    }
+    # one that was read whole once is counted by its age, not marked
+    store.write_paused(covered.writer, ORG, [covered.repo("third-org/app").id])
+    assert covered.one("SELECT read_failure FROM hub.covered_repo WHERE full_name = 'third-org/app'") == (None,)
+    # neither one that is not read nor one that became a core repository waits for a reading
+    covered.writer.execute("UPDATE hub.covered_repo SET state = 'forbidden' WHERE full_name = 'fourth-org/app'")
+    covered.core(HOME, "home-org/tool")
+    assert covered.pending() == [("second-org/app", "not_read_yet")]
+
+
 def test_the_facts_come_from_the_process_s_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shared, "current", lambda: None)
     assert repos.facts_of() == {}

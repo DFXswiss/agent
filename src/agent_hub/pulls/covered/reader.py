@@ -20,7 +20,8 @@ change at once; the reconciliation finds what they missed.
 stops below `FLOOR` remaining GraphQL points, far above the 1,000 at which the core reader slows down and the 200
 at which it stops (`agent_hub.pulls.github_app`), so the core reader is never held by it. On every installation it stops
 while the rate guard holds. An installation that waits holds no other. A pass ends after `PASS_LIMIT_SECONDS`; what is
-left stays due.
+left stays due. A repository that waits for its first complete reconciliation is marked as held by the budget
+(`store.write_paused`), so the page can name why it is not counted yet (`repos.pending`).
 """
 
 from __future__ import annotations
@@ -173,8 +174,11 @@ class Reader:
             return self.monotonic() < ends and budget.admits(repo.full_name, context.clock())
 
         now = context.clock()
-        ready = [repo for repo in repos if repo.due_at is not None and repo.due_at <= now]
-        ready = [repo for repo in ready if repo.id not in self.waiting and budget.admits(repo.full_name, now)]
+        wanted = [repo for repo in repos if repo.id in self.waiting or (repo.due_at is not None and repo.due_at <= now)]
+        held_back = {repo.id for repo in wanted if not budget.admits(repo.full_name, now)}
+        with transaction(context.pool) as connection:
+            store.write_paused(connection, self.scope.org_id, held_back)
+        ready = [repo for repo in wanted if repo.id not in self.waiting and repo.id not in held_back]
         for repo in ready[:RECONCILE_MAX]:
             if goes(repo):
                 done += await self._guarded(context, repo, self.reconcile(context, repo, budget))

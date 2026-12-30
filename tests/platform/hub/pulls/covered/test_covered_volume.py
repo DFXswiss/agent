@@ -81,6 +81,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         for _call in range(3):
             assert len(repos.countable(connection, org, now)) == REPOS
             repos.unreadable(connection, org)
+            assert len(repos.pending(connection, org)) == REPOS
+            store.write_paused(connection, org, [])
             ids = [row[0] for row in connection.execute(store.PAGES, (org,)).fetchall()]
             assert len(ids) == OPEN
             assert len(store.facts(connection, ids)) == OPEN
