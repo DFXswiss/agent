@@ -1419,8 +1419,7 @@ async def _new_file(make: Callable[..., tuple[Path, BinaryIO]], *args: Any) -> t
 class RemoteServer:
     """The target's side of one placed work VM (module docstring): it runs the calls of the placement's stream in the
     VM through `shell` (the target's own `jobs.Shell` of the VM, `limactl shell` there) once each and answers them.
-    `served` is the time of the last call it served, which the target's idle pass reads like the last call of its own
-    VMs.
+    `served` is the time of the last call it served.
 
     A call runs only once its whole input arrived, as a task of the server, not of the stream: a stream that breaks
     while the input comes ran nothing (the repetition sends the input again), and one that breaks while the call runs
@@ -1428,6 +1427,9 @@ class RemoteServer:
 
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
     (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
+
+    `moved` is called at every piece of a call's input that arrived and of its output that was sent: nothing of the call
+    runs in the VM meanwhile, and a large workspace may travel longer than an unused VM stays up.
 
     The shell of a call finds in `jobs.CAME` when its `call.open` came, by `now`: opening the call's scratch files may
     take long, and a start of a job must not take effect once its source has forgotten it (`placed_target`).
@@ -1445,6 +1447,7 @@ class RemoteServer:
         now: Callable[[], datetime] = jobs.utc_now,
         spawn: Spawn | None = None,
         hold: Hold = contextlib.nullcontext,
+        moved: Callable[[], None] = lambda: None,
     ) -> None:
         self.shell = shell
         self.seal = seal
@@ -1453,6 +1456,7 @@ class RemoteServer:
         self.now = now
         self.spawn = spawn
         self.hold = hold
+        self.moved = moved
         self.processes = 0
         """The long-lived processes that run now (`OPEN_PROCESSES`)."""
         self._served_tasks: set[asyncio.Task[None]] = set()
@@ -1640,6 +1644,7 @@ class RemoteServer:
                     if found is None:
                         raise EOFError("call_end")
                     piece, more = found
+                    self.moved()
                     await sink.write(piece)
             await bulkio.run(file.close)
         except BaseException:
@@ -1739,6 +1744,7 @@ class RemoteServer:
                 async with contextlib.aclosing(_pieces(kept.output, self._files())) as pieces:
                     async for piece, more in pieces:
                         await put(call, number, record(OUT, {"call": call, "more": more}, piece))
+                        self.moved()
                         number += 1
             except _Unreadable as error:
                 failed = str(error)

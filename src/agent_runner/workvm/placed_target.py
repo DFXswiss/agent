@@ -23,9 +23,9 @@ state - for sessions of other devices and of this one, by the same path -, and t
    long-lived processes come over the stream `calls`, joined at the hint `work.call`), then `started`: the source opens
    the stream only after it.
 3. **Its life**: the VM idles, stops and keeps its disk like the device's own work VMs, by the time of the last call it
-   served or of its last long-lived process (`_use`, `_held`), and after the device's keep time the hub is asked for the
-   end of its placement (`_idled`); a call to a stopped VM starts it again, and so
-   does the start of a process. A VM with a browser belongs to its browser session, as on the session's own device: no
+   served, of the last piece of a call's input or output, or of its last long-lived process (`_use`, `_moved`, `_held`),
+   and after the device's keep time the hub is asked for the end of its placement (`_idled`); a call to a stopped VM
+   starts it again, and so does the start of a process. A VM with a browser belongs to its browser session, as on the session's own device: no
    idle pass here stops it, its source ends it. The holder is a session that has no row on this device, so no pass asks
    for one (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM goes on when the process it began
    for is given up meanwhile (`_running`).
@@ -701,8 +701,17 @@ class PlacedTarget:
         try:
             shell, spawn = self._shell(vm, holder)
             held = functools.partial(self._held, vm)
-            now = self.workvms.deps.now
-            self.calls.add(fields, org=holder.org_id, shell=shell, scratch=scratch, spawn=spawn, hold=held, now=now)
+            moved = functools.partial(self._moved, vm)
+            self.calls.add(
+                fields,
+                org=holder.org_id,
+                shell=shell,
+                scratch=scratch,
+                spawn=spawn,
+                hold=held,
+                now=self.workvms.deps.now,
+                moved=moved,
+            )
             # both before it is sent: a lost answer leaves it running at the hub, where no time of its disk counts
             if not await records.starts(self.workvms.deps.db, vm.id, self.attempts.get(placement) or ""):
                 raise OperationFailed("workvm_unavailable")  # its VM went, or its placement ended, meanwhile
@@ -804,6 +813,12 @@ class PlacedTarget:
                 await self._used(vm)
         finally:
             self.workvms.placed_processes -= Counter({vm.id: 1})  # drops the entry at zero
+
+    def _moved(self, vm: WorkVm) -> None:
+        """A piece of a call's input came or one of its output went: the VM is in use, though nothing of the call runs
+        in it, so no idle pass stops it while a large workspace travels. A transfer that stands still keeps no VM. Only
+        in memory: the row of a stopped VM keeps its last use, and the call itself writes one (`_use`)."""
+        self.workvms.last_call[vm.id] = self.workvms.deps.now()
 
     async def _used(self, vm: WorkVm) -> None:
         """Now is the VM's last use. One that went meanwhile keeps no time of it, and one that cannot be written is

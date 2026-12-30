@@ -213,6 +213,7 @@ class _Placed:
     spawn: remote.Spawn | None = None
     hold: remote.Hold = contextlib.nullcontext
     now: Callable[[], datetime] = jobs.utc_now
+    moved: Callable[[], None] = lambda: None
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -252,15 +253,16 @@ class Calls:
         spawn: remote.Spawn | None = None,
         hold: remote.Hold = contextlib.nullcontext,
         now: Callable[[], datetime] = jobs.utc_now,
+        moved: Callable[[], None] = lambda: None,
     ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
         nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
         shell); without it each of them is refused. `hold` surrounds each while it lives. `now` is the clock `shell`
-        measures the age of a call with (`jobs.CAME`)."""
+        measures the age of a call with (`jobs.CAME`). `moved` is called at every piece of a call's input or output."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now, moved)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -322,6 +324,7 @@ class Calls:
                         now=found.now,
                         spawn=found.spawn,
                         hold=found.hold,
+                        moved=found.moved,
                     )
                 elif not hmac.compare_digest(found.server.seal.key, key):
                     raise stream.StreamBroken("key_changed")
