@@ -2,9 +2,9 @@
 requests and 30,000 ended ones, their tasks, links and review records, and 20,000 stored deliveries.
 
 The passes run as the jobs do, over the hub's own recording of every statement (`agent_hub.http.timing`). A statement
-over 100 ms is reported by the statement budget of the hub's tests (`tests/platform/hub/statement_budget.py`); the
-slowest run of each statement is printed. What must hold on every machine is asserted: each statement ran, and none of
-them read all pull requests."""
+over its bound (ADR-1191) is reported by the statement budget of the hub's tests
+(`tests/platform/hub/statement_budget.py`); the slowest run of each statement is printed. What must hold on every
+machine is asserted: each statement ran, and none of them read all pull requests."""
 
 from __future__ import annotations
 

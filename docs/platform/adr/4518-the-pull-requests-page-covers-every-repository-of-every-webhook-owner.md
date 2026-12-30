@@ -109,10 +109,21 @@ The figures below assume how the 150 repositories are spread; the hub shows the 
 An installation that waits holds no other one.
 While the reader waits, deliveries go on to be stored, and a count that becomes too old shows as not current.
 
-### 7. Within 100 ms
+### 7. The time of each statement
 
+Every statement stays within the bound [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sets, on every single run.
+The reads of GitHub and the upkeep of the rows run in jobs, so no request waits for them.
 Every statement reads by a key or by an index of the open rows, in batches of at most 500 rows.
-`tests/platform/hub/pulls/covered/test_covered_volume.py` runs each of them at 150 repositories and 1,000 open pull requests.
+`tests/platform/hub/pulls/covered/test_covered_volume.py` runs each of them at 150 repositories, 1,000 open and 30,000 ended pull requests and 20,000 deliveries.
+
+The slowest single runs on a test VM, over three measurements:
+
+| Statement | Slowest run |
+| --- | --- |
+| store the set of repositories | 16.6 ms |
+| store the responsible tasks of a batch | 14.3 ms |
+| read the facts of 1,000 pull requests | 8.8 ms |
+| every other one | 2.5 ms |
 
 ## Consequences
 
