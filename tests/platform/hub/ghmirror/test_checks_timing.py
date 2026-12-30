@@ -224,8 +224,9 @@ RECORDS = 20_000
 RECORDS_FIRST = 1_000
 ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
-runs of one held workflow run, `Volume.rollup_flows` workflow runs and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
-all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+runs of one held workflow run, `Volume.rollup_flows` workflow runs and `ci.MAX_ROWS` statuses; the runs of `distinct`
+each of its own name, those of `shared` all of one name, the pull reader's worst case (`ci.counted_runs`). No reason
+names them."""
 ROLLUP_ATTEMPTS = 51
 """The attempts of each workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
 re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone,
