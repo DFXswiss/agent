@@ -102,10 +102,10 @@ def test_an_approval_in_another_encoding_orders_nothing_again(checkpoints: Check
     _refused_order(release, used)
     again = encoded(used, how)
     assert again != used
-    before = (_rows(release), release.rows("release_gesture"), release.rows("release_approval_again"))
+    before = (_rows(release), release.rows("release_approval"), release.rows("release_approval_again"))
     answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=again)
     assert reason(answer) == (409, "conflict", "key_used")
-    assert (_rows(release), release.rows("release_gesture"), release.rows("release_approval_again")) == before
+    assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
     status, body = release.approve(
         *release.own()["conditions"], sealed=release.sealed(), signature=release.key.approve(release.text)
     )

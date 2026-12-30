@@ -119,6 +119,13 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
         "personacts.settle._CANCELLED": (settle._CANCELLED, (NOW, NOW, waiting)),
         "requests._SUPERSEDED_NOW": (requests._SUPERSEDED_NOW, (NOW, NOW, waiting)),
         "requests._GIVES_WAY": (requests._GIVES_WAY, (waiting,)),
+        # Review 2 of #4452: the waiting request a person's own act finds proven merged by the facts and its end
+        # (`requests._end_proven`, findings 2 and 5), the cancel of a request an earlier write of which may have merged
+        # (`requests._tried`, finding 3), each of a pull request of the base of 200,000 queued requests
+        "requests._PROVEN_WAITING": (requests._PROVEN_WAITING, (ORG, "dfxswiss/backlog", 500002)),
+        "requests._REFUSED_WAITING": (requests._REFUSED_WAITING, (ORG, "dfxswiss/backlog", 500002)),
+        "requests._PROVEN_NOW": (requests._PROVEN_NOW, ("c" * 40, NOW, NOW, waiting)),
+        "requests._STOP_TRIED": (requests._STOP_TRIED, (NOW, NOW, waiting)),
     }
     measured: dict[str, list[float]] = {}
     for name, (sql, params) in statements.items():
