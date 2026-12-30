@@ -115,9 +115,9 @@ Rejected:
 
 ## Amendment: no heavy check runs again by itself
 
-2026-12-30, the owner's rule of that day, verbatim: "schwere prüfungen sind vollständig strengstens verboten in der ci! das einzige was erlaubt ist, ist zu prüfen ob die doku der schweren prüfungen die krietieren erfüllt."
+2026-12-30, by the owner's rule of that day: heavy checks are forbidden in the CI, which may only check that the documentation of the heavy runs meets the criteria.
 
-Context: heavy checks do not belong in the CI, so the platform must not repeat one there either.
+Context: what must not run in the CI must not be repeated there either.
 
 Decision:
 
