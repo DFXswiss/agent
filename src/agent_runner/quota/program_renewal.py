@@ -821,9 +821,9 @@ class ProgramRenewer(OwnLogins):
             force = force or refused == _login(record)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
-            if not force and ahead.only_new(self.context):
-                return False  # only due: a new login is read first
-            return await self._exchange(slot, record, body, now, forced=force)
+            # only due: a new login is read first
+            made = force or ahead.takes(self.context, f"renewal:{record_id}")
+            return made and await self._exchange(slot, record, body, now, forced=force)
         finally:
             body.clear()
 
@@ -842,8 +842,6 @@ class ProgramRenewer(OwnLogins):
         if grant is None:
             self._hold(slot, now, login)  # a passing failure: nothing is known of the login
             return False
-        if not forced:
-            ahead.made(self.context)
         request = {
             "grant_type": "refresh_token",
             "client_id": PROGRAM_OAUTH_CLIENT_ID,
