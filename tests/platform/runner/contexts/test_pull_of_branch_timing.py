@@ -8,14 +8,16 @@ type - `github.update_issue`, `github.get_pull_request`, `github.get_issue`, `gi
 `github.merge_base` (one in seven: several thousand merge preparations) that name a pull request, and other operations
 beside them. Then the measured branch: `CANDIDATES` open pull requests of it (#9001 onward), each opened by the task,
 read twice and prepared for its merge once - the merge preparation of every tenth by another task -, and #9000, opened
-on it earlier and closed.
+on it earlier and closed. Then the concentration of Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the
+measured branch, the task's newest candidate.
 
 Measured, `ROUNDS` times each: the call of `pull_of_branch` of the task, which names its newest pull request, and the
 one with `others`, which names the newest one another task prepared; every statement of each at most `BOUND_MS`. The
 plan of every statement reads `runner.operation` by index alone (no `Seq Scan` of it): the candidates by the index
-`operation_pull_branch` of runner migration `20261230062000_operation_pull_branch`, their rows by
-`operation_pull_created`, `operation_pull_state` (migration `20261224091000_operation_pull_state`) and
-`operation_pull_prepared`. The test marked `timing` holds the bound, in a measuring run of the response times
+`operation_pull_named` of runner migration `20261230131500_operation_pull_seen`, their rows by
+`operation_pull_created` (migration `20261224091000_operation_pull_state`) and `operation_pull_seen`, the concentrated
+number as its classes and stretches of time by `operation_pull_seen`. The test marked `timing` holds the bound, in a
+measuring run of the response times
 (`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the smaller
 volume `PLANNED`, no time."""
 
@@ -40,8 +42,9 @@ ROWS = 200_000
 REPOS = 20
 NUMBERS = 2_000
 CANDIDATES = 300
+CONCENTRATED = 200_000
 ROUNDS = 20
-PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "CANDIDATES": 60, "ROUNDS": 1}
+PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "CANDIDATES": 60, "CONCENTRATED": 2_000, "ROUNDS": 1}
 """The volume of the test of every run, whose plans must meet the same conditions (`_by_index`)."""
 BOUND_MS = 100.0
 BRANCH = "measured/reused"
@@ -80,7 +83,17 @@ MEASURED = (
 )
 """The open candidates of the measured branch (module docstring), one after the other: each opened, read twice and
 prepared for its merge."""
-INDEXES = ("operation_pull_branch", "operation_pull_created", "operation_pull_state", "operation_pull_prepared")
+CONCENTRATE = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid, %(task)s::uuid, %(wg)s::uuid, %(org)s::uuid,"
+    " 'github.get_pull_request', 'succeeded', jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int),"
+    " jsonb_build_object('head', jsonb_build_object('ref', %(branch)s::text), 'state', 'open',"
+    " 'head_repo_id', %(head)s::bigint), %(start)s::timestamptz + make_interval(secs => i * 0.002)"
+    " FROM generate_series(1, %(concentrated)s) AS i"
+)
+"""Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the measured branch, the task's newest candidate,
+after its opening and before the measured moment."""
+INDEXES = ("operation_pull_named", "operation_pull_created", "operation_pull_seen")
 
 
 class Explaining:
@@ -129,6 +142,13 @@ async def seed(ck: Any, now: datetime) -> None:
         )
         measured = {"branch": BRANCH, "candidates": CANDIDATES, "start": now - timedelta(seconds=4 * CANDIDATES + 600)}
         await conn.execute(MEASURED, {**seeded, **measured})
+        concentrated = {
+            "branch": BRANCH,
+            "number": 9000 + CANDIDATES,
+            "concentrated": CONCENTRATED,
+            "start": now - timedelta(seconds=500),
+        }
+        await conn.execute(CONCENTRATE, {**seeded, **concentrated})
         await conn.execute("ANALYZE runner.operation")
 
 
@@ -153,14 +173,17 @@ async def measure(ck: Any, now: datetime, *, others: bool, explain: bool = False
 
 
 def _by_index(plans: list[str]) -> None:
-    """Both statements read `runner.operation` by index alone: the candidates by `operation_pull_branch`, their rows by
-    the three indexes of the numbers (`INDEXES`), never a `Seq Scan` of it."""
-    assert len(plans) == 2, plans
+    """Every statement reads `runner.operation` by index alone, never a `Seq Scan` of it: the candidates by
+    `operation_pull_named`, their rows by `operation_pull_created` and `operation_pull_seen`, and the concentrated
+    number (more than `store.ENOUGH` rows) as its classes and stretches by `operation_pull_seen` (three statements)."""
+    assert len(plans) == 5, plans
     for plan in plans:
         assert "Seq Scan on operation" not in plan, plan
-    assert "operation_pull_branch" in plans[0], plans[0]
+    assert INDEXES[0] in plans[0], plans[0]
     for index in INDEXES[1:]:
         assert index in plans[1], plans[1]
+    for plan in plans[2:]:
+        assert INDEXES[2] in plan, plan
 
 
 def _found(rig: Rig) -> dict[str, list[float]]:
@@ -175,10 +198,11 @@ def _found(rig: Rig) -> dict[str, list[float]]:
         newest_other = 9000 + max(n for n in range(1, CANDIDATES + 1) if n % 10 == 0)
         for others, expected in ((False, 9000 + CANDIDATES), (True, newest_other)):
             found, timed = await measure(ck, now, others=others)
+            print(f"pull_of_branch others={others}: {len(timed.took)} statements, slowest {max(timed.took):.1f} ms")
             assert found == {expected}, found
             times["others" if others else "own"] = timed.took
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
-            _by_index(explained.plans[:2])
+            _by_index(explained.plans[:5])
 
     run(rig, body)
     return times
@@ -193,6 +217,7 @@ def test_the_pull_request_of_a_reused_branch_is_read_by_its_indexes(rig: Rig, mo
 @pytest.mark.timing
 def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
     times = _found(rig)
+    print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
     print(f"pull_of_branch: {ROUNDS} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
     assert max(times["own"]) <= BOUND_MS, times["own"]

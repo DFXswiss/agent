@@ -1053,6 +1053,93 @@ def test_the_older_pull_request_of_a_number_is_over_once_a_newer_one_is_proven(r
     run(rig, body)
 
 
+REPEATED = frozenset({"github.get_pull_request", "github.update_issue"})
+"""The steps `test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_open` repeats."""
+
+
+def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_open(rig: Rig) -> None:
+    """Red at develop a10e4769 (Review 2 of #4461, MERGE BLOCKER): rows of a reused number that interleave in time are
+    two groups that do not follow each other, and a closing without an ID or a branch reached only the group begun
+    last; the other one stayed open and took the push for good. E (the review's case): a fresh read of #1 of `a` in 7,
+    a stale read of the old #1 of `b` in 5, a fresh read of `a` in 7 again, a closing, a push to `a` in 7, #2 of `a`
+    opened. F: the old #1 of `a` in 5, a read of the new #1 of `b` in 7, its adoption stored without an ID of its head's
+    repository, a read of `b` in 7 again, a closing, a push to `b` in 7, #2 of `b` opened: the adoption and the reads
+    are two groups of one pull request. A closing counts against every pull request of its number that may be open
+    then, each begun by then that no newer one ended before it; #544 (interleaved, no closing) is unchanged. Each case
+    again with every read and closing repeated so that the number has more than `store.ENOUGH` such rows: the
+    reduction in SQL (`store._reduced`) answers as the full rows do. #2 takes each push."""
+    times = store.ENOUGH // 2 + 1
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        moments = iter(range(1, 100_000))
+        start = ck.contexts.now() - timedelta(days=1)
+
+        async def put(repo: str, step: tuple[str, dict[str, Any], dict[str, Any], int | None]) -> str:
+            op_type, params, result, head = step
+            moment = next(moments)
+            op_id = f"0193000e-0000-7000-8000-{moment:012d}"
+            stored = {**result, "head_repo_id": head} if op_type in IDENTIFIED and head is not None else result
+            async with ck.contexts.sessions.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)",
+                    (
+                        op_id,
+                        session_id(1),
+                        TASK,
+                        WG,
+                        ORG,
+                        op_type,
+                        Jsonb({"repo": repo, **params}),
+                        Jsonb(stored),
+                        start + timedelta(seconds=moment),
+                    ),
+                )
+            return op_id
+
+        async def answer(repo: str, branch: str, head_id: int, steps: list[Any], repeat: int) -> int | None:
+            pushed = ""
+            for step in steps:
+                for _copy in range(repeat if step[0] in REPEATED else 1):
+                    made = await put(repo, step)
+                    pushed = made if step[0] == "github.push" else pushed
+            async with ck.contexts.sessions.transaction() as conn:
+                cur = await conn.execute("SELECT created_at FROM runner.operation WHERE id = %s", (pushed,))
+                row = await cur.fetchone()
+                assert row is not None
+                return await store.pull_of_branch(
+                    conn, TASK, repo, branch, at=row[0], others=False, head_repo=repo, head_repo_id=head_id
+                )
+
+        e = [
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 7),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 5),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 7),
+            ("github.update_issue", {"number": 1, "state": "closed"}, {}, None),
+            ("github.push", {"branch": "a"}, {"sha": "e" * 40}, 7),
+            (CREATE, {"head": "a"}, {"number": 2, "id": 2002}, 7),
+        ]
+        f = [
+            (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 7),
+            (CREATE, {"head": "b"}, {"number": 1, "id": 2001, "existing": True}, None),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 7),
+            ("github.update_issue", {"number": 1, "state": "closed"}, {}, None),
+            ("github.push", {"branch": "b"}, {"sha": "f" * 40}, 7),
+            (CREATE, {"head": "b"}, {"number": 2, "id": 2002}, 7),
+        ]
+        found = (
+            await answer("owner/case-e", "a", 7, e, 1),
+            await answer("owner/case-f", "b", 7, f, 1),
+            await answer("owner/case-e-long", "a", 7, e, times),
+            await answer("owner/case-f-long", "b", 7, f, times),
+        )
+        assert found == (2, 2, 2, 2)
+
+    run(rig, body)
+
+
 def test_reads_without_an_id_are_never_placed_by_a_commit(rig: Rig) -> None:
     """Review 2 of #4448: the task read the owner's #544 and a member's #545 of a fork with the same branch name through
     the hub, which names no ID of a head's repository. Neither the head a read saw nor the head the write found tells
