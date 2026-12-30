@@ -4000,7 +4000,8 @@ wipe never changes the identity (legacy rule).
   - Keys (runner migration `20261224091000_operation_pull_state`, #2439): partial index `operation_pull_state` (`type`,`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`).
     Partial index `operation_pull_created` (`lower(params->>'repo')`,`result->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.create_pull_request`.
     They serve the rows of each candidate pull request of a reused branch (`contexts.store.pull_of_branch`); `result` of `github.get_pull_request` keeps `state`, and of `github.get_issue` `state` and `pull_request`, in plaintext for it.
-    Runner migration `20261230062000_operation_pull_branch` (#4461): partial index `operation_pull_branch` (`lower(params->>'repo')`, the branch a row names: `params->>'head'` of `github.create_pull_request`, `result->'head'->>'ref'` of `github.get_pull_request`, `result->>'branch'` of `github.merge_base`, `contexts.store.BRANCH_OF`) WHERE `state` = `succeeded` AND `type` IN (those three), the candidates of a branch.
+    Runner migration `20261230062000_operation_pull_branch` (#4461): partial index `operation_pull_branch` (`lower(params->>'repo')`, the branch a row names, `contexts.store.BRANCH_OF`) WHERE `state` = `succeeded` AND `type` IN (`github.create_pull_request`,`github.get_pull_request`,`github.merge_base`), the candidates of a branch.
+    The branch is `params->>'head'` of a creation, `result->'head'->>'ref'` of a read and `result->>'branch'` of a merge preparation.
     Partial index `operation_pull_prepared` (`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.merge_base`, the merge preparations of a candidate.
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`

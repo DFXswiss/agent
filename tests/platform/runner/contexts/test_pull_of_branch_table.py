@@ -675,96 +675,142 @@ async def _develop(
     return None if row is None else int(row[0])
 
 
+@dataclass
+class Tally:
+    """What the run found: the wrong answers, the named cases, the liveness counts and develop's comparison."""
+
+    wrong: list[str] = field(default_factory=list)
+    seen: Counter[str] = field(default_factory=Counter)
+    lost: dict[str, Counter[str]] = field(default_factory=lambda: {"timed": Counter(), "core": Counter()})
+    develop_right: Counter[str] = field(default_factory=Counter)
+    unexplained: list[str] = field(default_factory=list)
+    right_ones: int = 0
+    with_truth: int = 0
+    cleared: int = 0
+
+    def judge(self, write: Write, answer: Pull | None) -> None:
+        """The rule's answer for `write`, judged by the truth (module docstring)."""
+        right = truth(write.world, write.written, write.at)
+        if right is not None and _branched(write, right):
+            self.with_truth += 1
+            self.right_ones += answer is right
+        if clear(write, right):
+            self.cleared += 1
+            if answer is not right:
+                self.wrong.append("clear: " + described(write, answer, right))
+        if answer is None or answer is right:
+            return
+        excused = excuses(write, answer, right)
+        self.seen.update(excused)
+        if not excused:
+            self.wrong.append(described(write, answer, right))
+
+    def compare(self, write: Write, answer: Pull | None, mode: str, old: Pull | None) -> None:
+        """Develop's answer `old` in `mode`: a write it links rightly and the rule does not, with its named case."""
+        right = truth(write.world, write.written, write.at)
+        if right is None or old is not right:
+            return
+        self.develop_right[mode] += 1
+        if answer is right:
+            return
+        named = _right_missed(write, right) if answer is None else excuses(write, answer, right)
+        self.lost[mode].update(named or {"unexplained"})
+        if not named:
+            self.unexplained.append(f"{mode}: " + described(write, answer, right))
+
+
+def _writes() -> list[Write]:
+    writes: list[Write] = []
+    for seed in range(WORLDS):
+        rng = random.Random(seed)
+        world = make_world(rng)
+        for _write in range(WRITES):
+            write = draw_write(rng, world, len(writes))
+            if write is not None:
+                writes.append(write)
+    return writes
+
+
+async def _stored(ck: Any, writes: list[Write], start: datetime) -> None:
+    """Every row the device knows of each write's world, with the outcomes of its creations."""
+    rows = [row for write in writes for row in write.rows]
+    inserts = [
+        (
+            row.id,
+            session_id(1),
+            row.task,
+            WG,
+            ORG,
+            row.kind,
+            Jsonb(row.params),
+            Jsonb(row.result),
+            start + timedelta(seconds=row.at),
+        )
+        for row in rows
+        if row.kind != "outcome"
+    ]
+    outcomes = [
+        (row.outcome_of, row.params["outcome"], *[start + timedelta(seconds=row.at)] * 2)
+        for row in rows
+        if row.kind == "outcome"
+    ]
+    async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+        await cur.executemany(INSERT, inserts)
+        await cur.executemany(OUTCOME, outcomes)
+
+
+async def _answers(conn: AsyncConnection[Any], write: Write, asked: dict[str, Any]) -> dict[str, Pull | None]:
+    """The rule's answer (`rule`) and develop's in both modes, each first by the task's rows, then by the others'."""
+    found: dict[str, Pull | None] = {}
+    number = await store.pull_of_branch(conn, write.task, REPO, write.branch, others=False, **asked)
+    if number is None:
+        number = await store.pull_of_branch(conn, write.task, REPO, write.branch, others=True, **asked)
+    found["rule"] = None if number is None else write.pull(number)
+    for mode, timed in (("timed", True), ("core", False)):
+        old = await _develop(conn, write.task, write.branch, asked, others=False, timed=timed)
+        if old is None:
+            old = await _develop(conn, write.task, write.branch, asked, others=True, timed=timed)
+        found[mode] = None if old is None else write.pull(old)
+    return found
+
+
 def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apart(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         start = ck.contexts.now() - timedelta(days=1)
-        writes: list[Write] = []
-        for seed in range(WORLDS):
-            rng = random.Random(seed)
-            world = make_world(rng)
-            for _write in range(WRITES):
-                write = draw_write(rng, world, len(writes))
-                if write is not None:
-                    writes.append(write)
-
-        def when(at: float) -> datetime:
-            return start + timedelta(seconds=at)
-
-        rows = [row for write in writes for row in write.rows]
-        inserts = [
-            (row.id, session_id(1), row.task, WG, ORG, row.kind, Jsonb(row.params), Jsonb(row.result), when(row.at))
-            for row in rows
-            if row.kind != "outcome"
-        ]
-        outcomes = [
-            (row.outcome_of, row.params["outcome"], when(row.at), when(row.at)) for row in rows if row.kind == "outcome"
-        ]
-        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
-            await cur.executemany(INSERT, inserts)
-            await cur.executemany(OUTCOME, outcomes)
-        wrong: list[str] = []
-        seen: Counter[str] = Counter()
-        lost: dict[str, Counter[str]] = {"timed": Counter(), "core": Counter()}
-        unexplained: list[str] = []
-        right_ones = with_truth = cleared = 0
-        develop_right = {"timed": 0, "core": 0}
+        writes = _writes()
+        await _stored(ck, writes, start)
+        tally = Tally()
         async with ck.contexts.sessions.transaction() as conn:
             for write in writes:
                 asked: dict[str, Any] = {
-                    "at": when(write.at),
+                    "at": start + timedelta(seconds=write.at),
                     "head_repo": write.moved,
                     "head_repo_id": write.write_id,
                     "head_repo_kept": write.kept,
                 }
-                number = await store.pull_of_branch(conn, write.task, REPO, write.branch, others=False, **asked)
-                if number is None:
-                    number = await store.pull_of_branch(conn, write.task, REPO, write.branch, others=True, **asked)
-                answer = None if number is None else write.pull(number)
-                right = truth(write.world, write.written, write.at)
-                for mode, timed in (("timed", True), ("core", False)):
-                    old = await _develop(conn, write.task, write.branch, asked, others=False, timed=timed)
-                    if old is None:
-                        old = await _develop(conn, write.task, write.branch, asked, others=True, timed=timed)
-                    if right is None or old is None or write.pull(old) is not right:
-                        continue
-                    develop_right[mode] += 1
-                    if answer is right:
-                        continue
-                    named = _right_missed(write, right) if answer is None else excuses(write, answer, right)
-                    lost[mode].update(named or {"unexplained"})
-                    if not named:
-                        unexplained.append(f"{mode}: " + described(write, answer, right))
-                if right is not None and _branched(write, right):
-                    with_truth += 1
-                    right_ones += answer is right
-                if clear(write, right):
-                    cleared += 1
-                    if answer is not right:
-                        wrong.append("clear: " + described(write, answer, right))
-                if answer is None or answer is right:
-                    continue
-                excused = excuses(write, answer, right)
-                seen.update(excused)
-                if not excused:
-                    wrong.append(described(write, answer, right))
-        stats = f"{len(writes)} writes, {with_truth} with a known truth, {right_ones} right, {cleared} clear; {seen}"
+                found = await _answers(conn, write, asked)
+                tally.judge(write, found["rule"])
+                for mode in ("timed", "core"):
+                    tally.compare(write, found["rule"], mode, found[mode])
+        stats = (
+            f"{len(writes)} writes, {tally.with_truth} with a known truth, {tally.right_ones} right,"
+            f" {tally.cleared} clear; {tally.seen}"
+        )
         print(stats)
         for mode in ("timed", "core"):
-            print(
-                f"develop {mode}: {develop_right[mode]} right, of them not right now: {sum(lost[mode].values())}"
-                f" {dict(lost[mode])}"
-            )
-        for item in unexplained[:10]:
+            lost = tally.lost[mode]
+            print(f"develop {mode}: {tally.develop_right[mode]} right, not right now {lost.total()}: {dict(lost)}")
+        for item in tally.unexplained[:10]:
             print("develop only:", item)
-        for item in wrong[:5]:
+        for item in tally.wrong[:5]:
             print("wrong:", item)
-        assert len(wrong) == 0, stats
+        assert len(tally.wrong) == 0, stats
         assert len(writes) > 1000, stats
-        assert cleared > 5, stats
-        assert right_ones >= FLOOR * with_truth, stats
-        assert set(seen) <= set(CATEGORIES), stats
-        assert all(set(found) <= set(DEVELOP_CLASSES) for found in lost.values()), lost
+        assert tally.cleared > 5, stats
+        assert tally.right_ones >= FLOOR * tally.with_truth, stats
+        assert set(tally.seen) <= set(CATEGORIES), stats
+        assert all(set(found) <= set(DEVELOP_CLASSES) for found in tally.lost.values()), tally.lost
 
     run(rig, body)
 

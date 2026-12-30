@@ -151,12 +151,14 @@ after the wait, for those of other tasks, in the core repositories and outside t
 requests outside them on or off (`contexts.store.pull_of_branch`):
 
 - A candidate is a pull request an operation of the scope names with the branch (opened, read, merged into); it is
-  judged with every row of the device that names it, of any task. Rows of one number with two immutable IDs of a pull
-  request (a repository made anew numbers from 1 again) are two pull requests, never one.
+  judged with every row of the device that names it, of any task.
+  Rows of one number with two immutable IDs of a pull request (a repository made anew numbers from 1 again) are two
+  pull requests, never one.
 - Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
   unless the device itself made it open again later (its reopening, a merge preparation, which GitHub refuses for a
   closed pull request, or a creation that found it open); such a one counts as opened then.
 - First the candidates that could be open at the push: the newest row of the scope at or before it; then those
   opened after it, the one opened first.
 - The repository of the head only excludes (an ID or a name of another repository); a pull request of which nothing
-  of the head is known counts only while no candidate fits by an ID or a name. A commit decides nothing.
+  of the head is known counts only while no candidate fits by an ID or a name.
+  A commit decides nothing.

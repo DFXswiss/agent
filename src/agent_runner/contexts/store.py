@@ -969,6 +969,7 @@ def _judged(
     before = [item for item in seen if item[0] <= at]
     newest = max(before, key=lambda item: (item[0], item[1])) if before else None
     after = [row.at for row in named if row.at > at]
+    start: datetime | None
     if newest is not None and not newest[1]:
         reopened = [moment for moment, is_open, made in seen if moment > at and is_open and made]
         if not reopened:
