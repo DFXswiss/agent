@@ -169,15 +169,16 @@ DUE_OUTSIDE: LiteralString = (
     " FROM hub.pull_record_pull p CROSS JOIN LATERAL "
     + _OPEN.replace("{pull}", "y.pull_id = p.id")
     + f" WHERE p.org_id = %(org)s AND {outside.HEAD_NAMED} > %(since)s AND p.state IS DISTINCT FROM 'merged'"
-    f" AND (p.head_seen_at IS NULL OR p.head_seen_at <= {outside.HEAD_NAMED})"
+    f" AND NOT ({outside.ALONE})"
     " AND " + _CLEAN + " AND x.head_sha <> p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.core_repo r"
     " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL) AND"
     + _UNCOMPARED.replace("{pull}", "c.pull_id = p.id").replace("{head}", "p.head_sha")
     + " ORDER BY x.at DESC, p.number DESC, x.run LIMIT %(limit)s"
 )
 """The runs to compare outside the core repositories: the rows of the organization whose head a registration or the
-hub's own read named since `since` (`outside.HEAD_NAMED`, index `pull_record_pull_head_named`; `head_seen_at` newer than
-it: a session's read alone named it), their records by `pull_record_outside_by_pull`, the comparison by its key."""
+hub's own read named since `since` (`outside.HEAD_NAMED`, index `pull_record_pull_head_named`), none whose head a
+session's read alone names (`outside.ALONE`), their records by `pull_record_outside_by_pull`, the comparison by its
+key."""
 PENDING: LiteralString = (
     "SELECT x.run FROM hub.core_pull p CROSS JOIN LATERAL "
     + _OPEN.replace("{pull}", "y.repo_id = p.repo_id AND y.number = p.number")

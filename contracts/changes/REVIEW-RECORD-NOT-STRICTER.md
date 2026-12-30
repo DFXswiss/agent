@@ -27,8 +27,9 @@ A registration whose verdict waits for an observation of the hub is answered `50
 
 Hub:
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at`, `registered_at`, `noted_by`, `head_observed` and `head_observed_at` to `hub.pull_record_pull`.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at`, `left_read_at`, `registered_at`, `noted_by`, `head_observed` and `head_observed_at` to `hub.pull_record_pull`.
   They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when it accepted the newest one that named the head the row kept already, when the hub's own read moved the row to its head, and the operation of the newest registration.
+  The trigger `pull_record_pull_left` empties the first four in every write that changes the head, whichever version of the hub writes, and keeps their newest time in `left_read_at`, which only orders the reads.
   The trigger `pull_record_pull_observed` keeps the head and time of the hub's newest read that showed one in the last two when a later read empties `facts`, whichever version of the hub reads.
   `head_at` stays the time of the newest registration, so a registration that arrives after a read of its head still gives the row its task.
   While a session's read alone names the head, `registered_at` holds that time and `head_at` is 1970, so the hub before this change, after a rollback, compares no reviews of the row and reads nothing of GitHub for it.

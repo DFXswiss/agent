@@ -22,7 +22,9 @@ through the device API on a real PostgreSQL:
 - a registration that arrives after the hub read its head still gives the row its task, also on a row from before the
   migration and one the previous hub code wrote;
 - the previous hub code, after a rollback, reads nothing of GitHub for a head only a session's read named, and takes and
-  passes over the registrations of such a row as of any other.
+  passes over the registrations of such a row as of any other;
+- what a read said of a head goes with that head, whichever hub writes the next one, so a registration of a rollback's
+  delayed pushes is never held back by it (drawn histories: `test_records_head_histories.py`).
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -158,13 +160,15 @@ def test_the_read_of_the_session_moves_a_lagging_row_and_the_record_is_stored(op
 
 def test_the_head_of_a_sessions_read_is_the_devices_word_until_the_hub_reads(ops: Ops) -> None:
     """The hub cannot know what GitHub answered the session, so a misreported head has the trust of a registered push:
-    it never counts as the hub's own observation, and the hub's next read puts the row right."""
+    it never counts as the hub's own observation, which was one of the head before, and the hub's next read puts the row
+    right."""
     task, session = created(ops)
     [(own,)] = ops.desk.rows("SELECT head_read_at FROM hub.pull_record_pull")
+    assert own is not None
     ops.hub.clock.advance(GRACE_S)
     body = verdict(ops, session, **PULL, head_sha=NEWER, read=seen(ops, session, NEWER))
     assert told(ops.register(body).json()) == ACCEPTED
-    assert ops.desk.rows("SELECT head_read_at FROM hub.pull_record_pull") == [(own,)]
+    assert ops.desk.rows("SELECT head_read_at FROM hub.pull_record_pull") == [(None,)]
     ops.hub.clock.advance(1)
     due(ops)
     assert reads(ops, HEAD) == 1
@@ -931,6 +935,7 @@ EVIDENCE = {
     "head_read_at": "head_read_at = %(at)s",
     "head_seen_at": "head_seen_at = %(at)s",
     "head_confirmed_at": "head_confirmed_at = %(at)s",
+    "left_read_at": "left_read_at = %(at)s",
     "head_observed_at": "head_observed = 'x', head_observed_at = %(at)s",
     "a read that showed a head": """read_at = %(at)s, facts = '{"head_sha": "x"}'""",
     "a read that failed": "read_at = %(at)s",
@@ -1082,6 +1087,72 @@ def test_a_registration_of_the_previous_hub_is_the_newest_one_after_the_upgrade(
         )
     assert reads(ops, NEWER) == 1
     assert rows(ops) == [(REPO.lower(), 544, "f" * 40, other, 0, 0)]
+
+
+def test_a_registration_restores_the_true_head_the_previous_hub_took_away(ops: Ops) -> None:
+    """The App does not reach the repository. The registrations of a temporary push and of the push that restores the
+    head are late; both runs review the restored head meanwhile, by reads of the session. In a rollback the previous hub
+    applies the temporary push, and after the upgrade the other registration arrives. Red on the old state: the read
+    that had confirmed the restored head kept the temporary one, and nothing could correct it, since both runs were
+    recorded."""
+    task, session = created(ops, read=False)
+    observes(ops, None, state=outside_read.OUT_OF_SCOPE)
+    ops.hub.clock.advance(60)
+    done(ops, session, "github.push")
+    ended = ops.hub.clock()
+    ops.hub.clock.advance(60)
+    restored = done(ops, session, "github.push")
+    ops.hub.clock.advance(600)
+    for run in (1, 2):
+        read = seen(ops, session, HEAD)
+        assert told(ops.register(verdict(ops, session, **{**PULL, "run": run}, read=read)).json()) == ACCEPTED
+        assert confirmed(ops) == accepted(ops, read)
+        ops.hub.clock.advance(1)
+    previous(ops, session, NEWER, ended)
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    ops.hub.clock.advance(60)
+    pull = {"repo": REPO, "number": 544, "head_sha": HEAD}
+    assert involve(ops, session, restored, "pushed", pull=pull) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    answer = ops.fleet.client(ops.device).get(f"/v1/device/core-reviews/{REPO}/{HEAD}?number=544").json()
+    assert answer["pull"] == {"number": 544, "head_sha": HEAD}
+    assert (answer["review1"]["counts"], answer["review2"]["counts"]) == (True, True)
+
+
+OWN_TIMES = ("head_read_at", "head_seen_at", "head_confirmed_at", "head_moved_at")
+"""The times that say when a read named the head the row keeps, without naming it."""
+
+
+@pytest.mark.parametrize("by", ["previous hub", "registration", "session's read", "hub's read"])
+@pytest.mark.parametrize("time", OWN_TIMES)
+def test_every_time_of_a_head_goes_with_it_and_still_orders_the_reads(ops: Ops, time: str, by: str) -> None:
+    """Whoever writes the new head, in the same write: only what that write itself read is left, no read older than the
+    lost time moves the row back, and a later one does."""
+    _task, session = created(ops, read=False)
+    at = ops.hub.clock() + timedelta(seconds=GRACE_S)
+    ops.desk.execute(f"UPDATE hub.pull_record_pull SET {time} = %s", at)
+    ops.hub.clock.advance(GRACE_S + 1)
+    now = ops.hub.clock()
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    if by == "previous hub":
+        previous(ops, session, NEWER, at - timedelta(seconds=GRACE_S - 1))
+    elif by == "registration":
+        assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
+    elif by == "session's read":
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert outside.seen(connection, pull, NEWER, began=now)
+    else:
+        observes(ops, NEWER, statement=outside_read.WRITE)
+    [(head, *times)] = ops.desk.rows(f"SELECT head_sha, {', '.join(OWN_TIMES)} FROM hub.pull_record_pull")
+    assert head == NEWER
+    kept = {"session's read": {"head_seen_at"}, "hub's read": {"head_read_at", "head_moved_at"}}.get(by, set())
+    assert dict(zip(OWN_TIMES, times, strict=True)) == {name: now if name in kept else None for name in OWN_TIMES}
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        held = outside.held(connection, UUID(str(ops.desk.org)), REPO, 544)
+    assert held is not None
+    assert held.newest >= at
+    assert not held.moves(at)
+    assert held.moves(now + timedelta(seconds=GRACE_S))
 
 
 @pytest.mark.parametrize("why", ["another workgroup", "another key", "older than the tag"])

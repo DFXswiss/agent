@@ -21,7 +21,7 @@ Three refusals held it, while GitHub would have let an administrator act:
 | --- | --- | --- |
 | `not_core` for a review from a second task | `src/agent_hub/operations/review_records.py`, `_outside_refused` | an intended rule with a false text and no way past it: repaired here |
 | `stale_head` for the head GitHub showed | the same function; `src/agent_hub/records/outside.py`, `note` | a defect, only a registration moved the kept head: repaired here |
-| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: repaired in the second pull request of the same task, not here |
+| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: not repaired here, planned as a second pull request of the same task |
 
 The hub's reader read the pull request again and again, but it never took the head it read into the row the records are checked against.
 The text of the first refusal said that the hub keeps no row, although it kept one of another task.
@@ -52,18 +52,41 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 
 "Previous hub" is the hub code before this decision: it wrote the rows before the migration, runs beside this one during a deployment and again after a rollback.
 
+**The invariant:** a time of a read counts for the kept head only while it was written for exactly that `head_sha`, whichever version of the hub wrote the head since.
+
+One rule keeps it: the write that changes `head_sha` takes every time of a read that names no head of its own away from the row.
+The trigger `pull_record_pull_left` does it in the same row write, since it sees the old and the new `head_sha` of every writer.
+Only a time that this very write sets stays, because it belongs to the new head.
+The newest time taken away becomes `left_read_at`, which orders the reads among themselves and never keeps a registration from taking the head.
+The hub's newest read is no such time: it carries its SHA beside it, in `facts` or `head_observed`, and is compared with `head_sha` wherever it could keep the head.
+
 | Time in `hub.pull_record_pull` | This hub writes it | The previous hub writes it | Orders the reads |
 | --- | --- | --- | --- |
 | `head_at` | a registration; 1970 with a session's read that moves the row, until its own read of the head | a registration | yes, and a read counts only five minutes after it |
 | `registered_at` | the time of the newest registration, while a session's read alone names the head; null otherwise | the trigger `pull_record_pull_registered` empties it with a newer registration | yes, in the place of `head_at` |
 | `read_at` while `facts` names a head | its own read, when it ends | its own read, when it ends | yes |
 | `head_observed_at`, with the head in `head_observed` | the trigger `pull_record_pull_observed`, when a read without a head empties `facts` | the same trigger | yes |
-| `head_read_at` | its own read that named the kept head, with its start | never, it stays | yes, and it alone answers `stale_head` for an open pull request |
-| `head_seen_at` | a session's read that moved the row | never, it stays | yes |
-| `head_confirmed_at` | a session's read that named the kept head | never, it stays | yes |
-| `head_moved_at` | its own read that moved the row or first confirmed a session's head | never, it stays | no need: `head_read_at` or `head_seen_at` is as late |
+| `head_read_at` | its own read that named the kept head, with its start | the trigger empties it with a new head | yes, and it alone answers `stale_head` for an open pull request |
+| `head_seen_at` | a session's read that moved the row | the trigger empties it with a new head | yes |
+| `head_confirmed_at` | a session's read that named the kept head | the trigger empties it with a new head | yes |
+| `head_moved_at` | its own read that moved the row or first confirmed a session's head | the trigger empties it with a new head | no need: `head_read_at` is as late |
+| `left_read_at` | the trigger `pull_record_pull_left`, with a new head | the same trigger | yes, and that alone |
 | `read_at` while `facts` names no head | a read that failed or showed none | the same | no |
 | `created_at`, `updated_at`, `read_due_at` and the times of Ready, the light checks and the merge | with the change they name | the same | no, they do not say what GitHub showed |
+
+How the invariant holds for each, under the writes of both versions:
+
+| Evidence | Its head | A write of either hub changes `head_sha` | A write keeps `head_sha` |
+| --- | --- | --- | --- |
+| `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at` | the kept one | emptied, unless this write sets it for the new head | stays true |
+| `read_at` with `facts` | in `facts` | stays, and counts only where that head is the kept one | the same |
+| `head_observed_at` | `head_observed` | the same | the same |
+| `head_at` of 1970 with `registered_at` | the kept one, named by a session's read alone | only a session's read sets it; every other write ends it | ended by a registration it does not outweigh or the hub's read |
+| `left_read_at` | none | takes the newest time emptied | unchanged |
+
+The three triggers change only the row being written, before it is written, and run no statement, so none starts another or itself.
+They set different columns, so their order does not matter.
+`tests/platform/hub/contexts/test_records_head_histories.py` checks the invariant and the rules below after every step of drawn histories, with the statements of both versions.
 
 What an older observation that arrives late does beside newer evidence, by one rule in SQL (`outside._NEWEST`) and in Python (`Held.newest`):
 
@@ -73,6 +96,7 @@ What an older observation that arrives late does beside newer evidence, by one r
 | a read of either hub that showed the kept head | moves nothing | confirms nothing | moves nothing | gives the task, the head stays |
 | a read of either hub that showed another head | moves nothing | confirms nothing | moves nothing | gives the task and the head, the next read corrects it |
 | a session's read that moved or confirmed the row | moves nothing | confirms nothing | moves nothing | gives the task, the head stays |
+| any read of a head the row has left since (`left_read_at`) | moves nothing | confirms nothing | moves nothing | gives the task and the head |
 | a read that failed or showed no head | decided by the evidence before it | the same | the same | the same |
 
 The last column holds for registrations this hub writes; one the previous hub writes always takes the head (see the limits).
@@ -171,7 +195,8 @@ What can still be refused, and the step that works:
   A session's read accepted while the hub's was under way, a matter of seconds, is therefore taken for the older one: its verdict waits for the hub's next read, or a new read decides it.
 - Where a failed read of the previous hub emptied `facts` before the migration, the head it had shown before is not known any more and orders nothing.
 - A late registration the previous hub writes, during a rollback, takes the head whatever is newer, as that code always did.
-  It stays until this hub's next read or a fresh read of a session names another one.
+  It stays until a newer registration, this hub's next read or a fresh read of a session names another one.
+  The fresh read needs a verdict that stores a record, so it does not help where both runs are recorded at the true head already.
 - Every read of a pull request outside the core repositories writes one opaque row at the hub, also when it shows nothing new.
 - A stored record makes the row of its pull request due for the hub's scheduled read, as every record did before this decision (`records/store.py`, `OUTSIDE_COUNTS`).
 - The start of the platform's checks of such a pull request is not part of this decision.
@@ -183,9 +208,11 @@ What can still be refused, and the step that works:
 - Store the record when the wait ends, as a kind that counts once the hub keeps its head: it was built first and removed.
   Every reader and writer of records and heads then had to know a second kind of review, and an answer "stored" that decides nothing was easy to misread, while giving the verdict again costs the session one call.
 - Answer `stale_head` when the wait ends: the session would be told that its head is outdated, which the hub does not know.
-- Keep the time of a confirming read in `head_seen_at`: the comparison of earlier reviews would then wait for a head no session's read moved.
+- Keep the time of a confirming read in `head_seen_at`: the row would then say that a session's read moved it, which none did.
 - Take the time of the previous hub's read into `head_read_at`: it would answer `stale_head`, although nobody knows when that read began.
 - Leave `head_sha` at the earlier head while a session's read alone names a new one, and keep the new head in a column of its own: the previous hub would then take the new review for an earlier one and compare it with the head the row still names, which reads GitHub just the same.
+- Store the SHA beside each of the four times and compare it in every statement: every present and later statement would have to remember the comparison, while a time that is gone cannot be misread.
+- Empty the four times in this hub's statements: the previous hub's statement changes the head and knows none of them, which is how a read of one head came to keep another.
 - Take a session's read only where the hub cannot read the repository: a verdict at the true head of a quiet pull request would then wait up to half an hour for the hub's next read.
 - Keep the head a failed read empties in the hub's own statement: the previous hub's statement would still lose it, so a trigger keeps it for both.
 - Let a session's read make the comparison of earlier reviews due: a verdict would then make the hub read GitHub.

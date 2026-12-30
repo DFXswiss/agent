@@ -369,8 +369,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("event_expired",),
             ("prune_context_archive",),
             ("prune_expired_events",),
-            # the head and time of the hub's newest read that showed one (ADR-4405, migration
+            # what a read said of a head goes with that head (ADR-4405, migration
             # 20261229161742_pull_record_pull_head_read)
+            ("pull_record_pull_left",),
+            # the head and time of the hub's newest read that showed one (the same migration)
             ("pull_record_pull_observed",),
             # a registration of the hub before it is compared with the true time of the newest one (the same migration)
             ("pull_record_pull_registered",),
@@ -802,7 +804,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
-        "pull_record_pull_observed",  # migration 20261229161742_pull_record_pull_head_read
+        "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
+        "pull_record_pull_observed",
         "pull_record_pull_registered",
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
