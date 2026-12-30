@@ -4,10 +4,10 @@
 # holds the concurrency group of one light workflow on that branch with `cancel-in-progress: true`, so it cancels that
 # target's running or waiting run, and calls the next link: platform-static, platform-pr-check, then
 # ci-cancel-nothing.yml, whose one job is skipped by `if: false`. A job-level group shares its names with the
-# workflow-level groups of the targets (`<workflow name>-<ref>`). No job takes a runner: a job that calls a workflow runs on no runner itself, and only the skipped end
-# lists a check, so a pull request shows one row of the canceller instead of one per target. GitHub nests at most ten
-# workflows; the chain uses four. No job name is a required check. No heavy suite runs in the CI (ADR-4554), so the
-# canceller has none to cancel.
+# workflow-level groups of the targets (`<workflow name>-<ref>`). No job takes a runner: a job that calls a workflow
+# runs on no runner itself, and only the skipped end lists a check, so a pull request shows one row of the canceller
+# instead of one per target. GitHub nests at most ten workflows; the chain uses four. No job name is a required check.
+# No heavy suite runs in the CI (ADR-4554), so the canceller has none to cancel.
 #
 # A push to develop, staging or main, or to a branch of the merge queue (gh-readonly-queue/**, ADR-1458), starts no
 # run of this workflow at all (ADR-957, addendum): the push runs of the three branches are the light checks themselves

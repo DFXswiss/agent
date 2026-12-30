@@ -186,7 +186,7 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "534186ad76e2c960bef1e5e6fcd4d5d37037c66ec717cbb1b4779e00a9307725",
-    f"{WF}ci-cancel.yml": "7c0a38bcb40f5e941d9e3a4c34391b282c3a2734091b17dcc0f26c29ffddafea",
+    f"{WF}ci-cancel.yml": "12d32ba08a6b395dd4f7bbc5b89013b67ba25bf8ec059d1efa434fa9d938887d",
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
