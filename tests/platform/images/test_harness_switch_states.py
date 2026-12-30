@@ -48,7 +48,7 @@ WORDS: dict[str, tuple[str, ...]] = {
     "pull_records_all_repositories": ("the organization does not list",),
     "finding_classes": ("merge_blocker", "merge blocker", "task_todo", "hint"),
     "task_todos": ("to-do", "task.todo_", "reopens"),
-    "hub_self_merge": ("no auto-merge class is needed", "not_admin", "review 1 and green checks alone decide"),
+    "hub_self_merge": ("no auto-merge class is needed", "not_admin", "review 1 and green checks decide"),
     "pull_records_outside_hub": ("guard_sets_ready", "pr-guard.json"),
 }
 """The words that belong to the rule of a switch: they stand in no text while it is off."""
@@ -146,6 +146,8 @@ SETTING = ("whether the hub waits for review 2", "a setting of the organization"
 """What the entry of `github.merge` says of the setting when the hub merges (ADR-1153, amendment of 2026-12-26)."""
 POINTER = "lets review 2 follow the merge (entry of `github.merge`)"
 """The sentence of the topic `merge` that sends a session to that entry."""
+SECTION = '`docs/a38.md` of dfxswiss/agent, "which reviews ready and a merge need"'
+"""The one place that says which reviews Ready and a merge need; every text on them names it."""
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -161,9 +163,22 @@ def test_the_setting_when_the_hub_merges_is_stated_only_while_the_hub_merges_by_
         entry, topic = found["entry"].lower(), found["topic"].lower()
         assert [words in entry for words in SETTING] == [on and bool(entry)] * len(SETTING), session
         assert (POINTER in topic) is (on and bool(topic)), session
+        assert (SECTION in entry, SECTION in topic) == (on and bool(entry), on and bool(topic)), session
         seen["entry"] += bool(entry)
         seen["topic"] += bool(topic)
     assert all(seen.values()), seen
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_topic_of_the_reviews_names_the_section_and_no_rule_of_the_switch(
+    topics: dict[str, str], state: str
+) -> None:
+    """Every session reads the topic `reviews`, also while `hub_self_merge` is off and Review 2 never follows a merge:
+    it names the section and leaves that rule to the block of the topic `merge`."""
+    for session, found in read({"reviews": topics["reviews"]}, STATES[state]).items():
+        text = found["reviews"].lower()
+        assert SECTION in text, session
+        assert "follow the merge" not in text, session
 
 
 @pytest.mark.parametrize("state", STATES)

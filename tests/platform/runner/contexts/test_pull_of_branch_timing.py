@@ -8,14 +8,20 @@ type - `github.update_issue`, `github.get_pull_request`, `github.get_issue`, `gi
 `github.merge_base` (one in seven: several thousand merge preparations) that name a pull request, and other operations
 beside them. Then the measured branch: `CANDIDATES` open pull requests of it (#9001 onward), each opened by the task,
 read twice and prepared for its merge once - the merge preparation of every tenth by another task -, and #9000, opened
-on it earlier and closed.
+on it earlier and closed. Then the concentration of Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the
+measured branch, the task's newest candidate, half of them without the ID of its head's repository. Then the spread of
+Review 1 of #4532 (`SPREAD`): for 1, 5, 10, 20 and 40 tasks, with 2,000 and with 60,000 rows each, one pull request
+of a branch of its own whose rows those tasks made in `CLASSES` classes each, most of them placed by time; and with
+60,000 rows 20 tasks and 10 creations, 10 tasks and 50, 40 tasks and 10 (the opening and adoptions among the rows).
 
 Measured, `ROUNDS` times each: the call of `pull_of_branch` of the task, which names its newest pull request, and the
-one with `others`, which names the newest one another task prepared; every statement of each at most `BOUND_MS`. The
+one with `others`, which names the newest one another task prepared, and both calls of each spread branch; every
+statement of each at most `BOUND_MS`. The
 plan of every statement reads `runner.operation` by index alone (no `Seq Scan` of it): the candidates by the index
-`operation_pull_branch` of runner migration `20261230062000_operation_pull_branch`, their rows by
-`operation_pull_created`, `operation_pull_state` (migration `20261224091000_operation_pull_state`) and
-`operation_pull_prepared`. The test marked `timing` holds the bound, in a measuring run of the response times
+`operation_pull_named` of runner migration `20261230131500_operation_pull_seen`, their rows by
+`operation_pull_created` (migration `20261224091000_operation_pull_state`) and `operation_pull_seen`, the concentrated
+number as its classes and stretches of time by `operation_pull_seen`. The test marked `timing` holds the bound, in a
+measuring run of the response times
 (`-p response_times_recorder`). The test of every run (ADR-3753) judges the same answers and plans on the smaller
 volume `PLANNED`, no time."""
 
@@ -41,8 +47,27 @@ ROWS = 200_000
 REPOS = 20
 NUMBERS = 2_000
 CANDIDATES = 300
+CONCENTRATED = 200_000
 ROUNDS = 20
-PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "CANDIDATES": 60, "ROUNDS": 1}
+SPREAD = (
+    *((tasks, reads, 1) for reads in (2_000, 60_000) for tasks in (1, 5, 10, 20, 40)),
+    (20, 60_000, 10),
+    (10, 60_000, 50),
+    (40, 60_000, 10),
+)
+"""Review 1 of #4532: many tasks on one pull request, `(tasks, reads, creations)` - each its own branch and pull request
+with `reads` closings, reopenings, reads and merge preparations spread over `tasks` tasks in `CLASSES` classes each,
+opened once and adopted `creations - 1` times among them (Review 1 of #4532 at `ee9eb262`: 20 tasks and 10 creations,
+10 tasks and 50, 40 tasks and 10)."""
+CLASSES = 10
+PLANNED = {
+    "ROWS": 20_000,
+    "NUMBERS": 400,
+    "CANDIDATES": 60,
+    "CONCENTRATED": 2_000,
+    "ROUNDS": 1,
+    "SPREAD": ((1, 200, 1), (5, 400, 4)),
+}
 """The volume of the test of every run, whose plans must meet the same conditions (`_by_index`)."""
 BOUND_MS = maximum.DEFAULT_MS
 BRANCH = "measured/reused"
@@ -81,7 +106,65 @@ MEASURED = (
 )
 """The open candidates of the measured branch (module docstring), one after the other: each opened, read twice and
 prepared for its merge."""
-INDEXES = ("operation_pull_branch", "operation_pull_created", "operation_pull_state", "operation_pull_prepared")
+CONCENTRATE = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid, %(task)s::uuid, %(wg)s::uuid, %(org)s::uuid,"
+    " 'github.get_pull_request', 'succeeded', jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int),"
+    " jsonb_build_object('head', jsonb_build_object('ref', %(branch)s::text), 'state', 'open',"
+    " 'head_repo_id', CASE WHEN mod(i, 2) = 0 THEN %(head)s::bigint END),"
+    " %(start)s::timestamptz + make_interval(secs => i * 0.002)"
+    " FROM generate_series(1, %(concentrated)s) AS i"
+)
+"""Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the measured branch, the task's newest candidate,
+after its opening and before the measured moment; every second one without the ID of its head's repository, so both
+reads of the classes run (`store._reduced`)."""
+SPREAD_ROWS = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid,"
+    " (CASE WHEN k = 0 THEN %(task)s::uuid ELSE md5(%(branch)s || '/' || k)::uuid END), %(wg)s::uuid, %(org)s::uuid,"
+    " (ARRAY['github.get_pull_request', 'github.get_pull_request', 'github.get_pull_request',"
+    " 'github.get_pull_request', 'github.get_issue', 'github.get_issue', 'github.update_issue', 'github.update_issue',"
+    " 'github.merge_base', 'github.merge_base'])[c + 1], 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int) || CASE WHEN c IN (6, 7)"
+    " THEN jsonb_build_object('state', CASE WHEN c = 6 THEN 'open' ELSE 'closed' END) ELSE '{}'::jsonb END,"
+    " CASE WHEN c < 4 THEN jsonb_build_object('head', jsonb_build_object('ref', %(branch)s::text),"
+    " 'state', CASE WHEN c < 2 THEN 'open' ELSE 'closed' END)"
+    " WHEN c < 6 THEN jsonb_build_object('pull_request', true, 'state', CASE WHEN c = 4 THEN 'open' ELSE 'closed' END)"
+    " WHEN c < 8 THEN '{}'::jsonb ELSE jsonb_build_object('branch', %(branch)s::text, 'up_to_date', false) END"
+    " || CASE WHEN c IN (0, 2, 8) THEN jsonb_build_object('head_repo_id', %(head)s::bigint) ELSE '{}'::jsonb END,"
+    " %(start)s::timestamptz + make_interval(secs => i * 0.005)"
+    " FROM (SELECT i, mod(i, %(tasks)s) AS k, mod(i / %(tasks)s, %(classes)s) AS c"
+    " FROM generate_series(1, %(reads)s) AS i) spread"
+)
+"""Review 1 of #4532: `reads` rows of ONE pull request of its own branch, row `i` by task `i mod tasks` (the first the
+measured task) in class `(i / tasks) mod CLASSES`: reads of the branch open or closed, with and without the ID of its
+head's repository, `github.get_issue` open or closed, closings and reopenings, merge preparations with and without the
+ID - so 7 of the 10 classes of each task are placed by time (`store._reduced`)."""
+SPREAD_ENDS = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " VALUES (gen_random_uuid(), %(session)s, %(task)s, %(wg)s, %(org)s, 'github.create_pull_request', 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'head', %(branch)s::text),"
+    " jsonb_build_object('number', %(number)s::int, 'id', 80000 + %(number)s::int, 'head_repo_id', %(head)s::bigint),"
+    " %(start)s), (gen_random_uuid(), %(session)s, %(task)s, %(wg)s, %(org)s, 'github.get_pull_request', 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int),"
+    " jsonb_build_object('head', jsonb_build_object('ref', %(branch)s::text), 'state', 'open',"
+    " 'head_repo_id', %(head)s::bigint), %(start)s::timestamptz + make_interval(secs => (%(reads)s + 1) * 0.005))"
+)
+"""The pull request's opening by the measured task before its rows, and a read of it open after them."""
+SPREAD_ADOPTIONS = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid,"
+    " (CASE WHEN mod(j, %(tasks)s) = 0 THEN %(task)s::uuid ELSE md5(%(branch)s || '/' || mod(j, %(tasks)s))::uuid END),"
+    " %(wg)s::uuid, %(org)s::uuid, 'github.create_pull_request', 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'head', %(branch)s::text, 'base', 'develop'),"
+    " jsonb_build_object('number', %(number)s::int, 'id', 80000 + %(number)s::int, 'head_repo_id', %(head)s::bigint,"
+    " 'existing', %(existing)s::boolean),"
+    " %(start)s::timestamptz + make_interval(secs => j * %(reads)s * 0.005 / %(creations)s)"
+    " FROM generate_series(1, %(creations)s - 1) AS j"
+)
+"""Review 1 of #4532 at `ee9eb262`: the creations after the opening, spread evenly among the rows, adoption `j` by task
+`j mod tasks` (`existing`: they found the pull request open)."""
+INDEXES = ("operation_pull_named", "operation_pull_created", "operation_pull_seen")
 
 
 class Explaining:
@@ -130,10 +213,41 @@ async def seed(ck: Any, now: datetime) -> None:
         )
         measured = {"branch": BRANCH, "candidates": CANDIDATES, "start": now - timedelta(seconds=4 * CANDIDATES + 600)}
         await conn.execute(MEASURED, {**seeded, **measured})
+        concentrated = {
+            "branch": BRANCH,
+            "number": 9000 + CANDIDATES,
+            "concentrated": CONCENTRATED,
+            "start": now - timedelta(seconds=500),
+        }
+        await conn.execute(CONCENTRATE, {**seeded, **concentrated})
+        for index, (tasks, reads, creations) in enumerate(SPREAD):
+            spread = {
+                "branch": spread_branch(tasks, reads, creations),
+                "number": SPREAD_NUMBER + index,
+                "tasks": tasks,
+                "reads": reads,
+                "creations": creations,
+                "existing": True,
+                "classes": CLASSES,
+                "start": now - timedelta(seconds=reads * 0.005 + 60),
+            }
+            await conn.execute(SPREAD_ENDS, {**seeded, **spread})
+            await conn.execute(SPREAD_ROWS, {**seeded, **spread})
+            await conn.execute(SPREAD_ADOPTIONS, {**seeded, **spread})
         await conn.execute("ANALYZE runner.operation")
 
 
-async def measure(ck: Any, now: datetime, *, others: bool, explain: bool = False) -> tuple[set[int | None], Explaining]:
+SPREAD_NUMBER = 30_000
+"""The number of the pull request of the first `SPREAD` case; the next ones follow it."""
+
+
+def spread_branch(tasks: int, reads: int, creations: int) -> str:
+    return f"spread/{tasks}/{reads}/{creations}"
+
+
+async def measure(
+    ck: Any, now: datetime, *, others: bool, explain: bool = False, branch: str = BRANCH
+) -> tuple[set[int | None], Explaining]:
     """`ROUNDS` calls of `pull_of_branch` (for the measured task, or with `others`), every statement timed."""
     found: set[int | None] = set()
     explaining: Explaining | None = None
@@ -142,7 +256,7 @@ async def measure(ck: Any, now: datetime, *, others: bool, explain: bool = False
             current = Explaining(conn, explain=explain)
             found.add(
                 await store.pull_of_branch(
-                    cast(Any, current), TASK, REPO, BRANCH, at=now, others=others, head_repo=REPO, head_repo_id=UP
+                    cast(Any, current), TASK, REPO, branch, at=now, others=others, head_repo=REPO, head_repo_id=UP
                 )
             )
             if explaining is None:
@@ -154,14 +268,17 @@ async def measure(ck: Any, now: datetime, *, others: bool, explain: bool = False
 
 
 def _by_index(plans: list[str]) -> None:
-    """Both statements read `runner.operation` by index alone: the candidates by `operation_pull_branch`, their rows by
-    the three indexes of the numbers (`INDEXES`), never a `Seq Scan` of it."""
-    assert len(plans) == 2, plans
+    """Every statement reads `runner.operation` by index alone, never a `Seq Scan` of it: the candidates by
+    `operation_pull_named`, their rows by `operation_pull_created` and `operation_pull_seen`, and the concentrated
+    number (more than `store.ENOUGH` rows) as its classes and stretches by `operation_pull_seen` (three statements)."""
+    assert len(plans) == 5, plans
     for plan in plans:
         assert "Seq Scan on operation" not in plan, plan
-    assert "operation_pull_branch" in plans[0], plans[0]
+    assert INDEXES[0] in plans[0], plans[0]
     for index in INDEXES[1:]:
         assert index in plans[1], plans[1]
+    for plan in plans[2:]:
+        assert INDEXES[2] in plan, plan
 
 
 def _found(rig: Rig) -> dict[str, list[float]]:
@@ -176,10 +293,20 @@ def _found(rig: Rig) -> dict[str, list[float]]:
         newest_other = 9000 + max(n for n in range(1, CANDIDATES + 1) if n % 10 == 0)
         for others, expected in ((False, 9000 + CANDIDATES), (True, newest_other)):
             found, timed = await measure(ck, now, others=others)
+            print(f"pull_of_branch others={others}: {len(timed.took)} statements, slowest {max(timed.took):.1f} ms")
             assert found == {expected}, found
             times["others" if others else "own"] = timed.took
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
-            _by_index(explained.plans[:2])
+            _by_index(explained.plans[:5])
+        for index, (tasks, reads, creations) in enumerate(SPREAD):
+            branch = spread_branch(tasks, reads, creations)
+            for others in (False, True):
+                found, timed = await measure(ck, now, others=others, branch=branch)
+                wanted = None if others and tasks == 1 else SPREAD_NUMBER + index
+                assert found == {wanted}, (branch, others, found)
+                times[f"{branch} {'others' if others else 'own'}"] = timed.took
+            _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
+            _by_index(explained.plans[:5])
 
     run(rig, body)
     return times
@@ -194,7 +321,17 @@ def test_the_pull_request_of_a_reused_branch_is_read_by_its_indexes(rig: Rig, mo
 @pytest.mark.timing
 def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
     times = _found(rig)
+    print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
     print(f"pull_of_branch: {ROUNDS} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
-    assert max(times["own"]) <= BOUND_MS, times["own"]
-    assert max(times["others"]) <= BOUND_MS, times["others"]
+    for tasks, reads, creations in SPREAD:
+        branch = spread_branch(tasks, reads, creations)
+        own, others = times[f"{branch} own"], times[f"{branch} others"]
+        each = [round(max(own[place :: len(own) // ROUNDS]), 1) for place in range(len(own) // ROUNDS)]
+        print(
+            f"pull_of_branch spread: {tasks} tasks x {CLASSES} classes, {reads} reads, {creations} creations:"
+            f" slowest own {max(own):.1f} ms (per statement {each}), others {max(others):.1f} ms,"
+            f" {len(own) + len(others)} statements"
+        )
+    for name, took in times.items():
+        assert max(took) <= BOUND_MS, (name, took)

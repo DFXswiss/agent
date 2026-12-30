@@ -1217,7 +1217,7 @@ def test_a_head_that_cannot_be_read_is_pending(tmp_path: Path) -> None:
 
 
 def test_a_missing_or_old_measurement_holds_the_gate(tmp_path: Path) -> None:
-    text = "Response times: 0 ignored, 1 not measured, 2 too old; oldest 2026-12-01T00:00Z; 0 over maximum"
+    text = "Response times: 0 over maximum; 0 ignored, 1 not measured, 2 too old; oldest 2026-12-01T00:00Z"
     red = {"code": 1, "verdict": {"verdict": "failed", "message": text}, "report": "# Response-time check: not passed"}
     run = run_release_gate(tmp_path, response=red)
     assert run.final(RESPONSE_CONTEXT) == "failure"
@@ -1560,7 +1560,7 @@ def sparse_checkout(into: Path) -> Path:
     ("row", "state", "text"),
     [
         (f"3.0,{in_hours(-1)},", "success", "All 1 routes measured within 72 h, 0 ignored; 0 over maximum"),
-        (f"3.0,{in_hours(-73)},", "failure", "Response times: 0 ignored, 1 too old; "),
+        (f"3.0,{in_hours(-73)},", "failure", "Response times: 0 over maximum; 0 ignored, 1 too old; "),
         (f"0,0,{in_hours(2)}", "success", "0 of 1 routes measured within 72 h, 1 ignored; 0 over maximum"),
     ],
     ids=["fresh", "too-old", "ignored"],

@@ -742,6 +742,46 @@ def test_a_row_that_came_back_takes_the_runs_of_other_branches(made: List, order
     assert made.time("a") == at(30)
 
 
+def test_a_row_that_came_back_without_a_run_holds_its_value_of_production(tmp_path: Path) -> None:
+    """As in every script that reads the list (ADR-3245 point 3): the nightly measuring run writes the value into the
+    CSV file with its old time, and without that the row would hold no run for good."""
+    made = Times(tmp_path)
+    base = made.held()
+    old = base["a"]
+    beside = made.file.with_name(TIMES.production)
+    assert TIMES.production == times.PRODUCTION
+
+    def value(ms: str, moment: str, until: str = "") -> None:
+        beside.write_text(f"endpoint,duration_ms,measured_at\na,{ms},{moment}{until}\n", encoding="utf-8")
+
+    without = {name: row for name, row in base.items() if name != "a"}
+    entries.write(TIMES, made.file, base, without, at(5))
+    value(*old[:2])
+    assert "a" not in made.held()  # gone is gone, whatever the values of production say
+    folder = entries.folder(made.file)
+    (folder / file(6)).write_text(text(TIMES, a=(*TIMES.never[:-1], entries.NEW)), encoding="utf-8")
+    assert made.held() == base
+    assert times.read(times.list_text(made.file)) == times.held_in(made.file)
+    value(old[0], old[1].replace(".000Z", "+00:00"), f",{UNTIL}")  # one time in two forms, and no ignore of its own
+    assert made.held() == base
+    for ms, moment in (("5.1", old[1]), (old[0], ran(1)[0])):
+        value(ms, moment)
+        assert made.held()["a"] == TIMES.never
+    beside.unlink()
+    assert made.held()["a"] == TIMES.never
+    # an ignored time and a run count as in every other row, and no entry the row needs is tidied away
+    value(*old[:2])
+    made.ignore("a", UNTIL, 7)
+    assert made.held()["a"] == (*old[:2], UNTIL)
+    kept = entries.held(made.file)
+    assert entries.superseded(TIMES, base, kept, production={"a": old}) == []
+    made.renew("a", 10)
+    assert made.held()["a"][:2] == ("7.0", times.written(at(10)))
+    beside.write_text('"', encoding="utf-8")
+    with pytest.raises(ValueError, match="no readable CSV of endpoint rows"):
+        made.held()
+
+
 def test_a_row_of_a_wrong_clock_in_the_list_file_goes_for_good(tmp_path: Path) -> None:
     place, base = tmp_path / "list.csv", {"a": ran(10**6)}
     entries.write(TESTS, place, base, {"a": ran(5)}, at(6))

@@ -212,27 +212,27 @@ def test_an_end_beyond_its_lane_ends_its_own_transfer_alone(faulty: str) -> None
 
 
 def test_the_calls_have_places_of_their_own_and_leave_room_for_the_other_role() -> None:
-    """Twelve sources of calls fill their role; the socket still joins four streams as a target and still holds the
-    four ends of placed runs, and each further end is refused `busy`."""
+    """48 sources of calls - the VMs in use of one device's sessions - fill their role; the socket still joins 16
+    streams as a target and still holds the four ends of placed runs, and each further end is refused `busy`."""
 
     async def body(net: Net) -> None:
         device, wire = net.device(1)
         await wire.read()
-        for number in range(1, 14):
+        for number in range(1, 50):
             await net.send(device, "run.open", number, "source", stream.CALLS)
-        for number in range(21, 26):
+        for number in range(101, 118):
             await net.send(device, "run.open", number, "target", stream.CALLS)
-        for number in range(31, 36):
+        for number in range(201, 206):
             await net.send(device, "run.open", number, "source")
         await settle()
         assert [(frame["placement"], frame["reason"]) for frame in wire.got] == [
-            (str(placement(number)), "busy") for number in (13, 25, 35)
+            (str(placement(number)), "busy") for number in (49, 117, 205)
         ]
         await net.send(device, "run.close", 1, "source", stream.CALLS)  # a place that is free is given again
-        await net.send(device, "run.open", 13, "source", stream.CALLS)
+        await net.send(device, "run.open", 49, "source", stream.CALLS)
         await settle()
         assert len(wire.got) == 3
-        assert len(net.channels.ends) == 20
+        assert len(net.channels.ends) == 68
 
     run(body)
 

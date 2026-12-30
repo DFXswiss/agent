@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -30,10 +30,13 @@ GIVE_UP = timedelta(hours=1)
 ROOM_AFTER = timedelta(seconds=60)
 """How long a check waits for a device before its status says so."""
 HEADS = 500
+"""The heads one read looks at. A pass goes on until it has seen every one, so heads without a change never hide a later
+one that has one."""
 _DUE = (
     "SELECT h.id, h.org_id::text, h.task_id::text, r.full_name, h.head_sha, h.digest, h.invalid, h.state, h.reason,"
     " h.posted, h.post_after, h.ended_at FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
-    " WHERE h.settled_at IS NULL AND h.post_after <= %s ORDER BY h.post_after, h.id LIMIT %s"
+    " WHERE h.settled_at IS NULL AND h.post_after <= %s AND (h.post_after, h.id) > (%s, %s)"
+    " ORDER BY h.post_after, h.id LIMIT %s"
 )
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
@@ -145,8 +148,12 @@ WRITER: list[Any] = [StatusWriter()]
 """The job's writer (tests set a double)."""
 
 
-def _due(connection: Any, now: datetime) -> list[tuple[Head, list[Check]]]:
-    heads = [Head(*row) for row in connection.execute(_DUE, (now, HEADS)).fetchall()]
+FIRST = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+
+
+def _due(connection: Any, now: datetime, after: tuple[datetime, UUID]) -> list[tuple[Head, list[Check]]]:
+    """The next heads behind `after`, the place of the last one seen."""
+    heads = [Head(*row) for row in connection.execute(_DUE, (now, *after, HEADS)).fetchall()]
     checks: dict[UUID, list[Check]] = {head.id: [] for head in heads}
     for row in connection.execute(_CHECKS, (list(checks),)).fetchall():
         checks[row[0]].append(Check(*row[1:]))
@@ -200,15 +207,19 @@ def _write(context: Any, head: Head, due: Sequence[Entry], now: datetime) -> int
 def write(context: Any) -> int:
     """One pass (module docstring); the number of statuses written."""
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
-    with transaction(context.pool) as connection:
-        due = _due(connection, now)
-    count = 0
-    for head, checks in due:
-        posted = _posted(head, checks)
-        wanted = [entry for entry in entries(head, checks, now, records=records) if posted[entry.check] != entry.text]
-        over = head.ended_at is not None and head.ended_at <= now - GIVE_UP
-        if wanted and not over:
-            count += _write(context, head, wanted, now)
-        elif head.state == "ended":
-            _settle(context, head)
-    return count
+    count, after = 0, FIRST
+    while True:
+        with transaction(context.pool) as connection:
+            due = _due(connection, now, after)
+        for head, checks in due:
+            posted = _posted(head, checks)
+            said = entries(head, checks, now, records=records)
+            wanted = [entry for entry in said if posted[entry.check] != entry.text]
+            over = head.ended_at is not None and head.ended_at <= now - GIVE_UP
+            if wanted and not over:
+                count += _write(context, head, wanted, now)
+            elif head.state == "ended":
+                _settle(context, head)
+        if len(due) < HEADS:
+            return count
+        after = due[-1][0].post_after, due[-1][0].id

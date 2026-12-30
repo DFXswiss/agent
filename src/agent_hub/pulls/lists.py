@@ -5,7 +5,8 @@ A core repository keeps one row per test run and one per endpoint in two CSV fil
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
 its ID is another one than the hub holds. A file may have a folder of entries beside it (`agent_hub.pulls.list_entries`,
 ADR-3245): the hub asks for the folder's tree ID as well, one ID stands for both (`identity`), and the list is the file
-with its entries.
+with its entries. So it does for the values of production beside a list of response times (`Spec.production`): a row
+that came back without a run holds its own, and the hub keeps nothing else of that file.
 
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
 - `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
@@ -115,16 +116,23 @@ class Spec:
         """The folder of the entries of the file, in the same way."""
         return self.expression.removesuffix(".csv")
 
+    @property
+    def production(self) -> str | None:
+        """The file with the values of production beside the file, in the same way; None for a list without one."""
+        name = FORMS[self.list].production
+        return None if name is None else f"{self.expression.rpartition('/')[0]}/{name}"
+
 
 @dataclass(frozen=True)
 class Wanted:
-    """A file still to read, with the ID GitHub named for it (`identity`), its blob ID when that is another one, and
-    the tree ID of its folder when it has one."""
+    """A file still to read, with the ID GitHub named for it (`identity`), its blob ID when that is another one, the
+    tree ID of its folder when it has one and the blob ID of its values of production when both are there."""
 
     spec: Spec
     sha: str
     blob: str | None = None
     tree: str | None = None
+    production: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,19 +164,22 @@ def specs(full_name: str | None, branches: Sequence[str]) -> tuple[Spec, ...]:
     return tuple(Spec(branch, name, paths[name]) for branch in BRANCHES if branch in branches for name in LISTS)
 
 
-def identity(blob: str | None, tree: str | None) -> str | None:
-    """The one ID of a file and the folder of its entries: the blob ID without a folder, None without the file."""
+def identity(blob: str | None, tree: str | None, production: str | None = None) -> str | None:
+    """The one ID of a file, the folder of its entries and its values of production: the blob ID without a folder,
+    where those values say nothing, None without the file."""
     if blob is None or tree is None:
         return blob
-    return hashlib.sha1(f"{blob} {tree}".encode(), usedforsecurity=False).hexdigest()
+    named = " ".join(filter(None, (blob, tree, production)))
+    return hashlib.sha1(named.encode(), usedforsecurity=False).hexdigest()
 
 
-def texts(name: str, text: str, entries: Mapping[str, str]) -> str:
-    """The text of the file of the list `name` with its entries (module docstring)."""
+def texts(name: str, text: str, entries: Mapping[str, str], production: str = "") -> str:
+    """The text of the file of the list `name` with its entries, by the text of its values of production (module
+    docstring)."""
     if len(entries) > MAX_FILES:
         raise ListUnreadable("too_large")
     try:
-        return list_entries.merged_text(FORMS[name], text, entries)
+        return list_entries.merged_text(FORMS[name], text, entries, production)
     except (csv.Error, ValueError):
         raise ListUnreadable from None
 

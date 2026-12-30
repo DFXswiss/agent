@@ -440,6 +440,8 @@ describe('accounts and access', () => {
   it('names the total of the hub, also above the bound of the searched lists', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => answer(w));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
     w.client.on(`GET /v1/orgs/${w.org}/access/${w.others.bob.id}/entries`, (_body, target) => ({
       user_id: w.others.bob.id,
       kind: new URL(`https://hub.invalid${target}`).searchParams.get('kind'),
@@ -450,8 +452,6 @@ describe('accounts and access', () => {
       next_before: target.includes('kind=passkey') ? 'next' : null,
       total: target.includes('kind=passkey') ? 10_001 : 0,
     }));
-    mount(w, at, `/o/${w.org}/members`);
-    await screen.findAllByTestId('members.item.permanent');
     const all = await within(openAccess(row(w, 'bob'))).findByTestId('members.accounts.passkeys.show-all');
     expect(all).toHaveTextContent(/^Show all 10,001$/);
     fireEvent.click(all);

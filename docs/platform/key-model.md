@@ -1491,6 +1491,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-105](KONZEPT.md#e-105)
+  - Bearing on the key model: Every event reaches the user in under one second and by a push: a rule on the way and the time of an event, not on keys.
+    A frame carries what it carried before, sealed content stays sealed.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

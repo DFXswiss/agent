@@ -1912,6 +1912,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The implementer and Review 1 of a pull request always run on the same agent program; a Review 1 requested without a model runs on the implementer's program by itself, and Review 2 is unchanged.
   - Status: built
   - Where: [ADR-4487](../adr/4487-review-1-runs-the-implementers-agent-program.md): `agent_hub.agents.implementer`, `agent_hub.operations.register`; `REVIEW.md` ("How a review is given")
+- ID: E-105
+  - Ref: [E-105](../KONZEPT.md#e-105)
+  - Rule (short): Anything that alters what the user sees must appear in the open app within one second, pushed from the source to the page and never fetched by an interval; a periodic comparison may only detect lost events, and a Reload has to start a fresh comparison with the source immediately.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

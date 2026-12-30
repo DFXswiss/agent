@@ -1,6 +1,6 @@
 # ADR-2488: A test run hands over named result files, and a later run of the task takes them
 
-Status: Proposed (2026-12-24); behind the switch `test_run_files` (`src/agent_hub/features.json`); amends [ADR-080](080-test-runs-as-operations.md) and [ADR-1776](1776-placed-test-runs.md).
+Status: Proposed (2026-12-24); behind the switch `test_run_files` (`src/agent_hub/features.json`); amends [ADR-080](080-test-runs-as-operations.md) and [ADR-1776](1776-placed-test-runs.md); extended by [ADR-4574](4574-a-session-brings-the-files-of-a-test-run-into-its-workspace.md), which brings the files into a workspace.
 
 - [KONZEPT](../KONZEPT.md): [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92)
 - Deviates from DESIGN.md: no

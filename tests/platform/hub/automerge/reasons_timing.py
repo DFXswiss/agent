@@ -192,7 +192,7 @@ def prepare(
         build,
         {
             **values,
-            "facts": Jsonb({"heavy_rows": "success", **kept}),
+            "facts": Jsonb({"heavy_rows_v2": "success", **kept}),
             "at": hub.clock(),
             "numbers": [NUMBER],
             "repo": REPO,
@@ -298,7 +298,8 @@ def candidates(
             numbers.append(number)
     at = checkpoints.outbox.hub.clock()
     owner.execute(
-        build, {**values, "facts": Jsonb({"heavy_rows": "success", **kept}), "at": at, "numbers": numbers, "repo": REPO}
+        build,
+        {**values, "facts": Jsonb({"heavy_rows_v2": "success", **kept}), "at": at, "numbers": numbers, "repo": REPO},
     )
     owner.execute("ANALYZE hub.pr_involvement, hub.core_pull_task, hub.core_pull_facts")
     item = merge_item(None)

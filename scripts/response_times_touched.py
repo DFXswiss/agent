@@ -247,10 +247,11 @@ def asked(root: Path) -> Callable[..., str]:
     return lambda *args: raises.git(root, *args).decode()
 
 
-def rows_of_base(root: Path, base: str, text: str | None) -> dict[str, Any]:
-    """The rows of the list at the commit `base`, whose file has this text, with its entries."""
+def rows_of_base(root: Path, base: str, text: str | None, production: str | None = None) -> dict[str, Any]:
+    """The rows of the list at the commit `base`, whose file and values of production have these texts, with its
+    entries."""
     texts = times.entries_at(asked(root), root, times.FILE.relative_to(times.ROOT), base, times.with_entries)
-    rows: dict[str, Any] = times.with_entries(times.read(text or ""), texts)
+    rows: dict[str, Any] = times.with_entries(times.read(text or ""), texts, production or "")
     return rows
 
 
@@ -329,7 +330,8 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     differing = raises.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", SOURCE).decode().split("\0")
     paths = [path for path in differing if path.endswith(".py")]
     file = str(times.FILE.relative_to(times.ROOT))
-    before = base_text(root, base, [*paths, file])
+    real = str(times.FILE.with_name(times.PRODUCTION).relative_to(times.ROOT))
+    before = base_text(root, base, [*paths, file, real])
     routes = str(times.ROUTES)
     names = raises.git(root, "ls-tree", "-z", "--name-only", base, f"{routes}/").decode().split("\0")
     known = {Path(name).name for name in names}
@@ -351,7 +353,7 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     states = {name: times.ignored(row.ignored_until, now) for name, row in held.items()}
     ignored = {name: held[name].ignored_until for name in report.touched if name in held and states[name][0]}
     wrong = {name: times.IGNORE_REASONS[reason][0] for name, (_until, reason) in states.items() if reason}
-    lacking = missing(report, held, rows_of_base(root, base, before[file]))
+    lacking = missing(report, held, rows_of_base(root, base, before[file], before[real]))
     own = renewed(root, base, lacking) if lacking else {}
     # the row that stands is the branch's or a newer one of the base, never an older one
     lacking = [name for name in lacking if name not in own or name not in held or times.newer(own[name], held[name])]

@@ -1264,7 +1264,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `priority` (0-2, default 2) orders the waiting rows
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`, `seen_at`, `leads` (default false)
-  - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
+  - Notes: when the CI controller of a platform device last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute; an organization's own device is not counted.
     The hub coordinates the checks itself (`leads`) once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
     `seen_at` is when the hub last looked while it waited: time in which the hub was down itself is no silence.
     A momentary state: not in the export
@@ -1830,6 +1830,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
+    `follows_sha` NULL and `text_base` NULL (since `20261230155500_measuring_refresh`) belong to a commit the hub wrote anew for an open pull request: the head of the branch it follows, which is the hub's own as well, and the head of develop it was written on, only until the text of the pull request says what it holds.
     Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
@@ -2003,7 +2004,9 @@ The backup exports none of them: a restored hub projects its audit again.
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
     indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`),
     (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`),
-    and (`org_id`, `repo`, `base`, `created_at`, `id`) of the queued ones of the executor that wait for the hub's facts after a refusal that may hide a merge (`merge_request_waiting`, hub migration `20261230013000_merge_request_waiting`, read by `agent_hub.merging.executor._settle_waiting`)
+    (`org_id`, `repo`, `base`, `created_at`, `id`) of the queued ones of the executor that wait for the hub's facts after a refusal that may hide a merge (`merge_request_waiting`, hub migration `20261230013000_merge_request_waiting`, read by `agent_hub.merging.executor._settle_waiting`)
+    (`created_at`, `id`) of the queued ones of the executor with an attempt outside the merge queue (`merge_request_tried`, hub migration `20261230093000_merge_request_tried`, read in windows by `agent_hub.merging.executor._settle_tried`)
+    and (`org_id`, `repo`, `number`, `head_sha`) of the merged ones, not unique since older rows may hold two records of one merge (`merge_request_merged_head`, hub migration `20261230121000_merge_request_merged_head`, read by `agent_hub.merging.requests._MERGED_AT`, ADR-1660 note 15)
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant, by an admin without one, or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
     A request with a `person_act` is never claimed: the central executor writes that merge with the person's own account, and the job `personacts.settle` ends the request (`agent_hub.personacts.settle`)
 - Table: `merge_freeze`
@@ -2124,15 +2127,16 @@ The backup exports none of them: a restored hub projects its audit again.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `core_default_answer`
-  - Columns: PK (`repo_id` → `core_repo` ON DELETE CASCADE, `base` text (40 or 64 hex)), `org_id`, `wanted_at` timestamptz, `number` integer NULL (positive), `cycle` integer (default 0, not negative), `asked_at` timestamptz NULL, `contained_at` timestamptz NULL (at most `asked_at`), `due_at` timestamptz NULL
-  - Indexes: (`repo_id`, `number` NULLS FIRST, `due_at` NULLS FIRST, `base`) INCLUDE (`contained_at`) (`core_default_answer_due`)
+  - Columns: PK (`repo_id` → `core_repo` ON DELETE CASCADE, `base` text (40 or 64 hex)), `org_id`, `wanted_at` timestamptz, `number` integer NULL (positive), `cycle` integer (default 0, not negative), `asked_at` timestamptz NULL, `contained_at` timestamptz NULL (at most `asked_at`), `due_at` timestamptz NULL, `named_at` timestamptz NULL (hub migration `20261230180001_core_default_one_window`)
+  - Indexes: (`repo_id`, `number` NULLS FIRST, `due_at` NULLS FIRST, `base`) INCLUDE (`contained_at`) (`core_default_answer_due`), (`repo_id`, COALESCE(`due_at`, `named_at`) NULLS FIRST, `base`) INCLUDE (`contained_at`, `due_at`, `cycle`, `number`) (`core_default_answer_waited`)
   - Notes: GitHub's answer per head of the default branch a proof rests on (ADR-695 addendum of 2026-12-30, hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`).
     `wanted_at` is the hub's time a push of a merge owner's task (`heads.pushed`) or the walk of the open pull requests (`heads.wanted`) last named the base, `number` the number of the lowest open pull request whose walk named it (null for a push alone), `cycle` the walk's round over the open pull requests that named it last.
     `asked_at` is the start of the newest confirming read that asked it, `contained_at` the start of the newest confirming read whose answer named it contained (null after an answer outside; an answer GitHub could not give leaves it), `due_at` when it may be asked again (an answer of none or outside doubles the wait, at most `heads.BACKOFF_MAX_S`).
     A row counts in `core_head_chain` only while `contained_at` is later than `core_default_since(repo)`; a valid answer is never asked again.
     At most `heads.ANSWERS_MAX` = 4000 rows per repository stay after every trim: every read and every push that names a base remove all beyond the ones that rank first (a walk of the last two rounds, then the lowest `number`, a push's last).
     A trim sees no row of a transaction that has not committed, so at a commit there are at most 4000 + `heads.FOUND_MAX` = 1005 (one read) + one per push transaction open beside it; the next trim removes them.
-    A read asks the bases of the lowest `number` first and those of a push alone (`number` null) last, two ranges of `core_default_answer_due`.
+    `named_at` is the hub's time a walk or a push named the base first, never changed after (null for a row the hub of before named).
+    A read asks in three turns (`heads.LANES`, three ranges): the base of a push alone (`number` null) that waited longest and the bases of the lowest `number` by `core_default_answer_due`, and the base that waited longest of all, by `due_at` or, never asked, `named_at`, by `core_default_answer_waited` (follow-up of #4526, point R1).
     Not in the backup (`agent_hub.backup.tables.EXCLUDED`): the next reads ask GitHub again.
 - Table: `core_default_head`
   - Columns: PK `id` bigint (identity), `org_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex), `line` bigint NULL (at most `id`), `at` timestamptz, `read` boolean (default false), `stamp` bigint NULL, `checked` bigint NULL (at most `id`), `clean` boolean (default false)
@@ -2521,7 +2525,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `asked_at` NULL (when the hub last asked GitHub for the content of lists of the repository, the same on all of its files)
   - Keys: PK (`repo_id`, `branch`, `list`)
   - Notes: one list of a core repository on one branch (hub migration `20261226090000_core_lists`), written by the job `pulls.read` (`agent_hub.pulls.lists`) only when something changed; when GitHub was asked last is `core_repo.read_at`.
-    For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and `refused_sha` (ADR-3245).
+    For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and `refused_sha`, and for the `production-values.csv` beside it where there is one (ADR-3245).
     The rows are current exactly while `blob_sha` = `seen_sha` and `failed_at` is NULL, and only of a repository and a branch that are still listed; every overwrite is kept by `hub.keep_row()` (bump column `asked_at`).
 - Table: `core_list_row` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id`, `branch`, `list`, `entry` (the name of the test run or endpoint, at most 1,024 bytes), `state` (`run`, `never`, `unreadable`),
@@ -2816,7 +2820,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_merge_rule` **(new, ADR-1153, amendment of 2026-12-26)**
   - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores`, `verified_rows`, `database_notice` (each default false)
     The writer has the grants SELECT, INSERT, UPDATE; the history trigger is `core_merge_rule_history`.
-  - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`): without a row after both reviews, which `both` stores.
+  - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`); no row means the same as `both`.
+    Which reviews `review1` and `both` ask for is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `release_gate` (hub migration `20261227185500_core_merge_rule_release_gate`): a release into `main` only once the status `release gate` passed on its head; `main` takes no `review1`.
     Hub migration `20261227235950_release_gates_of_the_constant` writes it for `main` of agent, app and wallet-api, which a constant of the hub named before.
     `repair_ignores` (hub migration `20261227201500_merge_rule_ignores`): an ignored test run names its repair or overrun (ADR-3374), never for `main`.
@@ -2874,6 +2879,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
+    The hub writes the first row when it books a merge itself; the device's report of it adds a second row, without words while nothing was read (`confirmed`), so every row after the first is a device's.
 - Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
   - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL, `turn_at` NULL and `turn_seq` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched -
     the session's `idle` or `suspended` transition the hub held when the report came, its device time and its `seq`, by which the hub orders turns),
@@ -2956,6 +2962,13 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.
+- Table: `release_gesture` (ADR-1821 section 7, migration `20261230080000_release_gesture`)
+  - Columns: (`fingerprint`, `gesture` bytea of 32 bytes) PK, `approval_id` UNIQUE (its row of `release_approval` or `release_approval_again`), `org_id`, `wg_id`, `at`, `parsed` boolean (default true); index (`fingerprint`) of the rows not parsed (`release_gesture_unparsed`)
+  - Notes: append-only; what no encoding of an approval's signature changes: the key and the ECDSA value `r` of its WebAuthn assertion.
+    The primary key admits every gesture once, so the same signature in another encoding is refused `key_used` (`agent_hub.release.approvals._keep`; Review 2 of #4452, finding 1).
+    The migration wrote the gestures of the stored approvals of both tables; of two rows with the same gesture the older one keeps it, and its notice counts both kinds.
+    A stored signature the database cannot read (`hub.release_gesture_r` answers NULL) is kept with `parsed` false and the SHA-256 of `unparsed ` and its approval's ID as `gesture`; the hub reads such signatures of the approving key itself at every approval (`approvals._used_unparsed`), so none opens the repeat check (follow-up of #4452, point 4).
+    The triggers `release_approval_gesture` and `release_approval_again_gesture` (`hub.release_gesture_kept`) write the gesture of every approval the inserting transaction did not keep first, also one of the previous hub code during a rolling start, and refuse it with `unique_violation` where the gesture was used before; a restore writes none (follow-up of #4452, point 5).
 - Table: `release_fact`, further columns (migration `20261224102037_release_review`)
   - Columns: `approved_by` bigint[] NULL and `approved_no_access` bigint[] NULL
   - Notes: the GitHub accounts whose newest opinion approves exactly `head_sha`, those that may push to the repository (and the platform's App `dfx-agent`, ADR-1821 section 7) and those that may not; another App is in neither; NULL is not read yet.
@@ -4155,6 +4168,9 @@ wipe never changes the identity (legacy rule).
     Runner migration `20261230062000_operation_pull_branch` (#4461): partial index `operation_pull_branch` (`lower(params->>'repo')`, the branch a row names, `contexts.store.BRANCH_OF`) WHERE `state` = `succeeded` AND `type` IN (`github.create_pull_request`,`github.get_pull_request`,`github.merge_base`), the candidates of a branch.
     The branch is `params->>'head'` of a creation, `result->'head'->>'ref'` of a read and `result->>'branch'` of a merge preparation.
     Partial index `operation_pull_prepared` (`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.merge_base`, the merge preparations of a candidate.
+    Runner migration `20261230131500_operation_pull_seen` (Review 2 of #4461): partial index `operation_pull_named` (`lower(params->>'repo')`, `contexts.store.BRANCH_OF`, `contexts.store.NUMBER_OF`, `task_id`) on the rows of `operation_pull_branch` whose number is a JSON number, the candidates of a branch, one index step per number.
+    Partial index `operation_pull_seen` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's branch, state and head repository ID with '' for none, `task_id`, `created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`,`github.merge_base`) and a JSON number.
+    It serves the rows of a candidate, a long history by its classes (`contexts.store.ENOUGH`).
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

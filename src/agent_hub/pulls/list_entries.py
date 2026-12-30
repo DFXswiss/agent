@@ -15,7 +15,9 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
   holds the bad one if it is merged only then (ADR-3245 point 5).
 - **`NEW`** gives a row that never ran, **`GONE`** takes a row away for good: also a later run of a branch that still
   had the row does not bring it back, only an entry with `NEW` after it does. The line with `GONE` has the time of the
-  row in the CSV file, which stays gone then too, but one a later run wrote there counts again (`_stays`).
+  row in the CSV file, which stays gone then too, but one a later run wrote there counts again (`_stays`). So does the
+  value of production (`Form.production`) in a row that came back without a run: the nightly measuring run writes it
+  there with its old time, and no run would ever replace the line (ADR-3245 point 3).
 
 A line has the mark of its file first and the name last. git takes a removed file and an added one for a renamed file
 when half of it is the same, compared in pieces of 64 bytes, and two branches that renamed one file differently do
@@ -103,6 +105,8 @@ class Form(NamedTuple):
     """The columns only the CSV file has, after those of `header`: what a person sets and no run or entry changes."""
     limits: Mapping[str, float] = MappingProxyType({})
     """The maximum of each row by its name, `DEFAULT_MAX_MS` for a name it does not hold (`limited`)."""
+    production: str | None = None
+    """The file beside the list with the values of production, in the form of the list."""
 
     def limited(self, limits: Mapping[str, float]) -> Form:
         """This form with the maxima of a list."""
@@ -111,6 +115,9 @@ class Form(NamedTuple):
     def takes_back(self, name: str, values: Values) -> bool:
         """Whether the run `values` of the row `name` takes the `ignored_until` of the row back."""
         return self.good(values, self.limits.get(name, DEFAULT_MAX_MS))
+
+
+NO_ROWS: Mapping[str, Values] = MappingProxyType({})
 
 
 def _milliseconds(values: Values) -> float:
@@ -144,6 +151,7 @@ TIMES = Form(
     _milliseconds,
     lambda values, maximum: _milliseconds(values) <= maximum,
     ("max_ms", "max_reason"),
+    production="production-values.csv",
 )
 
 
@@ -283,22 +291,34 @@ def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
     return at is not None and at > _entered(file) and at != moment(gone[form.time])
 
 
+def _is(form: Form, held: Values, real: Values | None) -> bool:
+    """Whether the row `held` of the CSV file is its value of production `real`, whatever its `ignored_until`."""
+    if real is None:
+        return False
+    at = form.time
+    return _when(held[at]) == _when(real[at]) and (held[:at], held[at + 1 : -1]) == (real[:at], real[at + 1 : -1])
+
+
 def _one(
     form: Form,
     name: str,
     held: Values | None,
     entries: list[tuple[str, Values]],
     overruns: Collection[tuple[datetime | str, datetime | str]] = (),
+    real: Values | None = None,
 ) -> tuple[Values | None, set[str]]:
     """The row `name` from the list file (`held`) and its `entries` in the order of their files, None when it is
     gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
-    `ignored_until` an entry gives them for an overrun, both as `_when` compares them."""
+    `ignored_until` an entry gives them for an overrun, both as `_when` compares them; `real` is the value of
+    production of the row, if there is one."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
     if gone and not anew:
         return None, {gone}
+    without_run = held  # what the row holds while no run of it counts
     if gone and held is not None and not _stays(form, held, gone, line):
+        without_run = held if _is(form, held, real) else None
         held = None
     used = {gone, anew} if gone else set()
     timed: list[tuple[datetime, str, Values]] = [] if held is None else [(moment(held[form.time]) or FIRST, "", held)]
@@ -311,7 +331,7 @@ def _one(
         # the list file goes before an entry it holds already, which then decides nothing
         _at, file, run = max(runs, key=lambda one: (one[0], form.bad(one[2]), one[1] == "", one[1]))
     else:
-        file, run = ("", held) if held is not None else (live[-1][0], form.never)
+        file, run = ("", without_run) if without_run is not None else (live[-1][0], form.never)
     used.add(file)
     says = [one for one in timed if one[2][-1] not in ("", NEW) or (one[0] != FIRST and form.takes_back(name, one[2]))]
     until = ""
@@ -334,9 +354,11 @@ def _one(
     return (*run[:-1], until), used - {""}
 
 
-def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> Merged:
-    """The list of the rows `base` of its CSV file and the texts of its entries by their file name; ValueError for an
-    entry of another form or name."""
+def merged(
+    form: Form, base: Mapping[str, Values], files: Mapping[str, str], production: Mapping[str, Values] = NO_ROWS
+) -> Merged:
+    """The list of the rows `base` of its CSV file and the texts of its entries by their file name; `production` are the
+    values of production by name. ValueError for an entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
     reasons: dict[tuple[str, datetime | str, datetime | str], str] = {}
     for file in sorted(files):
@@ -355,19 +377,25 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()))
+        row, needed = _one(form, name, rows.pop(name, None), found, overruns.get(name, ()), production.get(name))
         used |= needed
         if row is not None:
             rows[name] = row
     return Merged(rows, frozenset(used))
 
 
-def merged_text(form: Form, text: str, files: Mapping[str, str]) -> str:
-    """The CSV text of a list with its entries, for a reader that judges its form itself: a row of the file with
-    another number of columns, or a name that stands twice, stays as it is unless an entry names it. A row keeps the
-    columns `Form.fixed` of its line in the file; one only an entry has gets them empty."""
-    if not files:
-        return text
+class Table(NamedTuple):
+    """The CSV text of a list, read."""
+
+    header: list[str]
+    rows: Rows
+    fixed: dict[str, list[str]]
+    """The columns `Form.fixed` of each row, none for a text without them."""
+    odd: dict[str, list[list[str]]]
+    """By name the lines with another number of columns or a name that stands twice."""
+
+
+def _table(form: Form, text: str) -> Table:
     lines = [line for line in csv.reader(io.StringIO(text, newline=""), strict=True) if line] or [list(form.header)]
     width = len(form.header)
     extra = len(form.fixed) if tuple(lines[0]) == (*form.header, *form.fixed) else 0
@@ -382,13 +410,34 @@ def merged_text(form: Form, text: str, files: Mapping[str, str]) -> str:
         else:
             base[line[0]] = (*line[1:width], *[""] * (width - len(line)))
             fixed[line[0]] = line[width:]
+    return Table(lines[0], base, fixed, odd)
+
+
+def rows_in(form: Form, text: str) -> Rows:
+    """The rows of a CSV text in the form of a list, such as its values of production; a line of another form and a name
+    that stands twice are left out. ValueError for a text that is no CSV."""
+    try:
+        return _table(form, text).rows
+    except csv.Error as error:
+        raise ValueError(f"no readable CSV of {form.header[0]} rows: {error}") from error
+
+
+def merged_text(form: Form, text: str, files: Mapping[str, str], production: str = "") -> str:
+    """The CSV text of a list with its entries, for a reader that judges its form itself: a row of the file with
+    another number of columns, or a name that stands twice, stays as it is unless an entry names it. A row keeps the
+    columns `Form.fixed` of its line in the file; one only an entry has gets them empty. `production` is the text of
+    the file with the values of production (`Form.production`)."""
+    if not files:
+        return text
+    header, base, fixed, odd = _table(form, text)
     limits = {name: found for name, said in fixed.items() if said and (found := maximum(said[0])) is not None}
-    rows = merged(form.limited(limits), base, files).rows
+    rows = merged(form.limited(limits), base, files, rows_in(form, production)).rows
+    none = [""] * (len(form.fixed) if tuple(header) == (*form.header, *form.fixed) else 0)
     entered = {name for file, content in files.items() for name in read(form, file, content)}
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(lines[0])
-    writer.writerows((name, *values, *fixed.get(name, [""] * extra)) for name, values in rows.items())
+    writer.writerow(header)
+    writer.writerows((name, *values, *fixed.get(name, none)) for name, values in rows.items())
     writer.writerows(line for name, found in odd.items() if name not in entered for line in found)
     return out.getvalue()
 
@@ -422,6 +471,12 @@ def folder(file: Path) -> Path:
     return file.with_suffix("")
 
 
+def production_of(form: Form, file: Path) -> str:
+    """The text of the values of production beside the list `file`, empty without their file."""
+    place = None if form.production is None else file.with_name(form.production)
+    return place.read_text(encoding="utf-8") if place is not None and place.exists() else ""
+
+
 def held(file: Path) -> dict[str, str]:
     """The texts of the entries of the list `file` by their name; what is no `.csv` file, such as a note, is none. It
     reads again when a call added or removed one meanwhile; ValueError when one cannot be read however often."""
@@ -453,8 +508,8 @@ def write(
     """Enter what turns the list `file`, whose own rows are `base`, into the rows `new`, and tidy its folder (module
     docstring); nothing is written when nothing changes. `tasks` says why a row whose time is set now is ignored. The
     caller holds the list from its reading on."""
-    files = held(file)
-    rows = merged(form, base, files).rows
+    files, real = held(file), rows_in(form, production_of(form, file))
+    rows = merged(form, base, files, real).rows
     lines = changes(form, rows, new)
     if not lines:
         return
@@ -468,7 +523,7 @@ def write(
     went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
     back = _anew(form, lines, went - rows.keys())
     added = _named(form, files, [back, lines], now, named)
-    found = merged(form, base, files | added).rows
+    found = merged(form, base, files | added, real).rows
     if kept := {name for name in lines if found.get(name) != new.get(name)}:
         # the row holds a run no newer one replaces: it goes, and the entries after that give the new one
         gone = {name: _gone(form, base.get(name)) for name in kept}
@@ -481,7 +536,7 @@ def write(
         part = place / f"{name}.new"
         part.write_text(added[name], encoding="utf-8")
         part.replace(place / name)
-    for old in superseded(form, base, files | added, now):
+    for old in superseded(form, base, files | added, now, real):
         (place / old).unlink(missing_ok=True)
 
 
@@ -521,7 +576,13 @@ def _over(form: Form, file: str, text: str, now: datetime) -> bool:
     )
 
 
-def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str], now: datetime = FIRST) -> list[str]:
+def superseded(
+    form: Form,
+    base: Mapping[str, Values],
+    files: Mapping[str, str],
+    now: datetime = FIRST,
+    production: Mapping[str, Values] = NO_ROWS,
+) -> list[str]:
     """The oldest entries that decide nothing any more, at most `TIDIED`, none with a long line (module docstring)."""
-    unused = sorted(files.keys() - merged(form, base, files).used)
+    unused = sorted(files.keys() - merged(form, base, files, production).used)
     return [file for file in unused if _short(files[file]) or _over(form, file, files[file], now)][:TIDIED]

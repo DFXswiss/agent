@@ -90,6 +90,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
         "over_budget": {},
         "logs_over_budget": {},
         "production_over_budget": {},
+        "volume_over_budget": {},
         "rows_without_route": [],
         "ignored": {},
     }
@@ -119,13 +120,13 @@ def test_each_reason_does_not_pass_and_names_the_route(
     found = out(root)
     assert found["reasons"] == {reason: [B]}
     printed = capsys.readouterr().out
-    assert printed.startswith(f"Response times: 0 ignored, 1 {check.REASONS[reason][0]}; oldest ")
+    assert printed.startswith(f"Response times: 0 over maximum; 0 ignored, 1 {check.REASONS[reason][0]}; oldest ")
     assert f"## 1 {check.REASONS[reason][0]}\n\nWhat to do: {check.REASONS[reason][1]}.\n\n- `{B}`\n" in printed
 
 
 def test_a_file_without_a_measurement_has_no_oldest_one(root: Path) -> None:
     assert judged(root, f"{A},0,0", f"{B},0,0", f"{WS},0,0") == 1
-    assert out(root)["message"] == "Response times: 0 ignored, 3 not measured; no measurement; 0 over maximum"
+    assert out(root)["message"] == "Response times: 0 over maximum; 0 ignored, 3 not measured; no measurement"
 
 
 def test_a_duration_over_the_maximum_of_its_row_is_named_and_does_not_decide(
@@ -189,25 +190,60 @@ def test_the_requests_over_the_maximum_of_a_fed_log_are_named_and_do_not_decide(
     assert judged(root, *ROWS) == 2
 
 
-def test_a_slow_value_of_production_is_named_also_when_a_test_vm_was_faster_since(
-    root: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("name", "key", "where"),
+    [
+        (check.times.PRODUCTION, "production_over_budget", "in production"),
+        (check.times.VOLUME_VALUES, "volume_over_budget", "in the volume scenes"),
+    ],
+)
+def test_a_slow_value_of_production_or_of_the_scenes_is_named_whatever_a_test_vm_measured_since(
+    root: Path, capsys: pytest.CaptureFixture[str], name: str, key: str, where: str
 ) -> None:
-    """The measuring run replaces its row in the end (`scripts/response_times.py`, `lasts`), and nothing hides it."""
+    """The measuring run replaces its row in the end (`scripts/response_times.py`, `lasts`), and nothing hides it: no
+    fast value and no slow one that is far below it."""
     judged(root, *ROWS)
     capsys.readouterr()
-    production = root / "docs/platform/measurements" / check.times.PRODUCTION
+    values = root / "docs/platform/measurements" / name
     head = "endpoint,duration_ms,measured_at\n"
-    slow = "\n\n".join(f"{name},602.6,{LIMIT}" for name in (A, B, "GET /gone"))
-    production.write_text(f"{head}{slow}\n", encoding="utf-8")
-    assert judged(root, ROWS[0], f"{B},602.6,{LIMIT}", ROWS[2]) == 0
-    assert out(root)["production_over_budget"] == {A: {"duration_ms": "602.6", "measured_at": LIMIT}}
-    assert out(root)["over_budget"] == {B: "602.6 ms, maximum 500 ms"}
+    slow = "\n\n".join(f"{endpoint},882.6,{LIMIT}" for endpoint in (A, B, "GET /gone"))
+    values.write_text(f"{head}{slow}\n", encoding="utf-8")
+    assert judged(root, ROWS[0], f"{B},505.0,{LIMIT}", ROWS[2]) == 0
+    found = {"duration_ms": "882.6", "measured_at": LIMIT}
+    other = ({"production_over_budget", "volume_over_budget"} - {key}).pop()
+    assert (out(root)[key], out(root)[other]) == ({A: found, B: found}, {})
+    assert out(root)["over_budget"] == {B: "505.0 ms, maximum 500 ms"}
     assert (
-        "## 1 over their maximum in production, with a row within it\n\nThey do not decide this check.\n\n"
-        f"- `{A}`: 602.6 ms in production, measured {LIMIT}\n" in capsys.readouterr().out
+        f"## 2 over their maximum {where}, whatever the row holds\n\nThey do not decide this check.\n\n"
+        f"- `{A}`: 882.6 ms {where}, measured {LIMIT}\n- `{B}`: 882.6 ms {where}, measured {LIMIT}\n"
+        in capsys.readouterr().out
     )
-    production.write_text(head + "broken\n", encoding="utf-8")
+    short = {"in production": "in production", "in the volume scenes": "at volume"}[where]
+    assert str(out(root)["message"]).endswith(f"; 1 over maximum, 2 {short}")
+    judged(root, ROWS[0], f"{B},0,0", ROWS[2])  # also while the check does not pass
+    assert str(out(root)["message"]).startswith(f"Response times: 0 over maximum, 2 {short}; 0 ignored, 1 ")
+    values.write_text(head + "broken\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2
+
+
+def test_an_overrun_of_the_scenes_alone_is_named_after_a_faster_measurement_replaced_its_row(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The way of the nightly measuring run: the kept row is over its time, so the small database's value enters it."""
+    judged(root, f"{A},650.0,{LIMIT}", *ROWS[1:])
+    path = root / "docs/platform/measurements/response-times.csv"
+    head = "endpoint,duration_ms,measured_at\n"
+    path.with_name(check.times.PRODUCTION).write_text(head, encoding="utf-8")
+    path.with_name(check.times.VOLUME_VALUES).write_text(f"{head}{A},650.0,{LIMIT}\n", encoding="utf-8")
+    line = f"{FRESH} INFO:     hub.request method=GET route=/a kind=plain status=200 ms=4.0 max_ms=500 budget=ok"
+    check.times.update(path, [line], [A], keep=True, now=NOW)
+    capsys.readouterr()
+    assert check.main(["--root", str(root), "--json", str(root / "out.json")], NOW) == 0
+    assert out(root)["over_budget"] == {}
+    assert out(root)["volume_over_budget"] == {A: {"duration_ms": "650.0", "measured_at": LIMIT}}
+    printed = capsys.readouterr().out
+    assert printed.splitlines()[0].endswith("; 0 over maximum, 1 at volume")
+    assert f"- `{A}`: 650.0 ms in the volume scenes, measured {LIMIT}\n" in printed
 
 
 IN_30_DAYS = "2027-01-26T12:00:00Z"
@@ -261,7 +297,7 @@ def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_fresh_row(
 ) -> None:
     assert judged(root, ROWS[0], f"{B},3.0,{FRESH},{until}", ROWS[2]) == 1
     assert out(root)["reasons"] == {reason: [B]}
-    assert str(out(root)["message"]).startswith(f"Response times: 0 ignored, 1 {words}; oldest ")
+    assert str(out(root)["message"]).startswith(f"Response times: 0 over maximum; 0 ignored, 1 {words}; ")
     assert judged(root, ROWS[0], f"{B},0,0,{until}", ROWS[2]) == 1
     assert out(root)["reasons"] == {"not_measured": [B], reason: [B]}
 
@@ -331,6 +367,19 @@ def test_the_message_fits_a_commit_status_with_every_reason() -> None:
     assert len(check.message(many)) == check.MESSAGE
 
 
+def test_no_reason_and_no_words_before_the_line_cut_off_the_overruns() -> None:
+    """A commit status ends after `MESSAGE` characters, and `scripts/list_checks.py` puts words before the line."""
+    names = [f"GET /{number}" for number in range(9999)]
+    over = dict.fromkeys(names, "101.0")
+    counts = "9999 over maximum, 9999 in production, 9999 at volume"
+    words = "Not of this change. "
+    held = check.Verdict(NOW, 9999, dict.fromkeys(check.REASONS, names), NOW, over, [], {}, {}, over, over)
+    until = dict.fromkeys(names, ("too old", NOW))
+    passed = check.Verdict(NOW, 9999, {}, NOW, over, [], until, {}, over, over)
+    for verdict in (held, passed):
+        assert counts in (words + check.message(verdict))[: check.MESSAGE]
+
+
 def test_a_verdict_that_cannot_be_written_is_not_judged(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     judged(root, *ROWS)
     capsys.readouterr()
@@ -347,7 +396,8 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     counts.write_text(f"endpoint,requests,over_max,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
     counts.with_name(check.times.WORK_FILE).write_text("work,test\nx,tests/x.py::test_x\n", encoding="utf-8")
     slow = f"endpoint,duration_ms,measured_at\n{A},150.0,{LIMIT}\n"
-    counts.with_name(check.times.PRODUCTION).write_text(slow, encoding="utf-8")
+    for name in (check.times.PRODUCTION, check.times.VOLUME_VALUES):
+        counts.with_name(name).write_text(slow, encoding="utf-8")
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):
         subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
@@ -364,6 +414,7 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     assert json.loads(answer.read_text("utf-8"))["routes"] == 4  # the work file came with the commit
     assert list(json.loads(answer.read_text("utf-8"))["logs_over_budget"]) == [A]
     assert list(json.loads(answer.read_text("utf-8"))["production_over_budget"]) == [A]
+    assert list(json.loads(answer.read_text("utf-8"))["volume_over_budget"]) == [A]
     # an entry beside the file counts as well (ADR-3245), here one that takes the measurement away
     folder = check.times.entries.folder(root / check.times.FILE.relative_to(check.times.ROOT))
     folder.mkdir()

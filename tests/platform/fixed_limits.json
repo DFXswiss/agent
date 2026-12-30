@@ -3452,6 +3452,9 @@
    "run_max_cpus": "setting",
    "work_max_cpus": "setting"
   },
+  "src/agent_runner/workvm/pieces.py": {
+   "MAX_TAR": "size"
+  },
   "src/agent_runner/workvm/records.py": {
    "ENDED_LIMIT": "page"
   },
@@ -6837,6 +6840,7 @@
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/cpus/maximum": "integer",
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/disk_gib/maximum": "integer",
    "/$defs/output_workvm_status/properties/workvm/anyOf/0/properties/memory_mib/maximum": "size",
+   "/$defs/output_workvm_sync/properties/missing/maxItems": "answer",
    "/$defs/rpc_id/anyOf/1/maximum": "integer",
    "/$defs/task_ci/properties/events/maxItems": "page",
    "/$defs/task_ci_check/properties/exit_code/anyOf/0/maximum": "integer",

@@ -25,7 +25,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.release.support import NUMBER, enroll, facts, fingerprint_of, path
+from tests.platform.hub.release.support import NUMBER, enroll, facts, fingerprint_of, forget_gestures, path
 from tests.platform.hub.release.test_release_review import KIND, Release
 from tests.platform.hub.release.test_release_timing import CALLS, _measure
 
@@ -161,6 +161,7 @@ def _cleared(owner: psycopg.Connection[Any], ident: str) -> None:
         owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {table}_no_change")
         owner.execute(f"DELETE FROM hub.{table} {owned}", (ident,))
         owner.execute(f"ALTER TABLE hub.{table} ENABLE TRIGGER {table}_no_change")
+    forget_gestures(owner)
 
 
 def _reads(hub: Any, merge: UUID) -> list[float]:

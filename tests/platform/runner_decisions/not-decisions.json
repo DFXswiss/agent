@@ -645,8 +645,13 @@
       "WAIT_LOG_S": "format",
       "_budget": "transport"
     },
+    "agent_runner.workvm.pieces": {
+      "KEEP_SECONDS": "physics",
+      "STEP_SECONDS": "transport"
+    },
     "agent_runner.workvm.placed_source": {
-      "RESUME_SECONDS": "transport"
+      "RESUME_SECONDS": "transport",
+      "TRAVEL_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",

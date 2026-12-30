@@ -47,6 +47,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     fingerprint_of,
+    forget_gestures,
     named,
     org_role,
     path,
@@ -216,6 +217,7 @@ def test_every_route_and_the_executor_check_stay_below_the_maximum(
             (_rid(release), one),
         )
         owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        forget_gestures(owner)
         owner.execute(
             "UPDATE hub.release_request SET state = 'open', merge_request_id = NULL WHERE request_id = %s",
             (_rid(release),),
@@ -362,6 +364,7 @@ def test_the_overview_and_an_exception_stay_below_the_maximum(
             owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {table}_no_change")
             owner.execute(f"DELETE FROM hub.{table}")
             owner.execute(f"ALTER TABLE hub.{table} ENABLE ALWAYS TRIGGER {table}_no_change")
+        forget_gestures(owner)
         owner.execute("DELETE FROM hub.release_request")
         owner.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"
@@ -448,6 +451,7 @@ def test_the_one_approval_that_stores_and_orders_stays_below_the_maximum(
         owner.execute("ALTER TABLE hub.release_approval DISABLE TRIGGER release_approval_no_change")
         owner.execute(f"DELETE FROM hub.release_approval WHERE release_id IN {found}", (_rid(release),))
         owner.execute("ALTER TABLE hub.release_approval ENABLE TRIGGER release_approval_no_change")
+        forget_gestures(owner)
         owner.execute("DELETE FROM hub.release_request WHERE request_id = %s", (_rid(release),))
         owner.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', ended_at = now(),"

@@ -94,11 +94,12 @@ A small database is no proof against a volume like production's either: `volume-
 values over their maximum that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way and
 as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over its maximum and
-takes out each one it measured within it. The scenes are test runs of the other list as well, so an overrun at volume
-stays red there every night, whatever the row here holds. The lines of such a run replace a value of the file only as a
-row is replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's
-standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes
-of those lines as the run itself does, `volume-values.csv` included.
+takes out each one it measured within it. No run of the other list shows such an overrun, because a duration makes no
+test run red (ADR-3753): once the row holds a faster value, that file alone keeps it, and
+`scripts/response_times_check.py` names it. The lines of such a run replace a value of the file only as a row is
+replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's standard
+output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes of those
+lines as the run itself does, `volume-values.csv` included.
 
     python3 scripts/response_times.py --judge ["<endpoint>" ...]
 
@@ -767,13 +768,15 @@ def form_of(rows: Mapping[str, Row]) -> Any:
     return entries.TIMES.limited({name: row.maximum for name, row in rows.items()})
 
 
-def with_entries(base: Mapping[str, Row], texts: Mapping[str, str]) -> dict[str, Row]:
+def with_entries(base: Mapping[str, Row], texts: Mapping[str, str], production: str = "") -> dict[str, Row]:
     """The rows of the list whose file has the rows `base` and whose entries have these `texts`, each with its maximum
-    of the file; ValueError for an entry with a value of another form."""
+    of the file; `production` is the text of `PRODUCTION` beside it. ValueError for an entry with a value of another
+    form."""
     if not texts:
         return dict(base)
     rows: dict[str, Row] = {}
-    for name, values in entries.merged(form_of(base), values_of(base.values()), texts).rows.items():
+    real = entries.rows_in(entries.TIMES, production)
+    for name, values in entries.merged(form_of(base), values_of(base.values()), texts, real).rows.items():
         row = row_of((name, *values))
         if row is None:
             raise ValueError(f"{name}: an entry holds a value of another form")
@@ -783,12 +786,13 @@ def with_entries(base: Mapping[str, Row], texts: Mapping[str, str]) -> dict[str,
 
 def held_in(path: Path) -> dict[str, Row]:
     """The rows of the list at `path`, its entries included, none when it is missing."""
-    return with_entries(file_rows(path), entries.held(path))
+    return with_entries(file_rows(path), entries.held(path), entries.production_of(entries.TIMES, path))
 
 
 def list_text(path: Path) -> str:
     """The text of the list at `path` with its entries, for a reader that judges each row itself."""
-    return str(entries.merged_text(entries.TIMES, path.read_text(encoding="utf-8"), entries.held(path)))
+    text, form = path.read_text(encoding="utf-8"), entries.TIMES
+    return str(entries.merged_text(form, text, entries.held(path), entries.production_of(form, path)))
 
 
 def counts_beside(path: Path) -> dict[str, Count]:

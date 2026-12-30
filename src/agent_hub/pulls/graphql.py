@@ -9,8 +9,9 @@ Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `gith
   (variables `base0`, `base1`, ..., ADR-695 addendum of 2026-12-30), the head and CI of each listed branch (variables
   `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and response times (variables `list0`, `list1`,
   ..., ADR-2784) and, when asked, `.github/pr-guard.json` of the default branch;
-- `lists_query(files, folders)`: the content of such lists by their blob IDs, with the entries of their folders
-  (variables `entries0`, ..., `agent_hub.pulls.list_entries`), asked only for an ID the hub does not hold;
+- `lists_query(files, folders, production)`: the content of such lists by their blob IDs, with the entries of their
+  folders (variables `entries0`, ..., `agent_hub.pulls.list_entries`) and their values of production (variables
+  `production<index>`), asked only for an ID the hub does not hold;
 - `PULL_QUERY`: one pull request by number with every field the reader keeps (among them `changedFiles`, the count of
   files of its diff against the merge base, ADR-1417 addendum of 2026-12-22), a page of 100 of its comments (with
   their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
@@ -101,15 +102,14 @@ PULL_QUERY = (
 )
 
 
-def lists_query(files: int, folders: Collection[int] = ()) -> str:
-    """The query of the content of `files` blobs of a repository by their IDs (variables `list0`, `list1`, ...), and of
-    the files in the trees of the ones in `folders` (variables `entries<index>`)."""
-    names = "".join(f", $list{index}: GitObjectID!" for index in range(files))
+def lists_query(files: int, folders: Collection[int] = (), production: Collection[int] = ()) -> str:
+    """The query of the content of `files` blobs of a repository by their IDs (variables `list0`, `list1`, ...), of the
+    files in the trees of the ones in `folders` (variables `entries<index>`) and of the values of production of the
+    ones in `production` (variables `production<index>`)."""
+    texts = [*(f"list{index}" for index in range(files)), *(f"production{index}" for index in production)]
+    names = "".join(f", ${name}: GitObjectID!" for name in texts)
     names += "".join(f", $entries{index}: GitObjectID!" for index in folders)
-    blobs = "".join(
-        f"\n    list{index}: object(oid: $list{index}) {{ ... on Blob {{ isTruncated text }} }}"
-        for index in range(files)
-    )
+    blobs = "".join(f"\n    {name}: object(oid: ${name}) {{ ... on Blob {{ isTruncated text }} }}" for name in texts)
     blobs += "".join(
         f"\n    entries{index}: object(oid: $entries{index}) {{ ... on Tree {{ entries {{ name object {{"
         " ... on Blob { isTruncated text } } } } }"
@@ -126,15 +126,17 @@ COMPARED = frozenset({"BEHIND", "IDENTICAL"})
 in the default branch: nothing of it is ahead (`ancestry`)."""
 
 
-def reconcile_query(branches: int, lists: int = 0, bases: int = 0) -> str:
+def reconcile_query(branches: int, lists: int = 0, bases: int = 0, production: Collection[int] = ()) -> str:
     """The query of one page of a repository's open pull requests, with `branches` listed branches and the blob IDs of
-    `lists` files (`agent_hub.pulls.lists`) and the tree IDs of their folders (variables `entries0`, ...) on page
-    one, and there the default branch's tip and GitHub's comparison of the default branch with each of `bases` commits
+    `lists` files (`agent_hub.pulls.lists`), the tree IDs of their folders (variables `entries0`, ...) and the blob IDs
+    of the values of production of the files `production` (variables `production<index>`) on page one, and there the
+    default branch's tip and GitHub's comparison of the default branch with each of `bases` commits
     (variables `base0`, ...: the kept tip first, then at most `agent_hub.automerge.heads.BASES_PER_READ` bases;
     `agent_hub.automerge.heads.wanted`, ADR-695 addendum of 2026-12-30): a field of the request the reader makes anyway,
     never a request of its own."""
     names = "".join(f", $branch{index}: String!" for index in range(branches))
     objects = [f"{kind}{index}" for kind in ("list", "entries") for index in range(lists)]
+    objects += [f"production{index}" for index in production]
     names += "".join(f", ${name}: String!" for name in objects)
     names += "".join(f", $base{index}: String!" for index in range(bases))
     compared = "".join(
@@ -491,6 +493,8 @@ class Page:
     query failed is not in it."""
     entries: Mapping[int, str | None] = field(default_factory=dict)
     """The tree IDs of the folders of those files, in the same way."""
+    production: Mapping[int, str | None] = field(default_factory=dict)
+    """The blob IDs of the values of production of those files that can have them, in the same way."""
     default_tip: str | None = None
     """The head of the default branch on page one (`defaultBranchRef.target`), listed or not; None when GitHub names
     none."""
@@ -570,12 +574,13 @@ def compared_rest(data: Any, tip: str, commit: str) -> bool | None:
 @dataclass(frozen=True)
 class ListText:
     """The content of a list as GitHub answers it: `text` is None for what is no text (a binary file, a directory),
-    `cut` whether GitHub left its end or that of an entry out; `entries` the texts of the `.csv` files in its folder by
-    their names."""
+    `cut` whether GitHub left its end, that of an entry or that of the values of production out; `entries` the texts of
+    the `.csv` files in its folder by their names; `production` the text of its values of production, empty without."""
 
     text: str | None
     cut: bool = False
     entries: Mapping[str, str] = field(default_factory=dict)
+    production: str = ""
 
 
 def _branch(repository: Any, index: int, name: str) -> Branch:
@@ -619,13 +624,13 @@ def _failed(answer: GraphQLAnswer) -> set[str | int | None]:
     return {issue.path[1] if len(issue.path) > 1 else None for issue in answer.issues}
 
 
-def _object_ids(answer: GraphQLAnswer, repository: Any, kind: str, count: int) -> dict[int, str | None]:
-    """The IDs of `Page.lists` (`kind` `list`) or `Page.entries` (`entries`). GitHub answers null for one the branch
-    does not have and for a part that failed; only the second one has an error, on its path or, when GitHub does not say
-    which part, on none."""
+def _object_ids(answer: GraphQLAnswer, repository: Any, kind: str, files: Collection[int]) -> dict[int, str | None]:
+    """The IDs of `Page.lists` (`kind` `list`), `Page.entries` (`entries`) or `Page.production` (`production`) for these
+    `files`. GitHub answers null for one the branch does not have and for a part that failed; only the second one has an
+    error, on its path or, when GitHub does not say which part, on none."""
     failed = _failed(answer)
     found: dict[int, str | None] = {}
-    for index in range(count):
+    for index in files:
         named = _get(repository, f"{kind}{index}")
         if named is not None:
             found[index] = _sha(named, "oid")
@@ -653,32 +658,81 @@ def _entry_texts(tree: Any) -> tuple[dict[str, str] | None, bool]:
     return texts, cut
 
 
-def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()) -> tuple[ListText | None, ...]:
+def _blob_text(blob: Any) -> tuple[str | None, bool]:
+    """The text of a blob, None for what is no text (a binary file, a directory), and whether GitHub cut it."""
+    if blob == {}:  # the fragment on a blob matched nothing
+        return None, False
+    text = _get(blob, "text")
+    if text is not None and not isinstance(text, str):
+        raise AnswerInvalid("text")
+    return text, bool(_get(blob, "isTruncated"))
+
+
+def parse_lists(
+    answer: GraphQLAnswer, files: int, folders: Collection[int] = (), production: Collection[int] = ()
+) -> tuple[ListText | None, ...]:
     """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
     something else (a directory) has no text, and one of `folders` that is no directory has no entries, as for the
-    scripts; a blob GitHub answers null for is None: the next reconciliation names
-    the current one, and the other files are taken over. The same holds for the tree of a file in `folders`, and for a
-    file or tree GitHub failed to read a part of: what is null then says nothing about the content."""
+    scripts; a blob GitHub answers null for is None: the next reconciliation names the current one, and the other files
+    are taken over. The same holds for the tree of a file in `folders`, for the values of production of one in
+    `production`, and for a file or tree GitHub failed to read a part of: what is null then says nothing about the
+    content. A list whose values of production are no text counts as no text itself."""
     repository = _get(answer.data, "repository")
     failed = _failed(answer)
     found: list[ListText | None] = []
     for index in range(files):
         blob = _get(repository, f"list{index}")
         tree = _get(repository, f"entries{index}") if index in folders else {"entries": []}
-        if blob is None or tree is None or failed & {f"list{index}", f"entries{index}"}:
+        beside = _get(repository, f"production{index}") if index in production else {"isTruncated": False, "text": ""}
+        parts = {f"list{index}", f"entries{index}", f"production{index}"}
+        if None in (blob, tree, beside) or failed & parts:
             found.append(None)
             continue
         no_text = None if None in failed else ListText(None)
-        if blob == {}:  # the fragment on a blob matched nothing
+        text, cut = _blob_text(blob)
+        real, real_cut = _blob_text(beside)
+        if text is None or real is None:
             found.append(no_text)
             continue
-        text = _get(blob, "text")
-        if text is not None and not isinstance(text, str):
-            raise AnswerInvalid("text")
-        entries, cut = _entry_texts(tree) if tree else ({}, False)  # empty: the fragment on a tree matched nothing
-        cut = cut or bool(_get(blob, "isTruncated"))
-        found.append(no_text if text is None or entries is None else ListText(text, cut, entries))
+        # an empty one: the fragment on a tree matched nothing
+        entries, entry_cut = _entry_texts(tree) if tree else ({}, False)
+        cut = cut or real_cut or entry_cut
+        found.append(no_text if entries is None else ListText(text, cut, entries, real))
     return tuple(found)
+
+
+@dataclass(frozen=True)
+class Chain:
+    """What a first page says of the default branch's ancestry alone (`parse_chain`), with the names of `Page`."""
+
+    github_id: int
+    default_branch: str | None
+    default_tip: str | None
+    compared: Mapping[str, bool | None]
+
+
+CHAIN_PARTS = frozenset({None, "databaseId", "defaultBranchRef"})
+"""The parts of `repository` an error must not name for `parse_chain` to read the chain: GitHub's ID, the default
+branch with its tip and comparisons, and an error that names no part."""
+
+
+def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
+    """GitHub's ID of the repository, the default branch, its tip and the comparisons of `bases` of a first page whose
+    other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
+    `parse_page` reads them; None when GitHub names an error of one of those parts or of no part (`CHAIN_PARTS`), or
+    they do not parse themselves: the caller keeps only what this proves against the chain (`heads.answered` without
+    `confirm`)."""
+    if _failed(answer) & CHAIN_PARTS:
+        return None
+    try:
+        repository = _get(answer.data, "repository")
+        github_id = _id(repository, "databaseId")
+        default = _get(repository, "defaultBranchRef")
+        tip, compared = ancestry(default, bases)
+        branch = None if default is None else _name(default, "name")
+    except AnswerInvalid:
+        return None
+    return Chain(github_id, branch, tip, compared)
 
 
 def parse_page(
@@ -689,6 +743,7 @@ def parse_page(
     branches: Sequence[str],
     lists: int = 0,
     bases: Sequence[str] = (),
+    production: Collection[int] = (),
 ) -> Page:
     """One page of the reconciliation (module docstring); `repository` must be present (the caller maps a missing one
     to its read error first). `bases` are the heads the query asked GitHub to compare with the default branch."""
@@ -715,8 +770,9 @@ def parse_page(
         _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,
-        _object_ids(answer, repository, "list", lists),
-        _object_ids(answer, repository, "entries", lists),
+        _object_ids(answer, repository, "list", range(lists)),
+        _object_ids(answer, repository, "entries", range(lists)),
+        _object_ids(answer, repository, "production", production),
         tip,
         compared,
     )

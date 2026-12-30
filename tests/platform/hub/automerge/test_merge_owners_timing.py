@@ -620,7 +620,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))
@@ -690,6 +690,7 @@ def test_the_walk_of_the_open_pull_requests_is_measured(
     owner.execute(KEPT, values)
     quiet(migrated_db, "hub.core_default_answer")
     with hub.pool.connection() as connection:
+        jit_of(connection, UUID(str(repo)))
         report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
         ask = heads.wanted(connection, UUID(str(repo)))
         assert len(ask.found) == heads.PULLS_PER_READ * WALK_DEPTH
@@ -730,6 +731,29 @@ def test_the_walk_of_the_open_pull_requests_is_measured(
 
         measured["heads.expire, every repository of the hub, rolled back"] = every_call(expired)
     report(measured)
+
+
+def jit_of(connection: psycopg.Connection[Any], repo: UUID) -> None:
+    """Follow-up of #4526, point R5: whether PostgreSQL compiles the plan of the walk behind `heads.wanted` (`_WALK`,
+    one slice from the start) and what that costs, with JIT on and off, each in a transaction that is rolled back:
+    printed, the estimate beside `jit_above_cost`, the run's time and the JIT's own timing (`heads.NO_JIT` keeps it off
+    in the reader)."""
+    slice_ = {"repo": repo, "after": 0, "until": 2**31 - 1, "n": heads.PULLS_PER_READ}
+    pulls = connection.execute(heads._SLICE, slice_).fetchall()
+    walk = {"repo": repo, "heads": [str(row[1]) for row in pulls], "numbers": [int(row[0]) for row in pulls]}
+    walk |= {"depth": heads.DEPTH + 1, "n": heads.FOUND_MAX}
+    settings = connection.execute(
+        "SELECT pg_jit_available(), current_setting('jit'), current_setting('jit_above_cost')"
+    ).fetchone()
+    for jit in ("on", "off"):
+        with connection.transaction(force_rollback=True):
+            connection.execute("SELECT pg_catalog.set_config('jit', %s, true)", (jit,))
+            explained = psycopg.ClientCursor(connection).execute("EXPLAIN (ANALYZE, FORMAT JSON) " + heads._WALK, walk)
+            [(plan,)] = explained.fetchall()
+        top = plan[0]
+        timing = (top.get("JIT") or {}).get("Timing")
+        cost, ms = top["Plan"]["Total Cost"], top["Execution Time"]
+        print("R5 walk jit", jit, "available/setting/above", settings, "cost", cost, "ms", ms, "JIT", timing)
 
 
 @pytest.mark.timing
