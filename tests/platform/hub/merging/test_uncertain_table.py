@@ -152,8 +152,10 @@ class Executed:
         assert found == ("e" * 40 if model.end == ("merged", None) else None), after
 
     def clean(self) -> None:
-        """End what the order left live, so the next order starts on its own."""
+        """End what the order left live, so the next order starts on its own; the clock ran hours ahead over all
+        orders, so the browser sessions of the scene are kept signed in (`volume/scene.py`)."""
         desk = self.checkpoints.outbox.desk
+        desk.execute("UPDATE hub.browser_session SET expires_at = %s", self.now() + timedelta(days=1))
         desk.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now(),"
             " lease_until = NULL, claim_id = NULL WHERE state IN ('queued', 'running')"

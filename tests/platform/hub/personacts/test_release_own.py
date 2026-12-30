@@ -709,10 +709,11 @@ def test_a_live_request_that_is_not_stopped_still_holds_the_pull_request(checkpo
 def _stopped_in_place(release: Release, ident: str) -> None:
     """The request `ident` the approval ordered becomes the executor's request of that order which a cancel stopped
     while it waits for the hub's facts after a refusal that may hide a merge (`executor.WAITING`): linked to the
-    release request, of no act of a person's own account."""
+    release request, of no act of a person's own account but of a grant, as `_waiting` (`merge_request_check1`)."""
     release.desk.execute(
-        "UPDATE hub.merge_request SET person_act = NULL, reason = 'merge_unconfirmed', cancel_requested = true,"
-        " unconfirmed_at = now() WHERE id = %s",
+        "UPDATE hub.merge_request SET person_act = NULL, grant_id = %s, reason = 'merge_unconfirmed',"
+        " cancel_requested = true, unconfirmed_at = now() WHERE id = %s",
+        str(uuid4()),
         ident,
     )
 
