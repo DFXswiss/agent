@@ -33,6 +33,7 @@ import pytest
 from agent_hub.audit import query as audit_query
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.tally import TOTAL_MAX
+from agent_hub.http import limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
@@ -145,8 +146,11 @@ class Estate:
 
 
 @pytest.fixture
-def estate(world: World, owner: psycopg.Connection[Any]) -> Estate:
+def estate(world: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Estate:
     """The seeded lists; their bulk inserts are the test's own SQL (`tests/platform/hub/statement_budget.py`)."""
+    # the test measures the routes, not the rate limits of one client; before the first request, which fills its bucket
+    for kind in limits.PER_MINUTE:
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     with statement_budget.fixture_setup("estate"):
         found = Estate(world, owner)
     return found

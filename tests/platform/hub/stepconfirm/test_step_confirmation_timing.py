@@ -115,6 +115,7 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
                 Jsonb({"allow": True}),
                 now,
                 now + gate.TTL,
+                None,
             ),
         ),
         "open list": (
