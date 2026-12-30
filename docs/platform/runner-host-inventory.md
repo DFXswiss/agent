@@ -708,6 +708,11 @@ The workspace keeps E-67:
 - The source exports from the session's guest as today (`_export`), plans against the manifest (`sync.plan_push`) and writes the push archive (`sync.write_push_tar`); the archive is the input of `HELPER apply`, sent as sealed `call.data` frames.
 - The hub passes ciphertext through a bounded buffer in memory and keeps no copy in any form; `workvm_sync` from the VM goes back the same way as the output of `HELPER pack`.
 - A reassignment before the start repeats the transfer, never a command (ADR-1774 section 1 point 6).
+- The archive does not travel whole when the target holds parts of it (`agent_runner/workvm/pieces.py`):
+  - The source names the contents of the archive by their SHA-256 (`pieces.have`), sends the missing ones compressed in batches (`pieces.put`) and then the recipe (`pieces.apply`), from which the target builds the same archive for `HELPER apply`.
+  - Each batch is a call of its own, so a transfer that broke off goes on with what is missing.
+  - The target keeps the batches per task, sealed with the task's key, for the next VM of the task on it; the wipe of the task removes them, and no task learns what another one holds.
+  - A target without these calls refuses the first one, and a content that went is reported before the VM saw anything: in both cases the archive goes whole.
 
 Tests:
 

@@ -3443,6 +3443,9 @@
    "run_max_cpus": "setting",
    "work_max_cpus": "setting"
   },
+  "src/agent_runner/workvm/pieces.py": {
+   "MAX_TAR": "size"
+  },
   "src/agent_runner/workvm/records.py": {
    "ENDED_LIMIT": "page"
   },
