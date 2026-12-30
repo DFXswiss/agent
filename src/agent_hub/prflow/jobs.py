@@ -46,8 +46,9 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
 the kept ones, takes the heads with a clean Review 1 or the results of a measuring run and no planned start first,
 whatever the position of the cycle (`store.unstarted`), and records a start still missing two minutes after it became
-possible as an error (`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of each pull request
-(`cistatus`), and `prflow.run_checks` every run started by `workflow_dispatch` (`runchecks`, ADR-3794).
+possible as an error (`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of
+each pull request (`cistatus`), and `prflow.run_checks` every run started by `workflow_dispatch` (`runchecks`,
+ADR-3794).
 """
 
 from __future__ import annotations
