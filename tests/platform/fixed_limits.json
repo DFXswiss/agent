@@ -3725,6 +3725,9 @@
   "src/agent_hub/glance/read.py": {
    "LIMIT 2": "integer"
   },
+  "src/agent_hub/records/store.py": {
+   "LIMIT 2000": "answer"
+  },
   "src/agent_hub/pulls/tasks.py": {
    "LIMIT 2": "integer"
   },
@@ -4108,6 +4111,7 @@
    "/oneOf/1/properties/ci_retry/properties/heavy/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/heavy/properties/reasons/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/reasons/maxItems": "answer",
+   "/oneOf/1/properties/ci_retry/properties/uncounted/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",

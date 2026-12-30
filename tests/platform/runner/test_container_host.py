@@ -96,14 +96,12 @@ def test_the_host_has_no_work_vms(host_config: Config) -> None:
     assert workvm_service.workvms_for(SimpleNamespace(config=host_config)) is None
 
 
-def test_the_host_never_announces_ci_or_a_devices_image_build(
-    host_config: Config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(ws, "_ci_area", lambda home: True)  # a CI area in the home would be announced elsewhere
+def test_the_host_never_announces_the_ci_vms_a_runner_device_hosts(host_config: Config, mac_config: Config) -> None:
     context: Any = SimpleNamespace(config=host_config, host=SimpleNamespace(env={}))
     found = ws.features(context)
-    assert ws.CI_CHECKS not in found
-    assert ws.CENTRAL_BUILD not in found
+    assert not set(ws.DEVICE_WORK) & set(found)
+    runner_device: Any = SimpleNamespace(config=mac_config, host=SimpleNamespace(env={}))
+    assert set(ws.DEVICE_WORK) <= set(ws.features(runner_device))
     assert set(ws.CENTRAL_FEATURES) <= set(found)
 
 

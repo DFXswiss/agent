@@ -33,7 +33,7 @@ repository, branch, image or tag. The build itself is the CI area's build withou
 `agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
 credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
 The seams are wired (`agent_runner.central.buildseams`): the build, and the archive channel's reads and writes
-(`fetch_head`, `upload_image`) over the executor's archive channel. A device with a CI area announces
+(`fetch_head`, `upload_image`) over the executor's archive channel. Every runner device announces
 `ci.central_build` (`agent_runner.sync.ws`); the hub places a build on it only while a central executor serves the
 builds and reported its archive channel.
 

@@ -1477,6 +1477,11 @@ def run_max_cpus(config: Any) -> int:
     return physical if limit is None else min(physical, limit)
 
 
+def kept_files(context: Any, workvms: WorkVms) -> runkeep.Folder | None:
+    """The device's files that outlive a restart of the runner (`runkeep`), where the CI area keeps its checks too."""
+    return runs_of(context, workvms).keep
+
+
 def workvms_for(context: Any) -> WorkVms | None:
     """The daemon's work VMs; None on a device without slots or before enrollment."""
     found = existing(context)

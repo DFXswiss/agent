@@ -14,11 +14,11 @@ and connected, and no work VM started. So an update ends green only after the ru
 A device that is not ready yet - the start reconciliation, a watcher that was just reloaded, no room for the VM - is
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
 
-Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When the proof's VM was refused for
-RAM, disk or a slot and still lacks it, but there would be room with what the host measured for those VMs
-(`WorkVms.held_by_runs`; never a figure of their guests), and the boundary holds at a last fresh look, the answer is
-`OCCUPIED`: no fault of the device, so it stops no rollout; that a new work VM starts is then not proven. Every other
-refusal, a busy CPU too, stays `no_room`.
+Test runs and CI checks outlive the update and hold their VMs for up to 88 minutes (ADR-3021, ADR-1929). When the
+proof's VM was refused for RAM, disk or a slot and still lacks it, but there would be room with what the host measured
+for those VMs (`WorkVms.held_by_runs`; never a figure of their guests), and the boundary holds at a last fresh look, the
+answer is `OCCUPIED`: no fault of the device, so it stops no rollout; that a new work VM starts is then not proven.
+Every other refusal, a busy CPU too, stays `no_room`.
 """
 
 from __future__ import annotations
@@ -52,7 +52,8 @@ CAUSES = ("starting", "slots", "image", "volume", "boundary", "no_room", "start"
 homes is away; the network boundary does not hold; no room for a VM; the VM did not start; the VM could not be deleted;
 the daemon did not answer."""
 OCCUPIED = "test_runs"
-"""The answer of a device whose room the test runs that outlived the restart hold (`WorkVms.kept_runs`): no `CAUSES`."""
+"""The answer of a device whose room the runs and checks that outlived the restart hold (`WorkVms.kept_runs`): no
+`CAUSES`."""
 NONE = "-"
 _SET = (
     "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"

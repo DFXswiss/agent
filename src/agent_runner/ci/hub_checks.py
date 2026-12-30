@@ -8,8 +8,11 @@ gets its states and the masked failure tail as events `ci.check` of the session,
 check a CI controller on a device ordered.
 
 An order whose link the hub has not fetched yet waits. A device without work VMs, or whose VM was refused before it
-existed, gives the check back (`refused`) and the hub takes another device. A `running` order this runner knows nothing
-of ends `runner_restarted`: it may have run, and only the hub orders it again."""
+existed, gives the check back (`refused`) and the hub takes another device.
+
+A restart of the runner hands a check whose job began over to the next one, as for the other checks (ADR-1929, `ci.keep`):
+the first pass takes it up (`Area.take_up`) and reports its end. A `running` order this runner knows nothing of ends
+`runner_restarted`: it may have run, and only the hub orders it again."""
 
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from agent_runner.ci import placed
+from agent_runner.ci import keep, placed
 from agent_runner.ci.area import CANCEL_REASONS, FINAL, STOPPED, Area, Check, class_of, head_env, owner_of, spec_of
 from agent_runner.ci.link import LinkRefused
 
@@ -96,8 +99,6 @@ async def _refuse(hub: placed.Hub, ident: str, kept: HubState) -> None:
 
 async def carry(hub: placed.Hub, order: Mapping[str, Any], kept: HubState) -> None:
     """One check from its order to its reported end (module docstring)."""
-    from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
-
     area: Area = kept.area
     ident, head = str(order["id"]), order["head"]
     try:
@@ -116,21 +117,50 @@ async def carry(hub: placed.Hub, order: Mapping[str, Any], kept: HubState) -> No
         return
     await _said(area, order, "queued")
     key = f"{head['repo']}#{head['number']}@{head['sha']}/{spec.name}"
-    found = area.placed_check(owner, key, spec, str(order["url"]), head)
+    found = area.placed_check(owner, key, spec, str(order["url"]), head, order=keep.QUEUED + ident)
     kept.checks[ident] = found
     assert found.task is not None  # `placed_check` starts it
     while found.started is None and not found.task.done():
         await asyncio.wait({found.task}, timeout=WATCH_S)
     if found.started is not None:
         await _said(area, order, "running", found)
-    await asyncio.gather(found.task, return_exceptions=True)
-    if ident not in kept.dropped and refused_before_start(found):
-        area.log(f"runner.ci hub_check_refused placement={ident}")
-        await _refuse(hub, ident, kept)
-        return
-    if ident not in kept.dropped:
+    await _attend(hub, ident, order, found, kept)
+
+
+async def _attend(hub: placed.Hub, ident: str, order: Mapping[str, Any] | None, found: Check, kept: HubState) -> None:
+    """Wait for the end of a check of the area and report it: one just started (`carry`), or one the runner before this
+    one began (`step`; without an order when the hub no longer lists it)."""
+    from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
+
+    area: Area = kept.area
+    if found.task is not None:
+        await asyncio.gather(found.task, return_exceptions=True)
+    if order is None or ident in kept.dropped:  # stopped in the area: nothing to report (`step`)
+        await area.forget(found)
+    else:
+        kept.done[ident] = found
+        if refused_before_start(found):
+            area.log(f"runner.ci hub_check_refused placement={ident}")
+            await _refuse(hub, ident, kept)
+            return
         await _ended(hub, order, found, kept, "")
-    await _said(area, order, "superseded" if found.reason == "superseded" else found.state, found)
+    if order is not None:
+        await _said(area, order, "superseded" if found.reason == "superseded" else found.state, found)
+
+
+async def _resume(hub: placed.Hub, listed: Mapping[str, Mapping[str, Any]], kept: HubState) -> None:
+    """Go on with the checks taken up after a restart. One the hub no longer lists as `running` here is stopped and
+    forgotten; when it was placed here anew, a later pass starts that placement."""
+    for ident in list(kept.resumed):
+        found, order = kept.resumed.pop(ident), listed.get(ident)
+        if order is not None and order["state"] == "running":
+            kept.since[ident] = order["placed_at"]
+        else:
+            order = None
+            kept.dropped.add(ident)
+            await kept.area.cancel({"check_id": found.check_id, "reason": STOPPED})
+        kept.checks[ident] = found
+        kept.tasks[ident] = asyncio.ensure_future(_attend(hub, ident, order, found, kept))
 
 
 async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubState) -> None:
@@ -138,6 +168,7 @@ async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubSt
     stop a check the hub no longer lists."""
     placed._settled(kept)
     listed = {str(order["id"]): order for order in orders}
+    await _resume(hub, listed, kept)
     for ident in [ident for ident in {*kept.tasks, *kept.outcomes} if ident not in listed]:
         kept.since.pop(ident, None)
         await placed._drop(kept, ident)
@@ -145,6 +176,9 @@ async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubSt
         if kept.since.get(ident) != order["placed_at"] and ident not in kept.tasks:
             kept.outcomes.pop(ident, None)  # placed here again after this device gave it back
             kept.since[ident] = order["placed_at"]
+            before = kept.done.pop(ident, None)
+            if before is not None:
+                await kept.area.forget(before)
         cancel, found = order["cancel"], kept.checks.get(ident)
         if cancel is not None and found is not None and found.cancel is None:
             reason = cancel if cancel in CANCEL_REASONS else STOPPED
@@ -162,27 +196,30 @@ async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubSt
 
 async def device_step(run: Any) -> None:
     """The reconcile step. A desired state without the field counts as an empty list, so a check the hub no longer lists
-    is stopped; without a desired state the pass changes nothing."""
+    is stopped; without a desired state the pass changes nothing. The first pass with work VMs makes the area and takes up
+    the checks of the runner before this one, whether the hub lists any or not."""
     context, desired = run.context, run.desired
     if desired is None:
         return
-    orders, known = desired.get(FIELD) or [], _state.get(id(context))
-    if not orders and (known is None or not (known.tasks or known.outcomes)):
+    orders, kept = desired.get(FIELD) or [], state_of(context)
+    if not orders and kept.area is not None and not (kept.tasks or kept.outcomes or kept.resumed):
         return
     from agent_runner.ci.tasks import emitter  # noqa: PLC0415 - the task imports the session service
     from agent_runner.credentials import cache  # noqa: PLC0415 - the credentials area imports the service
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
-    from agent_runner.workvm.service import workvms_for  # noqa: PLC0415
+    from agent_runner.workvm.service import kept_files, workvms_for  # noqa: PLC0415
 
-    kept, client = state_of(context), cache._sync(context).client
     if kept.area is None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
             for order in orders:
                 if order["state"] == "placed":
-                    await placed._report(client, {"id": str(order["id"]), "state": "refused"})
+                    await placed._report(cache._sync(context).client, {"id": str(order["id"]), "state": "refused"})
             return
-        env = service.env
+        env, files = service.env, kept_files(context, workvms)
         log = lambda text: placed._line(context, text)  # noqa: E731
-        kept.area = Area(workvms, placed._no_audit, log, env=env, emit=emitter(env))
-    await step(client, [dict(order) for order in orders], kept)
+        area = Area(workvms, placed._no_audit, log, env=env, emit=emitter(env), keep=files)
+        taken = await area.take_up(queued=True)
+        kept.resumed = {str(found.order).removeprefix(keep.QUEUED): found for found in taken}
+        kept.area = area
+    await step(cache._sync(context).client, [dict(order) for order in orders], kept)

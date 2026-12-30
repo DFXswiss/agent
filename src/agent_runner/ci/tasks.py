@@ -26,7 +26,8 @@ reports as events `ci.check` of the owner's session through the device's outbox 
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
-cancels its checks (each deletes its VM; what is left goes with the work VM reconciliation of the next start).
+leaves its checks, their VMs and their jobs to the next start, which takes them up before it serves the socket
+(`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM deleted.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from agent_runner.ci.starts import HubStarts
 from agent_runner.github import budgets as github_budgets
 from agent_runner.registry import TaskSpec
 from agent_runner.sessions.events import session_event
-from agent_runner.workvm.service import browsers_of, workvms_for
+from agent_runner.workvm.service import browsers_of, kept_files, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
 Emit = Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]]
@@ -214,15 +215,19 @@ async def run_ci(context: Any) -> None:
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
         starts=starts_for(context),  # the hub's starts of heavy checks (agent_hub.cistart)
+        keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
-    server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
-    setattr(context, AREA_ATTRIBUTE, area)
-    _line(context, "runner.ci listening")
+    await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost
     try:
-        await context.stopping.wait()
+        server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
+        setattr(context, AREA_ATTRIBUTE, area)
+        _line(context, "runner.ci listening")
+        try:
+            await context.stopping.wait()
+        finally:
+            setattr(context, AREA_ATTRIBUTE, None)
+            server.close()
     finally:
-        setattr(context, AREA_ATTRIBUTE, None)
-        server.close()
         await area.close()
 
 

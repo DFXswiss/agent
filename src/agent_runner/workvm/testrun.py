@@ -2735,9 +2735,7 @@ def _draft(key: tuple[str, ...], ready_ms: int, life: lifetime.Lifetime | None, 
     return {
         "key": key[0],
         "ready_ms": ready_ms,
-        "life": None
-        if life is None
-        else {"policy": dataclasses.asdict(life.policy), "allocated_at": life.allocated_at.isoformat()},
+        "life": lifetime.kept(life),
         "ask": None if ask is None else ask.wire(),
         "policy": None if policy is None else dataclasses.asdict(policy),
         "given": files.given,
@@ -2746,12 +2744,7 @@ def _draft(key: tuple[str, ...], ready_ms: int, life: lifetime.Lifetime | None, 
 
 def _life_of(begun: Mapping[str, Any], now: datetime, clock: float) -> lifetime.Lifetime | None:
     """The lifetime fixed when the run began, on this process's clock (`clock` at the moment `now`)."""
-    kept = begun["life"]
-    if kept is None:
-        return None
-    allocated_at = datetime.fromisoformat(kept["allocated_at"])
-    age = max(0.0, (now - allocated_at).total_seconds())
-    return lifetime.Lifetime(lifetime.Policy(**kept["policy"]), clock - age, allocated_at)
+    return lifetime.taken_up(begun["life"], now, clock)
 
 
 def _files_of(begun: Mapping[str, Any], scratch: Path) -> Files:

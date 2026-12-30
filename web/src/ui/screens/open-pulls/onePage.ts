@@ -11,6 +11,8 @@ export const WG_KEY = 'wg';
 /** The key of the filter "No task" of every open pull request (`EveryOpenPull`), which stands on the page only while no
  *  person is chosen; `filters.ts` reads it as well. */
 export const TASK_KEY = 'otask';
+/** The key of the filter "Repository" of every open pull request. */
+export const REPO_KEY = 'orepo';
 
 /** The sections of the one page an address can lead to: the id of each section's element. */
 export const SECTIONS = ['people', 'repos', 'open', 'list', 'obligations'] as const;

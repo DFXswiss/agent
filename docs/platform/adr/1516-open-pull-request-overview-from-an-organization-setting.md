@@ -13,13 +13,14 @@ Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
 Amended 2026-12-29 by the owner's order of a correct overview (section 13): every state, blocker, next actor, age class, count, total and chart figure is stored before a page asks; it replaces what sections 3, 6, 8, 10 and 11 say about counting in the request.
+Amended 2026-12-29 by the owner's order of a correct and tidy page (section 15): the list pages have one row design, one vocabulary and the totals the hub stored.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
-- Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, the chart of the open pull requests over time (section 8), two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open PRs".
-  The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`.
+- Summary: A calm page `/o/:org/pulls`, the landing page of the one entry "Pull Requests" (until section 5 `/o/:org/open-pulls`), opens with its heading, the chart of the open pull requests over time (section 8), two figures of the hub and the first ten rows of a table with the columns "Organization", "Repository" and "Open pull requests".
+  The sub-page `/o/:org/pulls/repos` shows every row, and each repository opens its open pull requests at `/o/:org/pulls/repos/:owner/:name`; with the one page they stand at `/o/:org/pulls/open?orepo=<owner>/<name>` (section 15).
   A filter by responsible person narrows the counts, the chart and the lists to one person's pull requests (sections 6 and 8).
   Its rows are the repositories of an organization's setting, which admins edit at `/o/:org/settings/pull-overview`; the hub's pull reader of ADR-1137 also reads them.
   A count is every pull request GitHub lists as open, and a dash where the hub holds no current read.
@@ -102,16 +103,17 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 - The landing page `/o/:org/open-pulls` (category "Tasks", after "Repositories"; since section 5 `/o/:org/pulls`, the entry "Pull Requests") is built from the calm building blocks and keeps every criterion of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages) but that one exception.
 - It opens with its heading "Open pull requests", one sentence that says what the count counts, the chart of section 8 open below the heading, and then its summary (C14): the figures "Open pull requests" (`total` of section 3, a dash while it is null) and "Repositories without a current count" (`uncounted`).
   Amended 2026-12-26: what the count counts stands behind the i symbol beside the heading.
-- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open PRs" (C3).
+- Below the summary stand the first ten repositories of the setting, in its order, in one `ResponsiveTable` with the columns "Organization", "Repository" and "Open pull requests" (C3).
 - The columns "Organization" and "Repository" are the hub's `owner/name` split at its first slash for display only, in the casing the hub answers; the count stands at the end of its row.
 - Every key, `data-repo` and the search of the sub-page keep the full `owner/name`, and the rows of the sub-page show the same three parts.
 - With more than ten, "Show all {n}" leads to the sub-page `/o/:org/open-pulls/all` (since section 5 `/o/:org/pulls/repos`), the one place of the whole table (C4): every repository of the setting in the shared sub-page shell, with the way back, the heading, the number of rows, a search over the names and the shared windowed list.
+  Amended 2026-12-29: with the one page on, the hub's total replaces the number of rows, and none stands where the hub stores none (section 15).
 - So every row stays reachable, and the landing page stays within the height of C2 at both sizes; neither page is in `C2_ACCEPTED` of `web/e2e/volume/calm.ts`, and the guard knows no exception to C3 any more.
 - A setting without a repository shows one sentence instead of the table; before the first answer the page says that it reads, and a failed read says so with its reason and "Reload" (role `alert`) and shows no row and no figure, so nothing looks current that is not.
 - Both pages read the counts with every visit and again on every frame `pulls` of the organization, so they follow every write of the reader and every change of the setting without a reload.
 - One read of an organization runs at a time: a frame, "Reload" or the fallback that comes while one runs asks for at most one follow-up read, started when the running one ends; an answer for another organization, of an older read or after the page closed is dropped.
 - As a fallback beside the frames, a page reads the same endpoint again every 20 seconds while it is visible, at once when it becomes visible again or its window gets the focus (one read per return to the page), and after a reconnect of the live channel, through the shared `useFreshReload`.
-- The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs", the line "Agent API · HH:MM:SS · every 20 s" with the time of the newest answer, and the three-column table in its card at most 680 px wide.
+- The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open pull requests", the line "Agent API · HH:MM:SS · every 20 s" with the time of the newest answer, and the three-column table in its card at most 680 px wide.
 - That look replaces the prototype's tiles, search card, sorting and "Manage the list" on the landing page; the search stays on the sub-page and the setting in the navigation of the organization.
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
 - The count "Open" of the repositories page of ADR-1137 is another figure (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores) of another list of repositories; neither page shows the other's figure, and the sentence of each page names what it counts.
@@ -126,6 +128,7 @@ This section is the owner's decision of 2026-12-19.
 - The page of section 4 moves there: `/o/:org/open-pulls` is replaced by `/o/:org/pulls` and `/o/:org/open-pulls/all` by `/o/:org/pulls/repos`, query and fragment kept; the entry "Open pull requests" is gone.
 - The landing page of the default workgroup that stood at `/o/:org/pulls` stays at `/o/:org/w/:wg/pulls` as a secondary page of the same entry, with its full list, its people and its obligations; `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations` keep their meaning, and `/o/:org/pulls?people=1` of before leads to the default workgroup's page with the same query.
 - A repository of the setting opens its open pull requests inside the Agent at `/o/:org/pulls/repos/:owner/:name`, read with `GET /v1/orgs/{org}/pulls/open-list` (`org:member`).
+  Amended 2026-12-29: this holds with the one page off; with it on, section 15 replaces it, and the repository leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, read with `GET /v1/orgs/{org}/pulls/open-all`.
 - That read is one statement (with `person`, the two of section 3 before it) over exactly the rows its count of section 3 counts, newest number first, at most 50 per page addressed by `after`; `open` is null and no row is listed while that count is null (section 3, also before the first completed reconciliation), and a repository the setting does not name is `404 not_found`.
 - The repositories page of ADR-1137 is no substitute: its reads take coordinated repositories only and leave out release pull requests and the ones the reader ignores, so it would not list what the count counts.
 - The page reads again on every frame `pulls`, on "Reload" and every 20 seconds while visible, one read at a time, the page of the address kept.
@@ -219,6 +222,7 @@ Amended 2026-12-26: section 12 replaces what this section says about whole lists
 - The first page of the workgroup's open list adds `open_people`, the open links per responsible person, counted from the same rows as `counts` without a further statement.
 - The workgroup's pages `/o/:org/w/:wg/pulls`, `.../all`, `.../people`, `.../obligations`, the default workgroup's `/o/:org/pulls/all`, `/people`, `/obligations` and `/o/:org/pulls/repos` lead to the one page with their query and the fragment of their section (`#list`, `#people`, `#obligations`, `#repos`).
 - One repository's page `/o/:org/pulls/repos/:owner/:name` stays the detail page the table links.
+  Superseded 2026-12-29 by section 15: the table links `/o/:org/pulls/open?orepo=<owner>/<name>`, and that page leads there.
 - The page declares itself as the page that shows everything (`data-calm-page="full-list"`, `Page` with `fullList`); its long lists stay windowed with "Load more", and no entry of `web/e2e/volume/calm-allow.ts` is added.
 - E-61 holds: the workgroup's views move to this page and their former addresses lead here, so every view keeps one place.
 
@@ -462,6 +466,28 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
 The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
 Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it writes no link's row, and the job `contexts.link_states_fill` makes and fills them.
+
+### 15. One row, one vocabulary and stored totals on the list pages
+
+The owner's order of 2026-12-29: the page "Pull Requests" must be correct in content and logic, without duplicate displays, and single pull requests belong on list pages.
+This section says how the list pages answer it; it holds where `pulls_one_page` is on.
+
+- A row of `/o/:org/pulls/open` and a row of the linked pull requests have the same columns in the same order: the pull request, "State and what blocks it", "What happens next" and "Opened".
+  Both lists start with the newest pull request by the time GitHub opened it.
+  A linked one says "Opened" only where the hub says that it knows that time, and "Linked" else.
+- Each fact stands once in a row: a blocker that the state already names is left out, and an error text wraps inside its own column.
+- State, blockers, next actor and next step are the values the hub stored; the client derives none from another and adds no sentence of its own such as "Nothing blocks it".
+- The one number of a list page is the total the hub stored for exactly its filters.
+  Where the hub stores none the page shows no number, and it never counts its rows.
+  The list of a task's links shows the stored total of that task too; one that is still behind the loaded rows is not shown.
+  The list of the persons has the hub's order only, because an order by name would be made in the client.
+- With the one page off, the pages of sections 4 to 6 still filter, order and count in the client; they stand in [part D of the KONZEPT](../KONZEPT.md#d-offen) as an open deviation from E-101.
+- `/o/:org/pulls/open` holds every kind; `?kind=feature` and `?kind=release` are its filter "Kind", and "Who acts next" (`?onext=`) is a filter beside the state.
+- With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, as the hub counts them; the page names that workgroup and leads to the others.
+- A linked pull request whose state the hub does not know is not open: it stands on `…/pulls/all?held=unknown` with its reason and in no list and no figure of open pull requests.
+  It is a filter of the existing list page rather than an address of its own, as `?kind=release` is.
+- This replaces, while the one page is on, what sections 5, 6 and 9 say about the page of one repository: a repository leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, and its former page `/o/:org/pulls/repos/:owner/:name` leads there too with its person, age, workgroup, order and search text: two lists of the same pull requests with different rows would be one view in two places (E-61).
+- The words are "Pull Requests" and "pull requests" in German and English, never "PRs".
 
 ## Rejected alternatives
 

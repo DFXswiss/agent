@@ -1825,7 +1825,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
     index (`org_id`, `started_at`) WHERE `started_at` IS NOT NULL (`measuring_job_begun`, since `20261230110000_measuring_capacity_bound`): whether a device started a VM of an organization lately
     index (`left_starts[1]`) WHERE `left_starts[1]` IS NOT NULL (`measuring_job_given_up`, since the same migration): the jobs with a VM the hub gave up lately
-  - Given-up VMs (since the same migration): `left_devices` uuid[], `left_placements` integer[] and `left_starts` timestamptz[] (equally long, DEFAULT '{}') name the started VMs of the job the hub gave up, by a stop or because their device was offline, the newest first.
+    index (`org_id`, `lost_started_at`) WHERE `lost_started_at` IS NOT NULL (`measuring_job_lost`, since `20261230130300_measuring_bounds_hold`): whether a VM of an organization that was lost later started lately
+  - Lost VM (since `20261230130300_measuring_bounds_hold`): `lost_started_at` NULL, when a device started the VM the platform lost first; the repetition empties `started_at`.
+  - Given-up VMs (since `20261230110000_measuring_capacity_bound`): `left_devices` uuid[], `left_placements` integer[] and `left_starts` timestamptz[] (equally long, DEFAULT '{}') name the started VMs of the job the hub gave up, by a stop or because their device was offline, the newest first.
     Each counts within the bounds until its device's `ci.job` row says that it ended, at most 2 hours after its start (spec 16 §18.1b); a job loses at most two VMs, so it names no more.
   - Notes: one VM of a run; `attempts` numbers its placements and `losses` counts the VMs the platform lost: the first is repeated, after the second the job is `unfinished`.
     A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
@@ -1838,15 +1840,20 @@ The backup exports none of them: a restored hub projects its audit again.
     The job empties the links after two minutes; they are in no history row and not in the export.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`; the four bounds since `20261230110000_measuring_capacity_bound`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
-  - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (1-64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
+  - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (16-64 since `20261230130300_measuring_bounds_hold`, 1-64 before): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
-- Table: `measuring_night` (migration `20261230102058_measuring_nights`)
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL
+- Table: `measuring_night` (migration `20261230102058_measuring_nights`; `left_at` since `20261230123852_measuring_night_left`)
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL, `left_at` timestamptz NULL
   - Keys: UNIQUE (`repo_id`, `night`); index (`repo_id`) WHERE `closed_at` IS NULL; index (`org_id`, `night` DESC, `id` DESC) WHERE `reason` IS NOT NULL
   - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
     The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
     `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
-    After an outage of the hub at most the last 30 nights are named.
+    After an outage of the hub every missed night gets its row, at most 30 per repository and pass, the oldest first; until then the newest one added stays open beside the coming night, and the next pass goes on after it with the nights that have no row.
+    `left_at` is when a pass found the repository of the coming night not measured any more; a pass that finds it measured again before the window ended empties it.
+    A night that closes with `left_at` has a reason only when a pass within the window had found one, and no night after it is added as missed.
+    A closed row of a night that has passed never changes; a closed row whose window has not passed, as the hub before `left_at` left it, opens again without its `reason` and `left_at` once the repository is measured.
+    Only what a pass saw before the window passed and could not record is still written afterwards, as of then (`agent_hub.measuring.observed`).
+    What a pass does with every state of a row stands in [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md), "The rows of the nights".
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL

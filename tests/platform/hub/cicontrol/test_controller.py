@@ -7,7 +7,7 @@ from datetime import timedelta
 
 import pytest
 
-from agent_hub.cicontrol import jobs, lead, statuses
+from agent_hub.cicontrol import jobs, lead, statuses, store
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring.writer import NotWritten
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
@@ -144,6 +144,30 @@ def test_a_fault_of_the_platform_is_run_again_after_its_pause_and_a_failure_stan
     scene.silent()
     scene.turn()
     assert scene.carry() == ["checks"]
+
+
+def test_a_run_a_restart_of_the_runner_cut_does_not_count(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    order = scene.orders()[0]
+    name = order["check"]["name"]
+    scene.report(order, "running")
+    scene.report(order, "ended", state="error", reason="runner_restarted", exit_code=None)
+    scene.turn()
+    assert scene.checks()[name] == ("queued", "runner_restarted", 1)
+    assert scene.github.last(f"agent/{name}") == ("pending", "retry 1/3 after runner_restarted")
+
+
+def test_the_pause_before_the_next_run() -> None:
+    def ended(reason: str, state: str = "error") -> store.End:
+        return store.End(state, reason)
+
+    cut = ended("runner_restarted")
+    assert None not in {store.pause(cut, heavy, attempt) for heavy in (False, True) for attempt in (1, 2, 3)}
+    assert store.pause(ended("vm_lost"), False, 2) is not None
+    assert store.pause(ended("vm_lost"), False, 3) is None
+    assert store.pause(ended("vm_lost"), True, 1) is None
+    assert store.pause(ended("runner_restarted", "failed"), False, 1) is None
 
 
 def test_a_check_its_device_gave_back_waits_for_another_device(scene: Scene) -> None:

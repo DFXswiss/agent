@@ -1997,7 +1997,7 @@ def test_a_platform_device_named_by_its_host_name(watch: Watch) -> None:
 
 
 def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) -> None:
-    """Rule E-78 (contracts/changes/FEATURE-DIFFERENCE.md): one platform device announces the CI features beside others
+    """Rule E-78 (contracts/changes/FEATURE-DIFFERENCE.md): one platform device announces a feature beside others
     that do not, one lacks a common feature; an organization's device and one that never connected are not compared."""
     common = (*runner_ws.FEATURES, *runner_ws.CENTRAL_FEATURES)
     reader = admin(watch)
@@ -2015,10 +2015,10 @@ def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) 
     announce(silent)
     announce(watch.own.id, "vnc")
     assert set(shown().values()) == {None}
-    announce(pool[0], *common, runner_ws.CI_CHECKS)
+    announce(pool[0], *common, runner_ws.OPERATOR_GITHUB)
     announce(pool[1], *common[1:])
     found = shown()
-    assert found.pop(pool[0]) == {"extra": [runner_ws.CI_CHECKS], "missing": []}
+    assert found.pop(pool[0]) == {"extra": [runner_ws.OPERATOR_GITHUB], "missing": []}
     assert found.pop(pool[1]) == {"extra": [], "missing": [common[0]]}
     assert {pool[2], silent, watch.own.id} <= set(found)
     assert set(found.values()) == {None}

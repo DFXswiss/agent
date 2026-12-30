@@ -1554,7 +1554,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     done only by a pull request of the task (its `hub.core_pull` row names the task as responsible) or by a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise `404 not_found` `pull`;
     at the head that row keeps (otherwise `409 conflict` `head`); both routes for members of the task's organization only (`404 not_found` otherwise);
     while `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all does a to-do through its row of `hub.pull_record_pull` (one row by key);
-    the row's task is the to-do's task, or the row is merged and of that repository (otherwise `404 not_found` `pull`, also without a row), and the named head is the row's head (otherwise `409 conflict` `head`);
+    the row's task is the to-do's task, or the pull request is merged (the hub's own read of it, or the outcome a device reported for its link) and of that repository (otherwise `404 not_found` `pull`, also without a row), and the named head is the row's head (otherwise `409 conflict` `head`);
     the to-do names the row (`done_pull_id`) and `done.repo` its `owner/name`; the session's `task.todo_done` decides alike
 - Endpoint: `POST /v1/tasks/{task}/todos/{todo}/reopen` **(new, #2411, pull-request-records.md; feature `task_todos`)**
   - Right: task:write, and a member of the task's organization (`404 not_found` otherwise), as done and drop
@@ -6258,11 +6258,12 @@ The job `measuring.night` starts the runs of the night (`night` their date, `sta
 It also keeps the nights without one, which the read only shows.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
-- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before`
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
+    `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
@@ -6273,9 +6274,10 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
   - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`, one whose pull request the hub writes (`publishing`) `409 conflict`; audit `measuring_run.stop`
 - Method and path: `PUT /v1/orgs/{org}/measuring-setting`
   - Auth, right: browser, `org:admin`
-  - Answer: `{task_id, free_percent}` → the same: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
-    The body may also name `device_vms` (1 to 4), `device_cores` (1 to 6), `total_vms` (1 to 32) and `total_cores` (1 to 64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all (`16-ci-runners.md` §18.1b).
-    One that is not named keeps its value, at first the default 2, 4, 8 and 24; the answer, and `setting` of the runs, always carry all four.
+  - Answer: `{task_id, free_percent}` → the setting as it is now: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
+    The body may also name `device_vms` (1 to 4), `device_cores` (1 to 6), `total_vms` (1 to 32) and `total_cores` (16 to 64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all (`16-ci-runners.md` §18.1b).
+    A number that is not named, `free_percent` as well, keeps its value, also beside another change at the same time, at first the default 30, 2, 4, 8 and 24; null is `400 request_invalid` with its pointer.
+    The answer, and `setting` of the runs, always carry all five.
 
 ## 5. Browser live channel
 
@@ -9431,7 +9433,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{todo, open_todos}`; a to-do of the session's own task done by a pull request at its head (a to-do that is not open ⇒ `params_invalid` `todo_state`);
     the repository is a listed and coordinated core repository of the organization (another repository, also one the hub reads only for the overview ⇒ `not_found` reason `repo`);
-    the pull request is the task's own: its `hub.core_pull` row names the task as responsible (otherwise ⇒ `not_found` reason `pull`);
+    the pull request is the task's own (its `hub.core_pull` row names the task as responsible) or a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise ⇒ `not_found` reason `pull`;
     the head is the one that row keeps (otherwise ⇒ `params_invalid` reason `head`); a to-do of another task or none ⇒ `not_found`;
     `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
 - `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)

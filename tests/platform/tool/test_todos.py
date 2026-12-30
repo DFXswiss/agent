@@ -392,6 +392,17 @@ def test_list_reads_the_words_of_a_review_todo_from_its_verdict(monkeypatch: pyt
     ]
 
 
+@pytest.mark.parametrize(
+    "named",
+    [None, "text", {}, {"operation_id": 1, "wg_id": WG_ID, "task_id": TASK}, {"operation_id": TODO, "wg_id": WG_ID}],
+    ids=["null", "no-object", "empty", "no-text-id", "without-task"],
+)
+def test_a_malformed_reference_to_a_verdict_names_no_place(named: object) -> None:
+    todo = {"id": TODO, "origin": "review", "record_id": "r"}
+    assert todo_words.place(todo, wg_id=WG_ID, task_id=TASK, review_texts={"r": named}) is None
+    assert todo_words.place(todo, wg_id=WG_ID, task_id=TASK, review_texts=named) is None
+
+
 def test_a_verdict_of_another_pull_request_gives_no_words() -> None:
     todo = {"origin": "review", "finding_position": 1, "pull": {"number": 42}}
     ref = uuid7()

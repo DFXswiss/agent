@@ -105,7 +105,7 @@ def _of_check(head: Head, check: Check, now: datetime, records: bool) -> tuple[s
 def _waits(check: Check, now: datetime) -> str:
     if check.placement == "requested" and check.asked_at is not None and check.asked_at <= now - ROOM_AFTER:
         return texts.no_room(check.cpus, check.asked_at)
-    if check.attempt > 1 and check.placement is None:
+    if check.reason is not None and check.placement is None:  # the run before ended with it
         attempts = ci_retry.HEAVY_ATTEMPTS if check.heavy else ci_retry.ATTEMPTS
         return f"retry {check.attempt}/{attempts} after {check.reason}"
     return "queued"

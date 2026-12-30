@@ -205,7 +205,7 @@ def vms(
     tests = [
         store.Planned(
             rules.TEST,
-            _cores(cores, repository.least_cores),
+            _cores(cores, repository.fewest_cores(entry)),
             UNKNOWN_SECONDS if duration is None else duration,
             ((TESTS, entry),),
         )

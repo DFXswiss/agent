@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 
 from agent_hub.ciplace import store
-from agent_runner.ci import hub_checks, placed
+from agent_runner.ci import hub_checks, keep, placed
 from agent_runner.ci.reconcile import STEPS
 from agent_runner.credentials import cache
 from agent_runner.reconcile.engine import Run
@@ -64,6 +64,7 @@ class Area:
         self.events: list[dict[str, Any]] = []
         self.asked: list[tuple[Any, ...]] = []
         self.cancelled: list[dict[str, Any]] = []
+        self.forgotten: list[str] = []
         self.end = {"state": "passed", "reason": None, "exit_code": 0, "workvm_id": "wvm-01234567", **end}
         self.wait: asyncio.Event | None = None
 
@@ -76,7 +77,11 @@ class Area:
     async def cancel(self, item: dict[str, Any]) -> None:
         self.cancelled.append(item)
 
-    def placed_check(self, owner: Any, key: str, spec: Any, url: str, head: Any) -> Any:
+    async def forget(self, found: Any) -> None:
+        self.forgotten.append(found.check_id)
+
+    def placed_check(self, owner: Any, key: str, spec: Any, url: str, head: Any, *, order: str) -> Any:
+        assert order.startswith(keep.QUEUED)
         self.asked.append((owner.session_id, key, spec.command, url, head["base_ref"]))
         found = SimpleNamespace(
             check_id="ck-0123456789ab", job_id=None, duration_ms=5, summary={"passed": 2, "text": "no"}, started=None,
@@ -190,8 +195,39 @@ def test_a_cancel_reaches_the_area_and_an_order_no_longer_listed_is_forgotten() 
         await _settle(kept)
         await hub_checks.step(cast(Any, hub), [], kept)
         assert (kept.tasks, kept.outcomes) == ({}, {})
+        assert area.forgotten == ["ck-0123456789ab"]
 
     asyncio.run(body())
+
+
+@pytest.mark.parametrize("listed", ["running", "placed", "gone"])
+def test_a_check_of_the_runner_before_goes_on_and_one_not_running_here_is_stopped(listed: str) -> None:
+    """One the hub still lists as `running` ends with its result, on every later pass too. One it no longer lists is
+    stopped and forgotten, and one it placed here anew starts from its new placement."""
+    area, hub, kept = Area(), Hub(), hub_checks.HubState()
+    kept.area = cast(Any, area)
+    orders = [] if listed == "gone" else [order(state=listed)]
+
+    async def body() -> None:
+        found = area.placed_check(SimpleNamespace(session_id=SESSION), "k", SimpleNamespace(command="x"), LINK,
+                                  {"base_ref": "develop"}, order=keep.QUEUED + "p1")  # fmt: skip
+        area.asked.clear()
+        kept.resumed = {"p1": found}
+        for _ in range(3):
+            await hub_checks.step(cast(Any, hub), orders, kept)
+            await _settle(kept)
+
+    asyncio.run(body())
+    states = [report["state"] for report in hub.reports]
+    assert len(area.asked) == (1 if listed == "placed" else 0)
+    assert len(area.cancelled) == (0 if listed == "running" else 1)
+    if listed == "running":
+        assert states == ["ended", "ended", "ended"]
+        assert {report["result"]["state"] for report in hub.reports} == {"passed"}
+        assert [event["state"] for event in area.events] == ["passed"]
+    else:
+        assert area.forgotten == ["ck-0123456789ab"]
+        assert states == (["running", "ended", "ended"] if listed == "placed" else [])
 
 
 def test_a_device_without_work_vms_gives_every_check_back(monkeypatch: pytest.MonkeyPatch) -> None:

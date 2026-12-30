@@ -339,10 +339,12 @@ def _end_of(state: str, reason: str | None, result: Mapping[str, Any] | None) ->
 
 def pause(end: End, heavy: bool, attempt: int) -> timedelta | None:
     """How long a check waits for its next run after an infrastructure fault (`capacity.ci_retry`), None for an end that
-    stands."""
+    stands. A run that does not count (`ci_retry.UNCOUNTED`) is repeated however often it happens."""
     attempts = ci_retry.HEAVY_ATTEMPTS if heavy else ci_retry.ATTEMPTS
     reasons = ci_retry.HEAVY_REASONS if heavy else ci_retry.REASONS
-    if end.state != "error" or end.reason not in reasons or attempt >= attempts:
+    if end.state != "error" or end.reason not in reasons:
+        return None
+    if attempt >= attempts and end.reason not in ci_retry.UNCOUNTED:
         return None
     return timedelta(seconds=ci_retry.BACKOFF_S[min(attempt, len(ci_retry.BACKOFF_S)) - 1])
 
@@ -358,7 +360,7 @@ MOVED = (
 AGAIN = (
     "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, heavy, command, cwd, cpus, timeout_seconds, n,"
     " attempt, held, state, reason, not_before, created_at) SELECT %s, head_id, org_id, name, place, heavy, command,"
-    " cwd, cpus, timeout_seconds, n + 1, attempt + 1, held, 'queued', %s, %s, %s FROM hub.ci_check WHERE id = %s"
+    " cwd, cpus, timeout_seconds, n + 1, attempt + %s, held, 'queued', %s, %s, %s FROM hub.ci_check WHERE id = %s"
 )
 """The next run of a check a fault of the platform ended; it carries the reason of the run before."""
 
@@ -397,7 +399,8 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
         wait = pause(end, heavy, attempt)
         if wait is not None:
             ident = uuid7(int(now.timestamp() * 1000))
-            connection.execute(AGAIN, (ident, end.reason, now + wait, now, check))
+            counted = int(end.reason not in ci_retry.UNCOUNTED)
+            connection.execute(AGAIN, (ident, counted, end.reason, now + wait, now, check))
     return [] if rows else None
 
 

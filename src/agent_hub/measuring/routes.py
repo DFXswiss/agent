@@ -3,7 +3,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/measuring-runs?before&nights_before` | `org:member`: read resource `org.measuring_runs` |
+| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort` | `org:member`: read of `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
 | `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -38,6 +37,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, settings, sources, store
@@ -64,14 +64,15 @@ class EmptyRequest(Closed):
 
 
 class SettingRequest(Closed):
-    """A bound that is not named keeps its value, or gets the default of a first setting (`settings.Bounds`)."""
+    """A number that is not named keeps its value, or gets the default here in a first setting; null names none and is
+    refused."""
 
     task_id: StrictStr
-    free_percent: Annotated[StrictInt, Field(ge=0, le=90)]
-    device_vms: Annotated[StrictInt, Field(ge=1, le=4)] | None = None
-    device_cores: Annotated[StrictInt, Field(ge=1, le=6)] | None = None
-    total_vms: Annotated[StrictInt, Field(ge=1, le=32)] | None = None
-    total_cores: Annotated[StrictInt, Field(ge=1, le=64)] | None = None
+    free_percent: Annotated[StrictInt, Field(ge=0, le=90)] = settings.FREE_PERCENT
+    device_vms: Annotated[StrictInt, Field(ge=1, le=4)] = settings.Bounds.device_vms
+    device_cores: Annotated[StrictInt, Field(ge=1, le=6)] = settings.Bounds.device_cores
+    total_vms: Annotated[StrictInt, Field(ge=1, le=32)] = settings.Bounds.total_vms
+    total_cores: Annotated[StrictInt, Field(ge=settings.LEAST_TOTAL_CORES, le=64)] = settings.Bounds.total_cores
 
 
 ListName = Literal["test-results", "response-times"]
@@ -156,14 +157,17 @@ async def get_runs(
     *,
     before: str | None = None,
     nights_before: str | None = None,
+    nights_sort: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
+    if nights_sort is not None and nights_sort not in views.SORTS:
+        raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         runs, following = read.runs(connection, org_id, run)
-        nights, earlier = read.nights(connection, org_id, night)
+        nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
         return {
@@ -226,18 +230,17 @@ async def stop_run(
 async def put_setting(body: SettingRequest, context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
     task_id = path_id(body.task_id)
-    named = body.model_dump(exclude={"task_id", "free_percent"}, exclude_none=True)
+    named = body.model_dump(exclude={"task_id"}, exclude_unset=True)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        kept = settings.read(connection, org_id)
-        bounds = replace(settings.Bounds() if kept is None else kept.bounds, **named)
-        setting = settings.Setting(task_id, body.free_percent, bounds)
-        if kept == setting:
+        written = settings.write(connection, org_id, task_id, named, person=user, now=now)
+        if written is None:
+            raise HubError("not_found")
+        setting, changed = written
+        if not changed:
             recorder.unchanged()
             return setting.described
-        if not settings.write(connection, org_id, setting, user, now):
-            raise HubError("not_found")
         append_audit(
             connection,
             AuditRow(

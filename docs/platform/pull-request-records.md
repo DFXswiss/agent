@@ -422,6 +422,7 @@ This part is built and active without a switch.
   Ready and the merge still need fresh facts.
   Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
+  Both hold for the pull request with the results of a measuring run too, which has no record ([ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) point 17): its two minutes run from the end of the run or the last move of its head.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
@@ -669,6 +670,8 @@ The details this concept left open, decided in its sense when the list was built
 - A to-do is done by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
 - A merged pull request of another task does a to-do as well, at the head the hub knows, when it is of the repository of the to-do's pull request of origin; a to-do without a pull request of origin takes one of any repository named above.
   The work is then on the target branch, whoever did it, and a task no longer stays open for work a sister task has merged.
+  The repository is compared by `owner/name`, so it stays the same one when the organization lists or unlists it.
+  A to-do of another task answers exactly as one that does not exist, whatever repository it came from.
   An open or closed one of another task does none: nothing says yet that its work arrives.
   A review that finds the to-do not done opens it again, as before.
 - Any other pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
@@ -967,7 +970,8 @@ Every switch stays off until the one activation turns them on together; no step 
   From a session of another task than the row's and of no admin it is accepted without a record as `other_task`; while the records decide, no comment takes that record's place.
   At another head than a later read of the hub named it is refused as `stale_head`, at one no read has named as `head_not_seen`, at a head whose last read by the hub found no changed file as `no_change_yet`, and a second one of the same run as `review_recorded`.
   A `task_todo` finding of such a record opens a to-do of the row's task while `finding_classes` and `task_todos` are on (section "What a review does with the list").
-  A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row; once the row is merged, so is one of another task that came from a pull request of the same repository or from none.
+  A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row; once the pull request is merged, so is one of another task that came from a pull request of the same repository or from none.
+  It is merged when a read of the hub says so (`hub.pull_record_pull`, or `hub.pr_link_pull` whatever key of the workgroup the link was made with), or when the link of its newest registration has that outcome (`hub.pr_link`) and no member named the link; until one of these is known the to-do of another task stays open.
   The first page of the records of the pull request names the row with its head and counts and the records of that head, wherever they lie in the history, and its findings and to-dos come through the same calls as those of a core repository.
   With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.
 

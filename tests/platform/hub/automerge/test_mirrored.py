@@ -1014,6 +1014,30 @@ def test_a_loss_as_old_as_a_status_a_newer_one_replaced_reaches_the_facts(
     assert (facts["checks"], facts["red_checks"]) == ("failure", True)
 
 
+def test_a_loss_as_old_as_the_first_attempt_of_a_workflow_run_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The security finding of the reviews of #4477: the only early row of the head is the first attempt of a workflow
+    run, and the second one names no time of its creation. Red before: the loss was looked for from the newest attempt
+    alone, so it lay before the bound."""
+    early = -5 * 24 * 60
+    old = {**HIDDEN, "check_run": {**HIDDEN["check_run"], "started_at": at(early - 1), "completed_at": at(early)}}
+
+    def attempt(number: int, minute: int, created: str | None) -> dict[str, Any]:
+        found = flow(number, "completed", minute, conclusion="success", suite=500)
+        return {**found, "workflow_run": {**found["workflow_run"], "created_at": created}}
+
+    sent = [attempt(1, early, at(early)), attempt(2, 4, None), CANCELLED]
+    scene = Scene(stored, monkeypatch, replace(ordinary(PASSED), flows=sent))
+    scene.state = ordinary(old, PASSED)
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    gap(scene, "check_run", closed_by="expired", minute=early)
+    held = scene.held()
+    assert (held.head, held.doubted is None) == (None, False)
+    facts = scene.built(held)[0].facts
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+
+
 AFTER_A_LOSS = {
     "before the opening, proven": (mirrored.PROVEN_S, -60, 5),
     "since the opening, proven": (mirrored.PROVEN_S, 3, 11),
