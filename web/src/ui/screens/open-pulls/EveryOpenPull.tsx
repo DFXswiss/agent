@@ -29,6 +29,7 @@ import {
   type OpenKind,
   type OpenState,
   type OpenWork,
+  REVIEW,
   STATES,
   type WorkKind,
 } from '../../../core/repos/openAll';
@@ -71,6 +72,7 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   red: 'bad',
   review_defects: 'bad',
   review_missing: 'warn',
+  review: 'warn',
   waiting: 'busy',
   ready: 'good',
 };
@@ -105,23 +107,22 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
- *  `wg` is the workgroup the address names: the hub counts a person within one workgroup, and without a person every
- *  repository of the setting, so it goes along with a person only. A state or next step the filters do not know (an
- *  older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
+ *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). A state or next step
+ *  the filters do not know (an older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
   person: string | null,
   kind: OpenKind,
   top?: { readonly age: string | null },
-  wg = '',
+  wg: string | null = null,
 ): OrderedQuery {
   return {
     kind,
+    wg,
     repo: values[EVERY_KEYS.repo] ?? '',
-    state: STATES.find((state) => state === values[EVERY_KEYS.state]) ?? '',
+    state: [...STATES, REVIEW].find((state) => state === values[EVERY_KEYS.state]) ?? '',
     next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
-    wg: person === null ? '' : wg,
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,
     // the person at the top of the page wins over "No task", which the bar offers only without a person
@@ -130,17 +131,27 @@ export function queryOf(
 }
 
 /** The filters of the list (module comment): the repositories are the entries of the organization's setting; `own` adds
- *  the list's own age, and `person` (chosen) leaves "No task" out. */
-export function useEveryFilters(org: string, person: string | null, own: boolean): readonly FilterDef[] {
+ *  the list's own age, and `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is
+ *  chosen (`chosen`), by a kept address. */
+export function useEveryFilters(
+  org: string,
+  person: string | null,
+  own: boolean,
+  chosen: string | undefined,
+): readonly FilterDef[] {
   const { t } = useI18n();
   const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
   const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
+  const former = chosen === REVIEW;
   return useMemo((): FilterDef[] => {
     const found: FilterDef[] = [
       {
         key: EVERY_KEYS.state,
         label: t('pulls.every.filter.state'),
-        options: STATES.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
+        options: (former ? [...STATES, REVIEW] : STATES).map((value) => ({
+          value,
+          label: t(`pulls.every.state.${value}`),
+        })),
       },
       {
         key: EVERY_KEYS.next,
@@ -176,7 +187,7 @@ export function useEveryFilters(org: string, person: string | null, own: boolean
       });
     }
     return found;
-  }, [t, setting, person, own]);
+  }, [t, setting, person, own, former]);
 }
 
 /** The head of the columns from `md` (`ui/pulls/columns.tsx`: every list of pull requests has the same). */

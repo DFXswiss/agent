@@ -9,7 +9,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { BLOCKERS, KINDS, NEXT, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
+import {
+  BLOCKERS,
+  KINDS,
+  NEXT,
+  REVIEW,
+  STATES,
+  WORK_ACTORS,
+  WORK_KINDS,
+  WORK_STEPS,
+} from '../../src/core/repos/openAll';
+import { FORM } from '../../src/core/repos/openCounts';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -64,7 +74,11 @@ function serve(t: TaskWorld, pulls: readonly unknown[]): URLSearchParams[] {
     set_at: null,
   }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
-    asked.push(new URL(target, 'https://hub.example').searchParams);
+    const query = new URL(target, 'https://hub.example').searchParams;
+    // every read asks for the present form of the answer; the tests name the rest of the query
+    expect(query.get('form')).toBe(FORM);
+    query.delete('form');
+    asked.push(query);
     return { total: pulls.length, uncounted: 0, pulls, more: false, next: null };
   });
   return asked;
@@ -219,10 +233,10 @@ describe('the row of an open pull request', () => {
       import('../../src/core/i18n/lazy/pulls.de.json'),
     ]);
     const keys = [
+      ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
-      ...STATES.map((state) => `every.state.${state}`),
       ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),
       ...NEXT.flatMap((next) => [`every.next.${next}`, `every.filter.next.${next}`]),
       ...KINDS.map((kind) => `every.${kind}.title`),
@@ -271,6 +285,21 @@ describe('the filters of the list', () => {
     expect(document.querySelector('select[data-key="otask"]')).toBeNull();
   });
 
+  it('keep both states of a review in one as a choice only while the address names it', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const asked = serve(t, [row(1, { state: 'review_defects' }), row(2, { state: 'review_missing' })]);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?ostate=review`);
+    await rowsOf(2);
+    expect(last(asked)).toEqual({ kind: 'all', state: 'review' });
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Review missing or with defects');
+    const state = document.querySelector('select[data-key="ostate"]')!;
+    expect(state).toHaveValue('review');
+    await act(() => router.navigate(`/o/${t.org}/pulls/open?ostate=red`));
+    await waitFor(() => expect(state).toHaveValue('red'));
+    expect([...state.querySelectorAll('option')].map((option) => option.value)).toEqual(['', ...STATES]);
+  });
+
   it('are those of the page with its age filter, the list then has no age of its own', async () => {
     const t = await taskWorld();
     switches(t, true);
@@ -301,29 +330,30 @@ describe('the parts of the list', () => {
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',
+      wg: null,
       repo: '',
       state: '',
       next: '',
-      wg: '',
       age: '',
       sort: 'newest',
       person: null,
     });
-    // the workgroup goes along with a person only
+    // the workgroup of the address goes along; `openAllQuery` names it only with a person
     expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all', undefined, 'a-wg')).toMatchObject({
       next: 'hub',
       wg: 'a-wg',
       person: OTHER,
     });
-    expect(queryOf({}, 'newest', null, 'all', undefined, 'a-wg').wg).toBe('');
     // a value of an older link the hub knows no more is never asked for: the hub refuses it
-    expect(queryOf({ ostate: 'review', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
+    expect(queryOf({ ostate: 'merged', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
       state: '',
       next: '',
     });
     expect(queryOf({ ostate: 'red' }, 'newest', null, 'all').state).toBe('red');
+    // both states of a review in one, which the hub filters by and stores a figure for
+    expect(queryOf({ ostate: 'review' }, 'newest', null, 'all').state).toBe('review');
     expect(queryOf({ otask: 'none' }, 'state', null, 'release').person).toBe('none');
     expect(queryOf({ otask: 'none' }, 'state', OTHER, 'release').person).toBe(OTHER);
-    expect(Object.keys(STATE_TONE)).toEqual([...STATES]);
+    expect(Object.keys(STATE_TONE).sort()).toEqual([...STATES, REVIEW].sort());
   });
 });

@@ -317,7 +317,7 @@ describe('the overview "Pull Requests" (switch on)', () => {
     switches(t, true, true);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=mine&age=24h&wg=${one}`);
     await waitFor(() => expect(screen.getByTestId('pulls.one.age.24h')).toHaveAttribute('data-count', '41'));
-    const scope = { person: t.me.id, wg: one, limit: '1' };
+    const scope = { person: t.me.id, form: '2', wg: one, limit: '1' };
     expect(countReads(t)).toEqual([scope, ...['24h', '3d', '7d'].map((age) => ({ ...scope, age }))]);
     expect(paramsOf(screen.getByTestId('pulls.one.age.7d').getAttribute('href'))).toEqual({
       person: 'mine',
@@ -883,7 +883,7 @@ describe('the list pages of a workgroup (switch on)', () => {
     expect(screen.queryByTestId('pulls.error.list')).toBeNull();
     cleanup();
     // two filters at once: the hub stores no total for them and the page shows no number
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [first], next_cursor: null, total: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [first], next_cursor: null }));
     mount(t, ROUTES, page(t, 'all', '?state=conflict&auto=waiting'));
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
     expect(screen.queryByTestId('pulls.all.total')).toBeNull();
@@ -899,6 +899,7 @@ describe('the list pages of a workgroup (switch on)', () => {
       state: 'open',
       state_reason: null,
       opened_at: '2026-12-20T08:00:00.000Z',
+      opened_known: true,
     };
     const lost = {
       ...(await sealedRow(t, { task: TASK, ref: B })),
@@ -976,10 +977,10 @@ describe('the list pages of a workgroup (switch on)', () => {
       state_reason: 'not_tied',
       auto_merge: { ...merge, reason: 'checks' },
     };
-    // the hub answers the link's own time where it holds no opening
+    // the hub answers the link's own time where it holds no opening, and says so
     const items = [
-      { ...same, opened_at: same.created_at },
-      { ...other, opened_at: '2026-12-01T08:00:00.000Z' },
+      { ...same, opened_at: same.created_at, opened_known: false },
+      { ...other, opened_at: '2026-12-01T08:00:00.000Z', opened_known: true },
     ];
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
     switches(t, true);
@@ -988,34 +989,36 @@ describe('the list pages of a workgroup (switch on)', () => {
     const [first, second] = screen.getAllByTestId('pulls.item');
     expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent(/^Auto-merge: waiting$/);
     expect(within(second!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: waiting –');
-    // equal times say either of the two, so the row names neither as a fact
-    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Opened or linked/);
+    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
     expect(within(second!).getByTestId('pulls.age')).toHaveAttribute('data-kind', 'opened');
   });
 
-  it('never says "Linked" beside an opening the hub answers as both times of a link', async () => {
+  it('takes "Opened" from the hub alone, never from equal times or from who made the link', async () => {
     const t = await taskWorld();
     await scene(t);
-    // in a list by state the hub answers GitHub's opening as `created_at` too, and a link of a person names no session
+    // in a list by state the hub answers GitHub's opening as `created_at` too
     const at = '2026-12-01T08:00:00.000Z';
-    const known = { person_id: t.me.id, state: 'open', state_reason: null, created_at: at };
-    const person = await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id });
-    const session = await sealedRow(t, { task: TASK, ref: B });
+    const held = { person_id: t.me.id, state: 'open', state_reason: null, created_at: at, opened_at: at };
+    const person = { ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })), ...held };
+    const session = { ...(await sealedRow(t, { task: TASK, ref: B })), ...held };
+    const older = { ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 99 } })), ...held };
     const items = [
-      { ...person, ...known, opened_at: at },
-      { ...session, ...known, opened_at: at },
+      { ...person, opened_known: true },
+      { ...session, opened_known: false },
+      // a hub from before the field says nothing of it
+      older,
     ];
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 3 }));
     switches(t, true);
     mount(t, ROUTES, page(t, 'all', '?person=all'));
-    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
     const ages = screen.getAllByTestId('pulls.age');
     expect(ages.map((age) => [age.dataset.kind, age.dataset.at])).toEqual([
-      ['either', at],
       ['opened', at],
+      ['linked', at],
+      ['linked', at],
     ]);
-    expect(ages[0]).toHaveTextContent(/^Opened or linked/);
-    expect(ages[1]).toHaveTextContent(/^Opened(?! or)/);
+    expect(ages[0]).toHaveTextContent(/^Opened/);
   });
 
   it('never finds a link without details by the search', async () => {
@@ -1126,7 +1129,7 @@ describe('the repositories of the setting (switch on)', () => {
     switches(t, true, true);
     mount(t, ROUTES, `/o/${t.org}/pulls/repos?person=mine&age=3d&wg=${one}`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row').length).toBeGreaterThan(0));
-    expect(countReads(t)).toEqual([{ person: t.me.id, wg: one, age: '3d' }]);
+    expect(countReads(t)).toEqual([{ person: t.me.id, form: '2', wg: one, age: '3d' }]);
     expect(screen.getByTestId('pulls.open.wg')).toHaveAttribute('data-wg', one);
     expect(screen.getByTestId('open-pulls.all.total')).toHaveAttribute('data-total', '17');
     expect(paramsOf(screen.getAllByTestId('open-pulls.all.link')[1]!.getAttribute('href'))).toEqual({

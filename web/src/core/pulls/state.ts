@@ -95,6 +95,13 @@ const figureFields = ({
   ...(openPeopleTotal !== null && { openPeopleTotal }),
 });
 
+/** The hub's stored total of a list as a page states it, or null: the hub counts a new link seconds after the list holds
+ *  it (PULLS-LINK-STATES), so a total behind the loaded rows, or equal to them while the hub has more, is not shown. */
+export function storedTotal({ total, ids, nextCursor }: LinkList): number | null {
+  if (total === undefined) return null;
+  return total > ids.length || (total === ids.length && nextCursor === null) ? total : null;
+}
+
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
  *  supersedes the device answer of its pull request (`supersede`). */

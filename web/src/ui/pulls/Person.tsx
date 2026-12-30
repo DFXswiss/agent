@@ -1,10 +1,9 @@
 // The age and the responsible person of a linked pull request on its row (contracts/changes/PR-AGE-RESPONSIBLE.md, the
 // owner's order of 2026-12-14):
 //
-// - `AgeLine`: when GitHub opened the pull request (`opened_at`, contracts/changes/PULLS-LINK-STATES.md), the time the
-//   lists are ordered and filtered by; while the hub does not know it, since when the link exists ("Opened 3 hr ago" for
-//   a pull request a session opened, "Linked …" for one a person linked, "Opened or linked …" where the hub's answer does
-//   not tell which of the two it is). The age filter says "Older than 24 h", so the row repeats it nowhere.
+// - `AgeLine`: the time the lists are ordered and filtered by (`opened_at`, contracts/changes/PULLS-LINK-STATES.md):
+//   "Opened 3 hr ago" only where the hub says that it is GitHub's opening (`opened_known`), else "Linked …". The age
+//   filter says "Older than 24 h", so the row repeats it nowhere.
 // - `PersonLine`: the name of the responsible person (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
 //   the hub has the feature `pulls_stale_by_person` on, PR-STALE-BY-PERSON) shows that person and reads nothing for it.
 //   Without it: the person set for the link, else the task's, "being read" while it is not known yet, "nobody" when it
@@ -26,21 +25,11 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { usePeople } from '../screens/tasks/tickets';
 import { useAppEnv } from '../shell/context';
 
-/** What the time of a row is, as far as the hub's answer says it: GitHub's opening for a link a session made (it opened
- *  the pull request) or where the two times differ; the linking where the hub answers no `opened_at`. Of a person's link
- *  whose two times are equal nobody can tell: the hub answers the link's own time where it holds no opening, and in a
- *  list by state it answers the opening as both. The row then says "Opened or linked", never one of the two as a fact. */
-function ageKind(link: PullLink): 'opened' | 'linked' | 'either' {
-  if (link.sessionId !== null) return 'opened';
-  if ((link.openedAt ?? null) === null) return 'linked';
-  return link.openedAt === link.createdAt ? 'either' : 'opened';
-}
-
-/** When GitHub opened the pull request, else since when the link exists (`ageKind`). */
+/** When GitHub opened the pull request, else since when the link exists (module comment). */
 export function AgeLine({ link }: { readonly link: PullLink }) {
   const { t } = useI18n();
   const at = link.openedAt ?? link.createdAt;
-  const kind = ageKind(link);
+  const kind = link.openedKnown === true ? 'opened' : 'linked';
   return (
     <span
       className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2"

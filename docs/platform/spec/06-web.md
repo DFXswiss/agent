@@ -403,7 +403,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
-    - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
+    - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others; every read of a person's pull requests names that workgroup (`wg`) and the form of the answer (`form=2`), and `?ostate=review` of a kept link holds both states of a review with the hub's one figure
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
   - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`) or a filter of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`; `#people` and `#obligations` show the figures of the linked ones
   - Both, the overview and the list pages:
@@ -3244,7 +3244,7 @@ The task list links here
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
-  the rest as one link "…" without a number, because the hub stores none of the rest), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
+  the rest as one link "…" without a number, because the rest would be a number the client computes), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
   The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
@@ -4129,7 +4129,7 @@ Until the setting names a task no run can start, and the page says so.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
   The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters and three orders; further pages come while scrolling.
-  While `pulls_one_page` is on, the hub filters, orders and counts it: the page shows the total the hub stored for exactly its filters, no number where the hub stores none (`total` null), and it never counts its rows.
+  While `pulls_one_page` is on, the hub filters, orders and counts it: the page shows the total the hub stored for exactly its filters, no number where the hub stores none (the answer then has no `total`), and it never counts its rows.
   It then says how many linked pull requests have an unknown state, as a link to `?held=unknown`, which lists them with their reason (`state_reason`) and the filter "Why" (`?reason=not_core|not_tied|not_read_yet|read_failed`); they stand in no list and no figure of open pull requests (contracts/changes/PULLS-LINK-STATES.md).
   The filters are "Age" (`?age=stale`: older than 24 hours, the hub's `stale`), "Responsible" (`?person=mine|nobody|<user>`), "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`).
   "Age" stands in the bar, the other three behind "More filters"; a filtered list is an address that can be kept and sent.
@@ -4148,7 +4148,7 @@ Until the setting names a task no run can start, and the page says so.
   The first column holds `owner/name#n` as the link to GitHub, the title, the author, the task and the responsible person; the task is left out in the task's own tab.
   Below them stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict and "Details".
   The second column holds the state in words with its tone, the conflict state and the checks; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.
-  The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" with the time GitHub opened the pull request, "Linked …" for one a person linked whose opening the hub does not name, and "Opened or linked …" where its two times are equal, because the answer then does not say which of the two it is.
+  The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" only where the hub says that the time is GitHub's (`opened_known`), and "Linked …" else.
   Every state word, check and error text wraps inside its column, at every width.
   A link the hub stores as `ended` shows as merged or closed, never with a merge state kept from before.
   After "Link a pull request" the form says that the lists show the pull request once the hub has stored its state, among the open ones or under "State unknown".

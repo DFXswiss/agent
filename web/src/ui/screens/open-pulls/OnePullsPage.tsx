@@ -58,7 +58,7 @@ import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/part
 import { HELD_KEY, REASON_KEY, UNKNOWN } from '../pulls/PullsHubLists';
 import { AgeFilter } from './age';
 import { EVERY_FILTER_KEYS, EVERY_KEYS, everyOpenPath, KIND_KEY, STATE_TONE } from './EveryOpenPull';
-import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
@@ -139,7 +139,7 @@ function Complete() {
   const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // a workgroup that is not found counts nobody's pull requests; without a person the figures do not depend on it
   const counted = person === null || found.kind !== 'not-found';
-  const read = useAges(org, person, wg, aged, ready && counted && former === null);
+  const read = useAges(org, person, aged, ready && counted && former === null);
   useSectionScroll(found.kind === 'ready');
   if (former === 'open') return <FormerOpen org={org} wg={wg} />;
   if (former !== null && found.kind === 'ready') return <FormerLinked scope={found.scope} page={former} />;
@@ -230,19 +230,15 @@ function FormerLinked({ scope, page }: { readonly scope: PullsScope; readonly pa
   return <Navigate to={addressWith(scope.list(scope.wg, page), kept)} replace />;
 }
 
-/** The hub's stored figures of the person (in the workgroup `wg`) or of everyone, one answer for each of `AGES`, or for
- *  every age alone while the page has no age filter. The chosen age changes nothing here, so a choice reads nothing. */
-function useAges(
-  org: string,
-  person: string | null,
-  wg: string,
-  aged: boolean,
-  ready: boolean,
-): OrgRead<readonly OpenCounts[]> {
+/** The hub's stored figures of the person (in the workgroup of the address) or of everyone, one answer for each of
+ *  `AGES`, or for every age alone while the page has no age filter. The chosen age changes nothing here, so a choice
+ *  reads nothing. */
+function useAges(org: string, person: string | null, aged: boolean, ready: boolean): OrgRead<readonly OpenCounts[]> {
+  const wg = useWgChoice();
   const ages = aged ? AGES : AGES.slice(0, 1);
   // one repository of each answer is read, and none shown: the figures and the number of all count
   const load = (tasks: TasksContext) => Promise.all(ages.map((age) => loadOpenCounts(tasks, org, person, age, 1, wg)));
-  const place = person === null ? '' : `${person} ${wg}`;
+  const place = person === null ? '' : `${person} ${wg ?? ''}`;
   return useOrgRead<readonly OpenCounts[]>(org, `figures ${place} ${String(aged)}`, ready ? load : null);
 }
 

@@ -49,8 +49,7 @@ import { AGE_CHOICES } from '../../../core/pulls/age';
 import { namedPerson } from '../../../core/pulls/filters';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { useAgeChoice, usePersonChoice } from './filters';
-import { WG_KEY } from './onePage';
+import { useAgeChoice, usePersonChoice, useWgChoice } from './filters';
 
 /** The key of the window in the address. */
 export const HISTORY_KEY = 'history';
@@ -84,17 +83,13 @@ interface HistoryRead {
   readonly reload: () => void;
 }
 
-/** The history of `org` for the window, the person in the workgroup `wg` ('': the default one) and the age, one read at
- *  a time; an older answer is dropped. */
-export function useOpenHistory(
-  org: string,
-  days: HistoryDays,
-  person: string | null,
-  age: string | null,
-  wg: string,
-): HistoryRead {
+/** The history of `org` for the window and the person (in the workgroup of the address), one read at a time; an older
+ *  answer is dropped. */
+export function useOpenHistory(org: string, days: HistoryDays, person: string | null, age: string | null): HistoryRead {
   const { app } = useAppEnv();
-  const key = `${org} ${days} ${person ?? ''} ${age ?? ''} ${wg}`;
+  const chosen = useWgChoice();
+  const wg = person === null ? null : chosen;
+  const key = `${org} ${days} ${person ?? ''} ${age ?? ''} ${wg ?? ''}`;
   const [state, setState] = useState<{
     readonly key: string;
     readonly answer: OpenHistory | null;
@@ -155,11 +150,10 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const [range, setRange] = useQueryParam(HISTORY_KEY);
-  const [wg] = useQueryParam(WG_KEY);
   const days = daysOf(range);
   const person = personOf(usePersonChoice().choice);
   const { age } = useAgeChoice();
-  const read = useOpenHistory(org, days, person, age, wg);
+  const read = useOpenHistory(org, days, person, age);
   const answer = read.answer;
   const data = useMemo(() => (answer === null ? null : historyChartData(answer)), [answer]);
   const readAt = read.readAt ?? 0;

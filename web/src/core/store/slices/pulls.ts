@@ -80,8 +80,10 @@ export interface PullLink {
   readonly state?: LinkState;
   /** `merged` or `closed` of an ended link, why the state is unknown, or null for an open one. */
   readonly stateReason?: string | null;
-  /** When GitHub opened the pull request; null or absent while the hub does not know it. */
+  /** The time the lists are ordered and filtered by; absent from a hub before it. */
   readonly openedAt?: string | null;
+  /** Whether `openedAt` is when GitHub opened the pull request; else it is the time of the link. */
+  readonly openedKnown?: boolean;
 }
 
 export type LinkState = 'open' | 'ended' | 'unknown';
@@ -444,7 +446,7 @@ export interface LinkList {
   /** How many persons `openPeople` has in all, only from a read of the first ones (LISTS-LINKED-PULLS). */
   readonly openPeopleTotal?: number;
   /** The hub's stored total of the whole filtered list, only from a read that asked for it; absent where the hub stores
-   *  none for the filters (`null`, PULLS-LINK-STATES): then no number is shown. */
+   *  none for the filters (PULLS-LINK-STATES): then no number is shown. */
   readonly total?: number;
 }
 

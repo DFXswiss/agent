@@ -13,6 +13,7 @@ import {
   listKey,
   obligationsKey,
   type PullLink,
+  storedTotal,
 } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
@@ -163,7 +164,7 @@ export function LinkList({
       {/* the design's card table: the head of the columns and the rows in one card */}
       {entries.length > 0 && (
         <Overview
-          total={list.total ?? null}
+          total={storedTotal(list)}
           more={list.nextCursor !== null}
           allTo={taskPullsPath(org, task)}
           testId="task.pulls.overview"

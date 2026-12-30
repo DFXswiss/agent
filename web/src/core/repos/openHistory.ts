@@ -12,6 +12,7 @@
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { readFor, setPerson } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The windows the hub answers, in days; 30 is the default. */
@@ -93,20 +94,17 @@ function scope(value: unknown): HistoryScope {
   return { wg: value.wg, person: value.person, age: value.age };
 }
 
-/** The address of the read of `org` for the window, the person and the age (`24h`, `3d`, `7d`, null for every age);
- *  `wg` is the workgroup the person's pull requests are counted in ('' for the default one) and goes with a person only. */
+/** The address of the read of `org` for the window, the person in the workgroup `wg` (null: the default one) and the
+ *  age (`24h`, `3d`, `7d`, null for every age). */
 export function historyTarget(
   org: string,
   days: HistoryDays,
   person: string | null,
   age: string | null = null,
-  wg = '',
+  wg: string | null = null,
 ): string {
   const query = new URLSearchParams({ days: String(days) });
-  if (person !== null) {
-    query.set('person', person);
-    if (wg !== '') query.set('wg', wg);
-  }
+  setPerson(query, person, wg);
   if (age !== null) query.set('age', age);
   return `/v1/orgs/${encodeURIComponent(org)}/pulls/open-history?${query.toString()}`;
 }
@@ -118,9 +116,9 @@ export async function loadOpenHistory(
   days: HistoryDays,
   person: string | null,
   age: string | null = null,
-  wg = '',
+  wg: string | null = null,
 ): Promise<OpenHistory> {
-  const body = await context.client.request('GET', historyTarget(org, days, person, age, wg));
+  const body = await readFor(context, historyTarget(org, days, person, age, wg), person, 'counts');
   if (
     !isRecord(body) ||
     !isCount(body.slot_seconds) ||

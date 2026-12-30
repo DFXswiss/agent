@@ -2478,18 +2478,39 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const own = await sealedRow(t, { task: TASK, ref: A });
     // a link of an older runner: the hub holds no body of it
     const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), tag: 'legacy-tag', sealed: null };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], next_cursor: null, total: 2 }));
+    let answer: Record<string, unknown> = { next_cursor: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], ...answer }));
     mount(
       t,
       [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
       `/o/${t.org}/t/${TASK}/pulls/linked`,
     );
     await waitFor(() => expect(shown()).toHaveLength(2));
-    // the hub stores no total of a task's links: the page never says the number of the rows it holds
+    // without a stored total of the hub there is no number, and never that of the rows it holds
+    expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    // the stored total stands as the hub sent it; one that is behind the rows, or equal to them while there are more, not
+    for (const [total, next, said] of [
+      [2, null, '2 in total'],
+      [7, 'c', '7 in total'],
+      [1, null, null],
+      [2, 'c', null],
+    ] as const) {
+      cleanup();
+      answer = { next_cursor: next, total };
+      mount(
+        t,
+        [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+        `/o/${t.org}/t/${TASK}/pulls/linked`,
+      );
+      await waitFor(() => expect(shown()).toHaveLength(2));
+      if (said === null) await waitFor(() => expect(screen.queryByTestId('task.pulls.page.total')).toBeNull());
+      else await waitFor(() => expect(screen.getByTestId('task.pulls.page.total')).toHaveTextContent(said));
+      expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    }
   });
 
   it('reads every page for "Oldest first"', async () => {
@@ -2722,7 +2743,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
   it('shows the age and the responsible person of a row, and a writer changes the person by hand', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
-    const own = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, assignee_id: null };
+    const own = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, assignee_id: null, opened_known: true };
     const linked = {
       ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
       stale: false,
@@ -2734,7 +2755,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(item(A)).toBeDefined());
     const row = item(A);
-    // the age: opened by a session; a person's link says "Linked". The time alone says how old it is: no badge repeats
+    // the age: "Opened" where the hub knows the opening, else "Linked". The time alone says how old it is: no badge repeats
     // the filter "Age"
     const age = within(row).getByTestId('pulls.age');
     expect(age).toHaveTextContent(/^Opened/);
