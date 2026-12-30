@@ -176,6 +176,91 @@ def test_a_deleted_repository_is_retired_until_a_newer_word(covered: World) -> N
     assert covered.states()["second-org/app"] == "not_installed"
 
 
+def test_an_old_name_of_a_repository_that_is_reached_is_retired(covered: World) -> None:
+    """The stored deliveries go back to before a repository was renamed: GitHub's ID in them tells the old name."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    home = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'home-org'")[0]
+    covered.writer.execute("UPDATE hub.core_repo SET github_id = 5 WHERE full_name = %s", (HOME,))
+    covered.facts = {"second-org/app": fact(github_id=71)}
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.delivered(home, "home-org/core-before", github_id=5)
+    covered.delivered(hook, "second-org/hidden", github_id=99)
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+    assert (covered.states()["second-org/before"], covered.states()["home-org/core-before"]) == ("retired", "retired")
+    assert covered.one("SELECT github_id FROM hub.covered_repo WHERE full_name = 'second-org/hidden'") == (99,)
+    # a late delivery under the old name, with and without the ID, does not bring it back
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.pass_(60)
+    covered.delivered(hook, "second-org/before")
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/hidden", "not_installed")]
+
+
+def test_an_old_name_is_retired_when_the_present_one_is_known_later(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/before")  # a body without the ID
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/before", "not_installed")]
+    covered.delivered(hook, "second-org/before", github_id=71)
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/before", "not_installed")]  # no reached repository has this ID yet
+    covered.facts = {"second-org/app": fact(github_id=71)}
+    covered.pass_(60)
+    assert covered.unreadable() == []
+    assert covered.states()["second-org/before"] == "retired"
+
+
+def test_of_two_names_nobody_reaches_the_newest_one_is_shown(covered: World) -> None:
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/z-first", github_id=80)
+    covered.delivered(hook, "second-org/second", github_id=80)
+    covered.pass_()
+    assert covered.unreadable() == [("second-org/second", "not_installed")]
+    covered.delivered(hook, "second-org/third", github_id=80)
+    covered.pass_(60)
+    assert covered.unreadable() == [("second-org/third", "not_installed")]
+
+
+def test_a_delivery_after_the_deletion_does_not_bring_the_name_back(covered: World) -> None:
+    """The check of a deleted repository ends after it: its delivery comes behind the one of the deletion."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/gone")
+    covered.delivered(hook, "second-org/gone", "repository", "deleted")
+    covered.delivered(hook, "second-org/gone", "check_run", "completed")
+    covered.pass_()
+    assert "second-org/gone" not in covered.states()
+    assert covered.unreadable() == []
+
+
+def test_a_body_that_is_too_long_is_not_read(covered: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(repos, "BODY_MAX", 10)
+    monkeypatch.setattr(repos, "READ", 1)
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    covered.delivered(hook, "second-org/long", github_id=81)
+    covered.delivered(hook, "second-org/other")
+    covered.pass_()
+    ids = "SELECT array_agg(github_id) FROM hub.covered_repo WHERE state = 'not_installed'"
+    assert covered.one(ids) == ([None, None],)
+
+
+@pytest.mark.parametrize(
+    ("body", "found"),
+    [
+        (b'{"repository": {"id": 7}}', 7),
+        (b'{"repository": {"id": "7"}}', None),
+        (b'{"repository": {"id": true}}', None),
+        (b'{"repository": {"id": 0}}', None),
+        (b'{"repository": {"id": 9223372036854775808}}', None),
+        (b'{"repository": null}', None),
+        (b"[]", None),
+        (b"\xff", None),
+    ],
+)
+def test_the_id_in_a_stored_body(body: bytes, found: int | None) -> None:
+    assert repos.repository_id(body) == found
+
+
 # --- what takes a repository away
 
 

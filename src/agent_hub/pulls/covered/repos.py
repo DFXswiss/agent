@@ -8,7 +8,8 @@ installations reach (`hub.installation_reach`):
    belongs to the organization of the hub's own scope (`agent_hub.github_access.scope_of`).
 2. **Names of deliveries** (`note`): the repositories the stored deliveries of these webhooks name, read by a cursor
    (`hub.covered_cursor`) in batches of `BATCH`. One no installation reaches gets a row `not_installed`; one GitHub says
-   was deleted is retired.
+   was deleted is retired. The delivery also names GitHub's ID of the repository: a name whose ID is reached, listed or
+   delivered later under another name is an old name of that repository, and is retired (`_take_names`).
 3. **The set** (`settle`): every reached repository of these owners that is no listed core repository is `covered`, or
    `archived` by GitHub's word. A core repository keeps its own reader and is `retired` here in the same pass.
 
@@ -19,6 +20,7 @@ covered again only by an answer of GitHub newer than what took it out (`_state`)
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -31,6 +33,7 @@ from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls.covered import store
 from agent_hub.pulls.sync import new_id
+from agent_hub.webhooks.deliveries import MAX_BIGINT
 
 PASS_SECONDS = 60.0
 BATCH = 500
@@ -43,6 +46,8 @@ STALE_SECONDS = 600
 """A read older than this, or than twice the repository's own interval where that is longer, is not current."""
 COVERED, ARCHIVED, NOT_INSTALLED, FORBIDDEN, RETIRED = "covered", "archived", "not_installed", "forbidden", "retired"
 UNREADABLE = (ARCHIVED, NOT_INSTALLED, FORBIDDEN)
+UNREACHED = (RETIRED, NOT_INSTALLED)
+"""The states a delivery may give a repository no installation reaches (`_take_names`)."""
 
 UNLISTED: LiteralString = (
     "NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id AND r.full_name = c.full_name"
@@ -113,7 +118,7 @@ OWNERS: LiteralString = (
 )
 REACHES: LiteralString = "SELECT org_id, repos, read_at FROM hub.installation_reach WHERE read_at IS NOT NULL"
 LISTED: LiteralString = (
-    "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
+    "SELECT full_name, github_id FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
 )
 
 
@@ -140,6 +145,8 @@ class Cover:
     """Those of them this organization covers (`owners_of`)."""
     listed: frozenset[str]
     """Its listed core repositories."""
+    listed_ids: frozenset[int] = frozenset()
+    """GitHub's IDs of them, as far as the hub knows them."""
 
 
 # ------------------------------------------------------------------------------------------- the names of deliveries
@@ -147,24 +154,35 @@ class Cover:
 NAMED: LiteralString = (
     "WITH part AS MATERIALIZED (SELECT r.seq, r.hook_id, r.event, r.action, r.repository, r.received_at"
     " FROM hub.github_delivery_raw r WHERE r.seq > %(after)s ORDER BY r.seq LIMIT %(limit)s),"
-    " newest AS (SELECT DISTINCT ON (p.repository) p.repository, p.received_at,"
-    " p.event = 'repository' AND p.action IS NOT DISTINCT FROM 'deleted' AS deleted"
+    " newest AS (SELECT p.repository, max(p.seq) AS seq, max(p.received_at) AS received_at,"
+    " (array_agg(p.action ORDER BY p.seq DESC) FILTER (WHERE p.event = 'repository'))[1]"
+    " IS NOT DISTINCT FROM 'deleted' AS deleted"
     " FROM part p JOIN hub.github_hook h ON h.id = p.hook_id AND h.kind = 'owner'"
-    " WHERE p.repository IS NOT NULL ORDER BY p.repository, p.seq DESC)"
+    " WHERE p.repository IS NOT NULL GROUP BY p.repository)"
     " SELECT (SELECT max(seq) FROM part), (SELECT count(*) FROM part),"
-    " (SELECT coalesce(jsonb_agg(jsonb_build_array(n.repository, n.received_at, n.deleted)), '[]') FROM newest n)"
+    " (SELECT coalesce(jsonb_agg(jsonb_build_array(n.repository, n.seq, n.received_at, n.deleted)), '[]')"
+    " FROM newest n)"
 )
 """One batch of the stored deliveries after the cursor: its last `seq`, its size, and each repository an owner webhook
-named with the time of its newest delivery and whether that one says GitHub deleted it."""
+named with the `seq` and time of its newest delivery and whether GitHub deleted it: its newest `repository` event says
+so, whatever deliveries of a check or a push came after it."""
+READ = 8
+BODY_MAX = 256 * 1024
+"""The stored bodies one statement reads at most, and the longest one it reads: 2 MiB together. A repository whose
+newest delivery is longer gets its ID from a later one."""
+BODIES: LiteralString = (
+    "SELECT seq, body FROM hub.github_delivery_raw WHERE seq = ANY(%(seqs)s::bigint[]) AND size <= %(most)s"
+)
 CURSOR: LiteralString = (
     "INSERT INTO hub.covered_cursor AS k (org_id, seq) VALUES (%s, %s)"
     " ON CONFLICT (org_id) DO UPDATE SET seq = GREATEST(k.seq, EXCLUDED.seq)"
 )
 SEEN: LiteralString = (
-    "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, state, due_at, first_seen_at)"
-    " SELECT v.id, %(org)s, v.name, 'not_installed', %(now)s, %(now)s"
-    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text) ORDER BY v.name"
-    " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET state = 'not_installed' WHERE c.state = 'retired'"
+    "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, state, due_at, first_seen_at)"
+    " SELECT v.id, %(org)s, v.name, v.github_id, v.state, %(now)s, %(now)s"
+    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text, github_id bigint, state text) ORDER BY v.name"
+    " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET state = EXCLUDED.state,"
+    " github_id = coalesce(EXCLUDED.github_id, c.github_id) WHERE c.state IN ('retired', 'not_installed')"
 )
 DELETED: LiteralString = (
     "UPDATE hub.covered_repo c SET state = 'retired', read_at = GREATEST(c.read_at, v.at)"
@@ -181,19 +199,67 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
     last, size, names = connection.execute(NAMED, {"after": after, "limit": BATCH}).fetchone()
     if not size:
         return False
-    found = [(name, at, gone) for name, at, gone in names if owner_of(name) in cover.owners]
-    gone_rows = [{"name": name, "at": at} for name, at, gone in found if gone]
+    found = [(name, seq, at, gone) for name, seq, at, gone in names if owner_of(name) in cover.owners]
+    gone_rows = [{"name": name, "at": at} for name, _seq, at, gone in found if gone]
     if gone_rows:
         connection.execute(DELETED, {"org": reach.org_id, "rows": Jsonb(gone_rows)})
-    new = [
-        {"id": new_id(now), "name": name}
-        for name, _at, gone in found
+    unreached = {
+        name: int(seq)
+        for name, seq, _at, gone in found
         if not gone and name not in reach.repos and name not in cover.listed
-    ]
-    if new:
-        connection.execute(SEEN, {"org": reach.org_id, "now": now, "rows": Jsonb(new)})
+    }
+    if unreached:
+        _take_names(connection, cover, unreached, now)
     connection.execute(CURSOR, (reach.org_id, last))
     return bool(size == BATCH)
+
+
+def repository_id(body: bytes) -> int | None:
+    """GitHub's ID of the repository a stored delivery is of; None where its body names none."""
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    repository = payload.get("repository") if isinstance(payload, dict) else None
+    found = repository.get("id") if isinstance(repository, dict) else None
+    return found if type(found) is int and 0 < found <= MAX_BIGINT else None
+
+
+def _ids(connection: Any, seqs: Collection[int]) -> dict[int, int]:
+    """GitHub's IDs of the repositories the stored deliveries `seqs` are of, `READ` bodies per statement."""
+    asked = sorted(seqs)
+    found: dict[int, int] = {}
+    for start in range(0, len(asked), READ):
+        values = {"seqs": asked[start : start + READ], "most": BODY_MAX}
+        for seq, body in connection.execute(BODIES, values).fetchall():
+            ident = repository_id(bytes(body))
+            if ident is not None:
+                found[int(seq)] = ident
+    return found
+
+
+def _take_names(connection: Any, cover: Cover, unreached: Mapping[str, int], now: datetime) -> None:
+    """Keep the names no installation reaches, each with the `seq` of its newest delivery, as `not_installed`; an old
+    name of a repository (module docstring) is `retired`. A body is read only where the row does not say the ID of a
+    repository that is shown already. A row of another state is left to `settle`."""
+    stored = _rows(connection, cover.reach.org_id)
+    shown = {name: row for name, row in stored.items() if row.state == NOT_INSTALLED}
+    taken = {name: seq for name, seq in unreached.items() if name not in stored or stored[name].state in UNREACHED}
+    read = _ids(connection, {seq for name, seq in taken.items() if name not in shown or shown[name].github_id is None})
+    ids: dict[str, int | None] = {name: row.github_id for name, row in shown.items() if name not in taken}
+    for name in sorted(taken, key=taken.__getitem__):
+        ids[name] = read.get(taken[name]) or (stored[name].github_id if name in stored else None)
+    newest = {ident: name for name, ident in ids.items() if ident is not None}
+    current = _reached_ids(stored, cover)
+    rows: list[dict[str, Any]] = []
+    for name, ident in ids.items():
+        old = ident is not None and (ident in current or newest[ident] != name)
+        state = RETIRED if old else NOT_INSTALLED
+        before = stored.get(name)
+        if before is None or (before.state, before.github_id) != (state, ident):
+            rows.append({"id": new_id(now), "name": name, "github_id": ident, "state": state})
+    if rows:
+        connection.execute(SEEN, {"org": cover.reach.org_id, "now": now, "rows": Jsonb(rows)})
 
 
 # ------------------------------------------------------------------------------------------------------------ the set
@@ -236,9 +302,20 @@ LOCK: LiteralString = (
 )
 
 
+def _rows(connection: Any, org_id: UUID) -> dict[str, Row]:
+    """The stored repositories of the organization by name."""
+    return {row[0]: Row(*row) for row in connection.execute(ROWS, (org_id,)).fetchall()}
+
+
+def _reached_ids(rows: Mapping[str, Row], cover: Cover) -> set[int]:
+    """GitHub's IDs of the repositories that are reached or listed as core repositories under their present name."""
+    reached = {row.github_id for name, row in rows.items() if name in cover.reach.repos and row.github_id is not None}
+    return reached | cover.listed_ids
+
+
 def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
-    """The state of a known repository from now on (module docstring). `ids` are GitHub's IDs of the reached ones: a
-    repository that is reached under another name was renamed, and its old name is retired."""
+    """The state of a known repository from now on (module docstring). `ids` are those of `_reached_ids`: a repository
+    that is reached or listed under another name was renamed, and its old name is retired."""
     name, reach = row.full_name, cover.reach
     if name in cover.listed or owner_of(name) not in cover.active:
         return RETIRED
@@ -283,10 +360,10 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     reach = cover.reach
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
-    stored = {row[0]: Row(*row) for row in connection.execute(ROWS, (reach.org_id,)).fetchall()}
+    stored = _rows(connection, reach.org_id)
     wanted = {name for name in reach.repos if owner_of(name) in cover.owners and name not in cover.listed}
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
-    ids = {row.github_id for name, row in known.items() if name in reach.repos and row.github_id is not None}
+    ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
     changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
     for start in range(0, len(changed), WRITE):
@@ -331,8 +408,10 @@ def run_job(context: Any) -> int:
     for reach in reaches:
         owners = owners_of(active, reaches, reach.org_id, home)
         with transaction(context.pool) as connection:
-            listed = frozenset(str(row[0]) for row in connection.execute(LISTED, (reach.org_id,)).fetchall())
-            cover = Cover(reach, frozenset(active), owners, listed)
+            core = connection.execute(LISTED, (reach.org_id,)).fetchall()
+            listed = frozenset(str(name) for name, _ident in core)
+            core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
+            cover = Cover(reach, frozenset(active), owners, listed, core_ids)
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
