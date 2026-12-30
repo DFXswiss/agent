@@ -903,54 +903,42 @@ def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(t
 
 
 MOVED_STATIC = {
-    "web": ("npm ci", "npm run build:check", "npm run lint", "npm run typecheck"),
-    "vitest": ("npm run test:coverage",),
-    "e2e static": (
-        "make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py",
+    "web/build lint and types": ("npm run build:check", "npm run lint", "npm run typecheck"),
+    "web/unit test coverage": ("npm run test:coverage",),
+    "web/static checks of the end-to-end tests": (
+        "make platform-static-e2e-js",
+        "make platform-static-e2e-py",
         "make launcher-check",
         "python3 -I scripts/light_consistency.py launcher",
     ),
 }
-"""ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the job of
-platform-web.yml that runs them in an ordered run of the heavy suites on develop - the release build check of the web
-client (`npm ci` and
-`npm run build:check`, the commands of `make platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc
-(`npm run typecheck`), the web consistency and UI tests (every Vitest file of both projects in
-`npm run test:coverage`), the E2E static checks and, since the amendment on runners of their own, the check of the
-launcher with the guard of its build (`make launcher-check` and `python3 -I scripts/light_consistency.py launcher`, the
-commands the light check ran), which no automatic job runs any more."""
+"""ADR-1998: the checks that left the automatic push runs of platform-static and platform-pr-check, by the heavy run
+that has them - the release build check of the web client (`npm run build:check`, the command of `make
+platform-web-check`), web ESLint and Prettier (`npm run lint`), web tsc (`npm run typecheck`), the web consistency and
+UI tests (every Vitest file of both projects in `npm run test:coverage`), the E2E static checks and, since the amendment
+on runners of their own, the check of the launcher with the guard of its build. The runs start outside the CI
+(ADR-4554), and a release reads their rows."""
 
 
-def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
-    """Each job of platform-web.yml has a required row in the result file (a run of the definition with a `job`),
-    runs the moved checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic
-    push run of `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
-    workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
-    jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
-    key_of = {job.get("name", key): key for key, job in workflow["jobs"].items()}
-    assert sorted(jobs) == sorted(required_jobs("platform-web.yml")) == sorted(MOVED_STATIC)
-    for name, commands in MOVED_STATIC.items():
-        job = jobs[name]
-        assert "if" not in job, name
-        assert "continue-on-error" not in job, name
-        runs = [str(step.get("run") or "") for step in job["steps"]]
-        for command in commands:
-            assert command in runs, (name, command)
-        # the only steps with a condition take an earlier result off and post the commit status of a dispatched run,
-        # exactly as pinned (ADR-3794, ADR-2111)
-        workdir = dispatch_status.needs_workdir(job)
-        pinned = dispatch_status.heavy_replace("platform-web.yml", key_of[name], workdir=workdir)
-        pinned.append(dispatch_status.heavy_step("platform-web.yml", key_of[name], "final", workdir=workdir))
-        first, *others = job["steps"]
-        assert first == dispatch_status.branch_step("platform-web.yml", job), name
-        conditional = [step for step in others if "if" in step]
-        if name == "vitest":
-            # and the upload of its report, also after a failure (`heavy-results.yml`), which decides nothing
-            assert str(conditional.pop(1)["uses"]).startswith("actions/upload-artifact@")
-        assert conditional == pinned, name
-        assert all("continue-on-error" not in step for step in job["steps"]), name
-    # the release build check of the push run of `check` was `make platform-web-check`: the same two commands in web/
-    assert jobs["web"]["defaults"] == {"run": {"working-directory": "web"}}
+def commands_of(run: str) -> tuple[str, ...]:
+    """The commands of a heavy run without tests of its own, whose row says whether all of them passed."""
+    definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
+    [kind] = [entry["kind"] for entry in definition["runs"] if entry["name"] == run]
+    [found] = [entry for entry in definition["kinds"] if entry["name"] == kind]
+    assert found["job"], run
+    return tuple(found["commands"])
+
+
+@pytest.mark.parametrize(("run", "commands"), MOVED_STATIC.items())
+def test_a_release_requires_the_row_of_every_run_that_holds_the_moved_static_checks(
+    run: str, commands: tuple[str, ...]
+) -> None:
+    """Each run has the moved checks and a required row in the result file, so every check that left the automatic push
+    run of `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
+    assert [command for command in commands if command not in commands_of(run)] == []
+
+
+def test_the_commands_of_the_moved_static_checks_are_the_whole_checks() -> None:
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nplatform-web-check:\n")[1].split("\n")[0]
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
     package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
@@ -961,63 +949,17 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
     # consistency tests, the ui project the UI tests of scripts/light_consistency.py
     assert package["test:coverage"].startswith("vitest run --coverage")
     assert "--project" not in package["test:coverage"]
-    ordered = yaml.safe_load((WORKFLOWS / "heavy-results.yml").read_text(encoding="utf-8"))["jobs"]["platform-web"]
-    assert ordered["uses"] == "./.github/workflows/platform-web.yml"
-    # a failed suite before it does not stop it: it is left out only when the run is cancelled or has no commit to test
-    assert ordered["if"] == "${{ !cancelled() && needs.commit.result == 'success' }}"
 
 
-def required_jobs(workflow: str) -> list[str]:
-    """The jobs of a heavy suite that are a run of their own, so each has a row in the result file."""
-    definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    [suite] = [suite["name"] for suite in definition["suites"] if suite["workflow"] == workflow]
-    used = {run["kind"] for run in definition["runs"]}
-    return [
-        kind["job"] for kind in definition["kinds"] if kind["suite"] == suite and kind["job"] and kind["name"] in used
-    ]
-
-
-def _launcher_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """The steps of a job that run the check of the launcher."""
-    return [step for step in job["steps"] if "launcher-check" in str(step.get("run"))]
-
-
-def test_a_release_requires_the_launcher_check_in_a_job_with_a_row() -> None:
-    """ADR-1998, amendment on runners of their own: no automatic job runs the check of the launcher any more
-    (tests/platform/test_ci_start_rule.py), so a heavy suite started by hand gives it: one step of the job
-    `e2e static` of platform-web.yml, the plain command with no condition, no directory of its own and no
-    `continue-on-error`, followed by the guard of its build, in a job with a required row of
-    docs/platform/test-results.csv, whose last result a release reads; no other job of the suite runs it. The suite
-    starts by hand only, so the step costs no second of a push or a pull request."""
-    workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
-    # PyYAML reads the key `on` as True
-    assert set(workflow[True]) == {"workflow_dispatch", "workflow_call"}
-    jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
-    assert {name: _launcher_steps(job) for name, job in jobs.items()} == {
-        "web": [],
-        "vitest": [],
-        "e2e static": [{"run": "make launcher-check"}],
-    }
-    job = jobs["e2e static"]
-    assert "defaults" not in job
-    # after the checkout, then the guard of its build, before the step that posts the job's result
-    steps = job["steps"]
-    position = steps.index({"run": "make launcher-check"})
-    assert any(str(step.get("uses", "")).startswith("actions/checkout@") for step in steps[:position])
-    assert position == len(steps) - 3
-    assert steps[position + 1] == {"run": "python3 -I scripts/light_consistency.py launcher"}
-    assert "e2e static" in required_jobs("platform-web.yml")
+def test_a_release_requires_the_launcher_check_in_one_run_with_a_row() -> None:
+    """ADR-1998, amendment on runners of their own: no job of the CI runs the check of the launcher
+    (tests/platform/test_ci_start_rule.py), so a heavy run with a required row does, followed by the guard of its build;
+    no other run of that kind runs it."""
+    launcher = [run for run in MOVED_STATIC if "make launcher-check" in commands_of(run)]
+    assert launcher == ["web/static checks of the end-to-end tests"]
+    assert commands_of(launcher[0])[-2:] == ("make launcher-check", "python3 -I scripts/light_consistency.py launcher")
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
     assert recipe == "\tscripts/launcher/check.sh"
-
-
-def test_the_launcher_pin_sees_a_suite_without_the_launcher_check() -> None:
-    """Mutation: the helper finds no step in a job that lost the check, and one that runs it under a condition is no
-    plain step, which the test above refuses."""
-    without = {"steps": [{"run": "make -j2 platform-static-e2e-js"}, {"uses": "actions/checkout@x"}]}
-    assert _launcher_steps(without) == []
-    conditional = {"if": "github.event_name == 'push'", "run": "make launcher-check"}
-    assert _launcher_steps({"steps": [conditional]}) != [{"run": "make launcher-check"}]
 
 
 @pytest.mark.parametrize("case", ["running", "no-record"])
@@ -1779,20 +1721,13 @@ def test_a_rerun_of_the_newest_failed_run_is_pending_not_the_older_green_one(tmp
     assert run.description(SUITE_CONTEXTS["platform-static.yml"]) == f"{said} (attempt 2)"
 
 
-COMPARISON = "platform-runner storage comparison"
-
-
-def test_a_storage_comparison_is_no_run_of_the_suite(tmp_path: Path) -> None:
-    """A manual run with the input `storage_comparison` carries its own title. The gate reads no run of a heavy suite
-    (ADR-2559), so a comparison neither fails nor holds it, and never passes it without results."""
-    workflow = yaml.safe_load((WORKFLOWS / "platform-runner.yml").read_text(encoding="utf-8"))
-    named = f"${{{{ inputs.storage_comparison && '{COMPARISON}' || 'platform-runner' }}}}"
-    assert workflow["run-name"] == named
+def test_a_run_of_a_removed_heavy_workflow_decides_nothing(tmp_path: Path) -> None:
+    """The gate reads no run of a heavy suite, only the rows (ADR-2559), so a run from before the workflows were removed
+    (ADR-4554) neither fails nor holds it, and never passes it without results."""
     assert "platform-runner" not in committed_script()
     runs, jobs = green_runs()
     for conclusion in ("success", "failure"):
-        ended = {**run_of(2000, conclusion, "workflow_dispatch"), "display_title": COMPARISON}
-        given = {**runs, "platform-runner.yml": [ended]}
+        given = {**runs, "platform-runner.yml": [run_of(2000, conclusion, "workflow_dispatch")]}
         assert run_release_gate(tmp_path / conclusion, runs=given, jobs=jobs).final() == "success"
         red = run_release_gate(tmp_path / f"{conclusion}-red", runs=given, jobs=jobs, heavy=heavy_failed())
         assert red.final() == "failure"
@@ -2365,28 +2300,6 @@ def script_constant(name: str) -> Any:
     raise AssertionError(f"no constant {name}")
 
 
-def test_no_workflow_starts_a_heavy_suite_by_itself() -> None:
-    """ADR-2559: a heavy suite has no trigger besides a person's start and the call of a workflow that itself starts
-    only by hand, and no workflow dispatches one."""
-    definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    suites = {suite["workflow"] for suite in definition["suites"]}
-    everything = workflows()
-    for name in suites:
-        assert set(triggers(everything[name])) == {"workflow_dispatch", "workflow_call"}, name
-    callers = {
-        name
-        for name, data in everything.items()
-        for job in data["jobs"].values()
-        if str(job.get("uses") or "").rpartition("/")[2] in suites
-    }
-    assert callers == {"heavy-results.yml", "platform-runner.yml"}
-    assert set(triggers(everything["heavy-results.yml"])) == {"workflow_dispatch"}
-    for path in WORKFLOWS.glob("*.y*ml"):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.lstrip().startswith("#") and re.search(r"workflow run|/dispatches", line):
-                assert not [name for name in (*suites, "heavy-results.yml") if name in line], (path.name, line)
-
-
 def test_the_gate_covers_every_light_workflow() -> None:
     light = {
         name
@@ -2394,72 +2307,6 @@ def test_the_gate_covers_every_light_workflow() -> None:
         if set((triggers(data).get("push") or {}).get("branches") or []) == {"develop", "staging", "main"}
     }
     assert set(script_constant("LIGHT")) == light
-
-
-SUITE_FILES = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-"""The heavy suites with jobs that share artifacts; `heavy-results.yml` calls them in one run."""
-ARTIFACT_OWNERS = {"platform-guest-linux.yml": "platform-runner.yml"}
-"""A workflow a heavy suite calls uploads into that suite's artifacts."""
-
-
-def _artifact_steps(data: dict[Any, Any], action: str) -> list[dict[str, Any]]:
-    return [
-        step.get("with") or {}
-        for job in data["jobs"].values()
-        for step in job.get("steps") or []
-        if str(step.get("uses") or "").startswith(f"actions/{action}@")
-    ]
-
-
-def _template(value: str) -> str:
-    """An artifact name with its `${{ ... }}` parts as one shard number would fill them."""
-    out, rest = "", value
-    while "${{" in rest:
-        before, _, after = rest.partition("${{")
-        out, rest = out + before + "1", after.partition("}}")[2]
-    return out + rest
-
-
-def artifact_collisions(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:
-    """Every download of a heavy suite that would also take an artifact another heavy suite uploads: in a run of
-    `heavy-results.yml` all called suites share the run's artifacts (Review 1 of #1498, finding 1)."""
-    import fnmatch  # noqa: PLC0415
-
-    uploads: dict[str, set[str]] = {}
-    for name in (*SUITE_FILES, *ARTIFACT_OWNERS):
-        owner = ARTIFACT_OWNERS.get(name, name)
-        names = {
-            _template(str(entry.get("name") or "artifact"))
-            for entry in _artifact_steps(all_workflows[name], "upload-artifact")
-        }
-        uploads.setdefault(owner, set()).update(names)
-    found: list[str] = []
-    for name in SUITE_FILES:
-        for entry in _artifact_steps(all_workflows[name], "download-artifact"):
-            wanted = str(entry.get("pattern") or entry.get("name") or "*")
-            for other, names in uploads.items():
-                if other != name:
-                    found += [
-                        f"{name}: {wanted} takes {artifact} of {other}"
-                        for artifact in sorted(names)
-                        if fnmatch.fnmatchcase(artifact, wanted)
-                    ]
-    return found
-
-
-def test_no_heavy_suite_downloads_another_suite_s_artifacts() -> None:
-    assert artifact_collisions(workflows()) == []
-
-
-def test_a_download_of_every_coverage_artifact_is_a_collision() -> None:
-    """The pattern platform-runner's `combine` had before: it takes test.yml's `coverage-legacy-<n>` in a run of
-    `heavy-results.yml`, whose `.coverage.shard<n>` overwrite the platform shards' files."""
-    all_workflows = workflows()
-    for step in all_workflows["platform-runner.yml"]["jobs"]["combine"]["steps"]:
-        if str(step.get("uses") or "").startswith("actions/download-artifact@"):
-            step["with"]["pattern"] = "coverage-*"
-    found = artifact_collisions(all_workflows)
-    assert "platform-runner.yml: coverage-* takes coverage-legacy-1 of test.yml" in found
 
 
 def test_the_gate_starts_no_workflow_and_checks_out_only_its_own_script() -> None:
@@ -2676,19 +2523,12 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
 
 
 LIGHT_STATUS_JOBS = set(dispatch_status.LIGHT_CONTEXTS)
-"""The light jobs that post a status: the job of each light context, with its result (ADR-2111)."""
-STATUS_JOBS = (
-    LIGHT_STATUS_JOBS
-    | {("heavy-results.yml", Path(name).stem) for name in SUITE_FILES}
-    | {(name, job) for name, jobs in dispatch_status.HEAVY_STEPS.items() for job in jobs}
-    | set(dispatch_status.CALLERS)
-)
-"""The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
-each job with exactly the rights `dispatch_status` names, its steps pinned by tests/platform/dispatch_status.py; the
-gate `ci-after-review-1.yml` holds the right at the workflow level for the `error` of a dispatch GitHub refused; the
-release source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a
-dispatched run and of a head it does not judge, and so does the heavy results check of develop -> staging
-(`dispatch_status.RESULTS_CHECK`) for its verdict."""
+"""The light jobs that post a status: the job of each light context, with its result (ADR-2111). They, with exactly the
+rights `dispatch_status` names and their steps pinned by tests/platform/dispatch_status.py, and these write commit
+statuses besides the release gate: the gate `ci-after-review-1.yml` holds the right at the workflow level for the
+`error` of a dispatch GitHub refused; the release source check (`dispatch_status.RELEASE_SOURCE`) holds it with
+`pull-requests: read` for the status of a dispatched run and of a head it does not judge, and so does the heavy results
+check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its verdict."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2717,14 +2557,9 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     # it posts no result and only takes an earlier one off when a run repeats it (ADR-3794)
                     assert scope == dispatch_status.BEGIN_PERMISSIONS
                     continue
-                assert (name, job_name) in STATUS_JOBS, (name, job_name)
+                assert (name, job_name) in LIGHT_STATUS_JOBS, (name, job_name)
                 # a light job also reads its own run for the description of its status (ADR-2111, amendment)
-                light = (name, job_name) in LIGHT_STATUS_JOBS
-                # a job that asks for the branch's pull request, or calls a suite that does (ADR-3794)
-                asks = job_name in dispatch_status.BRANCH_JOBS.get(name, ()) or "uses" in job
-                heavy = dispatch_status.BRANCH_PERMISSIONS if asks else dispatch_status.PERMISSIONS
-                wanted = dispatch_status.LIGHT_PERMISSIONS if light else heavy
-                assert scope == wanted, (name, job_name)
+                assert scope == dispatch_status.LIGHT_PERMISSIONS, (name, job_name)
 
 
 def job_name_breaches(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:

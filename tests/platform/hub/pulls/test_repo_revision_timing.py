@@ -197,7 +197,7 @@ def _list_passes(
     as an entry of `core_repos.json` and as a name of the overview setting by turns (`coordinated` turns), two spare
     repositories by turns (one unlisted, the other listed again) and a new repository each pass (listed, the one
     before unlisted)."""
-    entry = CoreRepo(NAME, None, ("develop",), ())
+    entry = CoreRepo(NAME, None, ("develop",))
 
     def listed(name: str) -> Callable[[], UUID]:
         def find() -> UUID:

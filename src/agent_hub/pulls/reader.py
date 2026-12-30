@@ -785,7 +785,6 @@ class Reader:
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
         context_of = store.Context(
-            frozenset(() if entry is None else entry.heavy_suites),
             classes_on(context),
             # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
             # repository the hub reads only for the overview has no records and keeps its comments

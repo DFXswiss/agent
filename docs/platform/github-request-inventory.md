@@ -143,7 +143,7 @@ Verdicts that hold only once a query on the stored deliveries confirms them; unt
 Readers outside the plan whose facts deliveries carry ([other-components.md](github-request-inventory/other-components.md) section 7):
 
 - The release gate workflow, on the events of the release pull request into `main`, reads runs, jobs, comments and statuses with the workflow's own token.
-- The Review 1 gate workflow, the release pull request automation, the run of every heavy suite and the monitoring host's exporter of the Actions queue.
+- The Review 1 gate workflow, the release pull request automation and the monitoring host's exporter of the Actions queue.
 - A workflow cannot read the hub's stored deliveries, so these stay until the platform takes such a job over; they spend no budget of the platform.
 
 ## 3. What a payload omits, and what covers it
@@ -796,7 +796,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   Beside it come `agent_hub_github_redeliveries_total{outcome}` and the alarms `agent-hub-github-redelivery-refused` (GitHub refused) and `agent-hub-github-redelivery-failing` (no answer of GitHub).
   S1c builds nothing of O-3's path for the owners' webhooks: their list and redelivery need the organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted.
   S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
-  Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and run in the heavy suite `platform-runner`, which runs only when a person starts it; only such a run would show that S1c works against the double.
+  Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and are heavy test runs of the suite `platform-runner`, which run in no workflow ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)); only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
 
 ### S2: hook kinds and every event

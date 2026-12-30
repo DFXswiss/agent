@@ -39,17 +39,16 @@ unknown revision the selection is the whole of `tests/platform`.
 `python scripts/affected_tests.py [SINCE]` prints the targets, one per line, for the files that differ between `SINCE`
 (default `HEAD^1`, the branch before the merge commit at `HEAD`) and `HEAD`.
 
-`plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it as
-the outputs of the job `plan` of `platform-runner.yml`): the platform targets and how many shards they need, the
+`plan(paths)` is what the platform suite of a pull request that changes code runs (`scripts/ci_plan.py` writes it
+as `name=value` lines; no workflow runs it any more, ADR-4554): the platform targets and how many shards they need, the
 changed platform modules whose coverage is gated and whether the Linux guest tests run. The shards are the fewest among
 which the shard plugin's assignment by measured seconds (`tests/platform/shard_seconds/`, a file it lacks at the
 plugin's default) keeps each within `SHARD_SECONDS`, a file above it dealt out in pieces by its tests (`split`, the
 plugin's `PYTEST_SHARD_SPLIT`), at most `MAX_SHARDS`; also for the whole suite, whose count
 `whole_suite_shards` computes on every run instead of a constant. The test files of `tests/platform/tool/realhub` are
 no shard's: they run in the parts of the job `realhub` (`realhub_parts`, two workers each within `REALHUB_SECONDS`),
-and the shards' count leaves them out. A manual run (`workflow_dispatch`, ADR-854) does
-not select: there every suite runs in full. The legacy suite (`test.yml`) and the web client (`platform-web.yml`)
-choose by the file list and the path filter of their own workflows.
+and the shards' count leaves them out. The legacy suite and the web client are not
+selected here.
 """
 
 from __future__ import annotations
@@ -118,7 +117,7 @@ tests (465 s for 96 %: about 1.0 s per worker-second), after 87 to 144 s of setu
 they took about 225 s. Those figures are of four workers; two workers with half the worker-seconds each hold the same
 90 per worker, so the same bounds hold for them at most."""
 SHARD_WORKERS = 2
-"""The xdist workers of a shard (`-n 2` in the job `runner` of `platform-runner.yml`), whose worker-seconds
+"""The xdist workers of a shard (`-n 2`), whose worker-seconds
 `SHARD_SECONDS` bounds. Four workers beside the PostgreSQL service on a runner's four CPUs made the hub's statements
 wait for a CPU and the disk, as in the job `realhub` (`REALHUB_WORKERS`): in the release suites of staging 43e2a805
 (run 51277376431) `COMMIT`, the pool's reset (`RESET ALL; SET ROLE NONE`) and an `INSERT INTO hub.audit` took 100 to
@@ -141,7 +140,7 @@ TIMING_MARK = re.compile(r"^[ \t]*@?pytest\.mark\.timing\b|^pytestmark\b.*\btimi
 as an item of a `pytestmark` list, or is a one-line `pytestmark` that names it (a mention inside a string or a comment
 is none)."""
 MAX_SHARDS = 192
-"""The most shards a run gets, also the whole suite (`.github/workflows/platform-runner.yml`, a manual run): three
+"""The most shards a run gets, also the whole suite (a run in full): three
 quarters of the 256 jobs GitHub allows in one matrix, and about ten rounds of the organization's 20 concurrent GitHub
 jobs; the rest wait for a runner, which no job's time limit counts (ADR-552). It was 128 while a shard ran four workers;
 with two (`SHARD_WORKERS`) the whole suite needs about twice as many (develop 5d985088: 133 instead of 67). No
@@ -154,7 +153,7 @@ SPLIT_TOLERANCE = 1e-9
 seconds divided, and their sums may land a few units of the last place above the limit. `shard_count` starts at the
 bound of the same tolerated limit, so it never skips a count `fits` accepts (Review 2 of #2201 at 16fd001e)."""
 LEGACY_PACKAGES = ("agent_cli", "agent_core")
-"""Packages of the legacy suite (`test.yml`): a platform test runs for them only when it uses them (`dependents`)."""
+"""Packages of the legacy suite: a platform test runs for them only when it uses them (`dependents`)."""
 PLATFORM_SOURCES = (
     "src/agent_hub/",
     "src/agent_runner/",
@@ -170,9 +169,8 @@ GUEST_LINUX = (
     "contracts/",
     "images/",
     "tests/platform/guest_linux/",
-    ".github/workflows/platform-guest-linux.yml",
 )
-"""What the Linux guest tests (`platform-guest-linux.yml`) exercise."""
+"""What the Linux guest tests exercise."""
 
 
 RUN_SCRIPTS = ("scripts/pytest_shard.py", "scripts/affected_tests.py", "scripts/ci_plan.py")
@@ -666,7 +664,7 @@ def _seconds(root: Path) -> dict[str, float]:
 
 
 def whole_suite_shards(root: Path = REPO_ROOT) -> int:
-    """The shards of the whole platform suite (a manual run of `platform-runner.yml`, and a change the selection cannot
+    """The shards of the whole platform suite (a run in full, and a change the selection cannot
     narrow): `shard_count` of every test file of `tests/platform` in the committed table of `root`, computed on every
     run, so it grows with the suite (`MAX_SHARDS`); the files of the job `realhub` are not the shards'
     (`_shard_files`)."""

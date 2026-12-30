@@ -20,7 +20,7 @@
 # The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its head is the tip of
 # develop or staging, whose push run checks exactly that commit, and its check run `static` lands on the commit the
 # pull request shows. A newer commit on a branch cancels a dispatched run at once (the chain link `platform-static` of
-# ci-cancel.yml, the same group). No label starts it; the heavy suites run only on an explicit manual start, and no
+# ci-cancel.yml, the same group). No label starts it; no heavy suite runs in the CI (ADR-4554), and no
 # release needs one on its head (ADR-2559). staging
 # and main are the branches of the STG and production environments (ADR-758).
 #

@@ -5,7 +5,6 @@
     python3 scripts/due_tests.py check                      the same, and whether each of them was renewed and passed
     python3 scripts/due_tests.py run "<run>"...             start these runs, one after the other, and enter them
     python3 scripts/due_tests.py enter < <output>           enter the lines a run printed on another machine
-    python3 scripts/due_tests.py select --base origin/develop --runs "<run>; <run>"   what due-tests.yml starts
 
 `tests/platform/heavy-suites.json` defines the runs and what touches them (`scripts/heavy_tests.py`); the rule itself is
 in `images/harness/topics/tests.md`.
@@ -30,21 +29,17 @@ ADR-3478), which is no light check and has no result until every run has its row
 develop, staging and main alone (`scripts/light_consistency.py`).
 
 `run` starts one run with its own commands, in a directory of its own that is removed at the end, and needs no other
-run. It lists the cases of the run first, so a case that did not run is noticed. What the suite's workflow installs has
-to be there (`suites`); a run whose `needs` are not here is refused before it starts. Two runs with the same `alone`
-wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
-although every test passed has failed. A run without a result (a program that is missing, a file that did not load, a
-test that was left out) is named and leaves its row as it is.
-
-`select` starts nothing. It prints for `.github/workflows/due-tests.yml` the runs that workflow starts and the suites
-whose preparation they need, as two lines `runs=` and `suites=` with a list in JSON: the runs `--runs` names, separated
-by `;` because a name may hold a comma, or without a name every run the change since `--base` touches. A name that is no
-run is refused.
+run. It lists the cases of the run first, so a case that did not run is noticed. What the run needs has to be there
+(`needs`; `scripts/measuring_setup.sh` prepares a fresh VM for every run); a run whose `needs` are not here is refused
+before it starts. Two runs with the same `alone` wait for each other on one machine. The result comes from the reports
+alone; a run whose commands failed although every test passed has failed. A run without a result (a program that is
+missing, a file that did not load, a test that was left out) is named and leaves its row as it is.
 
 Every result is entered in the list `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
 everything else goes to standard error. A test VM keeps no file, so the checkout that commits the row reads that line
-with `enter`. The line holds a hash of the run's commands and test files, and `enter` refuses one that is not of the
-files of this checkout.
+with `enter`. No workflow starts a run or enters a row (ADR-4554): this command, in a test VM, and the hub's nightly
+measuring run (ADR-2852) are the two ways to renew one. The line holds a hash of the run's commands and test files, and
+`enter` refuses one that is not of the files of this checkout.
 
 Exit code: 0 done, 1 a run failed, is not renewed or its line was refused, 2 a run has no result or nothing could be
 read.
@@ -336,18 +331,6 @@ def due_text(root: Path, now: datetime) -> str:
     return "\n".join(lines)
 
 
-def selected(root: Path, base: str, named: str) -> str:
-    """The runs `named` holds, or without one those the change since `base` touches, and the suites that prepare them,
-    in the form of a step's output on GitHub."""
-    definition = heavy.load(root)
-    suites = {run.name: definition.kinds[run.kind].suite for run in definition.runs}
-    names = list(dict.fromkeys(name.strip() for name in named.split(";") if name.strip()))
-    if unknown := [name for name in names if name not in suites]:
-        raise ValueError(f"no such run in {heavy.DEFINITION}: {'; '.join(unknown)}")
-    names = names or sorted(heavy.touched(definition, changed(root, base)[1]).runs)
-    return f"runs={json.dumps(names)}\nsuites={json.dumps(sorted({suites[name] for name in names}))}"
-
-
 # One run.
 
 
@@ -461,7 +444,7 @@ def started(checkout: Checkout, name: str) -> Any:
         raise NoResult(f"no such run in {heavy.DEFINITION}")
     kind = kinds[name]
     if why := missing(kind, checkout.root):
-        raise NoResult(f"{why}; .github/workflows/ has the preparation of the suite {kind.suite}")
+        raise NoResult(f"{why}; scripts/measuring_setup.sh prepares a VM for every run")
     cores = str(len(os.sched_getaffinity(0)))
     with alone(kind):
         return of_job(checkout, name, cores) if kind.job else of_tests(checkout, name, kind.discovery, cores)
@@ -502,18 +485,12 @@ def main(
     judged = parts.add_parser("check", help="fail while a touched run is not renewed or did not pass")
     judged.add_argument("--base", help=f"the commit to compare with, else {BASE}, or {BUNDLE_BASE} without it")
     parts.add_parser("run", help="start runs and enter them").add_argument("runs", nargs="+", metavar="run")
-    chosen = parts.add_parser("select", help="print the runs due-tests.yml starts and their suites; nothing is started")
-    chosen.add_argument("--base", help=f"the commit to compare with, else {BASE}, or {BUNDLE_BASE} without it")
-    chosen.add_argument("--runs", default="", help="names of runs, separated by `;`; empty: every touched run")
     parts.add_parser("enter", help="enter the lines of runs, read from standard input")
     args = parser.parse_args(argv)
     try:
-        if args.part in ("list", "select"):
+        if args.part == "list":
             now = now or datetime.now(UTC)
-            if args.part == "select":
-                print(selected(root, base_of(root, args.base), args.runs))
-            else:
-                print(touched_text(root, args.base, now).text if args.base else due_text(root, now))
+            print(touched_text(root, args.base, now).text if args.base else due_text(root, now))
             return 0
         if args.part == "check":
             return touched_check(root, base_of(root, args.base), now or datetime.now(UTC))

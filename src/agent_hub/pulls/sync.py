@@ -124,7 +124,7 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
         lower = name.lower()
         if lower not in taken:
             taken.add(lower)
-            found.append(CoreRepo(lower, None, (), ()))
+            found.append(CoreRepo(lower, None, ()))
     return found
 
 

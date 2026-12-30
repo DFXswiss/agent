@@ -2,64 +2,44 @@
   "repositories": [
     {
       "repo": "DFXswiss/agent",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": [
-        "test",
-        "platform-runner",
-        "platform-guest-linux",
-        "platform-web",
-        "platform-web-e2e",
-        "platform-hub-volume",
-        "platform",
-        "legacy",
-        "web"
-      ]
+      "branches": ["develop", "staging", "main"]
     },
     {
       "repo": "DFXswiss/app",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": ["Full-stack E2E", "Visual regression"]
+      "branches": ["develop", "staging", "main"]
     },
     {
       "repo": "DFXswiss/wallet-api",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": ["Wallet API heavy suites", "Full-stack E2E"]
+      "branches": ["develop", "staging", "main"]
     },
     {
       "repo": "DFXswiss/front-api",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": ["db routes pg", "Full-stack E2E"]
+      "branches": ["develop", "staging", "main"]
     },
     {
       "alias": "api",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": ["API test suite", "test", "Full-stack E2E"]
+      "branches": ["develop", "staging", "main"]
     },
     {
       "repo": "DFXswiss/packages",
-      "branches": ["develop", "staging", "main"],
-      "heavy_suites": []
+      "branches": ["develop", "staging", "main"]
     },
     {
       "repo": "DFXswiss/docs",
-      "branches": ["develop", "main"],
-      "heavy_suites": []
+      "branches": ["develop", "main"]
     },
     {
       "alias": "internal",
-      "branches": ["main"],
-      "heavy_suites": []
+      "branches": ["main"]
     },
     {
       "repo": "21gifts/app",
       "branches": ["develop", "main"],
-      "heavy_suites": [],
       "when": "reached"
     },
     {
       "repo": "21gifts/api",
       "branches": ["develop", "main"],
-      "heavy_suites": [],
       "when": "reached"
     }
   ]

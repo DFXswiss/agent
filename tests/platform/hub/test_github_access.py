@@ -56,9 +56,9 @@ from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRep
 
 HOST = "github-double.test"
 API = f"https://{HOST}"
-ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"), ())
-BETA = CoreRepo("synthetic-org/beta", None, ("main",), ())
-GAMMA = CoreRepo("synthetic-other/gamma", None, ("main",), ())
+ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"))
+BETA = CoreRepo("synthetic-org/beta", None, ("main",))
+GAMMA = CoreRepo("synthetic-other/gamma", None, ("main",))
 ENVIRONMENTS = ("dev", "stg", "prd", "local")
 HEAD = "a" * 40
 QUERY = "query { rateLimit { remaining resetAt } repository(owner: $owner, name: $name) { id } }"

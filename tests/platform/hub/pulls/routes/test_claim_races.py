@@ -365,7 +365,7 @@ def test_the_sync_takes_the_claim_locks_of_its_repositories_in_key_order_before_
         seed.pull(repo, 1)
         with desk.hub.pool.connection() as connection, connection.transaction():
             link_row(seed, repo, 1, task, "created")(connection)
-    entries = [CoreRepo(names[high], None, (), ()), CoreRepo(names[low], None, (), ())]  # the list: higher key first
+    entries = [CoreRepo(names[high], None, ()), CoreRepo(names[low], None, ())]  # the list: higher key first
     pool = desk.hub.pool
     workers = ThreadPoolExecutor(max_workers=1)
     try:

@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import sys
 import tempfile
@@ -182,7 +183,7 @@ def test_a_run_that_cannot_start_here_is_named_and_the_next_one_runs(
     assert call(repository, "run", ONE, "gone", PAGES, MERGE) == 2
     assert {name: run.result for name, run in rows(repository).items()} == {MERGE: "pass"}
     err = capfd.readouterr().err
-    assert f"{ONE}: no result, A_SERVER is not set; .github/workflows/ has the preparation of the suite unit" in err
+    assert f"{ONE}: no result, A_SERVER is not set; scripts/measuring_setup.sh prepares a VM for every run" in err
     assert "gone: no result, no such run in tests/platform/heavy-suites.json" in err
     assert f"{PAGES}: no result, a program is missing here (exit code 127): cd web && no-such-program" in err
     monkeypatch.setenv("A_SERVER", "here")
@@ -381,24 +382,6 @@ def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixt
         "1 central files touch no run by themselves",
         "- src/any.py",
     ]
-
-
-def test_what_the_workflow_starts(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
-    base = repository.commit()
-    assert call(repository, "select", "--base", base) == 0
-    assert capfd.readouterr().out == "runs=[]\nsuites=[]\n"
-    repository.write("tests/test_a.py", TESTS + "\n")
-    repository.write(PAGE, "it('adds', () => {});\n\n")
-    assert call(repository, "select", "--base", base, "--runs", " ") == 0
-    touched = json.dumps([GROUP, ONE, UNITS])
-    assert capfd.readouterr().out == f'runs={touched}\nsuites=["unit", "web"]\n'
-    # named runs, also ones the change does not touch, each once and in the order given
-    assert call(repository, "select", "--base", base, "--runs", f"{PAGES}; {ONE};{PAGES};") == 0
-    assert capfd.readouterr().out == f'runs={json.dumps([PAGES, ONE])}\nsuites=["platform-web-e2e", "unit"]\n'
-    assert call(repository, "select", "--base", base, "--runs", f"{ONE}; unit/none") == 2
-    out, err = capfd.readouterr()
-    assert (out, err) == ("", "no such run in tests/platform/heavy-suites.json: unit/none\n")
-    assert rows(repository) == {}
 
 
 def test_no_name_of_a_run_holds_the_separator() -> None:
@@ -1106,3 +1089,39 @@ def test_what_a_release_needs(
 def test_the_lists_of_this_repository_are_read() -> None:
     text = due.due_text(ROOT, datetime.now(UTC))
     assert f"of {len(due.heavy.load(ROOT).runs)} heavy test runs are due" in text.splitlines()[0]
+
+
+PROVIDED = {
+    "AGENT_TEST_PG": "export AGENT_TEST_PG=",
+    "AGENT_CORE_TEST_POSTGRES": "export AGENT_CORE_TEST_POSTGRES=",
+    "AGENT_HUB_TEST_POSTGRES": "export AGENT_HUB_TEST_POSTGRES=",
+    "contracts/node_modules/": "npm ci --silent --prefix contracts",
+    "web/node_modules/": "npm ci --silent --prefix web",
+    "python": "python3 -m venv /opt/measuring",
+    "ruff": "pip install -q -e '.[test,platform,platform-test,login]'",
+    "mypy": "pip install -q -e '.[test,platform,platform-test,login]'",
+}
+"""What `scripts/measuring_setup.sh` does for each of the `needs` a kind of heavy runs names."""
+
+
+def test_every_heavy_run_can_be_renewed_outside_the_ci() -> None:
+    """No workflow runs a heavy suite (ADR-4554), so the hub's measuring run and `due_tests.py run` are the only ways to
+    renew a row (ADR-2852): the VM both prepare the same way has what every kind of runs needs, each run starts from its
+    own commands, and the rows are entered with this script."""
+    setup = (ROOT / "scripts" / "measuring_setup.sh").read_text(encoding="utf-8")
+    definition = due.heavy.load(ROOT)
+    needs = {need for kind in definition.kinds.values() for need in kind.needs}
+    assert needs == PROVIDED.keys()
+    assert [need for need in sorted(needs) if PROVIDED[need] not in setup] == []
+    given = set(re.findall(r"^ *echo \"export (\w+)=", setup, re.MULTILINE))
+    assert {"A38_TEST_DOCKER", "WEB_E2E_PYTHON", "PYTHONPATH", "PLAYWRIGHT_BROWSERS_PATH"} <= given
+    assert "playwright install --with-deps chromium" in setup
+    assert "refs/remotes/origin/develop" in setup
+    assert "useradd --create-home --shell /bin/bash --groups docker measuring" in setup
+    measured = json.loads((ROOT / ".agent" / "measuring.json").read_text(encoding="utf-8"))
+    assert measured["setup"] == "bash scripts/measuring_setup.sh"
+    listed = measured["lists"]["test-results"]
+    assert 'runuser -u measuring -- python3 scripts/due_tests.py run "$ENTRY"' in listed["run"]
+    assert "python3 scripts/due_tests.py enter" in listed["enter"]
+    assert all(definition.kinds[run.kind].commands for run in definition.runs)
+    assert set(due.results.held(ROOT / listed["file"])) == {run.name for run in definition.runs}

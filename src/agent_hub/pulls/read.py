@@ -208,7 +208,7 @@ PULL_SELECT: LiteralString = (
     + PULL_COLUMNS
     + ", (SELECT coalesce(jsonb_agg(jsonb_build_object('kind', c.kind, 'name', c.name, 'workflow', c.workflow,"
     " 'status', c.status, 'conclusion', c.conclusion, 'github_id', c.github_id, 'started_at', c.started_at,"
-    " 'completed_at', c.completed_at, 'updated_at', c.updated_at, 'heavy', c.heavy, 'read_at', c.read_at)"
+    " 'completed_at', c.completed_at, 'updated_at', c.updated_at, 'heavy', false, 'read_at', c.read_at)"
     " ORDER BY c.kind, c.workflow, c.name), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha),"
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
@@ -218,7 +218,9 @@ PULL_SELECT: LiteralString = (
     + IGNORED
 )
 """`reviews` holds the review comments only (rows with a comment ID): a row with a review record as its source
-(`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`)."""
+(`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`).
+`heavy` of a check is false for every one: no heavy suite runs in the CI (ADR-4554), whatever a row from before says;
+the answer keeps the field because its contract requires it."""
 PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id" + SHOWN_JOIN
 PULL_WHERE: LiteralString = (
     TASK_JOIN + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"

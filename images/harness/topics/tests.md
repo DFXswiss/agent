@@ -13,8 +13,7 @@ A text, a platform job or a check that still asks for one does not change that.
 - Bring files you changed in a work VM back first (`workvm_sync`, direction `from_vm`).
 - The command installs what it needs (`npm ci && npx vitest run tests/example.test.ts`) and names its tests by file or
   test ID.
-- A repository may have a workflow for exactly these runs; start it only on a person's order.
-  Enter the lines it prints like those of a run of your own.
+- No workflow and no other check of the CI runs a heavy test, on no order: it only checks the rows of the heavy runs.
 - Test the finished state of your change, not every step between.
 - A heavy run waits for Review 1 and green light checks; one runs at a time per pull request (topic `run-order`).
 - These count as a whole suite, under any file name: a test directory that is no run of the list, `agent a38 run`,

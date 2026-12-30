@@ -42,9 +42,9 @@ def go_const(path: str, name: str) -> str:
 CHECK_SKIPPED = ("LAUNCHER_CHECK", "skipped")
 """The environment variable and its value by which the part `platform` (`platform tests`) of platform-pr-check.yml
 tells its platform tests not to read the launcher's build: no light job builds the launcher (ADR-1998, amendment on
-runners of their own). The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs the guard of the
-build right after `make launcher-check` wrote it (`scripts/light_consistency.py launcher`, which runs it without this
-variable), and the platform suite runs it with a build of its own (`built_binary`)."""
+runners of their own). The heavy test run `web/static checks of the end-to-end tests` runs the guard of the build right
+after `make launcher-check` wrote it (`scripts/light_consistency.py launcher`, which runs it without this variable),
+and the platform suite runs it with a build of its own (`built_binary`)."""
 
 
 def check_skipped() -> bool:
@@ -55,9 +55,9 @@ def check_skipped() -> bool:
 
 
 def built_binary() -> Path:
-    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the job `e2e static` of
-    platform-web.yml runs it right before the guard that reads the build); elsewhere it is built here with the pinned
-    toolchain."""
+    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the heavy test run
+    `web/static checks of the end-to-end tests` runs it right before the guard that reads the
+    build); elsewhere it is built here with the pinned toolchain."""
     path = Path(os.environ.get("LAUNCHER_BINARY", BUILD))
     if not path.is_file():
         go = subprocess.run([str(ROOT / "scripts/launcher/go.sh")], check=True, capture_output=True, text=True)
