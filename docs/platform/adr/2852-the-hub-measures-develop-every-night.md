@@ -5,7 +5,7 @@ It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-h
 Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start, the entries of repositories and the page are there.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-07 on, a member reads only the runs of repositories they reach, and an admin of the organization all of them (point 11).
-Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), and the hub resolves a conflict of its open pull request itself (point 15).
+Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), the hub resolves a conflict of its open pull request itself (point 15), and it builds the facts its light checks start on (point 17).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -82,6 +82,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     It knows the pull request by its own row of the finished run alone: repository, number and head.
     No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
+    The hub builds the facts the dispatch decides on for every pull request a measuring run wrote (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): before, only a task, a review, a merge request or a release made them due, so no check ever started.
     That holds for checks that are workflows on GitHub.
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
