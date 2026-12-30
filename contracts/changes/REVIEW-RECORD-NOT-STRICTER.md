@@ -37,6 +37,6 @@ Hub:
 - Migration `20261229224200_pull_record_wait` adds the table `hub.pull_record_wait`: when a waiting verdict first came.
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.
 - A session's read moves it with the trust of a registered push and no more, only when the verdict that names it is accepted, and never sets `head_read_at`.
-  The comparison of an earlier head's reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of a head moved this way.
+  The comparison of an earlier head's reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of a head moved this way or a registration that names it, however late that one arrives.
 - The runner registers every `github.get_pull_request` outside the core repositories that showed a head, so the hub can tell the pull request of the read a verdict names, also of a second read of the same head.
 - Every new statement reads or writes one row by key, and no request calls GitHub.

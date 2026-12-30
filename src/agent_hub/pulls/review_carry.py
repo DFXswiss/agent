@@ -18,8 +18,9 @@ list, file or switch names one.
     (`derive.counting_base`, `ELIGIBLE`).
   - `DUE_OUTSIDE`: every other repository, by the rows of `hub.pull_record_pull` whose head a registration or the hub's
     own read named within `OUTSIDE_WINDOW`; its working branch is GitHub's default branch. A head only the read behind a
-    verdict named (`records.outside.SEEN`) is not due before the hub's own read names it: no verdict makes the hub read
-    GitHub (KONZEPT E-93, ADR-4405). The statement before ADR-4405 leaves it out by its window (`outside.ASIDE`).
+    verdict named (`records.outside.SEEN`) is not due before a registration or the hub's own read names it: no verdict
+    makes the hub read GitHub (KONZEPT E-93, ADR-4405). The statement before ADR-4405 leaves it out by its window
+    (`outside.ASIDE`).
     A row outside the core repositories names no base branch, so the comparison first reads the pull request
     (`Reads.pull`); it needs the hub's installation to reach the repository, no switch (`outside_on`). A repository
     listed for the overview only keeps its review comments and has no record to carry.

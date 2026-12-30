@@ -11,6 +11,8 @@ word (`PREVIOUS_NOTE`, `PREVIOUS_READ`). After every step:
 - every time that names no head of its own is the time of a read that showed the very head the row keeps;
 - a registration newer than every one before it took the head, unless this hub wrote it and a read `GRACE` after it had
   shown the kept one;
+- once such a registration names the kept head, however late, both hubs compare the reviews of the other heads, as the
+  hub before ADR-4405 does after every registration;
 - `outside.MOVED` and `Held.moves` agree at every time that decides;
 - neither a session's move nor a confirmation made a statement of either hub select the row for a read of GitHub.
 """
@@ -35,6 +37,8 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 
 HEADS = ("a" * 40, "b" * 40, "c" * 40)
+REVIEWED = ((1, HEADS[0]), (2, HEADS[1]))
+"""The run and the head of each clean review the pull request starts with."""
 HISTORIES, STEPS = 20, 100
 SECOND = timedelta(seconds=1)
 Named = tuple[str, datetime]
@@ -79,7 +83,7 @@ class Told:
         if at <= self.registered:
             return
         proof = self.proof()
-        if previous or proof is None or proof < at + outside.GRACE:
+        if head == self.head or previous or proof is None or proof < at + outside.GRACE:
             self.alone = False
             if head != self.head:
                 self.take(head, None)
@@ -123,7 +127,7 @@ class History:
         self.told = Told(HEADS[0], now)
         self.note(HEADS[0], now, previous=False)
         [(self.id,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", number)
-        for run, head in ((1, HEADS[0]), (2, HEADS[1])):
+        for run, head in REVIEWED:
             ops.desk.execute(
                 "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id,"
                 " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s,"
@@ -179,6 +183,10 @@ class History:
         kept = self.row()[0]
         if self.previous or not shown:
             assert kept == head, self.where()
+        if kept == head:
+            due = {run for run, reviewed in REVIEWED if reviewed != head}
+            assert self.chosen()[1:] == (due, due), self.where()
+        self.met["late registration of a session's head"] += not self.previous and alone and head == before and shown
         self.met["registration a read outweighs"] += kept != head
         self.met["registration a read of a left head does not outweigh"] += (
             not self.previous and kept == head != before and left is not None and left >= at + outside.GRACE
@@ -284,5 +292,5 @@ def test_what_a_read_said_of_one_head_never_speaks_for_another(ops: Ops) -> None
         history = History(ops, number, met)
         for _ in range(STEPS):
             history.step()
-    assert len(met) == 9
+    assert len(met) == 10
     assert min(met.values()) > 0, met

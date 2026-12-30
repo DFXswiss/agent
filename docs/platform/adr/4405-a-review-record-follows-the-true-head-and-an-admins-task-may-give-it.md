@@ -45,7 +45,8 @@ The text of the first refusal said that the hub keeps no row, although it kept o
 5. While a session's read alone names the head, that time stands in `registered_at`, and `head_at` is 1970.
    The previous hub compares the reviews of every row whose `head_at` lies within a day, and that comparison reads GitHub.
    Its own condition leaves such a row out, so a verdict makes nobody read GitHub after a rollback either ([E-93](../KONZEPT.md#e-93)).
-   The hub's own read of the head, or a registration that names it, puts the time back.
+   The hub's own read of the head puts the time back.
+   So does a registration that names it, also one that arrives late: `head_at` is then the time its own operation ended, so later registrations are ordered as on every other row.
    A registration the previous hub writes meanwhile is compared with the true time by the trigger `pull_record_pull_registered`, so its order is that of every other row.
 
 ### Every time the row keeps
@@ -81,7 +82,7 @@ How the invariant holds for each, under the writes of both versions:
 | `head_read_at`, `head_seen_at`, `head_confirmed_at`, `head_moved_at` | the kept one | emptied, unless this write sets it for the new head | stays true |
 | `read_at` with `facts` | in `facts` | stays, and counts only where that head is the kept one | the same |
 | `head_observed_at` | `head_observed` | the same | the same |
-| `head_at` of 1970 with `registered_at` | the kept one, named by a session's read alone | only a session's read sets it; every other write ends it | ended by a registration it does not outweigh or the hub's read |
+| `head_at` of 1970 with `registered_at` | the kept one, named by a session's read alone | only a session's read sets it; every other write ends it | ended by a newer registration of that head, however late, or the hub's read |
 | `left_read_at` | none | takes the newest time emptied | unchanged |
 
 The three triggers change only the row being written, before it is written, and run no statement, so none starts another or itself.
@@ -99,7 +100,7 @@ What an older observation that arrives late does beside newer evidence, by one r
 | any read of a head the row has left since (`left_read_at`) | moves nothing | confirms nothing | moves nothing | gives the task and the head |
 | a read that failed or showed no head | decided by the evidence before it | the same | the same | the same |
 
-The last column holds for registrations this hub writes; one the previous hub writes always takes the head (see the limits).
+The last column holds for registrations of another head that this hub writes; one of the kept head confirms it and gives the task, and one the previous hub writes always takes the head (see the limits).
 
 A verdict whose read is older than a read of the previous hub is not `stale_head` for that alone, since the row does not say when that read began.
 It waits like every verdict at a head the hub does not keep: the hub's next read decides it, and without one it is `head_not_seen`, whose step - read the pull request again and give the same verdict again - works, because the new read is later.
@@ -142,7 +143,8 @@ After a later registration it therefore compares the newest review of each run w
    Only a registration that names another pull request takes that away.
 6. A head moved or confirmed this way makes no row due (`head_seen_at` and `head_confirmed_at` are apart from `head_moved_at` and `updated_at`, and `head_at` is put aside).
    An earlier review at the head the row left is compared with the new head ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)) only once the hub's own read names the new head too, because that comparison reads GitHub.
-   A registration that names it does the same, unless it ended five minutes or more before the read that moved the row: then the comparison still waits for the hub's own read, which that registration makes due.
+   A registration that names it does the same, however long before the read its operation ended: it is the platform's own word for that head.
+   Waiting for the hub's own read instead would leave the reviews behind for good where `pull_records_outside_hub` is off, because the hub then makes no such read.
 7. The runner registers every `github.get_pull_request` outside the core repositories that showed a head, also a second one of the same head, since only a read late enough after a registration can count.
 
 ### A verdict at a head the hub does not keep
@@ -197,6 +199,8 @@ What can still be refused, and the step that works:
 - A late registration the previous hub writes, during a rollback, takes the head whatever is newer, as that code always did.
   It stays until a newer registration, this hub's next read or a fresh read of a session names another one.
   The fresh read needs a verdict that stores a record, so it does not help where both runs are recorded at the true head already.
+- A head no registration ever names, such as one pushed outside the platform, has the reviews of the head before compared only after the hub's own read.
+  While `pull_records_outside_hub` is off there is none, so such a head needs reviews of its own; before this decision the row never took it.
 - Every read of a pull request outside the core repositories writes one opaque row at the hub, also when it shows nothing new.
 - A stored record makes the row of its pull request due for the hub's scheduled read, as every record did before this decision (`records/store.py`, `OUTSIDE_COUNTS`).
 - The start of the platform's checks of such a pull request is not part of this decision.

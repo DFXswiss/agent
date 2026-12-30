@@ -10,7 +10,8 @@ through the device API on a real PostgreSQL:
   `stale_head` when that names another head, `head_not_seen` after `WAIT` and at once where nobody can name the head;
   both name the kept head, store nothing and hold no dedupe slot, so the same verdict given again is decided anew;
 - no verdict makes the hub read GitHub, asked of the statements that choose what it reads: neither the wait, nor its
-  refusal, nor a head the session's read moved, whose earlier reviews are compared only after the hub's own read;
+  refusal, nor a head the session's read moved, whose earlier reviews are compared only after the hub's own read or a
+  registration names it, also one that arrives late;
 - a pull request of another task takes the record of a task of an admin of the organization, audited with both, and
   answers every other task `other_task` with the task it belongs to;
 - a core pull request waits for the reader's next reconciliation the same way;
@@ -50,7 +51,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, fresh_budget, noted, rows
-from tests.platform.hub.contexts.test_review_carry_outside import Outside, judge
+from tests.platform.hub.contexts.test_review_carry_outside import HUB_OFF, Outside, carried, judge
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import (
@@ -412,6 +413,45 @@ def test_the_reviews_of_the_left_head_are_compared_only_once_the_hub_or_a_push_n
         due(ops)
         assert reads(ops, NEWER) == 1
     assert chosen(ops)[1] == [2]
+
+
+@pytest.mark.parametrize("given", [1, 2, None], ids=["Review 1", "Review 2", "the move alone"])
+def test_a_late_registration_of_the_head_a_session_named_makes_the_earlier_reviews_due(
+    ops: Ops, given: int | None
+) -> None:
+    """Production's state, `pull_records_outside_hub` off, so the hub's own read never names the head. Both runs are
+    clean at `HEAD`, the platform pushes `NEWER`, and a session's read moves the row there more than five minutes later
+    with the review it gives, or by the write alone, before the push is registered. The registration makes every run
+    without a review of `NEWER` due, by this hub's statement and by that of the hub before, and the review is carried
+    over. It is ordered by the end of its own operation. Red on the old state: no run was due before the next push."""
+    task, session = created(ops, read=False)
+    for run in (1, 2):
+        assert told(ops.register(verdict(ops, session, **{**PULL, "run": run})).json()) == ACCEPTED
+    ops.hub.clock.advance(60)
+    push = done(ops, session, "github.push")
+    ended = ops.hub.clock()
+    ops.hub.clock.advance(GRACE_S)
+    if given is None:
+        [(pull,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert outside.seen(connection, pull, NEWER, began=ops.hub.clock())
+    else:
+        body = verdict(ops, session, **{**PULL, "run": given}, head_sha=NEWER, read=seen(ops, session, NEWER))
+        assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    off, scope = context(ops, HUB_OFF), Installation(ops.desk.org)
+    ops.hub.clock.advance(outside_read.READ_SECONDS + 1)
+    assert asyncio.run(outside_read.read_due(off, Reader(ANSWER), scope, outside_read.Budget())) == 0
+    assert (chosen(ops)[1], previously(ops), judge(ops, Outside(), review_carry.Pace())) == ([], [], 0)
+    pushed = {"repo": REPO, "number": 544, "head_sha": NEWER}
+    assert involve(ops, session, push, "pushed", pull=pushed) == (200, {"replayed": False})
+    left_behind = [run for run in (1, 2) if run != given]
+    assert sorted(chosen(ops)[1]) == left_behind
+    assert sorted(previously(ops)) == [(run, HEAD, NEWER) for run in left_behind]
+    assert ops.desk.rows("SELECT head_at, registered_at FROM hub.pull_record_pull") == [(ended, None)]
+    previous(ops, session, "7" * 40, ended, taken=False)
+    assert judge(ops, Outside(), review_carry.Pace()) == len(left_behind)
+    assert carried(ops) == [(run, NEWER, HEAD) for run in left_behind]
 
 
 def test_the_wait_is_three_minutes() -> None:

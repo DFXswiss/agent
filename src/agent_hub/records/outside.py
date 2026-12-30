@@ -38,8 +38,9 @@ While a session's read alone names the head, the time of the newest registration
 `head_at` is `ASIDE` (`SEEN`). The comparison of the hub before ADR-4405, beside this one or after a rollback, takes
 every row whose `head_at` lies within a day and knows nothing of `head_seen_at`, so it would read GitHub because of a
 verdict (KONZEPT E-93); this way its own condition leaves the row out. The hub's own read of the head or a registration
-that names it puts the time back. A registration of that hub is still compared with the true time: the trigger
-`pull_record_pull_registered` passes over one that ended no later, as its own condition would.
+that names it puts the time back, however late that one arrives (`_STAYS_ASIDE`). A registration of that hub is still
+compared with the true time: the trigger `pull_record_pull_registered` passes over one that ended no later, as its own
+condition would.
 
 Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by `pull_record_pull_key`,
 `SEEN`, `CONFIRM`, `READ` and `CONFIRMING` by primary keys.
@@ -120,8 +121,9 @@ HEAD_NAMED: LiteralString = "GREATEST(p.head_at, p.head_moved_at)"
 session's read alone names it (`ALONE`)."""
 ALONE: LiteralString = "p.registered_at IS NOT NULL"
 """A session's read alone names the row's head: neither a registration nor the hub's own read named it since."""
-_STAYS_ASIDE: LiteralString = f"{_READ_LATER} AND {ALONE}"
-"""A registration that leaves the head to the session's read that alone names it."""
+_STAYS_ASIDE: LiteralString = f"{_READ_LATER} AND {ALONE} AND p.head_sha <> EXCLUDED.head_sha"
+"""A registration of another head that leaves the head to the session's read that alone names it. One that names the
+kept head, however late it arrives, is the platform's own word for it: the session's read is no longer alone."""
 NOTE: LiteralString = (
     "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_by,"
     " created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s,"

@@ -2611,7 +2611,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `head_seen_at` timestamptz NULL: when the hub accepted the session's read that moved the row to its head.
     `registered_at` timestamptz NULL: the time of the newest registration while a session's read alone names the head, null otherwise; `head_at` is then 1970, so the hub before ADR-4405 does not compare the row's reviews and reads nothing of GitHub because of a verdict.
     The trigger `pull_record_pull_registered` (BEFORE UPDATE, per row) compares a registration that hub writes with `registered_at`: one that ended no later changes nothing, a newer one takes the row and empties the column.
-    `head_seen_at` makes no row due for a read of the hub, and while `registered_at` is set the comparison of earlier reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read.
+    `head_seen_at` makes no row due for a read of the hub, and while `registered_at` is set the comparison of earlier reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of the head or a registration that names it, however late that one arrives.
     `head_confirmed_at` timestamptz NULL: when the hub accepted the newest session's read that named the head the row kept already; no older read moves the row, it makes no row due, and the history trigger keeps no version for a change of it alone.
     `head_moved_at` timestamptz NULL: the start of the hub's own read that moved the row to its head or confirmed one a session's read alone had named.
     `left_read_at` timestamptz NULL: the newest of `head_read_at`, `head_seen_at`, `head_confirmed_at` and `head_moved_at` the row has lost with a head it left; it orders the reads and keeps no head against a registration.
