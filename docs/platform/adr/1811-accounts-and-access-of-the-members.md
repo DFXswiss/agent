@@ -62,6 +62,7 @@ Four columns of their own with units and marks cost about 1,200 elements (6,918 
 The summary opens with five figures (C14); the split, the inactive items, the devices and the privacy note stay closed until asked for (C6).
 The names are the verified names of the client; the client computes no figure: the totals, each member's counts and the number of sessions it does not list are the hub's.
 The section reads on entry, when the membership log changes, after a reconnect, when the page becomes visible again and every 60 seconds while it is visible, every 5 seconds while the hub counts the totals, and it shows the time of the count.
+Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): these intervals describe the built state; that no live frame carries a change of the totals is a defect against that rule.
 Times are relative, with the exact local time on request; a validity reads as the time until it ends.
 The agent tool has the same read as `member access --org` (E-91), for a local agent and the hosted orchestrator alike.
 

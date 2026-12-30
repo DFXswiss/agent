@@ -1127,6 +1127,16 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
 
+## Which reviews Ready and a merge need
+
+The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these statements left their place for it.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `github.merge` | for whom the setting holds, and what holds without a rule | deleted | the rule: `docs/a38.md` |
+| topic `reviews` | the hub may let Review 2 follow the merge | topic `merge` | in the block `hub_self_merge` |
+| topic `merge` | request `github.merge` only when the instructions ask for it (first of two places) | topic `merge` | duplicate in the same topic |
+
 ## Tests and the 100 ms measurement are separate
 
 [ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) replaced this statement; the rule stands in `docs/a38.md`.

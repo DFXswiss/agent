@@ -323,6 +323,43 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     return "pending"
 
 
+_ROWS_NOW = (
+    "SELECT j.task, r.full_name, p.number, p.head_sha, coalesce(f.checks_read, false), f.head_sha, "
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure"
+    " FROM unnest(%s::uuid[], %s::text[], %s::int[]) AS j(task, repo, number)"
+    " JOIN hub.core_pull_task ct ON ct.task_id = j.task AND ct.number = j.number"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id AND r.full_name = j.repo"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+)
+"""What `_facts_of` judges the checks of a head by, of the pull requests of the given tasks."""
+
+
+def rows_waited(
+    connection: Connection, jobs: Collection[tuple[UUID, machine.State]], now: datetime, *, triage: bool
+) -> set[UUID]:
+    """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
+    for these rows alone by the facts the hub keeps at `now` (`checks_of`). The others are stale until the next pass of
+    the coordinator withdraws them (`machine._rows_over`): a light check runs again or went red since, the verdict did
+    not read, or the head moved. One statement, and none without such a job; `triage` is the switch
+    `coordinator_check_triage`."""
+    asked = [(task, state) for task, state in jobs if state.order is not None and machine.rows_job(state.order)]
+    if not asked:
+        return set()
+    params = ([task for task, _ in asked], [state.repo for _, state in asked], [state.number for _, state in asked])
+    waits: set[tuple[UUID, str, int, str]] = set()
+    for task, repo, number, head, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
+        usable = read and hubfacts.fresh((head, *built), now, repo=str(repo))
+        if checks_of(built[1] if usable else None, triage) == machine.ROWS_OPEN:
+            waits.add((task, str(repo), int(number), str(head)))
+    return {
+        cast(machine.Order, state.order).id
+        for task, state in asked
+        if (task, state.repo, state.number, cast(machine.Order, state.order).head) in waits
+    }
+
+
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
     """The light workflows the session starts on push (ADR-1478): those of the repository (`light.workflows_of`) while
     the switch `coordinator_light_on_push` is on, unless the hub's last build of the pull request's facts, of any head,

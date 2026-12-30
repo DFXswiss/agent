@@ -24,7 +24,7 @@ from agent_hub.merging.github_writer import (
     enqueue_refused_for_workflows,
     workflows_refusal,
 )
-from agent_hub.merging.policy import WORKFLOWS_REFUSED, Pinned, TokenUnavailable
+from agent_hub.merging.policy import WORKFLOWS_REFUSED, Pinned, ProofLost, TokenUnavailable
 from tests.platform.hub.conftest import hub_environ
 
 HEAD = "b" * 40
@@ -187,6 +187,58 @@ def test_a_401_drops_that_token_at_the_provider_and_asks_once_more() -> None:
     refusing = GitHub()
     refusing.on("PUT", MERGE, httpx.Response(401))
     assert writer(refusing).merge(REQUEST, "squash").code == "http_401"  # a second 401 is GitHub's refusal
+
+
+class Proof:
+    """The executor's check of the exemption (`Pinned.check`, `executor._proof`): it holds `holds` times, then raises
+    `ProofLost`; each call keeps how many tokens were asked by then."""
+
+    def __init__(self, tokens: Tokens, holds: int) -> None:
+        self.tokens, self.holds = tokens, holds
+        self.calls: list[int] = []
+
+    def __call__(self) -> None:
+        self.calls.append(len(self.tokens.asked))
+        if len(self.calls) > self.holds:
+            raise ProofLost("owner_changed")
+
+
+def test_s4_the_check_runs_right_before_every_send_of_the_merge_also_after_a_401() -> None:
+    """Follow-up of #4526, point S4 (HIGH): the writer took a token, or a new one after a 401, and sent the merge
+    without asking the exemption again. Now it calls the request's check after the token and right before each send:
+    a sign that came while the token was renewed sends nothing more. Red on develop: `Pinned` had no check."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(401), httpx.Response(200, json={"merged": True, "sha": MERGED}))
+    proof = Proof(tokens, holds=1)
+    with pytest.raises(ProofLost):
+        writer(github, tokens).merge(replace(REQUEST, check=proof), "squash")
+    assert [request.headers["Authorization"] for request in github.seen] == ["token t2"], "sent after the sign"
+    assert proof.calls == [2, 3], "the check did not run after each token and before each send"
+    held, sent = GitHub(), Tokens()
+    held.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
+    with pytest.raises(ProofLost):
+        writer(held, sent).merge(replace(REQUEST, check=Proof(sent, holds=0)), "squash")
+    assert held.seen == [], "the merge was sent although the check failed"
+
+
+def test_s4_the_check_runs_right_before_the_enqueue_mutation() -> None:
+    """Follow-up of #4526, point S4: on a base with a merge queue the enqueue mutation is the merge write too: the
+    check runs right before it, and a sign after the merge call sends no mutation (the read of the pull request's node
+    is no write and is asked all the same)."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on(
+        "POST",
+        "/graphql",
+        httpx.Response(200, json=pull()),
+        httpx.Response(200, json={"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}),
+    )
+    proof = Proof(tokens, holds=1)
+    with pytest.raises(ProofLost):
+        writer(github, tokens).merge(replace(REQUEST, check=proof), "squash")
+    assert [request.method for request in github.seen] == ["PUT", "POST"]
+    assert "enqueuePullRequest" not in github.seen[-1].content.decode()
+    assert len(proof.calls) == 2
 
 
 def test_a_refusal_without_a_json_body_is_refused() -> None:

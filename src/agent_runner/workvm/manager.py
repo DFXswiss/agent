@@ -192,6 +192,7 @@ from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm import diskfit
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import (
+    EXIT_TIMEOUT,
     Asked,
     Instance,
     Lima,
@@ -474,6 +475,28 @@ VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 CRYPT_TIMEOUT = 300.0
 """A first opening makes the file system of the volume and copies the image's content of its directories."""
 VOLUME_FAILED = "The encrypted volume of the work VM could not be opened. Try again; nothing was written."
+VOLUME_UNANSWERED = (
+    "The work VM did not answer when its encrypted volume was to be opened (its device could not be reached, or had no"
+    " room for the call). Try again; nothing was written."
+)
+"""`VOLUME_FAILED` where no answer of the VM came at all, so nothing is known to be wrong with its volume."""
+
+
+class VolumeFailed(WorkVmError):
+    """The task volume of a VM did not open (`WorkVms.open_volume`): `returncode` of the helper's call, whose
+    `EXIT_TIMEOUT` and `EXIT_REFUSED` mean that the VM gave no answer (`shell.VmShell`, `placed_source.PlacedShell`)."""
+
+    def __init__(self, returncode: int) -> None:
+        super().__init__("workvm_volume_failed")
+        self.returncode = returncode
+
+
+def volume_message(error: WorkVmError) -> str:
+    """What a session reads about a volume that did not open: whether the VM refused or never answered."""
+    silent = isinstance(error, VolumeFailed) and error.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
+    return VOLUME_UNANSWERED if silent else VOLUME_FAILED
+
+
 START_JOIN_SECONDS = 15.0
 """How long an implicit-start call waits at most for the start it began or joined (less when the guest's budget is
 smaller, `_join_seconds`) before it answers `starting`."""
@@ -2442,9 +2465,10 @@ class WorkVms:
         async with self._handed_over(vm):
             try:
                 await self.open_volume(vm, session.task_id)
-            except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
+            except WorkVmError as error:  # nothing of the task is in it yet: torn down like a failed start
+                message = volume_message(error)
                 await self.delete(vm, reason="failed")
-                raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
+                raise OperationFailed("workvm_unavailable", message=message, cause="volume_failed") from None
         return vm
 
     async def _ended_elsewhere(self, session: LocalSession, scope: str, workvm_id: str | None) -> None:
@@ -2481,7 +2505,7 @@ class WorkVms:
         derived from the task's key (`taskwipe.folders.volume_key`), which the task's wipe destroys. Idempotent in the
         VM, so it runs for every call that writes and after a restart of the VM opens the volume again. A VM of no task
         (a login) and a VM whose helper has no `crypt` (an older work image: logged once per VM) are used as before;
-        a refusal is `WorkVmError` `workvm_volume_failed` - nothing is written unencrypted then."""
+        a refusal, or no answer of the VM, is `VolumeFailed` - nothing is written unencrypted then."""
         if task_id == NO_ID or vm.id in self.volumes.plain:
             return
         key = await operation_records.task_key(task_id)
@@ -2496,7 +2520,7 @@ class WorkVms:
             return
         if result.returncode != 0:
             self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id} code={result.returncode}")
-            raise WorkVmError("workvm_volume_failed")
+            raise VolumeFailed(result.returncode)
         self.volumes.opened.add(vm.id)
 
     async def volume_ready(self, vm: WorkVm, task_id: str) -> None:
@@ -2508,14 +2532,14 @@ class WorkVms:
 
     async def _volume_for_call(self, vm: WorkVm, task_id: str, tool: str) -> None:
         """The task volume before a tool call: opened again before every tool that writes (`VOLUME_TOOLS`), else once
-        per start of the VM (`volume_ready`); a refusal is the call's `unavailable` with `VOLUME_FAILED`."""
+        per start of the VM (`volume_ready`); a refusal is the call's `unavailable` with `volume_message`."""
         try:
             if tool in VOLUME_TOOLS:
                 await self.open_volume(vm, task_id)
             else:
                 await self.volume_ready(vm, task_id)
-        except WorkVmError:
-            raise CallFailed("unavailable", VOLUME_FAILED) from None
+        except WorkVmError as error:
+            raise CallFailed("unavailable", volume_message(error)) from None
 
     async def _obtain(  # noqa: PLR0915 - the steps of one start in one hold of the slot lock, each named
         self,

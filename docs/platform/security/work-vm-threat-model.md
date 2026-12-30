@@ -53,10 +53,10 @@ The attacker fully controls the VM's kernel, network stack, Lima guest agent and
     while the owner asks for a confirmation per session, the key serves only a job in a work VM of that session alone (scope `session`), never a task VM other main sessions share (the hub's `session_vm_only`).
     Residual: while the job runs, its root can have the key sign for any session the item allows - ADR-904 decision 9 accepts it for the items the owner released, production only through the bastion
   - Verified by: `runner/vaultuse/test_ssh.py`, `runner/workvm/test_sshagent.py`, `images/test_workvm_job_ssh.py`
-- Threat: Attack on a shared workgroup guest through a crafted archive from the VM (`from_vm`)
+- Threat: Attack on a shared workgroup guest through a crafted archive from the VM (`from_vm`, and `from_run` for the kept files of a test VM, ADR-4574)
   - Control: The runner parses the VM's archive on the host in a bounded way and re-packs one canonical tar of regular files and directories; the guest import checks again (no links, no specials, no `..`, no protected names, size limits).
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the archive is sealed between the work VM's guest and the session's guest, so the runner can no longer parse or re-pack it; the session guest's import, which opens it, bounds and checks it alone
-  - Verified by: unit tests of `workvm.sync`
+  - Verified by: unit tests of `workvm.sync`, `runner/workvm/test_runfiles.py`
 - Threat: Prompt injection into the session from VM output or synced files
   - Control: Same class as reading any untrusted content; protected instruction files never enter a workspace; the session sandbox stays closed whatever the session decides
   - Verified by: existing ATK-34, ATK-40

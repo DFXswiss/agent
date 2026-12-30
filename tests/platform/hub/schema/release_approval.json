@@ -10,6 +10,9 @@
     ["signature", "text"],
     ["at", "timestamp with time zone"]
   ],
+  "triggers": [
+    ["release_approval_gesture", "O", ["row", "insert"], "release_gesture_kept"]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
@@ -29,6 +32,10 @@
     ],
     "append_only_sample": [
       "one verified release approval (ADR-1821, migration 20261219170459_release_approvals)"
+    ],
+    "triggers": [
+      "the gesture of every approval, also of one the previous hub code inserts, refused where it was used before",
+      "(follow-up of #4452, migration 20261230080000_release_gesture)"
     ]
   }
 }

@@ -22,7 +22,7 @@ from __future__ import annotations
 import base64
 import secrets
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 
@@ -31,7 +31,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import heads
 from agent_hub.merging import executor, policy
-from agent_hub.merging.policy import Assessment, Pinned
+from agent_hub.merging.policy import Assessment, Pinned, Written
 from tests.platform.hub.automerge.support import NUMBER, creation
 from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
@@ -361,8 +361,9 @@ def read_found(
     branch: str | None = None,
     github_id: int | None = None,
 ) -> bool:
-    """The hub's background read of the scene's repository, which begins more than `heads.STALE_S` seconds after the
-    hub's clock stood (the clock advances): GitHub answered the default branch (`branch`, the kept one unless named) at
+    """The hub's background read of the scene's repository, which begins more than `heads.WINDOW_S` seconds after the
+    hub's clock stood (the clock advances; GitHub's stale minute and the clocks' allowed difference): GitHub answered
+    the default branch (`branch`, the kept one unless named) at
     `tip`, `contained` and the tip contained in it, for the repository `github_id` (the kept one unless named), as
     `pulls.reader._write_first` keeps it (`heads.answered`, then the repository's row, then `decide_again`); whether
     the answer named a base."""
@@ -371,7 +372,7 @@ def read_found(
     [(stored, kept_tip)] = desk.rows("SELECT github_id, ancestry_tip FROM hub.core_repo WHERE id = %s", repo)
     named = kept if branch is None else branch
     identity = stored if github_id is None else github_id
-    began = desk.hub.clock.advance(heads.STALE_S + 1)
+    began = desk.hub.clock.advance(heads.WINDOW_S + 1)
     inside = tuple(dict.fromkeys((tip, *contained)))
     # the read asks the kept tip and the bases (`heads.wanted`), each named as wanted; GitHub's answer per commit
     bases = tuple(base for base in inside if base != kept_tip)
@@ -697,6 +698,51 @@ def test_a_revocation_during_the_assessment_is_never_written(checkpoints: Checkp
     run(checkpoints, Engine(refuse=("protected_path",)), writer)  # assessed again under everybody's rules
     assert request_row(checkpoints) == ("refused", executor.FAILED, False)  # its blocker: `protected_path`
     assert writer.calls == []
+
+
+@dataclass
+class Sending(Writer):
+    """A writer that renews its token or answers a 401 first (`during`) and then, as `github_writer.AppWriter._call`
+    does, calls the request's check of the exemption right before it sends (`Pinned.check`); `sent` the merges it
+    sent."""
+
+    sent: list[str] = field(default_factory=list)
+
+    def merge(self, request: Pinned, method: str) -> Written:
+        self.calls.append((request.id, request.head_sha, method))
+        if self.during is not None:
+            self.during()
+        if request.check is not None:
+            request.check()
+        self.sent.append(request.id)
+        return Written("merged", merge_sha="c" * 40)
+
+
+@pytest.mark.parametrize("how", ["nothing", "ended", "a members push", "the greatest age"])
+def test_s4_a_sign_during_the_token_renewal_stops_the_send(checkpoints: Checkpoints, how: str) -> None:
+    """Follow-up of #4526, point S4 (HIGH): the executor asked the owner's authority before the writer began, but the
+    writer could fetch a token or answer a 401 and send the merge after the exemption ended meanwhile (an ended merge
+    owner, a member's push to the head, the newest kept read of the default branch past `heads.MAX_AGE_S`). Now the
+    writer calls the executor's check (`executor._proof`, in a transaction of its own, no lock across the network call)
+    right before every send: `ProofLost` sends nothing and the request goes back under everybody's rules. Red on
+    develop: the request carried no check and the merge was sent."""
+    handed(checkpoints)
+
+    def renewed() -> None:
+        if how == "the greatest age":
+            checkpoints.outbox.hub.clock.advance(heads.MAX_AGE_S + 1)
+        elif how != "nothing":
+            revoke(checkpoints, how)
+
+    writer = Sending(during=renewed)
+    run(checkpoints, Owned(), writer)
+    assert len(writer.calls) == 1
+    if how == "nothing":
+        assert writer.sent == [writer.calls[0][0]]
+        assert request_row(checkpoints) == ("merged", None, True)
+    else:
+        assert writer.sent == [], f"the merge was sent after {how} during the token's renewal"
+        assert request_row(checkpoints) == ("queued", "owner_changed", False)
 
 
 @pytest.mark.parametrize("revoked", [True, False])

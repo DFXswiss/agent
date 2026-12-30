@@ -27,6 +27,10 @@ plaintext of confidential content to the hub.
    cursors (`03-api.md` §5).
    The tabs of one browser profile share one live stream per user and query (§12.5): only
    its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
+   Such a pull has to follow a frame or a reconnect at once, never an interval ([E-105](../KONZEPT.md#e-105)).
+   Where this document names a read by an interval, it describes the built state; where no live frame carries the event, that place is a defect against [E-105](../KONZEPT.md#e-105).
+   Beside a live frame the interval may only be a safety net.
+   "Reload" of a page reads what the hub stored last; that it orders no comparison with the source is a defect against point 4 of that rule.
 4. **Mobile first.**
    Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.**
@@ -3936,7 +3940,7 @@ the ignored ones.
 Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
 
 The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
-It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is visible, since the hub sends no frame for a run.
+It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is visible, since the hub sends no frame for a run (a defect against [E-105](../KONZEPT.md#e-105)).
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A reason without a sentence of its own says so and shows its code on demand.
@@ -4332,6 +4336,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   So the page reads the session's events to their start, whatever the store holds, and opens the summary only when they hold exactly one candidate; more than one, or a walk that hit its bound or failed, leaves it unopened ("cannot be opened here").
   A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
+  That interval in the place of a live frame is a defect against [E-105](../KONZEPT.md#e-105), and so is the one of the notes below.
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
 - "Merge after Review 1" (ADR-1153, amendment of 2026-12-30, `ui/merges/MergeAfter.tsx`): one card per organization of the user that keeps the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`.
   It says by whose word Review 2 follows the merge now - the pull request's release, its task's or the organization's setting - or that the hub waits for both reviews, and for a release who gave it and when.
@@ -4407,7 +4412,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   Only an account the person connected themselves counts: without one, also where an operator installed one for them, the section says so, offers the connection and shows neither a right nor an act (`ui/personacts/useOwnAccount.ts`).
   On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16), only where the approval with an exception is closed to the person; no release needs it.
 - The release needs the passkey alone (ADR-1821 section 7): where only open checks hold it and the person may except them, one enabled button names their number ("Release anyway (1 check open)") beside their names; the locked button stands only where no exception of the person lifts the lock.
-  After the approval the page reads the merge every 5 seconds until it ended and the rollout until the target said its last word.
+  After the approval the page reads the merge every 5 seconds until it ended and the rollout until the target said its last word, where a live frame belongs (a defect against [E-105](../KONZEPT.md#e-105)).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
@@ -5826,7 +5831,7 @@ read names no source and says so).
   the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
-  "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
+  "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible, where a live frame belongs (a defect against [E-105](../KONZEPT.md#e-105)).
   The list page has the orders newest and oldest first and a search in the method, the route and the target of the step, both the hub's (§12.3c C4).
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
   The list page has the orders newest and oldest first, both the hub's (§12.3c C4); it has no search, because no index holds the actions of an account.
@@ -8211,7 +8216,7 @@ of them (`14-community.md` §4.2).
   and, with a write release, the composer of an existing task.
   "Show all" of a row of the conversation leads to a list page of the support area, since a support person can read no page of the organization: the files of a run at `/support/:org/:wg/:task/sessions/:session/files`, the result of an operation at `/support/:org/:wg/:task/operations/:operation/result` (`SupportListScreens.tsx`).
   They are the lists of the task page, read with the person's own keys, and end with the release like the conversation.
-  The view refreshes by polling (no org live channel).
+  The view refreshes by polling (no org live channel), a defect against [E-105](../KONZEPT.md#e-105).
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.
 - **Background jobs** (§11): catch-up offers the support slots of released workgroups (keys from the verified platform
