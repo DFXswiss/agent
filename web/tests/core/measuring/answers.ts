@@ -24,6 +24,26 @@ export const runRow = (id: string, over: Json = {}): Json => ({
   ...over,
 });
 
+/** A night without a run of a measured repository. */
+export const nightRow = (id: string, over: Json = {}): Json => ({
+  id,
+  repo: 'dfxswiss/front-api',
+  alias: null,
+  night: '2026-12-26',
+  reason: 'no_pass',
+  ...over,
+});
+
+/** The setting of a page, and the answer of a change that names nothing else. */
+export const SETTING: Json = {
+  task_id: TASK,
+  free_percent: 30,
+  device_vms: 1,
+  device_cores: 2,
+  total_vms: 6,
+  total_cores: 16,
+};
+
 export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
   runs,
   next_before: null,
@@ -31,6 +51,6 @@ export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
     { repo: 'dfxswiss/front-api', alias: null },
     { repo: null, alias: 'api' },
   ],
-  setting: { task_id: TASK, free_percent: 30 },
+  setting: SETTING,
   ...over,
 });

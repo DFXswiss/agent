@@ -173,7 +173,10 @@ registration runs in one transaction:
    no subagent yet), before any child or device. One of a task without a pin whose model no access kind of the hub's
    catalog offers is `rejected` `model_not_allowed`, whatever the child's profile, unless it is the reviewer of
    ADR-1882 decision 4: the hub alone judges a subagent's model, the runner checks only its syntax (rule E-76,
-   ADR-1882 amendments of 2026-12-21 and 2026-12-22). H4c (ADR-1259 section 3, rule
+   ADR-1882 amendments of 2026-12-21 and 2026-12-22). The answer of these two refusals names the reason and the models
+   that are allowed (`child_refused`, `agent_hub.operations.child_refusal`) to a device that announced
+   `child.refusal`. A `subagent.request` with the profile `review` and no model is a Review 1 and runs the
+   implementer's agent program (`_review_1`, ADR-4487). H4c (ADR-1259 section 3, rule
    E-76, `agent_hub.operations.dispatch`): a `github.workflow_dispatch` without `dispatch_pull` (or without a known fact
    `workflow`) is `rejected` `params_invalid`, one whose workflow file is no state the default branch held (`changed`)
    or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
@@ -262,7 +265,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import choice, combinations, pinning, programs, review2_fallback, review_child
+from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
@@ -271,13 +274,14 @@ from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.cistart import operations as ci_operations
-from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, ModelCatalog, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.db import kept as kept_reads
 from agent_hub.device import decisions
 from agent_hub.device import row as device_row
 from agent_hub.device.features import (
     CHILD_PROGRAM,
+    CHILD_REFUSAL,
     MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
@@ -301,6 +305,7 @@ from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
 from agent_hub.operations import (
+    child_refusal,
     children,
     dedupe,
     dispatch,
@@ -520,6 +525,9 @@ class RegistrationRequest(Strict):
     rerun_target: rerun.RerunFacts | None = None
     """For a `github.rerun` that passed the local checks, only from a runner toward a hub of `limits.api` 20: the facts
     of the run it re-runs (ADR-3800, check H4d, `agent_hub.operations.rerun`)."""
+    review_pull: implementer.ReviewPull | None = None
+    """For a `subagent.request` that passed the local checks, only from a runner toward a hub of `limits.api` 23: the
+    pull request a Review 1 is for, by its tags (ADR-4487, check H4b, `agent_hub.agents.implementer`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -560,6 +568,7 @@ class RegistrationRequest(Strict):
             ("merge_target", self.merge_target, frozenset({releases.MERGE_TYPE})),
             ("mirror_target", self.mirror_target, MIRROR_TYPES),
             ("rerun_target", self.rerun_target, frozenset({rerun.TYPE})),
+            ("review_pull", self.review_pull, frozenset({SUBAGENT_REQUEST})),
             ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
             ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
@@ -775,7 +784,11 @@ def _requested(connection: Connection, task: TaskRow, parent: Parent, request: R
     else for a subagent of an orchestrator task at any depth the organization's executor model - a preference the hub
     chose (`requested_by_role`, ADR-1012 section 4); a subagent below one whose request named its own model gets none
     and follows that one (`handling.settings.child_model`), unless a person chose the task's model, which it then runs
-    on (`access.CHOSEN_MODEL`)."""
+    on (`access.CHOSEN_MODEL`). None for a child without a model whose own combination this registration decided: that
+    model belongs to the task's program."""
+    decided = (_REVIEWED.get() or {}).get(request.operation_id)
+    if request.child_model is None and _own_combination(decided) is not None:
+        return {"requested_model": None, "requested_by_role": False}
     # the executor model only where the task's combination allows it (ADR-1027 with ADR-1012 section 4)
     known = settings.access()
     model, by_role = handling_settings.child_model(
@@ -1427,8 +1440,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
     reviewed = _review_decision(connection, request, task, held, known.features)
-    if isinstance(reviewed, review_child.Refused) or _own_combination(reviewed) is not None:
-        return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
+    if isinstance(reviewed, review_child.Refused):
+        return _reviewer_refusal(reviewed, held)
+    if _own_combination(reviewed) is not None:
+        return None
     # a fallback (ADR-1882 amendment of 2026-12-23) carries the base's `review2_model` in the request already
     # (`_review_fallback`): the ordinary checks below judge that model under the pin of a first-program task
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
@@ -1437,14 +1452,36 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
         # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
-    if request.child_model is None:
-        return None
-    model = str(request.child_model)
+    return None if request.child_model is None else _model_refusal(known.catalog, held, str(request.child_model))
+
+
+def _model_refusal(catalog: ModelCatalog, held: combinations.Combination | None, model: str) -> tuple[str, str] | None:
+    """The refusal of the `model` a `subagent.request` names, None for an allowed one (`_combination_refusal`)."""
     if held is None:
         # ADR-1882 amendment of 2026-12-22: the runner judges no model, so a task without a pin takes only a model the
         # hub's catalog offers for some access kind - for every profile, as the runner's catalog check did before
-        return None if known.catalog.offered(model) else ("rejected", "model_not_allowed")
-    return None if combinations.model_allowed(known.catalog, held, model) else ("rejected", "params_invalid")
+        return None if catalog.offered(model) else _refuse_child(child_refusal.not_offered(catalog))
+    if combinations.model_allowed(catalog, held, model):
+        return None
+    return _refuse_child(child_refusal.outside(catalog, held))
+
+
+def _reviewer_refusal(reviewed: review_child.Refused, held: combinations.Combination | None) -> tuple[str, str]:
+    """The refusal of a reviewer; the answer names the program of a Review 1 no device opens an access of
+    (`_review_1`)."""
+    if reviewed.program is None or held is None:
+        return "rejected", combinations.UNAVAILABLE
+    return _refuse_child(child_refusal.Refused(child_refusal.IMPLEMENTER, reviewed.program, held.kind))
+
+
+_CHILD_REFUSED: ContextVar[child_refusal.Refused | None] = ContextVar("child_refused", default=None)
+"""Why H4b refused the `subagent.request` of the registration under way (`_refuse_child`), for its answer."""
+
+
+def _refuse_child(refused: child_refusal.Refused) -> tuple[str, str]:
+    """The decision of a refusal of H4b, whose reason the answer names (`child_refusal.field`)."""
+    _CHILD_REFUSED.set(refused)
+    return refused.decision
 
 
 def _review_decision(
@@ -1459,31 +1496,75 @@ def _review_decision(
     """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the second
     program for a first-program task while its preferred model is in effect (`policy.in_effect`, ADR-1932 section 2),
     its fallback to the base's `review2_model` (amendment of 2026-12-23), its refusal, or None for every other
-    request."""
+    request; for a Review 1, which names no model, the program of the implementer (`_review_1`)."""
     if request.type != SUBAGENT_REQUEST:
         return None
     # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
     kept = _REVIEWED.get()
     if kept is not None and request.operation_id in kept:
         return kept[request.operation_id]
-    found = review_child.decide(
-        connection,
-        task_id=task.id,
-        owner=task.owner_id,
-        held=held,
-        profile=request.child_profile,
-        model=None if request.child_model is None else str(request.child_model),
-        features=features,
-        org=task.org_id,
-        wg=task.wg_id,
-        now=now,
-    )
+    found: Reviewed
+    if implementer.names_none(request.child_profile, request.child_model):
+        found = None if now is None else _review_1(connection, request, task, held, now=now)
+    else:
+        found = review_child.decide(
+            connection,
+            task_id=task.id,
+            owner=task.owner_id,
+            held=held,
+            profile=request.child_profile,
+            model=None if request.child_model is None else str(request.child_model),
+            features=features,
+            org=task.org_id,
+            wg=task.wg_id,
+            now=now,
+        )
     if kept is not None:
         kept[request.operation_id] = found
     return found
 
 
-Reviewed = combinations.Combination | review_child.Kept | review_child.Refused | review2_fallback.Fallback | None
+def _review_1(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    held: combinations.Combination | None,
+    *,
+    now: datetime,
+) -> combinations.Combination | review_child.Refused | implementer.OnTask | None:
+    """The program of a Review 1 (`agent_hub.agents.implementer`, ADR-4487): `TASKS` while the implementer runs the
+    task's program, else the reviewer's own combination with the implementer's one, or its refusal while no device opens
+    an access of that program. None for a task whose program nobody chose anew for its subagents."""
+    known = settings.access()
+    if known is None or held is None or not held.by_hub:
+        return None
+    program = implementer.program_of(
+        connection, wg=task.wg_id, task=task.id, asking=UUID(request.session_id), pull=request.review_pull, now=now
+    )
+    if program == held.program:
+        return implementer.TASKS
+    if program not in combinations.FULL_PROGRAMS:  # the implementer of another task's pull request on the third one
+        return review_child.Refused(combinations.SUBAGENTS, program)
+    asked = choice.Asked(
+        user=task.owner_id,
+        org=task.org_id,
+        wg=task.wg_id,
+        root_key=known.root_key,
+        now=now,
+        admin_on=known.features.enabled(ADMIN_PRIVATE_ACCESSES),
+    )
+    found = choice.on_program(connection, asked, program, held.kind)
+    return review_child.Refused(combinations.CREDENTIAL, program) if found is None else found
+
+
+Reviewed = (
+    combinations.Combination
+    | review_child.Kept
+    | review_child.Refused
+    | review2_fallback.Fallback
+    | implementer.OnTask
+    | None
+)
 """The review-child decision of a registration (`_review_decision`)."""
 
 
@@ -1526,6 +1607,8 @@ def _review_fallback(
         return request
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     found = _review_decision(connection, request, task, held, known.features, now=now)
+    if request.child_model is None:
+        return request  # a Review 1 has no other model to fall back to: `_child_placement` places it
     kept = found.access if isinstance(found, review_child.Kept) and found.access.devices is not None else None
     if kept is not None or (isinstance(found, combinations.Combination) and found.further):
         device = _place(connection, task, parent, request, now=now, reviewer=_own_combination(found), kept=kept)
@@ -1578,9 +1661,11 @@ operation: `_child_placement` reuses it, so a reviewer is placed once per regist
 
 
 def _fresh_review() -> None:
-    """Start a registration with no review-child decision (`_REVIEWED`) and no placed reviewer (`_PLACED`)."""
+    """Start a registration with no review-child decision (`_REVIEWED`), no placed reviewer (`_PLACED`) and no refusal
+    of H4b (`_CHILD_REFUSED`)."""
     _REVIEWED.set({})
     _PLACED.set({})
+    _CHILD_REFUSED.set(None)
 
 
 def _placed() -> dict[str, UUID | placement.Waits]:
@@ -1891,7 +1976,8 @@ def _child_placement(
     version), a routable one is accepted and waits without a device; every other decision unchanged, without a
     device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one that runs
     its program, or waits for one as any child; it fell back before the checks where no device could ever start it. A
-    subagent that names no model takes the program the hub chooses for it first (`_place_chosen`)."""
+    subagent that names no model takes the program the hub chooses for it first (`_place_chosen`), except a Review 1,
+    which runs the implementer's (`_review_1`) and waits for a device of it."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
@@ -1901,7 +1987,7 @@ def _child_placement(
     # own combination or runs its task's; one of the first program, for a task of the second, is placed here like a
     # subagent the hub chose the program for
     device: UUID | placement.Waits | None = _placed().get(request.operation_id)
-    if device is None and reviewer is None:
+    if device is None and reviewer is None and not isinstance(reviewed, implementer.OnTask):
         device = _place_chosen(connection, task, parent, request, now=now)
     if device is None:
         kept = reviewed.access if isinstance(reviewed, review_child.Kept) else None
@@ -2730,6 +2816,10 @@ def _register(
     # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
     outcome.body.update(
         mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)
+    )
+    # H4b: the refused parameter's reason and what is allowed, in the same way
+    outcome.body.update(
+        child_refusal.field(_CHILD_REFUSED.get(), (state, error_code), announced=CHILD_REFUSAL in announced_now)
     )
     _answer_work(
         connection,

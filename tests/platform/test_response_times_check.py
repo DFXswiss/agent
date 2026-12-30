@@ -80,6 +80,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
         "reasons": {},
         "over_budget": {},
         "logs_over_budget": {},
+        "production_over_budget": {},
         "rows_without_route": [],
         "ignored": {},
     }
@@ -149,6 +150,27 @@ def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
         f"They do not decide this check.\n\n{named}" in capsys.readouterr().out
     )
     counts.write_text(head + "broken\n", encoding="utf-8")
+    assert judged(root, *ROWS) == 2
+
+
+def test_a_slow_value_of_production_is_named_also_when_a_test_vm_was_faster_since(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The measuring run replaces its row in the end (`scripts/response_times.py`, `lasts`), and nothing hides it."""
+    judged(root, *ROWS)
+    capsys.readouterr()
+    production = root / "docs/platform/measurements" / check.times.PRODUCTION
+    head = "endpoint,duration_ms,measured_at\n"
+    slow = "\n\n".join(f"{name},402.6,{LIMIT}" for name in (A, B, "GET /gone"))
+    production.write_text(f"{head}{slow}\n", encoding="utf-8")
+    assert judged(root, ROWS[0], f"{B},402.6,{LIMIT}", ROWS[2]) == 0
+    assert out(root)["production_over_budget"] == {A: {"duration_ms": "402.6", "measured_at": LIMIT}}
+    assert out(root)["over_budget"] == {B: "402.6"}
+    assert (
+        "## 1 over 100 ms in production, with a faster row of a test VM\n\nThey do not decide this check.\n\n"
+        f"- `{A}`: 402.6 ms in production, measured {LIMIT}\n" in capsys.readouterr().out
+    )
+    production.write_text(head + "broken\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2
 
 
@@ -286,6 +308,8 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     counts = root / "docs/platform/measurements/request-counts.csv"
     counts.write_text(f"endpoint,requests,over_100_ms,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
     counts.with_name(check.times.WORK_FILE).write_text("work,test\nx,tests/x.py::test_x\n", encoding="utf-8")
+    slow = f"endpoint,duration_ms,measured_at\n{A},150.0,{LIMIT}\n"
+    counts.with_name(check.times.PRODUCTION).write_text(slow, encoding="utf-8")
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):
         subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
@@ -301,6 +325,7 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     assert check.main(["--commit", head, *options], NOW) == 0
     assert json.loads(answer.read_text("utf-8"))["routes"] == 4  # the work file came with the commit
     assert list(json.loads(answer.read_text("utf-8"))["logs_over_budget"]) == [A]
+    assert list(json.loads(answer.read_text("utf-8"))["production_over_budget"]) == [A]
     # an entry beside the file counts as well (ADR-3245), here one that takes the measurement away
     folder = check.times.entries.folder(root / check.times.FILE.relative_to(check.times.ROOT))
     folder.mkdir()

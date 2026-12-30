@@ -148,13 +148,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
   a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
   merge executor names (ADR-1688, `_REQUESTED`), or the release pull request `staging` -> `main` of DFXswiss/agent
-  (ADR-1821, `_RELEASE`), or, while `records_decide` is on, one whose current head has a review
-  record (`_RECORDED`: the orchestration assesses every open pull request on these facts, also one no task link
-  names), when it has no row yet,
-  its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
-  request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
-  webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
-  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
+  (ADR-1821, `_RELEASE`), or the one a measuring run wrote (ADR-2852, `_MEASURED`), or, while `records_decide` is on,
+  one whose current head has a review record (`_RECORDED`: the orchestration assesses every open pull request on these
+  facts, also one no task link names), when it has no row yet, its head moved, the reader recorded
+  a change since the build (`hub.core_pull.changed_at` - a change of the pull request's row, of a check run or status of
+  its head or of an A38 review comment, by the reconciliation, a read or a webhook delivery, or a delivered
+  GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a reconciliation that changes nothing is none),
+  or the build is older than `REBUILD_S` (GitHub's merge commit and the
   workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs or no
   evidence of the current version (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
@@ -2756,6 +2756,15 @@ it and no task names it, and the approval of a person waits for these facts alon
 the hub builds and renews them by itself like those of a live merge request. GitHub keeps one open pull request per
 pair of branches. One from a fork's branch of the same name counts only until its first build says `fork`: the hub
 releases none of those, so it takes no further build and no place before the others."""
+_MEASURED = (
+    "EXISTS (SELECT 1 FROM hub.measuring_run mr WHERE mr.repo_id = p.repo_id AND mr.number = p.number"
+    " AND mr.state = 'done')"
+)
+"""A finished measuring run wrote the pull request (ADR-2852): no task links it, no review is ordered for it and a
+person merges it, but the hub starts its light checks on these facts (`agent_hub.prflow.measured`). Before, they were
+never due, so no light check ever started (DFXswiss/wallet-api#398, 2026-12-30). By its number, whatever its head: the
+light checks of a head somebody made with "Update branch" start on these facts as well (`agent_hub.prflow.unled`). Read
+by the index `measuring_run_pull`."""
 _RECORDED = review_columns.RECORDED
 """A review record of the pull request's current head exists (`review_columns.RECORDED`), only while the switch
 `records_decide` is on (`due`; with it off nothing but the storage reads the records): the hub's pull request
@@ -2937,7 +2946,7 @@ _DUE_SET = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
+    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR {_AGED})"
 )
@@ -3798,12 +3807,9 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
 
 
 def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -> bool:
-    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`),
-    and no delivery of the head's checks was lost: after a loss only a build asks GitHub for them (`mirrored`)."""
-    doubted = isinstance(job.held, mirrored.Mirrored) and job.held.doubted is not None
+    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`)."""
     return (
-        not doubted
-        and all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
+        all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
         and standing.STANDING.stood(job.pull.full_name, drafted.base, now) == drafted.stood
         and drafted.inputs == _inputs(context, job)
     )
@@ -3873,9 +3879,19 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
     return _mergeable(pull, lists), merge
 
 
+def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:
+    """`mirrored.doubtful` of the facts of a draft; the build that follows then asks GitHub for the checks of the head,
+    also where the mirror was loaded before the ledger found the loss (`Mirrored.doubt`)."""
+    lost = mirrored.doubtful(connection, job.pull.repo_id, job.pull.number, drafted.built_at)
+    if lost and isinstance(job.held, mirrored.Mirrored):
+        job.held.doubt()
+    return lost
+
+
 async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     """Keep the facts of a draft after its Ready, with one read of the pull request and of its merge commits' checks in
-    place of a build (`readied`); False when it must be built."""
+    place of a build (`readied`); False when it must be built, as after a lost delivery of the head's checks: only a
+    build asks GitHub for them (`_doubtful`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
@@ -3886,7 +3902,8 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
-        kept = readied.kept(connection, key, times, drafted, aged)
+        lost = _doubtful(connection, job, drafted)
+        kept = None if lost else readied.kept(connection, key, times, drafted, aged)
     unread = (LIGHT_UNREAD, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_UNREAD)
     apart = (GITHUB_MERGE, FORK_APPROVAL, release_hold.KEY)
     if kept is None or not readied.carriable(kept, unread, apart):
@@ -3905,11 +3922,14 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     facts = readied.readied(kept, mergeable=found[0])
     with transaction(context.pool) as connection:
         # the grounds once more, at the time of now: a rule may have changed or its answer or the facts may have grown
-        # too old while GitHub was asked (Review 2 of #3676 and of #3700)
+        # too old while GitHub was asked (Review 2 of #3676 and of #3700), and the ledger may have found a loss
         now = context.clock()
         aged = now - timedelta(seconds=REBUILD_S)
-        if not _grounds(context, job, drafted, now) or not readied.carry(
-            connection, key, times, drafted, aged=aged, facts=facts, merge=found[1]
+        lost = _doubtful(connection, job, drafted)
+        if (
+            lost
+            or not _grounds(context, job, drafted, now)
+            or not readied.carry(connection, key, times, drafted, aged=aged, facts=facts, merge=found[1])
         ):
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)

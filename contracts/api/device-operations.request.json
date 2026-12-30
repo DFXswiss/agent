@@ -946,6 +946,37 @@
           ],
           "additionalProperties": false
         },
+        "review_pull": {
+          "type": "object",
+          "description": "for a subagent.request that passed the local checks and names pull_request, only to a hub with limits.api >= 23 (ADR-4487, check H4b): the pull request a Review 1 is for, as its link tags (crypto.pr_link_tag of repository and number) under the workgroup's current key epoch and every other one the device holds a key of, because the hub never sees the parameters. Without a model and with the profile review the hub starts the child on the agent program of the session that pushed to that pull request last; absent, or for a pull request nobody of the workgroup pushed to: of the session of the task that pushed last, else of the requesting one",
+          "properties": {
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "epoch": {
+                    "$ref": "../common.json#/$defs/epoch"
+                  },
+                  "tag": {
+                    "$ref": "../common.json#/$defs/b64u_32"
+                  }
+                },
+                "required": [
+                  "epoch",
+                  "tag"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 65
+            }
+          },
+          "required": [
+            "tags"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",
@@ -976,12 +1007,16 @@
         },
         "task_todo": {
           "type": "object",
-          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list, nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
+          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list and, to a hub whose device state names limits.api 22 or more, texts (the runner opens the texts itself and asks with it for review_texts), nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
           "properties": {
             "after": {
               "type": "integer",
               "minimum": 0,
               "maximum": 2147483647
+            },
+            "texts": {
+              "type": "boolean",
+              "const": true
             },
             "todo_id": {
               "$ref": "../common.json#/$defs/uuid"

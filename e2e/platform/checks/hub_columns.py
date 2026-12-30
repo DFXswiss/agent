@@ -641,11 +641,14 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
   unserved_by:uuid by_admin:flag waiting:code
+ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
+core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number
+  asked_at:time contained_at:time due_at:time
 core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time read:flag
   stamp:number checked:number clean:flag
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
@@ -713,7 +716,9 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
-  coordinated:flag reconciled_at:time decision_revision:number
+  coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
+  ancestry_branch:clear ancestry_tip:code ancestry_doubt_at:time ancestry_void_at:time ancestry_cursor:number
+  ancestry_cycle:number
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
@@ -880,14 +885,18 @@ mac_booking_holder: operations | id:uuid booking_id:uuid seq:number session_id:u
   assigned_by:uuid assigned_at:time unassigned_at:time reason:code release_operation_id:uuid
 mailbox_write: credentials | credential_id:uuid owner_id:uuid business:flag confirm:flag set_at:time
 measuring_job: measuring | id:uuid org_id:uuid run_id:uuid kind:code state:code attempts:number cores:number
+  left_devices:uuids left_placements:numbers left_starts:times lost_started_at:time
   seconds:number device_id:uuid reason:code placed_at:time ended_at:time losses:number refused:uuids refused_at:time
   claim:uuid started_at:time session_id:uuid waits_since:time
+measuring_night: measuring | id:uuid org_id:uuid repo_id:uuid night:time waits:code reason:code closed_at:time
+  left_at:time
 measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:uuid report:clear verdict:code at:time
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes
-measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time
+measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
+  device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
   fetched_at:time
 merge_freeze: corepulls | org_id:uuid frozen:flag set_by:uuid set_at:time revision:number

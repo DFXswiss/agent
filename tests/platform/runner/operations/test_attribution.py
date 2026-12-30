@@ -9,16 +9,19 @@ from typing import Any
 
 import pytest
 
-from agent_runner.operations import register
+from agent_runner.crypto import context as crypto
+from agent_runner.operations import register, review_pull
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 
 from ..credentials.identity_kit import IdentityHub, identity_body, operation_of, session_of
 from ..credentials.kit import ck, pid
-from ..reconcile.rig import Rig, standard_world
-from ..sessions.kit import ORG, OWNER
+from ..reconcile.rig import Rig, scope_key, standard_world
+from ..sessions.kit import ORG, OWNER, WG
 from .kit import ok, run, setup
+
+HELLO = "octo-org/hello"
 
 BOB = pid("bob")
 IDENTITY = "0193000a-0000-7000-8000-00000000000b"
@@ -110,6 +113,37 @@ def test_a_subagent_gets_no_company_identity_in_a_private_organization(rig: Rig)
         op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "github_identity": company})
         assert op.answer is not None
         assert (op.answer["status"], op.answer["error"]["code"]) == ("rejected", "identity_forbidden")
+
+    run(rig, body)
+
+
+def test_a_review_1_names_its_pull_request_by_its_tags_only(rig: Rig) -> None:
+    """ADR-4487 (contracts/changes/REVIEW-1-PULL.md): the hub reads the tag of the pull request under every key epoch of
+    the workgroup the device holds, the current one first, and neither the repository nor the number."""
+
+    async def body(env: Any) -> None:
+        async with session(env.pool) as conn:
+            slot = ("wg", WG, 2)
+            await store_scope_key(conn, env.sync.storage_key, slot, scope_key(*slot), source="wrap")
+        kit_ = await setup(env, executors={"subagent.request": ok})
+        sid = await kit_.session()
+
+        async def sent(api: int, child: str, **params: Any) -> dict[str, Any]:
+            kit_.pipeline.env.desired = {"limits": {"api": api}}
+            kit_.hub.decisions.append({"state": "accepted", "child_session_id": pid(child)})
+            await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": child, "profile": "review", **params})
+            return dict(kit_.hub.requests[-1])
+
+        named = await sent(review_pull.HUB_API, "named", pull_request={"repo": "Octo-Org/Hello", "number": 7})
+        tags = [
+            {"epoch": epoch, "tag": crypto.pr_link_tag(crypto.pr_link_key(scope_key("wg", WG, epoch)), HELLO, 7)}
+            for epoch in (2, 1)
+        ]
+        assert named["review_pull"] == {"tags": tags}
+        assert HELLO not in str(named).lower()
+        assert "review_pull" not in await sent(review_pull.HUB_API, "without")
+        older = await sent(review_pull.HUB_API - 1, "older", pull_request={"repo": HELLO, "number": 7})
+        assert "review_pull" not in older
 
     run(rig, body)
 

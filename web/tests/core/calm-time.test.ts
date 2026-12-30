@@ -11,6 +11,7 @@ import {
   shortDate,
   spanText,
   untilLabel,
+  zonedLogTime,
 } from '../../src/core/calm/time';
 import { createI18n, type Locale } from '../../src/core/i18n';
 import '../../src/core/i18n/lazy/calm';
@@ -146,6 +147,18 @@ describe('logTime', () => {
     expect(logTime(at, { locale: 'en', timeZone: ZURICH, now: NOW })).toBe('10:07:03');
     expect(logTime(at - DAY, { locale: 'de', timeZone: ZURICH, now: NOW })).toBe('07.12.2026 10:07:03');
     expect(logTime(at - DAY, { locale: 'en', timeZone: ZURICH, now: NOW })).toBe('12/07/2026 10:07:03');
+  });
+});
+
+describe('zonedLogTime', () => {
+  it('tells the two hours apart when the clock is set back, by the UTC offset', () => {
+    const first = Date.UTC(2026, 9, 25, 0, 30, 0);
+    const zoned = (locale: Locale, at: number, timeZone = ZURICH) => zonedLogTime(at, { locale, timeZone, now: NOW });
+    expect(zoned('de', first)).toBe('25.10.2026 02:30:00 GMT+2');
+    expect(zoned('de', first + HOUR)).toBe('25.10.2026 02:30:00 GMT+1');
+    expect(zoned('en', first)).toBe('10/25/2026 02:30:00 GMT+2');
+    expect(zoned('en', first + HOUR)).toBe('10/25/2026 02:30:00 GMT+1');
+    expect(zoned('en', NOW, 'Asia/Kolkata')).toBe('18:30:00 GMT+5:30');
   });
 });
 

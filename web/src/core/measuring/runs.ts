@@ -4,14 +4,18 @@
 //
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
-//   started for and the setting, without which no run starts.
+//   started for, the setting, without which no run starts, and the newest nights without a run.
+// - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
+//   the newest or the oldest first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
 // The writes are for the administrators of the organization; the hub refuses everyone else.
 import { isUuid7 } from '../encoding/ids';
+import { type HubView, readViewed } from '../lists/view';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { isDay } from '../work/days';
 
 export const RUN_STATES = ['listing', 'measuring', 'entering', 'publishing', 'done', 'failed', 'stopped'] as const;
 export type RunState = (typeof RUN_STATES)[number];
@@ -20,6 +24,17 @@ export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring',
 /** Free memory of every device while nobody chose another share, as in the agent tool. */
 export const FREE_PERCENT = 30;
 export const FREE_PERCENT_MAX = 90;
+/** How many of the runs' VMs run at the same time, and with how many cores: by the hub's name of each bound the value it
+ *  begins with, as the hub sets it by itself, and the least and the largest one it takes. A run may need a VM of 16
+ *  cores, so fewer in all would leave its rows unmeasured. */
+export const BOUNDS = {
+  device_vms: { first: 2, min: 1, max: 4 },
+  device_cores: { first: 4, min: 1, max: 6 },
+  total_vms: { first: 8, min: 1, max: 32 },
+  total_cores: { first: 24, min: 16, max: 64 },
+} as const;
+export type Bound = keyof typeof BOUNDS;
+export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
 
 /** A repository by its name, or by its alias while the hub knows no more; one of both is there. */
 export interface Measured {
@@ -44,9 +59,25 @@ export interface Run extends Measured {
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
 
+/** A night (the calendar day in Zurich) that passed without a run of a measured repository, and the hub's reason. */
+export interface Night extends Measured {
+  readonly id: string;
+  readonly night: string;
+  readonly reason: string;
+}
+
+export interface NightPage {
+  readonly nights: readonly Night[];
+  readonly next: string | null;
+  readonly repositories: readonly Measured[];
+  /** Whether the hub took the order asked for; absent when none was. */
+  readonly viewed?: boolean;
+}
+
 export interface Setting {
   readonly taskId: string;
   readonly freePercent: number;
+  readonly bounds: Readonly<Record<Bound, number>>;
 }
 
 export interface RunPage {
@@ -54,6 +85,10 @@ export interface RunPage {
   readonly next: string | null;
   readonly repositories: readonly Measured[];
   readonly setting: Setting | null;
+  /** The newest nights without a run. */
+  readonly nights: readonly Night[];
+  /** Whether the hub has more of them. */
+  readonly moreNights: boolean;
 }
 
 /** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
@@ -81,6 +116,7 @@ const record = (value: unknown): Json => (isRecord(value) ? value : invalid());
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : invalid());
 const str = (value: unknown): string => (typeof value === 'string' ? value : invalid());
 const uuid = (value: unknown): string => (isUuid7(value) ? (value as string) : invalid());
+const day = (value: unknown): string => (isDay(value) ? value : invalid());
 const flag = (value: unknown): boolean => (typeof value === 'boolean' ? value : invalid());
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : invalid();
@@ -118,7 +154,7 @@ function run(value: unknown): Run {
 
 function setting(value: unknown): Setting {
   const found = record(value);
-  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent) };
+  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
 }
 
 /** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
@@ -126,16 +162,48 @@ export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
 
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
 
+/** The nights of an answer and the place of the next page; a hub from before them names none. */
+function nightsOf(body: Json): NightPage {
+  return {
+    nights: list(body.nights ?? []).map((value) => {
+      const found = record(value);
+      return { ...measured(found), id: uuid(found.id), night: day(found.night), reason: str(found.reason) };
+    }),
+    next: orNull(body.next_nights_before ?? null, uuid),
+    repositories: list(body.repositories).map((item) => measured(record(item))),
+  };
+}
+
 /** One page of runs; `before` is the `next` of the page before. */
 export async function loadRuns(context: TasksContext, org: string, before?: string): Promise<RunPage> {
   const query = before === undefined ? '' : `?${new URLSearchParams({ before }).toString()}`;
   const body = record(await context.client.request('GET', `${path(org)}${query}`));
+  const { nights, next, repositories } = nightsOf(body);
   return {
     runs: list(body.runs).map(run),
     next: orNull(body.next_before, uuid),
-    repositories: list(body.repositories).map((item) => measured(record(item))),
+    repositories,
     setting: orNull(body.setting, setting),
+    nights,
+    moreNights: next !== null,
   };
+}
+
+/** One page of the nights without a run in the order of `view`, without one the newest first; `before` is the `next` of
+ *  the page before in the same order. A hub from before the orders is read without one (`readViewed`). */
+export function loadNights(
+  context: TasksContext,
+  org: string,
+  before: string | null,
+  view?: HubView,
+): Promise<NightPage> {
+  return readViewed(context.client, path(org), view, before, async (asked) => {
+    const params = new URLSearchParams({
+      ...(before !== null && { nights_before: before }),
+      ...(asked !== null && { nights_sort: asked.sort }),
+    }).toString();
+    return nightsOf(record(await context.client.request('GET', `${path(org)}${params === '' ? '' : `?${params}`}`)));
+  });
 }
 
 /** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:
@@ -186,11 +254,19 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** Names the task the runs' VMs belong to and the share of each device's VM memory they leave free. */
-export async function saveSetting(context: TasksContext, org: string, chosen: Setting): Promise<void> {
-  await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`, {
-    body: { task_id: chosen.taskId, free_percent: chosen.freePercent },
-  });
+/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, their bounds. */
+export type Numbers = Readonly<Record<'free_percent' | Bound, number>>;
+
+/** Names the task the runs' VMs belong to and the numbers a person changed: the hub keeps every other one as it is by
+ *  then, whoever changed it meanwhile, and answers with the whole setting. */
+export async function saveSetting(
+  context: TasksContext,
+  org: string,
+  taskId: string,
+  changed: Partial<Numbers>,
+): Promise<Setting> {
+  const target = `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`;
+  return setting(await context.client.request('PUT', target, { body: { task_id: taskId, ...changed } }));
 }
 
 /** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none.

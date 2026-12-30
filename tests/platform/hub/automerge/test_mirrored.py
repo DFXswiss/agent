@@ -996,6 +996,72 @@ def test_a_loss_on_a_branch_checked_long_before_its_opening_reaches_the_facts(
     assert (facts["checks"], facts["red_checks"]) == ("failure", True)
 
 
+def test_a_loss_as_old_as_a_status_a_newer_one_replaced_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The security finding of the reviews of #4451: the only early row of the head is a status replaced at the opening.
+    Red before: the loss was looked for from the oldest row that still counts, so it lay before the bound."""
+    early = -5 * 24 * 60
+    old = {**HIDDEN, "check_run": {**HIDDEN["check_run"], "started_at": at(early - 1), "completed_at": at(early)}}
+    statuses = [checks.status(1, "pending", early, context="other"), checks.status(2, "success", 0, context="other")]
+    scene = Scene(stored, monkeypatch, ordinary(PASSED, statuses=statuses))
+    scene.state = ordinary(old, PASSED, statuses=statuses)
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    gap(scene, "check_run", closed_by="expired", minute=early)
+    held = scene.held()
+    assert (held.head, held.doubted is None) == (None, False)
+    facts = scene.built(held)[0].facts
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+
+
+def test_a_loss_as_old_as_the_first_attempt_of_a_workflow_run_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The security finding of the reviews of #4477: the only early row of the head is the first attempt of a workflow
+    run, and the second one names no time of its creation. Red before: the loss was looked for from the newest attempt
+    alone, so it lay before the bound."""
+    early = -5 * 24 * 60
+    old = {**HIDDEN, "check_run": {**HIDDEN["check_run"], "started_at": at(early - 1), "completed_at": at(early)}}
+
+    def attempt(number: int, minute: int, created: str | None) -> dict[str, Any]:
+        found = flow(number, "completed", minute, conclusion="success", suite=500)
+        return {**found, "workflow_run": {**found["workflow_run"], "created_at": created}}
+
+    sent = [attempt(1, early, at(early)), attempt(2, 4, None), CANCELLED]
+    scene = Scene(stored, monkeypatch, replace(ordinary(PASSED), flows=sent))
+    scene.state = ordinary(old, PASSED)
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    gap(scene, "check_run", closed_by="expired", minute=early)
+    held = scene.held()
+    assert (held.head, held.doubted is None) == (None, False)
+    facts = scene.built(held)[0].facts
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+
+
+AFTER_A_LOSS = {
+    "before the opening, proven": (mirrored.PROVEN_S, -60, 5),
+    "since the opening, proven": (mirrored.PROVEN_S, 3, 11),
+    "not proven": (mirrored.PROVEN_S - 1, 3, 2),
+}
+"""How far the ledger looked, the minute of the loss, and how many requests more than before the loss a build of an
+ordinary head costs."""
+
+
+@pytest.mark.parametrize("name", AFTER_A_LOSS)
+def test_the_requests_of_a_build_after_a_loss(stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """The figures of `docs/platform/github-request-inventory/hub.md` note 7: a head whose workflow runs the ledger
+    proved is asked for them too, one it did not prove asked for them before the loss already. A loss since the opening
+    also takes the proof of the lists of the pull request and of its merge commit (`_broken`), as before #4451."""
+    ahead, minute, more = AFTER_A_LOSS[name]
+    scene = Scene(stored, monkeypatch, ordinary(PASSED))
+    scene.healthy(ahead=ahead)
+    before = scene.built(scene.held())[1]
+    gap(scene, "check_run", closed_by="expired", minute=minute)
+    after = scene.built(scene.held())[1]
+    print("requests after a loss", name, len(before), len(after), sorted(set(after) - set(before)))
+    assert len(after) - len(before) == more
+
+
 def test_a_loss_counts_from_the_ledger_s_look_and_costs_an_ordinary_head_nothing(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

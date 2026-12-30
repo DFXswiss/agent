@@ -1,0 +1,20 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "summary": "One to-do.",
+  "record": {
+    "run": 1,
+    "passes": 1,
+    "models": [
+      "model-a"
+    ],
+    "findings": [
+      {
+        "class": "task_todo",
+        "text": "The empty list has no test."
+      }
+    ]
+  }
+}

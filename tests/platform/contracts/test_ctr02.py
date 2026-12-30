@@ -874,7 +874,13 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.request_connection": ("", "login", "", None),
     # profile: ADR-094 section 1 (contracts/changes/KOR-51.md)
-    "subagent.request": ("purpose prompt model_id github_identity profile", "session_id", "session prompt", 600),
+    # pull_request: ADR-4487 (contracts/changes/REVIEW-1-PULL.md)
+    "subagent.request": (
+        "purpose prompt model_id github_identity profile pull_request",
+        "session_id",
+        "session prompt",
+        600,
+    ),
     # ADR-088 section 1: duplicate protection through the idempotency key only
     "subagent.instruct": ("session_id prompt", "session_id instruction_id", "", None),
     "subagent.stop": ("session_id", "session_id state", "", None),

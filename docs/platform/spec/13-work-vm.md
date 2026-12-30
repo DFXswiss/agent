@@ -1768,6 +1768,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   After a restart the pipeline takes the operation up again ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)): a run whose VM and job still run goes on, with its time limit and its VM's life counted over the restart.
   A run whose VM or job is gone ends `error` (`restart`) with its final event and its output so far, and the next attempt of the operation runs the command again on the same exported workspace; its output begins with a note about the lost run.
   What this needs lies sealed with the task's key in `<runner home>/run-files` as `<task>.<operation>.<kind>` (`workvm/runkeep.py`) until the operation ended; no kept file goes before the leftover runs are judged.
+  The VM of a CI check whose job runs outlives a restart the same way (spec 16 §18, step 5); when no CI area takes it up, it goes at the end of its time (`workvm/checkkeep.py`).
   A run of this daemon (`active`) is never taken for such a leftover.
   A `test.run` requested after the restart waits until these runs are judged, so the rule of one heavy run per task and repository counts a run that goes on.
   Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.

@@ -90,9 +90,11 @@ setting for subagents (ADR-1032 section 6) while the requesting device has not a
 (`agent_hub.operations.placement.device_for`), as for a task's model and `task.model`: an older runner would start the
 child on another model.
 
-`ci.checks`: the device has a CI area that runs checks (`ci/area.json` with a spool). A fact the hub keeps; no choice of
-the hub reads it: since ML-20 (spec 16 section 18.1a) the hub places a CI check on another device with room only by
-`ci.placed_check` (`agent_hub.ciplace.store.FEATURE`).
+`ci.placed_check`, `ci.central_build` and `ci.measuring`: the CI VMs a device hosts for the hub (ML-20, ADR-538 section
+4c, ADR-2852; `agent_hub.ciplace.store.FEATURE`, `agent_hub.centralbuilds.store.DEVICE_FEATURE`,
+`agent_hub.measuring.place.FEATURE`). Every runner device of the platform announces them (ADR-1316 P11b, KONZEPT E-78);
+the hub chooses among them by room. An older runner announces them only with a CI area, and `ci.checks` beside them,
+which no choice of the hub reads.
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
@@ -219,8 +221,6 @@ GITHUB_APP = "github.app"
 PROMPT_WITHDRAW = "prompt.withdraw"
 AGENT_PROFILES = "agent.profiles"
 PLATFORM_ANALYSIS = "platform.analysis"
-CI_CHECKS = "ci.checks"
-"""The runner has a CI area that runs checks (module docstring)."""
 TASK_MODEL = "task.model"
 """The runner runs a task's model as a required model (`model_required`, ADR-641 section 2)."""
 TELEGRAM = "telegram"
@@ -244,6 +244,10 @@ MAC_REFUSAL = "mac.refusal"
 names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
 `agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
 runner's parser refuses it, so it reads the neutral reason of the code as before."""
+CHILD_REFUSAL = "child.refusal"
+"""The runner reads `child_refused` of a registration answer (contracts/changes/CHILD-REFUSED.md): the hub names why it
+refused a `subagent.request` and what is allowed (`agent_hub.operations.child_refusal`) only to such a device, whose
+parser takes the field; an older runner's parser refuses it, so it reads the neutral reason of the code as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -570,7 +574,11 @@ Since `subscriptions.own` (ADR-1882, "Built: the own sessions as a use") every r
 valid announcement is 72 tokens. A hub of 72 keeps them all and has no room for another one, so the bound rises to 80
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,639 bytes of header value, and `devices[].features` takes 80. The
 token sorts before `subscriptions.own_words`: a hub of 64, 60, 56, 52 or 48 cuts it or one more token for it, only of a
-fully configured central executor."""
+fully configured central executor.
+
+Since `child.refusal` (ADR-4487) every runner announces one more, so the largest valid announcement is 73 tokens and 80
+leaves room for seven. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

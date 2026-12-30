@@ -38,11 +38,11 @@ pre-check runs once more with the identity that writes the repository, else it i
 The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
 the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
 where none named it. Where the response cache gave that answer without asking GitHub the result also names
-`head_repo_id_kept` (`ops.confirmed`: the name may name a repository made anew since; such an ID confirms, never
-excludes, Review 1 of #4448). Only this device's plain `result` column keeps both (`records.DEVICE_ONLY`): the session's
-answer
-and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
-names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
+`head_repo_id_kept` (`ops.confirmed`: the name may name a repository made anew since; such an ID excludes only a pull
+request of another ID whose head names no repository, Review 2 of #4454). Only this device's plain `result` column
+keeps both (`records.DEVICE_ONLY`): the session's answer and the event never name it. `contexts.involvement` finds
+the push's pull request by it where the pull request's row names one too - a rename of the fork changes its name, never
+its ID -, else by the names as before.
 """
 
 from __future__ import annotations
@@ -437,9 +437,9 @@ async def walked(
     github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
 ) -> tuple[list[str] | None, str | None]:
     """The boundary commits of the head `sha` and the head of the default branch the walk passed over (`base`, None
-    without boundaries). The hub counts the boundaries only while that head is one of its default branch's heads since
-    the branch was last rewritten (`hub.core_default_head`, ADR-695 addendum of 2026-12-29): a walk against a default
-    branch that was then forced back or replaced proves nothing.
+    without boundaries). The hub counts the boundaries only while a kept answer of GitHub names that head contained in
+    the default branch since the last doubt (`hub.core_default_answer`, ADR-695 addendum of 2026-12-30): a walk
+    against a default branch that was then forced back or replaced proves nothing.
 
     The boundary commits (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
     commits reachable from `sha` over all parents and not contained in the repository's default branch (`_ahead`),

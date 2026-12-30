@@ -231,6 +231,7 @@ The accesses of the first and of the second agent program are treated the same: 
 - **What a client offers**: `agent_program_choice` of `GET /v1/workgroups/{wg}` says that the hub makes this choice.
   Only then a client offers the models of both programs for a task without a combination, also while the stored default names the third program.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
+  *Amended 2026-12-30 ([ADR-4487](4487-review-1-runs-the-implementers-agent-program.md)): one with the profile `review` is a Review 1 and takes no part; it runs the implementer's program.*
   It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device that can use that access can take the child now; otherwise it runs its task's program.
   A device whose runner refused that access, or that does not open it, never takes the child, its parent's device included.
   The same choice decides each next attempt of such a subagent, at once and from the queue, among the accesses of its program and the devices with room for it now; while only a device without room, a closed one or one that is offline can use an access, the attempt waits.

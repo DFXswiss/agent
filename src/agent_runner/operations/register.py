@@ -82,6 +82,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   pre-check read (`github.rerun_facts.field`), only towards a hub with `limits.api` 20 or more (`rerun_targets`,
   `rerun_facts.hub_takes`). The hub decides whether a session may re-run it and answers the reason of its refusal
   (`Decision.rerun_refused`); an accepted answer names nothing of it.
+- `review_pull` (ADR-4487): for a `subagent.request` that passed the local checks and names the parameter
+  `pull_request`, the opaque tags of that pull request (`review_pull.field`), only towards a hub with `limits.api` 23 or
+  more (`review_pulls`, `review_pull.hub_takes`). The hub chooses the agent program of a Review 1 by it; the answer
+  names nothing of it.
 - `ready_target` (WP-29b of ADR-1932): for a `github.update_pull_request` that passed the local checks, whether it
   takes a draft out of draft and, if so, the repository, the number, the head its pre-check read and the link tag
   (`github.ready_target.registration`), only towards a hub with `limits.api` 9 or more (`ready_targets`,
@@ -177,6 +181,7 @@ from agent_runner.github import (
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
+    child_refusal,
     ci_rerun,
     contentfree,
     failures,
@@ -186,6 +191,7 @@ from agent_runner.operations import (
     record_fields,
     records,
     release_record,
+    review_pull,
     review_record,
     rules,
 )
@@ -353,6 +359,9 @@ class Decision:
     """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
     contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
     (`failures.MAC_REFUSALS`); None without it, the neutral reason."""
+    child_refused: child_refusal.Refused | None = None
+    """A refusal of a `subagent.request` by the hub's check H4b (`child_refused`, contracts/changes/CHILD-REFUSED.md):
+    why, and what is allowed, which the session reads (`child_refusal.message`); None without it."""
 
 
 OUTDATED = "runner_outdated"
@@ -456,9 +465,11 @@ async def build(
     ready_targets: bool = False,
     taken: frozenset[str] = frozenset(),
     todo_facts: bool = False,
+    todo_texts: bool = False,
     page_facts: bool = False,
     mirror_targets: bool = False,
     rerun_targets: bool = False,
+    review_pulls: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
@@ -471,10 +482,12 @@ async def build(
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
-    `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
+    `task.complete` (`hub_takes_todos`); `todo_texts`: it names where the words of review to-dos stand
+    (`hub_names_texts`); `page_facts`: the hub takes `pull_page` and publishes its switch
     `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `mirror_targets`: the hub takes `mirror_target`
     (`github.rights.hub_takes`, ADR-2032); `rerun_targets`: the hub takes `rerun_target`
-    (`github.rerun_facts.hub_takes`, ADR-3800); `taken`: the kinds of record whose facts the hub
+    (`github.rerun_facts.hub_takes`, ADR-3800); `review_pulls`: the hub takes `review_pull`
+    (`operations.review_pull.hub_takes`, ADR-4487); `taken`: the kinds of record whose facts the hub
     takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
@@ -567,7 +580,7 @@ async def build(
             | dispatch_fields(op.type, params, noted, workgroup_key=key, epoch=epoch, enabled=dispatch_facts)
             | ready_field(op.type, noted, workgroup_key=key, epoch=epoch, enabled=ready_targets)
             | record_fields.fields(op.type, params, taken)
-            | todo_fields(op.type, params, complete=todo_facts)
+            | todo_fields(op.type, params, complete=todo_facts, texts=todo_texts)
             | pull_note.fields(op.type, params)
             | ci_rerun.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
@@ -575,6 +588,18 @@ async def build(
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
         )
         body.update(await _read_field(conn, op, params, body) if record_fields.REVIEW_READ in taken else {})
+        body.update(
+            await review_pull.field(
+                conn,
+                op.type,
+                params,
+                storage_key=storage_key,
+                wg_id=op.wg_id,
+                epoch=epoch,
+                workgroup_key=key,
+                enabled=review_pulls,
+            )
+        )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
 
@@ -768,6 +793,8 @@ TODO_ANSWER = "todo"
 open, in the operation's `checked` (the pipeline stores it, the executor returns it or fails with it)."""
 TODO_HUB_API = 10
 """The `limits.api` of a hub that takes `task_todo` in a registration of `task.complete` (`hub_takes_todos`)."""
+TODO_TEXTS_API = 22
+"""The `limits.api` of a hub that names where the words of review to-dos stand (`hub_names_texts`)."""
 TODO_FIELDS = {
     "task.todo_list": ("after",),
     "task.todo_add": (),
@@ -778,19 +805,31 @@ TODO_FIELDS = {
 the text of `task.todo_add` stays sealed, and the to-do's ID is the operation's ID."""
 
 
-def hub_takes_todos(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `task_todo` in a registration of `task.complete` (`limits.api` `TODO_HUB_API` or more)."""
+def _hub_api(desired: Mapping[str, Any] | None) -> int:
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(value, int) and not isinstance(value, bool) and value >= TODO_HUB_API
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def todo_fields(op_type: str, params: Mapping[str, Any], *, complete: bool) -> dict[str, Any]:
+def hub_takes_todos(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `task_todo` in a registration of `task.complete` (`limits.api` `TODO_HUB_API` or more)."""
+    return _hub_api(desired) >= TODO_HUB_API
+
+
+def hub_names_texts(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `texts` in the `task_todo` of a `task.todo_list` and answers `review_texts` (`limits.api`
+    `TODO_TEXTS_API` or more)."""
+    return _hub_api(desired) >= TODO_TEXTS_API
+
+
+def todo_fields(op_type: str, params: Mapping[str, Any], *, complete: bool, texts: bool = False) -> dict[str, Any]:
     """The clear field `task_todo` of a checked to-do type, and of a `task.complete` towards a hub that takes it
     (`complete`, `hub_takes_todos`): the hub answers a to-do type from it and refuses the completion while a to-do of
-    the task is open; empty for every other type."""
+    the task is open; empty for every other type. A `task.todo_list` asks with `texts` where the words of its review
+    to-dos stand, only towards a hub that takes it (`hub_names_texts`)."""
     if op_type in TODO_FIELDS:
-        return {"task_todo": {name: params[name] for name in TODO_FIELDS[op_type] if name in params}}
+        named = {name: params[name] for name in TODO_FIELDS[op_type] if name in params}
+        return {"task_todo": named | ({"texts": True} if texts and op_type == "task.todo_list" else {})}
     if op_type == "task.complete" and complete:
         return {"task_todo": {}}
     return {}
@@ -882,6 +921,7 @@ DECISION_FIELDS = frozenset(
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
+        child_refusal.FIELD,
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {
@@ -892,6 +932,7 @@ ACCEPTED_FIELDS = DECISION_FIELDS - {
     OUTDATED,
     REVIEW_ENDED,
     MAC_REFUSED,
+    child_refusal.FIELD,
 }
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
@@ -909,6 +950,7 @@ REFUSED_FIELDS = frozenset(
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
+        child_refusal.FIELD,
     }
 )
 """The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
@@ -1069,6 +1111,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
         review_ended=ended is True,
         mac_refused=None if mac_refused is None else str(mac_refused),
+        child_refused=child_refusal.parse(data, state, code),
     )
 
 

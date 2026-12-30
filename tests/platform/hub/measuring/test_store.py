@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -10,7 +12,9 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import migrate
 from agent_hub.measuring import rules, store
+from tests.platform.hub.conftest import HubDatabase
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 HEAD, LISTS = "a" * 40, ["d" * 40, "e" * 40]
@@ -310,6 +314,84 @@ def test_a_job_without_room_ends_and_its_run_goes_on(writer: psycopg.Connection[
     assert state(writer, run_id) == ("entering", None)
 
 
+def begun(writer: psycopg.Connection[Any], at: datetime) -> store.Placement:
+    """The next waiting job, placed and started at this time."""
+    placed = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, at, SESSION)
+    assert placed is not None
+    assert store.claim(writer, placed, UUID(uuid7()), at) == "first"
+    return placed
+
+
+def test_a_job_waits_on_while_vms_of_its_organization_start(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """The bounds let a long run place its VMs one after the other: waiting for its turn is no lack of room."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    placed_at = NOW + timedelta(hours=5)
+    begun(writer, placed_at)
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 0
+    writer.execute("UPDATE hub.measuring_job SET org_id = %s WHERE state = 'placed'", (OTHER,))
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 2  # another organization's VM is no turn of its own
+    writer.execute("UPDATE hub.measuring_job SET state = 'waiting', ended_at = NULL WHERE state = 'unfinished'")
+    writer.execute("UPDATE hub.measuring_job SET org_id = %s", (ORG,))
+    assert store.give_up(writer, placed_at + rules.NO_ROOM) == 2
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_a_started_vm_that_was_lost_was_a_turn_all_the_same(
+    writer: psycopg.Connection[Any], repo: UUID, left: bool
+) -> None:
+    """Also when a device refuses the repetition, which is no turn of its own."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    started_at = NOW + timedelta(hours=11)
+    assert store.lost(writer, begun(writer, started_at), "vm_lost", started_at, left=left)
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 0
+    again = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, started_at + timedelta(hours=1), SESSION)
+    assert again is not None
+    assert store.claim(writer, again, UUID(uuid7()), started_at + timedelta(hours=1)) == "first"
+    assert store.refused(writer, again, "no_capacity", started_at + timedelta(hours=1))
+    writer.execute("UPDATE hub.measuring_run SET created_at = %s", (started_at,))  # its last limit is not near
+    late = started_at + rules.NO_ROOM
+    assert store.give_up(writer, late - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, late) == 3
+
+
+def test_a_placement_without_a_started_vm_keeps_no_job_waiting(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """Neither one a device refuses, before its start or after it, nor one that is only placed."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    for hour in range(1, 12):
+        at = NOW + timedelta(hours=hour)
+        refuses = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, at, SESSION)
+        assert refuses is not None
+        if hour % 2:
+            assert store.claim(writer, refuses, UUID(uuid7()), at) == "first"
+        assert store.refused(writer, refuses, "no_capacity", at)
+        assert store.give_up(writer, at) == 0
+    assert store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, NOW + timedelta(hours=11), SESSION) is not None
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 2
+    ended = writer.execute("SELECT DISTINCT reason FROM hub.measuring_job WHERE state = 'unfinished'").fetchall()
+    assert ended == [(rules.NO_DEVICE,)]
+
+
+def test_the_last_limit_ends_what_still_waits_whatever_else_starts(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    assert store.finished(writer, take(writer), [report(PULLS)], NOW)
+    second = begun(writer, NOW + rules.MEASURED_WITHIN - timedelta(hours=1))
+    [last] = store.waiting(writer, 5)
+    assert store.give_up(writer, NOW + rules.MEASURED_WITHIN - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, NOW + rules.MEASURED_WITHIN) == 1  # the VM that runs goes on
+    assert job(writer, last.id, "state, reason") == ("unfinished", rules.TOO_LATE)
+    assert store.finished(writer, second, [report(TASKS)], NOW)
+    assert state(writer, run_id) == ("entering", None)
+    [enter] = store.waiting(writer, 5)
+    assert store.give_up(writer, NOW + rules.ENTERED_WITHIN - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, NOW + rules.ENTERED_WITHIN) == 1
+    assert job(writer, enter.id, "kind, state, reason") == ("enter", "unfinished", rules.TOO_LATE)
+    assert state(writer, run_id) == ("failed", "enter_unfinished")
+
+
 def test_results_are_entered_before_the_tests_of_another_run(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = entering(writer, repo)
     other = begin(writer, listed(writer, "invented-org/other")).run_id
@@ -360,6 +442,9 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
     assert store.waiting(writer, 5) == []
     assert store.place(writer, waits.job_id, DEVICE, NOW, SESSION) is None
     tasks = jobs["tasks"]
+    left = "left_devices, left_placements, left_starts"  # its device may still run the one the hub took back
+    assert job(writer, tasks.job_id, left) == ([DEVICE], [1], [NOW])
+    assert job(writer, waits.job_id, left) == ([], [], [])
     assert not store.claim(writer, tasks, UUID(uuid7()), NOW)
     assert not store.finished(writer, tasks, [report(TASKS)], NOW)
     assert not store.lost(writer, tasks, "vm_lost", NOW)
@@ -388,6 +473,45 @@ def test_the_device_of_a_lost_vm_is_kept_in_the_history(writer: psycopg.Connecti
         (str(jobs["tasks"].job_id),),
     ).fetchall()
     assert kept == [(str(DEVICE),)]
+
+
+def test_the_migration_raises_a_total_below_the_largest_vm(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """MIG-01 for migration 20261230130300_measuring_bounds_hold: it applies on the previous schema with data. A stored
+    `total_cores` below 16 becomes 16 and the history keeps the value it had; one the table takes stays as it is."""
+    migrations = Path(migrate.__file__).with_name("migrations")
+    own = migrations / "20261230130300_measuring_bounds_hold.sql"
+    files = [path for path in sorted(migrations.glob("*.sql")) if path.name < own.name]
+    for path in files:
+        shutil.copy(path, tmp_path / path.name)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=tmp_path) == (f"applied {len(files)}", 0)
+    task, group = UUID(uuid7()), UUID(uuid7())
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer, writer.transaction():
+        writer.execute(
+            "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+            " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+            (ORG, group, PERSON, NOW),
+        )
+        writer.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (task, ORG, group, PERSON, NOW, NOW, NOW),
+        )
+        for org, cores in ((ORG, 15), (OTHER, 17)):
+            writer.execute(
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, total_cores, set_by, set_at)"
+                " VALUES (%s, %s, 30, %s, %s, %s)",
+                (org, task, cores, PERSON, NOW),
+            )
+    shutil.copy(own, tmp_path / own.name)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=tmp_path) == (f"applied {len(files) + 1}", 0)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        now = dict(writer.execute("SELECT org_id, total_cores FROM hub.measuring_setting").fetchall())
+        kept = writer.execute(
+            "SELECT op, row_key ->> 'org_id', old_values ->> 'total_cores' FROM hub.row_history"
+            " WHERE table_name = 'measuring_setting'"
+        ).fetchall()
+    assert now == {ORG: 16, OTHER: 17}
+    assert kept == [("update", str(ORG), "15")]
 
 
 def test_a_whole_night_of_one_repository_is_planned_and_stopped(writer: psycopg.Connection[Any], repo: UUID) -> None:

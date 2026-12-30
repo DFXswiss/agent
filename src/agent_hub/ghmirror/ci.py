@@ -174,11 +174,15 @@ ACTIONS_SLUG = "github-actions"
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
-    " w.linked_numbers, w.created_at FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
+    " w.linked_numbers, w.created_at, min(COALESCE(w.created_at, w.as_of)) OVER (PARTITION BY w.id"
+    " ORDER BY w.id DESC, w.attempt DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)"
+    " FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
     " AND w.owner = %s ORDER BY w.id DESC, w.attempt DESC LIMIT %s"
 )
 """The commit's workflow runs of the owner, each at its newest attempt (one row per run, as GitHub's list of a commit's
-runs), by the index `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`)."""
+runs), by the index `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`). The last column is
+the oldest time of all stored attempts of the run (`HeadChecks.since`), of one without `created_at` its `as_of`; its
+window is in the order of the index, so the read still stops at its limit."""
 STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS, AGAIN)
 """`tests/platform/hub/ghmirror/test_checks_timing.py` times each."""
 
@@ -226,7 +230,9 @@ class HeadChecks:
     """`success`, `failure`, `pending` or `unknown`."""
     as_of: datetime | None = None
     since: datetime | None = None
-    """GitHub's oldest time among the runs, the counted statuses and the workflow runs."""
+    """GitHub's oldest time among all stored rows of the commit, a status a newer one replaced, one that does not count,
+    a display and every attempt of a workflow run included: whoever asks for a lost delivery looks back from here. None
+    while `unknown`."""
     counts: dict[str, int] = field(default_factory=dict)
     """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them; empty while `unknown`."""
     reasons: tuple[str, ...] = ()
@@ -332,7 +338,7 @@ def head_checks(
     return HeadChecks(
         state,
         as_of,
-        min([*times, *(row[7] for row in flows if row[7] is not None)]),
+        min([*(row[7] for row in held), *(row[4] for row in statuses), *(row[8] for row in flows)]),
         counts,
         (),
         tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not display.shown(*row[1:4])),
@@ -354,10 +360,10 @@ def rerunning(found: HeadChecks) -> bool:
 
 
 def _workflow_run(row: Sequence[Any]) -> WorkflowRun:
-    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named. The row is still read by position: a row of
-    another number of columns fails here, and `test_a_consumer_reads_the_checks_of_a_head` holds the order of the
-    statement's columns against the fields."""
-    run_id, attempt, workflow_file, check_suite_id, status, conclusion, linked_numbers, created_at = row
+    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named; the oldest time of its attempts is no field. The
+    row is still read by position: a row of another number of columns fails here, and
+    `test_a_consumer_reads_the_checks_of_a_head` holds the order of the statement's columns against the fields."""
+    run_id, attempt, workflow_file, check_suite_id, status, conclusion, linked_numbers, created_at, _oldest = row
     return WorkflowRun(
         id=run_id,
         attempt=attempt,

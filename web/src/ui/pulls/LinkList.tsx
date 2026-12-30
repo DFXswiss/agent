@@ -3,7 +3,7 @@
 // `core/pulls/autoFix.ts`), which the workgroup's landing page and its full list (calm pages WP-6) share. `LinkList` is
 // the task's tab: the ten newest links of the task (`useLinkQuery`, which asks for no more), one `PullRow` each in the
 // design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the loading and the
-// empty text), and "Show all {n}" with the hub's number to their list page (`ui/screens/task/TaskPullsScreen.tsx`).
+// empty text), and "Show all" (with the hub's number where it names one) to their list page (`ui/screens/task/TaskPullsScreen.tsx`).
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
@@ -13,6 +13,7 @@ import {
   listKey,
   obligationsKey,
   type PullLink,
+  storedTotal,
 } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
@@ -163,7 +164,7 @@ export function LinkList({
       {/* the design's card table: the head of the columns and the rows in one card */}
       {entries.length > 0 && (
         <Overview
-          total={list.total ?? null}
+          total={storedTotal(list)}
           more={list.nextCursor !== null}
           allTo={taskPullsPath(org, task)}
           testId="task.pulls.overview"

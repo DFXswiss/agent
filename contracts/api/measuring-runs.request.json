@@ -2,11 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.request.json",
   "title": "GET /v1/orgs/{org}/measuring-runs request",
-  "description": "query parameters of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): before is the next_before of the page before",
+  "description": "query parameters of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): before is the next_before of the page before; nights_before is its next_nights_before",
   "type": "object",
   "properties": {
     "before": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "nights_before": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "nights_sort": {
+      "description": "the order of the nights: the newest first (also without it) or the oldest first; nights_before belongs to the same order",
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ]
     }
   },
   "required": [],

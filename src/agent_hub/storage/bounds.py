@@ -306,6 +306,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
         "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
+        "ci_wait": ("latest", "one row per CI controller's device, workgroup and VM size without room (ADR-2852)"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
             "record",
@@ -815,6 +816,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per delivered push to a listed core repository's default branch, and one per read that added a head"
             " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
+        "core_default_answer": (
+            "entity",
+            "at most heads.ANSWERS_MAX (4,000) per listed core repository at every commit: GitHub's answer per head of"
+            " its default branch a merge owner's proof rests on; every read and every push that adds one removes all"
+            " beyond (ADR-695)",
+        ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -1109,6 +1116,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
         "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "measuring_night": ("record", "one per measured repository and night (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_review_run": ("entity", "at most one per task: the review of a release a person started"),

@@ -151,6 +151,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
 - Job: `review_1`, `review_2`
   - The session: requests `subagent.request` with an explicit `model_id` and the hub's fixed review prompt for exactly this head (read CONTRIBUTING.md and REVIEW.md at the base, review, post the A38 review comment of the run with `github.comment` and `a38_review`, give `review.verdict`, change nothing).
     Before Review 2: on a draft without the label `ci` it sets the labels the hub names (ADR-902), and in a private repository it runs the full suite and posts the local CI report (ADR-655).
+    Amended by [ADR-4487](4487-review-1-runs-the-implementers-agent-program.md) (2026-12-30): the job of Review 1 names no `model_id`, so the hub starts it on the implementer's agent program.
     Amended by the addendum of 2026-12-23: the subagent of Review 1 runs under the profile `review`, answers with its comment, and the session posts that text unchanged, as for a Review 2 the central policy governs (ADR-1882).
 - Job: `fix_review`
   - The session: reads the named review comment, fixes every finding on the same branch, runs the targeted tests, commits and pushes.

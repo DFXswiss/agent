@@ -608,6 +608,59 @@ def test_a_consumer_reads_the_checks_of_a_head(writer: Connection) -> None:
         assert head(writer, HEAD.upper()).state == "success"
 
 
+SHOWING = (6080269, "dfx-agent")
+OLDEST: dict[str, Sent] = {
+    "a status a newer one replaced": Sent("status", status(70, "pending", 1)),
+    "a status that does not count": Sent("status", status(60, "pending", 1, context="agent/light-checks")),
+    "a display": Sent("check_run", run(40, "in_progress", 1, name="shown", app=SHOWING)),
+    "a run a newer one replaced": Sent("check_run", run(2, "completed", 1, conclusion="failure", name="test")),
+}
+
+
+@pytest.mark.parametrize("name", OLDEST)
+def test_the_oldest_row_counts_whatever_the_rollup_leaves_out(writer: Connection, name: str) -> None:
+    """Whoever looks for a lost delivery looks back from `since`: every row shows how old the commit's checks are."""
+    with writer.transaction(force_rollback=True):
+        newer = [
+            Sent("check_run", run(3, "completed", 6, conclusion="success", name="test")),
+            Sent("status", status(71, "success", 5)),
+        ]
+        deliver(writer, newer)
+        assert head(writer).since == when(5)
+        deliver(writer, [OLDEST[name]])
+        found = head(writer)
+        assert (found.state, found.counts, found.since) == ("success", {"success": 2}, when(1))
+
+
+def of_time(attempt: int, minute: int, created: int | None) -> Sent:
+    """An attempt of one workflow run whose payload names the time of its creation, or none."""
+    payload = workflow_run(attempt, "completed", minute, conclusion="success")
+    created_at = None if created is None else at(created)
+    return Sent("workflow_run", {**payload, "workflow_run": {**payload["workflow_run"], "created_at": created_at}})
+
+
+@pytest.mark.parametrize(
+    ("attempts", "oldest"),
+    [
+        ([of_time(1, 2, 1), of_time(2, 4, None)], 1),
+        ([of_time(1, 2, None), of_time(2, 4, 3)], 2),
+        ([of_time(1, 2, None)], 2),
+        ([of_time(1, 2, 1), of_time(2, 4, 3)], 1),
+    ],
+    ids=["the newest names no time", "the first names no time", "none names a time", "each names its own"],
+)
+def test_every_attempt_of_a_workflow_run_counts_for_the_oldest_row(
+    writer: Connection, attempts: list[Sent], oldest: int
+) -> None:
+    """The list names the newest attempt alone. Red before: so did `since`, and an attempt without a creation time was
+    left out."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(3, "completed", 6, conclusion="success", name="test")), *attempts])
+        found = head(writer)
+        assert (found.state, found.since) == ("success", when(oldest))
+        assert [flow.attempt for flow in found.workflow_runs] == [len(attempts)]
+
+
 def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
     with writer.transaction(force_rollback=True):
         deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="failure"))])

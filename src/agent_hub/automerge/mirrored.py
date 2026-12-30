@@ -36,11 +36,13 @@ Beyond that each fact has its own condition:
   delivery and the delivery's number as the event's ID; two of them in one second are GitHub's to order.
 - **Check runs and statuses of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the
   reader stored, and GitHub lists no delivery of checks that was lost (`_lost`). After a loss GitHub is asked for the
-  head's lists, and the build judges the rows beside them (`Mirrored.beside`, `hubfacts.check_lists`), so neither a
-  lost failure nor a row that holds the head is left out. A loss the ledger has not looked for yet does not count: it
-  proves a commit only `PROVEN_S` after its newest delivery, so every build of a head whose checks just ended would
-  ask GitHub. Until then a failed run that was lost and that a newer pass of its name hides is not seen on a head that
-  carries the hub's own entry; without one GitHub is asked for the runs (`Mirrored._entered`).
+  head's lists, and the build judges the rows of the check runs and statuses beside them (`Mirrored.beside`,
+  `hubfacts.check_lists`), so there neither a lost failure nor a row that holds the head is left out. Every other read
+  of the head is GitHub's alone then: its workflow runs, and the check runs a rule asks for by name (`filter=all`). A
+  loss the ledger has not looked for yet does not count: it proves a commit only `PROVEN_S` after its newest delivery,
+  so every build of a head whose checks just ended would ask GitHub. Until then a failed run that was lost and that a
+  newer pass of its name hides is not seen on a head that carries the hub's own entry; without one GitHub is asked for
+  the runs (`Mirrored._entered`), but only until the ledger proves the head's workflow runs (`heldchecks.Head.flows`).
 - **What the head does not have** (`heldchecks.Head.flows`): its workflow runs, which the reader's state and counts
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
@@ -219,7 +221,26 @@ HEAD_NOW = (
     " AND g.number = c.number AND g.owner = %(owner)s WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
     " AND c.head_sha = %(sha)s AND g.head_sha = %(sha)s AND c.state = 'open' AND g.state = 'open')"
 )
-STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW)
+OLDEST = (
+    "SELECT r.github_id, p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
+    " LEAST((SELECT min(k.as_of) FROM hub.gh_check_run k WHERE k.repository_id = r.github_id"
+    " AND k.head_sha = c.head_sha AND k.owner = o.login), (SELECT min(t.as_of) FROM hub.gh_status t"
+    " WHERE t.repository_id = r.github_id AND t.sha = c.head_sha AND t.owner = o.login),"
+    " (SELECT min(COALESCE(w.created_at, w.as_of)) FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
+    " AND w.head_sha = c.head_sha AND w.owner = o.login),"
+    " (SELECT min(e.at) FROM hub.gh_pull g JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
+    " WHERE g.repository_id = r.github_id AND g.number = c.number AND g.owner = o.login AND e.action = 'opened'))"
+    " FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
+    " CROSS JOIN LATERAL (SELECT split_part(r.full_name, '/', 1) AS login) o CROSS JOIN hub.gh_position p"
+    " WHERE c.repo_id = %(repo)s AND c.number = %(number)s AND p.name = 'projector' AND r.github_id IS NOT NULL"
+    " AND r.full_name IS NOT NULL"
+)
+"""The oldest time of any stored check, status or workflow run of the pull request's head and of its opening, NULL
+without any of them, and whether a rebuild may have cleared them (`doubtful`), by the indexes `COMMIT` reads. A workflow
+run without `created_at` counts with its `as_of`. No index holds that expression, which keeps the read on the commit's
+index: for the bare `min(w.created_at)` the server may walk `gh_workflow_run_newest` through every run of the repository
+until it meets one of the head."""
+STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST)
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
@@ -324,6 +345,12 @@ class Mirrored:
         """What the rows of the head would answer without the loss (`doubted`); None without one, and for a read they
         would leave to GitHub all the same."""
         return self._of_head(self.doubted, path, query)
+
+    def doubt(self) -> None:
+        """Take the head for one a delivery of whose checks was lost, as `load` does: the ledger found the loss since
+        (`doubtful`)."""
+        if self.head is not None:
+            self.head, self.doubted = None, self.head
 
     def _of_head(self, head: heldchecks.Head | None, path: str, query: heldchecks.Query) -> Any:
         """The answer of the head's checks; what it lacks is one only where the ledger proves it (`Head.flows`)."""
@@ -530,11 +557,27 @@ def _doubts(
 def _lost(connection: Any, repository: int, checks: ci.HeadChecks, opened_at: datetime | None) -> bool:
     """Whether a delivery of checks was lost (`losses.lost`, as `heldchecks.head_of` and `ghmirror.sessionchecks` ask):
     a failed run whose delivery is lost shows in no row, and a newer pass of its name hides it in the reader's state
-    too. Looked for from `BEFORE_S` before the oldest row, or before the opening where that is older, since the lost
-    run may be older than every row."""
+    too. Looked for from `BEFORE_S` before the oldest stored row, one a newer status replaced included, or before the
+    opening where that is older, since the lost run may be older than every row."""
     assert checks.since is not None  # a state other than `unknown` has a run or a status
-    since = min(checks.since, opened_at or checks.since) - timedelta(seconds=BEFORE_S)
-    return losses.lost(connection, repository, losses.CHECK_EVENTS, since)
+    return _lost_since(connection, repository, min(checks.since, opened_at or checks.since))
+
+
+def _lost_since(connection: Any, repository: int, oldest: datetime) -> bool:
+    return losses.lost(connection, repository, losses.CHECK_EVENTS, oldest - timedelta(seconds=BEFORE_S))
+
+
+def doubtful(connection: Any, repo_id: UUID, number: int, built_at: datetime) -> bool:
+    """Whether a delivery of checks may have been lost that facts built at `built_at` did not see, by the rule of
+    `_lost`, for whoever keeps such facts without a build (`hubfacts._carry`). It asks the ledger itself and needs no
+    proven mirror: `load` hands out nothing while any gap is open, also another repository's, or while the ledger is
+    behind, and no `doubted` head where the rows are not certain, but the ledger knows the loss all the same. Where
+    nothing of the head is stored it looks back from the build. During a rebuild of the mirror the rows do not show how
+    old the head is, so it is doubtful, as is a pull request the hub has no row of."""
+    row = connection.execute(OLDEST, {"repo": repo_id, "number": number}).fetchone()
+    if row is None or row[1]:
+        return True
+    return _lost_since(connection, row[0], min(built_at, row[2] or built_at))
 
 
 def _unseen(row: Sequence[Any] | None) -> str:

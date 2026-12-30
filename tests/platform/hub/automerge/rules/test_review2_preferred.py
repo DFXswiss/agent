@@ -443,7 +443,11 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
     # answers with the comment and the session posts it (ADR-1417 section 6, amendment of 2026-12-23)
     review1 = texts.text(_order("review_1", 1), REPO, 7)
     assert review1 == review1_before
-    assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in review1
+    assert (
+        "Request subagent.request with no model_id (Review 1 runs on the implementer's agent program), the profile"
+        f' "review", the pull_request {{"repo": "{REPO}", "number": 7}} (only where the platform refuses that'
+        " parameter: without it), the purpose" in review1
+    )
     assert texts.REVIEW2_ANSWER.format(run=1) in review1
     assert texts.REVIEW2_LOOP[-1] in review1
     assert ASTRA not in review1

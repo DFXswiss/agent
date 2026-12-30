@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -250,6 +251,7 @@ def test_each_write_of_a_session_and_a_person_queues_the_release_count_of_a_link
         ("task.todo_add", {}),
         ("task.todo_done", {}),
         ("task.todo_add", {"task_todo": {"after": 1}}),
+        ("task.todo_add", {"task_todo": {"texts": True}}),
         ("task.todo_list", {"task_todo": {"todo_id": "0193f1a0-0000-7000-8000-000000000202"}}),
         ("task.todo_done", {"task_todo": {"todo_id": "0193f1a0-0000-7000-8000-000000000202"}}),
         ("task.complete", {"task_todo": {"after": 1}}),
@@ -543,6 +545,54 @@ def test_the_tasks_list_names_the_run_of_each_review_record_and_a_sessions_list_
     assert "review_runs" not in answer["todo"]
 
 
+def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(ops: Ops) -> None:
+    """#4476: `review_texts` names by the record's ID the `review.verdict` decided at the record's time in its session,
+    not an earlier or later one; a record without such a verdict has no entry. A session's list answers it only when it
+    asked with `texts`."""
+    task, session = ops.session()
+    repo = _repo(ops)
+    verdicts, stored = [], []
+    # the third record stands a millisecond after its verdict's decision, so no verdict of the session gave it
+    for run, head, late in ((1, HEAD, 0), (2, HEAD, 0), (1, "b" * 40, 1)):
+        operation, _answer = ops.decide(session, "review.verdict")
+        at = ops.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", operation)[0][0]
+        ops.hub.clock.advance(1)
+        verdicts.append(operation)
+        with ops.hub.app.state.hub.pool.connection() as connection:
+            new = NewRecord(
+                org=UUID(ops.desk.org),
+                wg=UUID(ops.desk.wg),
+                repo=UUID(repo),
+                number=NUMBER,
+                kind="review",
+                head=head,
+                session=UUID(session),
+                task=UUID(task),
+                at=at + timedelta(milliseconds=late),
+                run=run,
+                passes=1,
+                models=("model-one",),
+                findings=(Finding("task_todo"),),
+            )
+            stored.append(str(store.insert_record(connection, new, todo_task=UUID(task)).record.id))
+    # the device asked for the second verdict three days before the hub decided it
+    with ops.hub.app.state.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.operation SET created_at = created_at - interval '3 days' WHERE id = %s", (verdicts[1],)
+        )
+    path = f"/v1/tasks/{task}/todos"
+    expected = {
+        record: {"operation_id": verdict, "wg_id": ops.desk.wg, "task_id": task}
+        for record, verdict in zip(stored[:2], verdicts[:2], strict=True)
+    }
+    assert ops.scene.reader.browser.get(path).json()["review_texts"] == expected
+    _, asked = _register(ops, session, "task.todo_list", task_todo={"texts": True})
+    assert asked["todo"]["review_texts"] == expected
+    _, older = _register(ops, session, "task.todo_list", task_todo={})
+    assert "review_texts" not in older["todo"]
+    assert {todo["record_id"] for todo in older["todo"]["todos"]} == set(stored)
+
+
 def test_the_tasks_list_answers_the_page_asked_for_and_its_total(ops: Ops) -> None:
     """#2825: the route answers `limit` to-dos and, on every page, `total`: every to-do of the task the pages list,
     whatever its state - a refused add takes no position, so the total has no gap. The result of `task.todo_list`
@@ -685,9 +735,114 @@ def _actions(ops: Ops, task: str) -> list[str]:
     return [str(action) for action, _actor, _detail in _audits(ops, task)]
 
 
-def test_a_session_marks_no_todo_done_by_a_pull_request_of_another_task(ops: Ops) -> None:
-    """`todos.done_pull`: the hub's facts decide, not the session's word - a pull request the task is not responsible
-    for (another task's, or one the hub does not know) is `not_found` with the reason `pull`, and nothing is written."""
+def _pull_state(ops: Ops, repo: str, state: str) -> None:
+    """The pull requests of `repo` in the state `state`, as the hub's reader keeps it."""
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET state = %s, merged_at = CASE WHEN %s = 'merged' THEN updated_at END,"
+        " closed_at = CASE WHEN %s <> 'open' THEN updated_at END WHERE repo_id = %s",
+        state,
+        state,
+        state,
+        repo,
+    )
+
+
+def _left(ops: Ops, task: str, session: str, repo: str) -> str:
+    """A review's to-do of `task`, left by the pull request `NUMBER` of `repo`: its ID."""
+    with ops.hub.app.state.hub.pool.connection() as connection:
+        record = NewRecord(
+            org=UUID(ops.desk.org),
+            wg=UUID(ops.desk.wg),
+            repo=UUID(repo),
+            number=NUMBER,
+            kind="review",
+            head=HEAD,
+            session=UUID(session),
+            task=UUID(task),
+            at=ops.hub.clock(),
+            run=1,
+            passes=1,
+            models=("model-one",),
+            findings=(Finding("task_todo"),),
+        )
+        return str(store.insert_record(connection, record, todo_task=UUID(task)).opened[0])
+
+
+def test_a_merged_pull_request_of_another_task_does_a_todo(ops: Ops) -> None:
+    """`todos.done_pull`: the work a sister task merged is on the target branch, so its pull request does a to-do of
+    this task at the head the hub keeps; an open or a closed one does none, and neither does another head. A repetition
+    decides by the same rule."""
+    task, session = ops.session()
+    other, _other_session = ops.session()
+    repo = _ours(ops, _repo(ops), other)
+    todo, person = _added(ops, session)["id"], new_id()
+    assert ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": person}).status_code == 200
+    fields = {"todo_id": todo, "repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    for unmerged in ("open", "closed"):
+        _pull_state(ops, repo, unmerged)
+        body, refused = _register(ops, session, "task.todo_done", task_todo=fields)
+        assert refused["todo"] == {"error": "not_found", "reason": "pull"}
+        assert ops.register(body).json()["todo"] == {"error": "not_found", "reason": "pull"}
+    _pull_state(ops, repo, "merged")
+    assert ops.register(body).json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
+    assert _done(ops, session, todo, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "head"}
+    assert _done(ops, session, todo, number=NUMBER + 1) == {"error": "not_found", "reason": "pull"}
+    assert _done(ops, session, new_id()) == {"error": "not_found"}
+    done = _done(ops, session, todo)["todo"]
+    assert (done["state"], done["done"]["repo"], done["done"]["number"]) == ("done", REPO, NUMBER)
+    path = f"/v1/tasks/{task}/todos/{person}/done"
+    route = ops.scene.writer.browser.post(path, json={"repo": REPO, "number": NUMBER, "head_sha": HEAD})
+    assert (route.status_code, route.json()["open_todos"]) == (200, 0), route.text
+    assert _open(ops, task) == 0
+
+
+def test_a_merged_pull_request_of_another_task_does_a_reviews_todo_only_in_its_repository(ops: Ops) -> None:
+    task, session = ops.session()
+    repo = _repo(ops)
+    _pull_state(ops, repo, "merged")  # no task is responsible for it
+    todo, elsewhere = _left(ops, task, session, repo), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/another-repo', %s)",
+        elsewhere,
+        ops.desk.org,
+        ops.hub.clock(),
+    )
+    ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s WHERE id = %s", elsewhere, todo)
+    assert _done(ops, session, todo) == {"error": "not_found", "reason": "pull"}
+    assert _open(ops, task) == 1
+    ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s WHERE id = %s", repo, todo)
+    assert _done(ops, session, todo)["todo"]["state"] == "done"
+
+
+def test_a_todo_of_another_task_answers_as_one_that_does_not_exist(ops: Ops) -> None:
+    """`todos._same_repo`: whichever repository a to-do of another task came from, naming it answers exactly what a
+    to-do that does not exist answers, to a session and to a person, so nobody learns of it or of its repository."""
+    task, session = ops.session()
+    other, other_session = ops.session()
+    repo = _repo(ops)
+    _pull_state(ops, repo, "merged")
+    foreign, elsewhere = _left(ops, other, other_session, repo), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/another-repo', %s)",
+        elsewhere,
+        ops.desk.org,
+        ops.hub.clock(),
+    )
+    body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    for origin in (repo, elsewhere):
+        ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s WHERE id = %s", origin, foreign)
+        for todo in (foreign, new_id()):
+            assert _done(ops, session, todo) == {"error": "not_found"}
+            assert _done(ops, session, todo, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "head"}
+            answer = ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos/{todo}/done", json=body)
+            assert (answer.status_code, answer.json()) == (404, {"error": "not_found"}), answer.text
+    assert _open(ops, other) == 1
+
+
+def test_a_session_marks_no_todo_done_by_an_open_pull_request_of_another_task(ops: Ops) -> None:
+    """`todos.done_pull`: the hub's facts decide, not the session's word - an open pull request the task is not
+    responsible for (another task's, or one the hub does not know) is `not_found` with the reason `pull`, and nothing is
+    written."""
     task, session = ops.session()
     other, _other_session = ops.session()
     _ours(ops, _repo(ops), other)

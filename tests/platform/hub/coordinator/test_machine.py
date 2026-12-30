@@ -2544,7 +2544,13 @@ def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> No
     `"a38_review": true` (ADR-1417 section 6, amendment of 2026-12-23)."""
     for order in (_order("review_1", run=1), _order("review_1", run=1, scope=scoped())):
         text = texts.text(order, REPO, 7)
-        assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in text
+        # KONZEPT E-104: the job names no model, so the hub starts Review 1 on the implementer's agent program
+        assert (
+            "Request subagent.request with no model_id (Review 1 runs on the implementer's agent program), the profile"
+            ' "review", the pull_request' in text
+        )
+        assert f'the pull_request {{"repo": "{REPO}", "number": 7}}' in text
+        assert "an explicit model_id" not in text
         assert texts.REVIEW2_ANSWER.format(run=1) in text
         assert texts.REVIEW2_POSTING.format(run=1) not in text
         assert texts.REVIEW2_LOOP[-1] in text
