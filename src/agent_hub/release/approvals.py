@@ -160,6 +160,31 @@ _GESTURE = (
 key), so the caller refuses it."""
 _GESTURE_USED = "SELECT 1 FROM hub.release_gesture WHERE fingerprint = %s AND gesture = %s"
 """Whether the gesture was used before: the primary key, at most one row."""
+_UNPARSED = (
+    "SELECT coalesce(a.signature, b.signature) FROM hub.release_gesture g"
+    " LEFT JOIN hub.release_approval a ON a.id = g.approval_id"
+    " LEFT JOIN hub.release_approval_again b ON b.id = g.approval_id"
+    " WHERE g.fingerprint = %s AND NOT g.parsed"
+)
+"""The stored signatures of the key whose gesture the database could not read (`parsed` false, migration
+`20261230080000_release_gesture`): the partial index `release_gesture_unparsed` and the primary keys of both approval
+tables, none in the usual case."""
+_OWNED = "SELECT 1 FROM hub.release_request WHERE merge_request_id = %s AND id <> %s"
+"""Another release request whose order the merge request is: the unique index `release_request_merge`."""
+
+
+def _used_unparsed(connection: Connection, fingerprint: str, used: bytes) -> bool:
+    """Whether a stored approval of the key whose gesture the database could not read (`_UNPARSED`) is the gesture
+    `used`: the hub reads it with its own parse (`_gesture`). A text that parse rejects carries no `r` the hub ever
+    verified, so no signature that verifies now can be its gesture in another encoding."""
+    for (signature,) in connection.execute(_UNPARSED, (fingerprint,)).fetchall():
+        try:
+            found = _gesture(str(signature))
+        except (CryptoError, ValueError, OverflowError):
+            continue
+        if found == used:
+            return True
+    return False
 
 
 def _gesture(signature: str) -> bytes:
@@ -534,6 +559,10 @@ def _order(
             key=f"release-{key}",
             now=scope.now,
         )
+    if connection.execute(_OWNED, (merge[0], row[0])).fetchone() is not None:
+        # the record of this merge is another release text's order (`requests._end_proven`, `requests._MERGED_AT`):
+        # the release of the head was ordered already, as the page offers it (`personal._ORDERED`)
+        raise HubError("conflict", detail={"reason": "request_ordered"})
     done = connection.execute(
         "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, updated_at = %s WHERE id = %s"
         f" RETURNING {_COLUMNS}",
@@ -636,7 +665,9 @@ def approve(
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
     used = _gesture(body.signature)
-    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None:
+    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None or _used_unparsed(
+        connection, fingerprint, used
+    ):
         raise HubError("conflict", detail={"reason": "key_used"})  # the same gesture in another encoding
     renews = _renews(connection, row, merged, own=body.act is not None)
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)

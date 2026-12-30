@@ -10,6 +10,8 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
+from agent_hub.db.pool import transaction
+from agent_hub.merging import requests
 from agent_hub.personacts import offers, settle
 from agent_hub.personacts.store import KIND
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -18,6 +20,25 @@ from tests.platform.hub.merging.support import HEAD, repo_id
 from tests.platform.hub.merging.support import pull as kept_pull
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
 from tests.platform.hub.orgs.support import Actor
+
+def settled_meanwhile(monkeypatch: Any, hub: Any) -> list[int]:
+    """Interleave the two transactions of a rollout and the settlement (follow-up of #4452, point 1): the next release
+    approvals of the person, right after their unlocked read whether the waiting request gives way
+    (`merging.requests.gives_way`), let the settlement of the persons' acts run in a transaction of its own and commit
+    (`personacts.settle.settle`), as its job would at that very moment. How many requests each of those settlements
+    ended, in their order."""
+    ended: list[int] = []
+    original = requests.gives_way
+
+    def gives_way(connection: Any, merge_request: Any) -> bool:
+        found = original(connection, merge_request)
+        with transaction(hub.pool) as other:
+            ended.append(settle.settle(other, hub.clock()))
+        return found
+
+    monkeypatch.setattr(requests, "gives_way", gives_way)
+    return ended
+
 
 REPO, KEPT = "DFXswiss/services", "dfxswiss/services"
 GITHUB = {KEPT: 5001, "dfxswiss/agent": 5002}

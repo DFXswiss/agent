@@ -485,10 +485,14 @@ def _insert(
         merged,
         None if merged is None else now,
     )
+    if act is not None:  # the live request first, so no settlement ends it between this decision and the insert
+        connection.execute(_LIVE_LOCK, (org, repo, number)).fetchall()
     proven = None if act is None else _end_proven(connection, org, repo, number, now=now)
+    if proven is None and act is not None:  # a settlement that committed before the lock recorded the merge already
+        proven = connection.execute(_MERGED_AT, (org, repo, number, head)).fetchone()
     if proven is not None:  # the hub's facts already prove the waiting request merged: exactly one record of it
         if merged is not None and proven[6] == head:
-            return proven
+            return cast(tuple[Any, ...], proven)
         raise HubError("conflict", detail={"reason": "not_open"})
     # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
     hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)
@@ -582,6 +586,24 @@ _PROVEN_NOW = (
     "UPDATE hub.merge_request SET state = 'merged', reason = NULL, merge_sha = %s, updated_at = %s, ended_at = %s"
     f" WHERE id = %s RETURNING {COLUMNS}"
 )
+_LIVE_LOCK = (
+    "SELECT id FROM hub.merge_request WHERE org_id = %s AND repo = %s AND number = %s"
+    " AND state IN ('queued', 'running') FOR UPDATE"
+)
+"""Lock the live request of a pull request before a person's own act decides about it (`_insert`): the settlement of a
+person's act (`agent_hub.personacts.settle`, `FOR UPDATE SKIP LOCKED`) skips it, and the executor's end of it
+(`executor._merged`, `_fresh`) waits for this transaction. Neither takes the pull request's advisory lock
+(`lock_pull`), so without this row lock a settlement could commit the merge between the reads of `_end_proven` and
+the insert, and the rollout wrote a second `merged` record (follow-up of #4452, point 1). Every writer of a merge
+request takes the advisory lock, if at all, before its row lock, so the order stays one and closes no circle. The
+unique key `merge_request_live`, at most one row."""
+_MERGED_AT = (
+    f"SELECT {COLUMNS} FROM hub.merge_request WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s"
+    " AND state = 'merged' ORDER BY created_at, id LIMIT 1"
+)
+"""The record of the merge of a pull request at a head, read after `_LIVE_LOCK` in a statement of its own, so it sees a
+settlement that committed while this transaction waited: the rollout of that merge is answered with it instead of a
+second record, an order is refused `not_open`. By `merge_request_newest`, the few requests of the pull request."""
 _HIDES = f"UPDATE hub.merge_request SET unconfirmed_at = %s WHERE id = %s RETURNING {COLUMNS}"
 """Mark the person's new request as one that may hide the merge of the request it replaced: its refusal waits for the
 hub's facts first (`agent_hub.personacts.settle.refusal`); the primary key."""
@@ -687,7 +709,9 @@ def insert_release(
     it waits for the hub's facts, which ends `cancelled` with the reason `superseded` instead (`_end_stopped`), and
     the person's own one GitHub refused that only waits for those facts, which ends `refused` (`_end_refused`). Where
     those facts already prove the waiting request's merge, it ends `merged` first and no second request is inserted:
-    the rollout of that merge gets that record, an order is refused `not_open` (`_end_proven`)."""
+    the rollout of that merge gets that record, an order is refused `not_open` (`_end_proven`). The live request is
+    locked first (`_LIVE_LOCK`), and a merge a settlement recorded before that lock is the rollout's record as well
+    (`_MERGED_AT`), so the settlement and the rollout never record one merge twice, in whatever order they run."""
     return _insert(
         connection,
         org=org,

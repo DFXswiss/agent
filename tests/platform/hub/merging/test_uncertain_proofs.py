@@ -11,7 +11,20 @@ review judged; findings 2 and 3 are also driven through every order of their eve
    recorded that head's merge commit for the request, and so did the rollout of the merge.
 5. A cancel before the write and the executor's report `act_stale` after it: the person's next own order ended the
    cancelled request `refused` instead of `cancelled` with `superseded`.
-6. The model of the table test took deadlines and reasons from the code under test."""
+6. The model of the table test took deadlines and reasons from the code under test.
+
+The follow-up of #4452 added one test per point of a further analysis, each red at cd337be1:
+
+1. The settlement committed the proven merge while the rollout of that merge decided, between its unlocked read and
+   its insert: the rollout wrote a second `merged` record.
+2. A cancel came while the worker ran, the worker stopped, and its lease was taken back: without a writer the request
+   waited for ever, with a writer whose read failed it ended `cancelled` at once without looking at the proof; a
+   request whose lease was taken back without a cancel stayed open with the proof and without a writer.
+3. A second valid release text for the same pull request and head: its rollout took the waiting request of the first
+   text as its own record, and the approval failed with the database's unique violation.
+4. The migration stopped on a stored signature it could not read.
+5. An approval the previous hub code wrote during a rolling start got no gesture, so the same gesture in another
+   encoding counted again."""
 
 from __future__ import annotations
 
@@ -19,19 +32,26 @@ import ast
 import base64
 import re
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
 
 from agent_hub.crypto.keys import P256_ORDER
 from agent_hub.deploy import sshsig
+from agent_hub.merging.github_writer import WriterError
+from agent_hub.merging.policy import Pinned
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.test_uncertain_table import _rows, _stopped
-from tests.platform.hub.personacts.support import mirrored, reason
+from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
+from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, crashed, later, queued, run, state
+from tests.platform.hub.merging.test_uncertain_table import CONFIRM_SECONDS, UNCONFIRMED, _rows, _stopped
+from tests.platform.hub.personacts.support import mirrored, reason, settled_meanwhile
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, OTHER, Release
-from tests.platform.hub.release.support import HEAD, NUMBER, release_pull
+from tests.platform.hub.release.support import HEAD, NUMBER, release_pull, release_text
 
 Connection = psycopg.Connection[Any]
 MIGRATION = Path(__file__).parents[4] / "src/agent_hub/db/migrations/20261230080000_release_gesture.sql"
@@ -116,23 +136,22 @@ def test_an_approval_in_another_encoding_orders_nothing_again(checkpoints: Check
 
 
 def test_the_migration_reads_the_gesture_the_hub_reads(checkpoints: Checkpoints, owner: Connection) -> None:
-    """Finding 1, the stored approvals: the migration's parse of a stored signature (`release_gesture_r`, the gestures
-    of the approvals before it) gives the `r` the hub keeps for it, in every encoding. The owner runs the migrations,
-    so the owner's connection holds the migration's temporary function."""
+    """Finding 1, the stored approvals: the database's parse of a stored signature (`hub.release_gesture_r`, the
+    gestures of the approvals before the migration and of those the previous hub code writes) gives the `r` the hub
+    keeps for it, in every encoding, and NULL for a text it cannot read."""
     release = Release(checkpoints)
     _stopped(release)
     used = _signature(release)
     _refused_order(release, used)
-    function = re.search(r"CREATE FUNCTION pg_temp\.release_gesture_r.*?\$\$;", MIGRATION.read_text(), re.DOTALL)
-    assert function is not None
     [(kept,)] = release.desk.rows("SELECT gesture FROM hub.release_gesture")
-    with owner.transaction(force_rollback=True):
-        owner.execute(function.group(0).replace("{{", "{").replace("}}", "}"))
-        for how in ("same", "wrap", "pad", "flip"):
-            text = used if how == "same" else encoded(used, how)
-            row = owner.execute("SELECT pg_temp.release_gesture_r(%s)", (text,)).fetchone()
-            assert row is not None
-            assert bytes(row[0]) == bytes(kept), how
+    for how in ("same", "wrap", "pad", "flip"):
+        text = used if how == "same" else encoded(used, how)
+        row = owner.execute("SELECT hub.release_gesture_r(%s)", (text,)).fetchone()
+        assert row is not None
+        assert bytes(row[0]) == bytes(kept), how
+    blob = sshsig.blob_of_armored(used)
+    for broken in ("s", "not base64 !", sshsig.armor(blob[:20]), sshsig.armor(b"SSHSIG"), used.replace("SSH", "XYZ")):
+        assert owner.execute("SELECT hub.release_gesture_r(%s)", (broken,)).fetchone() == (None,), broken
 
 
 def test_a_rollout_after_the_proof_and_before_the_settlement_records_the_merge_once(checkpoints: Checkpoints) -> None:
@@ -204,6 +223,188 @@ def test_a_cancel_before_the_write_ends_superseded_whatever_the_executor_reports
     )
     assert (status, body["merge_request"]["state"]) == (200, "queued"), body
     assert _rows(release)[mine] == ("cancelled", "superseded", True, None)
+
+
+def _merged_records(release: Release) -> list[tuple[Any, ...]]:
+    return release.desk.rows("SELECT id::text, head_sha, merge_sha FROM hub.merge_request WHERE state = 'merged'")
+
+
+def test_a_settlement_that_commits_while_the_rollout_decides_records_the_merge_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point 1: GitHub refused the person's write, the facts prove the merge, and the person approves its rollout; the
+    settlement commits the proven merge right after the approval's unlocked read of the waiting request and before its
+    insert. The waiting request stays the merge's one record, and the rollout is answered with it. Red at cd337be1: the
+    rollout inserted a second `merged` record."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    ended = settled_meanwhile(monkeypatch, release.hub)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert ended == [1]  # the settlement ran and committed in between
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    assert (status, body["merge_request"]["id"], body["merge_request"]["state"]) == (200, mine, "merged"), body
+    [(approval, merge)] = release.desk.rows("SELECT state, merge_request_id::text FROM hub.release_request")
+    assert (approval, merge) == ("ordered", mine)
+
+
+def test_a_second_release_text_orders_nothing_for_a_merge_the_first_one_ordered(checkpoints: Checkpoints) -> None:
+    """Point 3: release text A ordered the person's merge, GitHub refused the write, the facts prove the merge; a
+    rollout approval with another valid text B of the same pull request and head. It is refused `request_ordered`, writes
+    nothing, and the settlement ends A's waiting request `merged`: one record, A's order; B stays unordered. Red at
+    cd337be1: the approval failed with the unique violation of `release_request_merge`."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    release.text = release_text(release.hub.clock())  # the device proposes another valid text of the same head
+    release.seq, release.signed = release.target.propose(release.text)
+    before = (_rows(release), release.desk.rows("SELECT id, state, merge_request_id FROM hub.release_request"))
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert reason(answer) == (409, "conflict", "request_ordered")
+    assert (_rows(release), release.desk.rows("SELECT id, state, merge_request_id FROM hub.release_request")) == before
+    release.settle()
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    assert release.desk.rows("SELECT state, merge_request_id::text FROM hub.release_request") == [("ordered", mine)]
+    again = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert reason(again) == (409, "conflict", "request_ordered")  # after the settlement as well
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+@dataclass
+class Unread(Counted):
+    """A writer whose read of GitHub fails (`executor._retried` -> `_unread`)."""
+
+    def merged_at(self, request: Pinned) -> str | None:
+        self.reads.append(request.id)
+        raise WriterError("unreachable")
+
+
+@pytest.mark.parametrize("writer", ["none", "unread"])
+def test_a_cancel_while_the_worker_ran_ends_only_by_proof_or_deadline(checkpoints: Checkpoints, writer: str) -> None:
+    """Point 2: the worker held the request under its lease, GitHub merged, the worker stopped; a cancel came while the
+    request still ran, so it was only marked. When the lease is taken back the request waits for the hub's facts like
+    `S`, with or without a writer and never read at GitHub: `merged` with the proof, `cancelled` after the wait without
+    it. Red at cd337be1: without a writer it went back `lease_expired` and waited for ever; with a writer whose read
+    failed it ended `cancelled` at once."""
+    engine = Engine()
+    found = Counted(on=False) if writer == "none" else Unread()
+
+    def stopped_while_it_ran(number: int) -> str:
+        ident = queued(checkpoints, number, engine)
+        crashed(checkpoints, ident)  # GitHub merged (or not), the worker stopped before its record
+        cancel = f"{requests_path(checkpoints)}/{ident}/cancel"
+        status, body = error(checkpoints.scene.writer.browser.post(cancel, json={}))
+        assert (status, body["state"], body["cancel_requested"]) == (200, "running", True), body
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, found)  # the lease is taken back
+        assert state(checkpoints, ident) == ("queued", UNCONFIRMED, 1)
+        return ident
+
+    proven = stopped_while_it_ran(3100)
+    merged_in_facts(checkpoints, 3100, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, found)
+    assert state(checkpoints, proven) == ("merged", None, 1)
+    unproven = stopped_while_it_ran(3102)
+    later(checkpoints, CONFIRM_SECONDS - 2 * DUE_AGAIN)
+    run(checkpoints, engine, found)
+    assert state(checkpoints, unproven) == ("queued", UNCONFIRMED, 1)  # nothing ends it before its wait
+    later(checkpoints, 2 * DUE_AGAIN)
+    run(checkpoints, engine, found)
+    assert state(checkpoints, unproven) == ("cancelled", "cancelled", 1)
+    assert (found.reads, found.calls) == ([], [])
+
+
+def test_a_lease_taken_back_ends_merged_by_the_proof_without_a_writer(checkpoints: Checkpoints) -> None:
+    """Point 2: the worker stopped after GitHub merged, no cancel, no writer. The pass takes the lease back
+    (`lease_expired`, one attempt), and once the hub's facts prove the merge at the pinned head the next pass ends it
+    `merged` with that commit, without a writer and without a read of GitHub. Red at cd337be1: it stayed `queued`."""
+    engine, off = Engine(), Counted(on=False)
+    ident = queued(checkpoints, 3104, engine)
+    crashed(checkpoints, ident)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident) == ("queued", "lease_expired", 1)
+    merged_in_facts(checkpoints, 3104, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident) == ("merged", None, 1)
+    [(sha,)] = checkpoints.outbox.desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident)
+    assert (sha, off.reads, off.calls) == ("e" * 40, [], [])
+
+
+def _migration_text(writer: str) -> str:
+    """The migration's text as `agent-hub migrate` sends it (`agent_hub.db.migrate.compose`)."""
+    quoted = '"' + writer.replace('"', '""') + '"'
+    return MIGRATION.read_text().replace("{writer}", quoted).replace("{{", "{").replace("}}", "}")
+
+
+def test_the_migration_keeps_a_stored_signature_it_cannot_read(
+    checkpoints: Checkpoints, owner: Connection, migrated_db: HubDatabase
+) -> None:
+    """Point 4: the old approval tables admit any text of 1 to 16384 bytes. The migration, run on stored approvals of
+    which one holds a text it cannot read, does not stop: that row is kept with `parsed` false under a gesture of its
+    own, the notice counts it, and the readable one keeps its `r`. Red at cd337be1: the migration stopped with the
+    error of its parse."""
+    release = Release(checkpoints)
+    _stopped(release)
+    used = _signature(release)
+    _refused_order(release, used)
+    [(kept, approval)] = release.desk.rows("SELECT gesture, approval_id FROM hub.release_gesture")
+    [(release_id, org, wg, person, credential, fingerprint)] = release.desk.rows(
+        "SELECT release_id, org_id, wg_id, person_id, credential_id, fingerprint FROM hub.release_approval"
+    )
+    broken = uuid4()
+    notices: list[str] = []
+    owner.add_notice_handler(lambda notice: notices.append(str(notice.message_primary)))
+    with owner.transaction(force_rollback=True):
+        owner.execute("DROP TABLE hub.release_gesture CASCADE")  # the state before the migration
+        owner.execute("DROP FUNCTION IF EXISTS hub.release_gesture_kept() CASCADE")
+        owner.execute("DROP FUNCTION IF EXISTS hub.release_gesture_r(text)")
+        owner.execute(
+            "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id,"
+            " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'no signature at all', now())",
+            (broken, release_id, org, wg, person, credential, fingerprint),
+        )
+        owner.execute(_migration_text(migrated_db.writer_role))
+        found = owner.execute(
+            "SELECT approval_id, gesture, parsed FROM hub.release_gesture ORDER BY parsed"
+        ).fetchall()
+    assert [(row[0], row[2]) for row in found] == [(broken, False), (approval, True)]
+    assert bytes(found[1][1]) == bytes(kept) and bytes(found[0][1]) != bytes(kept)
+    assert any("1 unread signatures" in notice for notice in notices), notices
+
+
+def test_an_approval_the_previous_hub_writes_keeps_its_gesture(checkpoints: Checkpoints) -> None:
+    """Point 5, a rolling start: the previous hub code writes approvals without a gesture. The database keeps the
+    gesture of such an approval itself, so the same gesture in another encoding is refused `key_used` by this hub, and
+    an insert of the previous hub code with a gesture used before is refused by the database. Red at cd337be1: neither
+    kept nor refused anything."""
+    release = Release(checkpoints)
+    _stopped(release)
+    used = _signature(release)
+    _refused_order(release, used)
+    [(release_id, org, wg, person, credential, fingerprint)] = release.desk.rows(
+        "SELECT release_id, org_id, wg_id, person_id, credential_id, fingerprint FROM hub.release_approval"
+    )
+    insert = (
+        "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
+        " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())"
+    )
+    again = encoded(used, "flip")  # the gesture this hub kept, in another encoding
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        release.desk.execute(insert, uuid4(), release_id, org, wg, person, credential, fingerprint, again)
+    fresh = _signature(release)
+    old = uuid4()
+    release.desk.execute(insert, old, release_id, org, wg, person, credential, fingerprint, fresh)
+    [(parsed,)] = release.desk.rows("SELECT parsed FROM hub.release_gesture WHERE approval_id = %s", old)
+    assert parsed is True
+    before = (_rows(release), release.rows("release_approval"), release.rows("release_approval_again"))
+    answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=encoded(fresh, "wrap"))
+    assert reason(answer) == (409, "conflict", "key_used")
+    assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
 
 
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:

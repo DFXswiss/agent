@@ -1017,7 +1017,7 @@ release_exception: deploys | id:uuid approval_id:uuid release_id:uuid org_id:uui
   number:number head:code checks:clear role:code rules_read_at:time at:time
 release_fact: deploys | org_id:uuid number:number head_sha:code main_sha:code merge_sha:code parent_base:code
   parent_head:code tree:code read_at:time read_error:code error_at:time approved_by:numbers approved_no_access:numbers
-release_gesture: deploys | fingerprint:code gesture:bytes approval_id:uuid org_id:uuid wg_id:uuid at:time
+release_gesture: deploys | fingerprint:code gesture:bytes approval_id:uuid org_id:uuid wg_id:uuid at:time parsed:flag
 release_overview: deploys | org_id:uuid number:number head_sha:code base_sha:code contained:numbers
   contained_total:number migrations:clear switches:codes read_at:time read_error:code error_at:time required:clear
   rules_read_at:time rules_error:code rules_error_at:time
