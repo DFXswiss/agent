@@ -500,7 +500,13 @@ def test_a_core_repository_without_a_current_read_leaves_a_gap_as_before(
     desk: Desk, seed: CoveredSeed, covered: bool
 ) -> None:
     seed.pull(seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now), 1)
-    seed.repo("example-org/other", read_at=seed.now, reconciled_at=seed.now, read_failure="unavailable")
+    seed.repo(
+        "example-org/other",
+        read_at=seed.now,
+        reconciled_at=seed.now,
+        read_failure="unavailable",
+        read_failure_at=seed.now,
+    )
     if covered:
         seed.covered_pull(seed.covered("example-org/tool", read_failure="unavailable"), 1)
     put(desk, ["example-org/core", "example-org/other"])
@@ -562,7 +568,7 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
 
 
 def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: CoveredSeed) -> None:
-    nothing = {"pulls": [], "repos": [], "next": None, "more": False, **NOBODY}
+    nothing: dict[str, object] = {"pulls": [], "repos": [], "next": None, "more": False, **NOBODY}
     assert ask(desk, "states") == {**nothing, "unreadable": None, "pending": None}
     assert ask(desk, "states", desk.scene.admin) == {**nothing, "unreadable": [], "pending": []}
     refused = {"error": "request_invalid", "detail": {"pointers": ["/after"]}}
