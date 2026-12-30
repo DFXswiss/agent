@@ -71,8 +71,8 @@ _CONFLICTS = (
     " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
     " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
 )
-"""The newest run of each open pull request with a head of the hub's own that GitHub reports in conflict or whose refresh
-broke off (`text_base`), all as the central synchronization read it."""
+"""The newest run of each open pull request with a head of the hub's own that GitHub reports in conflict or whose
+refresh broke off (`text_base`), all as the central synchronization read it."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -337,8 +337,8 @@ def _publish(context: Any, run: Run) -> writer.Written:
 def _refresh(context: Any, run: Run) -> bool:
     """Write the commit of an ended run anew on the newest develop, into its own open pull request, or finish an earlier
     refresh that broke off (module docstring). False when nothing is to do: the pull request is merged, closed or has
-    another head by now, or GitHub's conflict is that of an earlier head. The hub's own head is the commit the run keeps,
-    or the one before it when a pass broke off before the branch moved."""
+    another head by now, or GitHub's conflict is that of an earlier head. The hub's own head is the commit the run
+    keeps, or the one before it when a pass broke off before the branch moved."""
     repository = _repository(run)
     standing = repository.standing()
     head, number = standing.branch, standing.number

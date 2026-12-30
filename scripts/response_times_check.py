@@ -190,9 +190,8 @@ def message(verdict: Verdict) -> str:
     how many routes have a value over it of production and of the volume scenes, when any has, and, while the check does
     not pass, the oldest measurement."""
     kept = ((verdict.production, "in production"), (verdict.volume, "at volume"))
-    over = ", ".join(
-        [f"{len(verdict.over)} over {BUDGET_MS:.0f} ms", *(f"{len(values)} {where}" for values, where in kept if values)]
-    )
+    named = [f"{len(values)} {where}" for values, where in kept if values]
+    over = ", ".join([f"{len(verdict.over)} over {BUDGET_MS:.0f} ms", *named])
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:
