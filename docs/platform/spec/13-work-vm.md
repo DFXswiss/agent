@@ -352,7 +352,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
-| `workvm_sync` | `{direction, path?}` | `{direction, path, files, bytes, deleted, skipped}` |
+| `workvm_sync` | `{direction, path?, run_id?}` | `{direction, path, files, bytes, deleted, skipped, missing?, missing_count?}` |
 | `workvm_browse` | `{url, action?, selector?, text?, wait_ms?, path?}` | `{url, final_url, status, title, text, screenshot?, job_id}`, or `starting` |
 
 - `workvm_browse` drives the preinstalled Chromium (Playwright) through the helper `/usr/local/bin/workvm-browse` in
@@ -483,6 +483,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   on the host and imports it (`replace=true`).
   The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
+  `from_run` needs `run_id` and `path` and uses no VM: the kept result files of that earlier `test.run` of the task come into the workspace (§12.2c, ADR-4574).
 - **File modes** (HOT-62, both directions and `test.run`): git's mode of a file survives the mirror.
   The guest's export
   names each file's `mode` (`100755` when its owner execute bit is set, else `100644`); `to_vm` writes a file `0755` or
@@ -1913,6 +1914,19 @@ it runs on the device whose controller holds its head archive.
   So parts that ran on several devices are together on the device of their session.
   Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
   Files that arrived and cannot be stored are `not_kept`; when an archive is stored, the parts that wait on this device for the device of their session count for `device_bytes` as well.
+- Into the workspace (ADR-4574, `agent_runner.workvm.runfiles`): `workvm_sync` with direction `from_run`, `run_id` and `path` brings the kept files below the folder `path` to the same path of the session's workspace, so a session can read and commit them.
+  - `path` is a relative folder of the workspace by the rules of `files`; a kept file itself and the workspace as a whole cannot be named.
+  - The files take the way of `from_vm` (§3): merged on the device and imported by the guest, without links, `.git` and protected names, within 512 MiB and 100 000 entries for the folder.
+    A file that Git ignores arrives, because the run named it.
+  - A workspace file the run does not have stays; `deleted` counts only a file that lies where the run has a folder, or the reverse.
+    A file keeps the execute bit of the workspace file at its path; a new one is not executable.
+  - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
+    What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
+    A change the session makes in the folder between the export and the import is lost as well.
+  - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+    A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
+  - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
+  - `target` has no meaning here, and no work VM is needed or started.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 
@@ -1922,6 +1936,12 @@ Example, two parts and their combination:
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.a -m pytest tests/a", "files": ["parts"]}}
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.b -m pytest tests/b", "files": ["parts"]}}
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report --fail-under=100", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}
+```
+
+Example, rendered images into the workspace, the arguments of `workvm_sync` after a run with `"files": ["repos/example-org/example-repo/baselines"]`:
+
+```json
+{"direction": "from_run", "run_id": "tr-0123456789ab", "path": "repos/example-org/example-repo/baselines"}
 ```
 
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
