@@ -59,8 +59,8 @@ function statusText(t: (key: string, params?: Record<string, string>) => string,
 
 export interface InviteStatusList {
   readonly list: PagedList<InviteRow>;
-  /** The code of the last failed revocation or read. */
-  readonly code: string | null;
+  /** The code of the last failed revocation; the one of a failed read is the list's (`InviteErrors`). */
+  readonly failed: string | null;
   readonly entries: readonly StatusEntry[];
   readonly columns: readonly Column<StatusEntry>[];
   /** Every invitation is read and none of them is open. */
@@ -191,7 +191,7 @@ export function useInviteStatuses(props: {
   );
   return {
     list,
-    code: failed ?? list.code,
+    failed,
     entries,
     columns,
     none: list.rows !== null && !list.more && rows.every((row) => row.status === 'accepted'),
@@ -208,15 +208,4 @@ export function useInviteStatuses(props: {
       />
     ),
   };
-}
-
-/** Why the invitations could not be read or revoked. */
-export function InviteFailure({ code }: { readonly code: string | null }) {
-  const { error } = useI18n();
-  if (code === null) return null;
-  return (
-    <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid="members.invites.error" data-code={code}>
-      {error(code).title}
-    </p>
-  );
 }

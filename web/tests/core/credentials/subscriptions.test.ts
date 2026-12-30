@@ -842,6 +842,19 @@ describe('changes', () => {
     expect('use' in hub.puts.at(-1)!.body).toBe(false);
   });
 
+  it.each(KINDS)('of a $kind show and keep what they serve beside the own sessions', async (one) => {
+    const { t, hub } = await world();
+    const both = { pool: true, orgs: [t.me.id] };
+    await hub.add(A, one.login({ name: 'First', use: both }), { kind: one.kind, primary: true });
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: both });
+    // a page that has seen the own sessions alone ends no release it did not show
+    const own = { pool: false, orgs: [t.me.id] };
+    await expect(setSubscriptionUse(t.context, A, own, null)).rejects.toMatchObject({ code: 'use_changed' });
+    const wider = { pool: true, orgs: [t.me.id, t.org].sort() };
+    expect(await setSubscriptionUse(t.context, A, own, { pool: false, orgs: [t.me.id, t.org] })).toEqual(wider);
+    expect((await hub.opened(A)).use).toEqual(wider);
+  });
+
   it.each(KINDS)('of a $kind lose the own sessions they serve only when the person ends them', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;

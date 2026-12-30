@@ -12,11 +12,13 @@ outside the timer, through the owner's connection (`Bench.resets`):
 - the gate naming the same open request again;
 - the gate consuming a confirmed request and admitting it (the route then revokes a fresh agent of the user);
 - `GET /v1/me/step-confirmations` with 50 open confirmations and the cut;
+- `POST /v1/me/step-confirmations/search`, oldest first;
 - `POST .../{id}/confirm` with a fresh passkey assertion (the ceremony begins in the reset);
 - `POST .../{id}/decline`.
 
 Statements: the gate's consumption, its lookup of the open or declined request, its insert and the person's open list,
-each timed on a new connection, its `FIRST` first executions and `WARM` more, every one below 100 ms."""
+also searched and oldest first (`agent_hub.events.views`), each timed on a new connection, its `FIRST` first executions
+and `WARM` more, every one below 100 ms."""
 
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.events import views
 from agent_hub.http import limits
 from agent_hub.stepconfirm import gate, person
 from tests.platform.hub.agents.support import stored_agent
@@ -97,7 +100,7 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
     def connect() -> psycopg.Connection[Any]:
         return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
 
-    now = hub.clock()
+    now, listed = hub.clock(), person._SOURCE
     request = (user, agent, "DELETE", "/v1/me/agents/own-2", SHA)
     statements = {
         "consume": (gate._CONSUME, (now, *request, now)),
@@ -113,11 +116,24 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
                 Jsonb({"allow": True}),
                 now,
                 now + gate.TTL,
+                None,
             ),
         ),
         "open list": (
-            f"SELECT {person._COLUMNS} {person._IS_OPEN}{person._ORDER}",
+            f"SELECT {listed.columns} FROM {listed.table} WHERE {listed.where} ORDER BY {listed.order('DESC')}"
+            " LIMIT %(limit)s",
             {"user": user, "now": now, "limit": person.LIST_LIMIT + 1},
+        ),
+        "open list searched, oldest first": (
+            views.narrowed_statement(listed, views.view("oldest", "open-6"), after=False),
+            {
+                "user": user,
+                "now": now,
+                "searched_text": "open-6",
+                "scan": views.SCAN,
+                "last": views.SCAN - 1,
+                "limit": person.LIST_LIMIT + 1,
+            },
         ),
     }
     timed = {name: statement_figures(connect, statement, args) for name, (statement, args) in statements.items()}
@@ -204,6 +220,9 @@ def test_the_step_confirmation_stays_below_100_ms(
         "gate: the open request named again": lambda: required(agent.delete(state["same"])),
         "gate: a confirmed request consumed and admitted": lambda: ok(agent.delete(state["path"])),
         "GET /v1/me/step-confirmations": lambda: ok(owner_person.browser.get("/v1/me/step-confirmations")),
+        "POST /v1/me/step-confirmations/search": lambda: ok(
+            owner_person.browser.post("/v1/me/step-confirmations/search", json={"q": "OPEN-6", "sort": "oldest"})
+        ),
         "POST /v1/me/step-confirmations/{confirmation_id}/confirm": lambda: ok(
             owner_person.browser.post(
                 f"/v1/me/step-confirmations/{state['ident']}/confirm", json={"assertion": state["assertion"]}
@@ -218,6 +237,7 @@ def test_the_step_confirmation_stays_below_100_ms(
         "gate: the open request named again": named_again,
         "gate: a confirmed request consumed and admitted": confirmed,
         "GET /v1/me/step-confirmations": tick,
+        "POST /v1/me/step-confirmations/search": tick,
         "POST /v1/me/step-confirmations/{confirmation_id}/confirm": to_confirm,
         "POST /v1/me/step-confirmations/{confirmation_id}/decline": open_one,
     }

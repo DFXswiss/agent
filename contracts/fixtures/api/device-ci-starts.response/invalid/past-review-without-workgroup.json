@@ -1,0 +1,18 @@
+{
+  "starts": [],
+  "automatic": [],
+  "reruns": [],
+  "session_reruns": [],
+  "past_review": [
+    {
+      "id": "0193002d-0000-7000-8000-00000000002e",
+      "repo": "dfxswiss/other",
+      "number": 10,
+      "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "checks": [],
+      "created_at": "2026-12-29T18:00:00.000Z"
+    }
+  ],
+  "poll_only": [],
+  "cut": false
+}

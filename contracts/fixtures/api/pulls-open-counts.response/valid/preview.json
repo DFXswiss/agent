@@ -5,5 +5,50 @@
   ],
   "repos_total": 14,
   "total": 137,
-  "uncounted": 1
+  "uncounted": 1,
+  "figures": {
+    "all": {
+      "open": 137,
+      "states": {
+        "draft": 40,
+        "conflict": 10,
+        "red": 20,
+        "review_defects": 7,
+        "review_missing": 30,
+        "waiting": 20,
+        "ready": 10
+      },
+      "next": { "session": 80, "person": 5, "author": 20, "merge": 9, "ci": 18, "hub": 4, "release": 1 },
+      "no_task": 20
+    },
+    "feature": {
+      "open": 136,
+      "states": {
+        "draft": 40,
+        "conflict": 10,
+        "red": 20,
+        "review_defects": 7,
+        "review_missing": 30,
+        "waiting": 20,
+        "ready": 9
+      },
+      "next": { "session": 80, "person": 5, "author": 20, "merge": 9, "ci": 18, "hub": 4, "release": 0 },
+      "no_task": 19
+    },
+    "release": {
+      "open": 1,
+      "states": {
+        "draft": 0,
+        "conflict": 0,
+        "red": 0,
+        "review_defects": 0,
+        "review_missing": 0,
+        "waiting": 0,
+        "ready": 1
+      },
+      "next": { "session": 0, "person": 0, "author": 0, "merge": 0, "ci": 0, "hub": 0, "release": 1 },
+      "no_task": 1
+    }
+  },
+  "counted_at": null
 }

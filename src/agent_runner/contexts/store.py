@@ -881,6 +881,36 @@ of GitHub (KONZEPT E-93), and only for the distinct numbers the branch names, ea
 index, so the many candidate rows of one number cost no more than one."""
 
 
+_BOTH = "%(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
+HEAD_RULE = (
+    f"CASE WHEN {_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0"
+    f" WHEN {_BOTH} AND (%(own)s OR NOT %(kept)s) THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_BOTH} THEN 3"
+    f" ELSE {{named}} END"
+)
+"""The rank of a candidate row for the write's head repository (`pull_of_branch`, its table); `fits` and `named` per
+kind (`_KINDS`). Only the repository's identity counts - never a commit. Rank 3 only for a write to a fork."""
+_KINDS = [
+    (kind, number, head, typed, HEAD_RULE.format(fits=fits, named=named))
+    for kind, number, head, typed, fits, named in (
+        (
+            "github.create_pull_request",
+            "result->>'number'",
+            "params->>'head'",
+            "result->'number'",
+            "lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)",
+            1,
+        ),
+        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'", "%(own)s", 2),
+        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'", "%(own)s", 2),
+    )
+]
+_NAMED = (
+    "SELECT ({number})::bigint AS number, task_id, created_at, {rank} AS rank FROM runner.operation"
+    " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+    " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
+)
+
+
 async def pull_of_branch(
     conn: AsyncConnection[Any],
     task_id: str,
@@ -893,6 +923,7 @@ async def pull_of_branch(
     open_only: bool = False,
     head_repo: str | None = None,
     head_repo_id: int | None = None,
+    head_repo_kept: bool = False,
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
@@ -901,45 +932,46 @@ async def pull_of_branch(
     (the push or rebase) instead, so a delayed registration never names a pull request the task opened on the same
     branch later, and only without one the earliest after `at` (a first push before the pull request is opened). With
     `others` only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names
-    the pull request of its own time. With `open_only` (the same rows as `timed`) a pull request the store knows closed
-    at or before `at` counts for none (`OPEN_NOW`, decided once per distinct candidate number, then the candidate rows
-    are filtered by it), so a branch name reused after its pull request was closed never gives the closed one the new
-    head; the statement of every other call stays as it was.
+    the pull request of its own time. With `open_only` (every push and rebase, `contexts.involvement`; since Review 2
+    of #4439 in the core repositories too) a pull request the store knows closed at or before `at` counts for none
+    (`OPEN_NOW`, decided once per distinct candidate number, then the candidate rows are filtered by it), so a branch
+    name reused after its pull request was closed, or a newer read of a closed pull request of the same branch name,
+    never takes the write from the open one.
 
-    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), only a pull request whose
-    head lies in that repository counts (Review 2 of #4403 and of #4423). Where `head_repo_id`, GitHub's immutable ID
-    of that repository, and the candidate's plain `result.head_repo_id` (`operations.records.DEVICE_ONLY`) are both
-    known, the IDs decide: a renamed fork keeps its pull request, and two different IDs never match, whatever the names.
-    Where either is missing - a row stored before the IDs were kept, a read the hub answered (its brief state or its
-    mirror, which name no ID) - the names decide as before: a creation by the repository of its head (`result.fork`,
-    else `repo`), a read and a merge preparation, which name no repository of the head, only for a write to `repo`
-    itself. So a branch of a fork never takes the pull request of the same branch name in the repository the fork
-    belongs to, nor the reverse, and no write links less than by the names alone."""
-    named = (
-        "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
-        " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
-        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'{headed}"
-    )
-    kinds = [
-        ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
-        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
-        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
-    ]
-    # the IDs where both sides name one, else the names (a read or a merge preparation names no repository of the head)
-    by_id = " AND CASE WHEN %(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
-    by_id += " THEN result->>'head_repo_id' = %(head_id)s::text ELSE {by_name} END"
-    created = by_id.format(by_name="lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)")
-    read = by_id.format(by_name="%(own)s")
+    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), each candidate row gets a
+    rank by the identity of its head's repository alone (`HEAD_RULE`), the lowest rank wins, and within it the order
+    above decides, as before #4403. `head_repo_id` is GitHub's immutable ID of the moved repository, a candidate's the
+    plain `result.head_repo_id` (`operations.records.DEVICE_ONLY`); `head_repo_kept`: the write's ID came from the
+    response cache (`github.ops.confirmed`) and may name a repository deleted since - in practice only a fork is made
+    anew within the cache's minutes, so for a write to `repo` itself a different known ID excludes the row, kept or
+    fresh (Review 1 of #4454: no link is better than a wrong one). A creation names the repository of
+    its head (`result.fork`, else `repo`); a read (GitHub's, or the hub's, which names no ID) and a merge preparation
+    name none.
+
+    | The IDs of the write and the row | The row by the names                                       | Rank  |
+    |---|---|---|
+    | equal (the write's fresh or kept) | any                                                       | 0     |
+    | different, the write's fresh     | any                                                        | never |
+    | different, for a write to `repo` itself (fresh or kept) | any                                 | never |
+    | none on one side                 | a creation whose head repository is the moved one          | 1     |
+    | none on one side                 | a read or merge preparation, for a write to `repo` itself  | 2     |
+    | different, the write's kept, for a write to a fork | a creation whose head repository is the moved one | 3 |
+    | not equal                        | a creation of another head repository                      | never |
+    | not equal                        | a read or merge preparation, for a write to a fork         | never |
+    | any; the row's pull request known closed at `at` (`OPEN_NOW`, with `open_only`) | -           | never |
+
+    A commit decides nothing (Review 2 of #4448): the task's history cannot show that a commit lies in one repository
+    only (a fast-forward copies it), so neither a pull request's head commit nor the write's own commits place a write
+    or lift a row over another. So a write never names a pull request of a repository known to be another one, and
+    where the rank does not decide, the order of before #4403 does. Not decided by it, and left as it is: two reads
+    without an ID of two pull requests of `branch` (one in `repo`, one in a fork) for a write to `repo` - the newest,
+    as before #4403; a write to a fork whose pull request is known only from a read or merge preparation without the
+    fork's ID waits (no link is better than one to a head that may lie in `repo`)."""
     union = " UNION ALL ".join(
-        named.format(
-            number=number,
-            type=kind,
-            branch=head,
-            typed=typed,
-            headed="" if head_repo is None else created if kind == "github.create_pull_request" else read,
-        )
-        for kind, number, head, typed in kinds
+        _NAMED.format(number=number, type=kind, branch=head, typed=typed, rank="0" if head_repo is None else rank)
+        for kind, number, head, typed, rank in _KINDS
     )
+    # without `head_repo` every row ranks alike: the statement of before #4403
     if others:
         where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
     elif timed:
@@ -947,12 +979,13 @@ async def pull_of_branch(
         order = "created_at > %(at)s, CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at"
     else:
         where, order = "task_id = %(task)s", "created_at DESC"
-    statement = f"SELECT number FROM ({union}) found WHERE {where} ORDER BY {order} LIMIT 1"
+    where += " AND rank IS NOT NULL"
+    statement = f"SELECT number FROM ({union}) found WHERE {where} ORDER BY rank, {order} LIMIT 1"
     if open_only:
         statement = (
-            f"WITH named AS MATERIALIZED (SELECT number, task_id, created_at FROM ({union}) found WHERE {where}),"
+            f"WITH named AS MATERIALIZED (SELECT number, task_id, created_at, rank FROM ({union}) found WHERE {where}),"
             f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {OPEN_NOW})"
-            f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY {order} LIMIT 1"
+            f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY rank, {order} LIMIT 1"
         )
     values = {
         "branch": branch,
@@ -961,6 +994,7 @@ async def pull_of_branch(
         "at": at,
         "head": head_repo,
         "head_id": None if head_repo_id is None else str(head_repo_id),
+        "kept": head_repo_kept,
         "own": head_repo is not None and head_repo.lower() == repo.lower(),
     }
     cur = await conn.execute(statement, values)

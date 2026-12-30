@@ -64,7 +64,8 @@ Executor:
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the
 number of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of
 each of them, newest first, FIX-03). This device's plain `result` column alone also keeps `head_repo_id`, GitHub's
-immutable ID of the fork from the pre-check's `GET /repos/{repo}` (absent where it named none; `records.DEVICE_ONLY`).
+immutable ID of the fork from the pre-check's `GET /repos/{repo}` (absent where it named none), with
+`head_repo_id_kept` where the response cache gave it without asking GitHub (`ops.confirmed`; `records.DEVICE_ONLY`).
 `github.rebase` has no `signing` parameter and its pre-check refuses an identity whose commits could not be signed
 (`commit.commit_identity`), so every commit it writes is signed. The upstream's tip must be readable in the fork
 (forks share their network's objects at GitHub); histories without a common commit are `not_found`, GitHub's answer
@@ -176,8 +177,9 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     # `when` and `tip`: the committer time and the upstream tip of every attempt, so a repeated attempt writes the
     # same commits (pre-check step 4, executor step 3); `repo_id`: the fork's GitHub ID, the result's
     data = {"head_sha": head, "upstream": parent, "html_url": url, "commit": attribution, "when": when, "tip": tip}
-    named = ops.repo_id(info)
-    return PrecheckResult(data=data if named is None else {**data, "repo_id": named})
+    if (named := ops.repo_id(info)) is not None:
+        data = {**data, "repo_id": named, **({"repo_id_kept": True} if ops.kept_id(info) else {})}
+    return PrecheckResult(data=data)
 
 
 async def _upstream_tip(request: PrecheckRequest, github: GitHubClient, upstream: str, onto: str) -> str | None:
@@ -653,6 +655,8 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     }
     if (moved := ops.repo_id({"id": data.get("repo_id")})) is not None:
         result["head_repo_id"] = moved  # the fork it rewrites, device-only (`records.DEVICE_ONLY`)
+        if data.get("repo_id_kept") is True:
+            result["head_repo_id_kept"] = True  # from the response cache, device-only as well
     _base, line = await _compared(github, repo, upstream, tip, head)
     labels = merge3.Labels(head=onto, base=branch)
     steps: list[_Step] = []

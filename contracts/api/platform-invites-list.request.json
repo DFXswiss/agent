@@ -10,6 +10,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the creation: newest first (the order without it) or the other way round; asks for a page (LISTS-VIEWS)"
     }
   },
   "additionalProperties": false

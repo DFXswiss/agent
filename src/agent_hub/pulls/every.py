@@ -3,65 +3,53 @@ order of 2026-12-22; the feature `pulls_one_page`): `GET /v1/orgs/{org}/pulls/op
 "Pull Requests".
 
 The rows are exactly the pull requests `agent_hub.pulls.overview.counts` counts - every open pull request GitHub lists
-of a repository of the setting whose read is current (`overview.CURRENT`), drafts, every author and base, with or
-without a task -, split into the feature pull requests and the release pull requests (`kind`, the stored fact
-`release`: the head branch is `develop` or `staging`, `agent_hub.pulls.derive`). Each row holds what the central
-synchronizer stored (`hub.core_pull`, ADR-1137, KONZEPT E-93) and what the hub reads from it at request time:
+of a repository of the setting with a current count, drafts, every author and base, with or without a task. The list
+selects, sorts and answers what the job `coordinator.next_steps` stored (`agent_hub.pulls.shown`, ADR-1516 section 13,
+KONZEPT E-101) and works out nothing:
 
 - GitHub's facts: repository (as the setting names it), number, title, author, draft, base, created and updated time,
   and the time of the newest change the reader saw (`changed_at`: the pull request, a check of its head or one of its
   A38 review comments, `hub.core_pull.changed_at`);
-- `state`, the first of `STATES` that holds, in this order of precedence: `draft` (GitHub's draft), `conflict`
-  (GitHub's merge state `conflict`), `red` (the CI of the head failed), `ready` (the stored `merge_ready`: no draft,
-  merge state `clean` and current, CI `success`, Review 1 and Review 2 on the head without defects), `review` (Review 1
-  or Review 2 is missing on the head or found defects) and `waiting` (both reviews hold, and the checks of the head or
-  GitHub's merge state are not through yet). No author is waived Review 2 here, as no merge waives it (ADR-1153,
-  `agent_hub.pulls.derive.reviewed`);
-- `blockers`: every stored fact that keeps the pull request from its merge (`BLOCKERS`, in that order), not only the
-  first; a `ready` pull request has none but `release` for a release pull request, which the hub never merges
-  by itself;
-- the responsible task (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6) and its responsible person (the
-  task's person, else its owner, an agent read as its user: the rule of `agent_hub.tasks.people.PERSON_SQL`), only for
-  a task in a workgroup the caller reads (`overview.READABLE`); a task of another workgroup is named only as there
-  (`task_hidden`), never with its number or person;
-- `next`, who acts next (`NEXT`): `release` (an agent merges a release pull request into `staging`, only a person one
-  into `main`), `merge` (a `ready` pull request: the hub's merge or a person's), `ci` (a `waiting` pull request whose
-  checks still run, or whose checks passed and whose merge state GitHub has not computed yet: nobody acts), else
-  `person` (the responsible person, `person_id`) or, without a responsible task the caller reads, `author` - also for a
-  `waiting` pull request without any check;
+- `state` (`shown.STATES`), `blockers` (`shown.BLOCKERS`), `next` (`shown.NEXT`) and `age`, the largest choice of
+  `agent_hub.pulls.age.AGES` it is open for longer than;
+- the responsible task and its responsible person, only for a task in a workgroup the caller reads
+  (`overview.READABLE`); a task of another workgroup is named only as there (`task_hidden`), never with its number or
+  person;
 - `work`, what happens next on it: the kind of its state, the next step, who has it, since when and until when
-  (`agent_hub.coordinator.nextstep`, ADR-3368), as the job `coordinator.next_steps` stored it in `hub.core_pull_next`:
-  the full answer for a caller who reads the workgroups it names, else the one without them; null until that job
-  stored one.
+  (`agent_hub.coordinator.nextstep`, ADR-3368): the full answer for a caller who reads the workgroups it names, else the
+  one without them.
 
-The answer's `total` counts every row of the list with the same filters, in the same statement as the page, so the
-figure and the list agree; `uncounted` names the repositories of the setting without a current read, whose pull
-requests no row holds (as `overview.counts` names them). The filters are the hub's, checked by the route: `repo`
-(an entry of the setting, any case, else `404 not_found`), `state` (`STATES`), `person` (a user: the open pull
-requests whose responsible task in a workgroup the caller reads is that person's, by `overview.candidates`; `none`:
-those without a responsible task, `tasks.none_where`), `age` (`AGES`: open for longer than a day, a week or 30 days;
-while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top: longer than 24 hours,
-3 days or 7 days, ADR-1516 section 11 - one definition of age, the time since GitHub opened the pull request) and the
-order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change,
-`state` by the order of precedence of `state`, then newest first). A page holds at most `OPEN_ALL_MAX` rows, or the
-`limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page reads 10, contracts/changes/LISTS-OPEN-PULLS.md);
-`after` is the ID of the last row of the page before (keyset paging in the chosen order). `total` counts the whole
-list whatever the page holds. A page is read as the pull requests stand at that moment, and it starts behind the place
-the row `after` has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on none,
-and one that enters or leaves the filter between two pages can be on none; a client keeps one row per pull request.
+`form` (`FORM`) asks for this answer. A request without it comes from a client from before #4386 - a page that was open
+during the deployment - and gets the words that client knows until it is loaded again (`_former`): one state `review`
+for `shown.REVIEWS`, no actor `session` or `hub`, and a number for every total, the stored one. Nothing is counted for
+it: a set of filters the hub stores no figure for, and one that client does not know (`Filter.present`), is `409
+client_outdated`, whose text asks to load the page again. So is a `person` other than `none`, here and in the three
+other reads of the page: that client means the person's pull requests of every workgroup the caller reads. The filter
+`state=review` of a kept address means both states of `shown.REVIEWS` with either form, with a stored figure of its own.
 
-One statement reads the page and the total over the open pull requests of the setting's current repositories (the
-partial index `core_pull_open_number`); the responsible task is joined only to the page's rows. Beside it the request
-reads the workgroups the caller reads (`overview.READABLE`), with `person` the person's tasks among them
-(`overview.candidates`) and with `after` whether that row is the organization's.
+`total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
+kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
+without a current count and while no repository has a current count, when a page goes on by `more` and `next` alone.
+`uncounted` names the repositories of the setting without a current count, whose pull requests no row holds. The filters
+are the hub's, checked by the route: `kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`,
+`next`, the scope `wg` and `person` (`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open
+for longer than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age
+filter at the top, ADR-1516 section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time,
+`changed` by the newest change, `state` by the order of precedence of `state`, then newest first).
+
+A page holds at most `OPEN_ALL_MAX` rows, or the `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page
+reads 10, contracts/changes/LISTS-OPEN-PULLS.md); `after` is the ID of the last row of the page before (keyset
+paging in the chosen order). A page is read as the pull requests stand at that moment, and it starts behind the
+place the row `after` has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on
+none, and one that enters or leaves the filter between two pages can be on none; a client keeps one row per pull
+request.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
-from functools import cache
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -69,34 +57,14 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import age, overview, review_source, tasks
+from agent_hub.pulls import age, overview, shown
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger(__name__)
 
 OPEN_ALL_MAX = 50
 """The rows of one page."""
-KINDS = ("feature", "release")
-STATES = ("draft", "conflict", "red", "review", "waiting", "ready")
-"""The states of a row, in their order of precedence (module docstring); `state` sorts by this order."""
-BLOCKERS = (
-    "draft",
-    "conflict",
-    "merge_state",
-    "checks_red",
-    "checks_running",
-    "checks_none",
-    "review1_missing",
-    "review1_defects",
-    "review2_missing",
-    "review2_defects",
-    "superseded",
-    "release",
-)
-"""What keeps a pull request from its merge, from its stored facts (module docstring): a draft, a conflict, a merge
-state GitHub has not computed for the current head and base (`merge_state`), the CI of the head (failed, still
-running, or no check at all), Review 1 and Review 2 (missing on the head, or with defects), the label or title
-"superseded", and a release pull request, which the hub never merges by itself."""
-NEXT = ("person", "author", "merge", "ci", "release")
+KINDS = (*shown.KINDS, shown.ALL)
 AGES = {"day": 24, "week": 24 * 7, "month": 24 * 30}
 """The filter `age` of the list's own filter bar: open for longer than this many hours (while the feature
 `pulls_age_filter` is off)."""
@@ -108,44 +76,23 @@ HOURS = {**AGES, **PAGE_AGES}
 SORTS = ("newest", "oldest", "changed", "state")
 NONE = "none"
 """`person=none`: the open pull requests without a responsible task."""
-
-_SHOWN = review_source.SHOWN
-SHOWN_JOIN: LiteralString = review_source.join()
-"""The tests of `review_source.SHOWN` once per row of `p` (`review_source.join`, the parameter `%(records)s`)."""
-RANK: LiteralString = (
-    "CASE WHEN p.draft THEN 1 WHEN p.mergeable = 'conflict' THEN 2 WHEN p.ci = 'failure' THEN 3 WHEN "
-    + _SHOWN["merge_ready"]
-    + " THEN 6 WHEN "
-    + _SHOWN["review1_on_head"]
-    + " AND "
-    + _SHOWN["review1_result"]
-    + " = 'no_defect' AND "
-    + _SHOWN["review2_on_head"]
-    + " AND "
-    + _SHOWN["review2_result"]
-    + " = 'no_defect' THEN 5 ELSE 4 END"
-)
-"""The position of the state of `p` in `STATES` (1-based), from the stored columns (module
-docstring) as a page shows them (`review_source.SHOWN` over `SHOWN_JOIN`): a run held only by rows of the source the
-switch `records_decide` does not count is no review, and the stored `merge_ready` with it."""
-PERSON: LiteralString = (
-    "coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = coalesce(tt.assignee_id, tt.owner_id)),"
-    " coalesce(tt.assignee_id, tt.owner_id))"
-)
-"""The responsible person of the task `tt`: `agent_hub.tasks.people.PERSON_SQL` over `tt` (a test keeps both equal)."""
+FORM = "2"
+"""`form` of a client that knows the present words (module docstring)."""
+STATES = (*shown.STATES, shown.REVIEW)
+"""The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
 _ORDERS: Mapping[str, tuple[LiteralString, LiteralString]] = {
-    "newest": ("o.created_at DESC, o.id DESC", "(o.created_at, o.id) < (a.created_at, a.id)"),
-    "oldest": ("o.created_at ASC, o.id ASC", "(o.created_at, o.id) > (a.created_at, a.id)"),
-    "changed": ("o.changed DESC, o.id DESC", "(o.changed, o.id) < (a.changed, a.id)"),
+    "newest": ("s.created_at DESC, s.pull_id DESC", "(s.created_at, s.pull_id) < (a.created_at, a.pull_id)"),
+    "oldest": ("s.created_at ASC, s.pull_id ASC", "(s.created_at, s.pull_id) > (a.created_at, a.pull_id)"),
+    "changed": ("s.changed_at DESC, s.pull_id DESC", "(s.changed_at, s.pull_id) < (a.changed_at, a.pull_id)"),
     "state": (
-        "o.rank ASC, o.created_at DESC, o.id DESC",
-        "(o.rank > a.rank OR (o.rank = a.rank AND (o.created_at, o.id) < (a.created_at, a.id)))",
+        "s.rank ASC, s.created_at DESC, s.pull_id DESC",
+        "(s.rank > a.rank OR (s.rank = a.rank AND (s.created_at, s.pull_id) < (a.created_at, a.pull_id)))",
     ),
 }
 """Per order the `ORDER BY` of the page and the keyset condition after the row `a` (`after`)."""
 
-KNOWN: LiteralString = "SELECT 1 FROM hub.core_pull WHERE id = %s AND org_id = %s"
+KNOWN: LiteralString = "SELECT 1 FROM hub.core_pull_shown WHERE pull_id = %s AND org_id = %s"
 
 
 @dataclass(frozen=True)
@@ -156,233 +103,183 @@ class Filter:
     repo: str | None = None
     """`owner/name` in lower case."""
     state: str | None = None
-    person: UUID | None = None
+    actor: str | None = None
+    """`next` of the query, one of `shown.NEXT`."""
     no_task: bool = False
     age: str | None = None
     sort: str = "newest"
     after: UUID | None = None
     limit: int | None = None
     """The rows of the page, 1 to `OPEN_ALL_MAX` (the route checks it); None: `OPEN_ALL_MAX`."""
+    former: bool = False
+    """The answer is for a client that knows the former words only (module docstring)."""
+
+    @property
+    def present(self) -> bool:
+        """It names a value only a client of the present form knows; so does the query `wg`, which the route checks."""
+        return self.kind == shown.ALL or self.state in shown.REVIEWS or self.actor is not None
+
+    def figure(self) -> tuple[str, str] | None:
+        """The name and key of the stored figure with exactly these filters, None where the hub keeps none (module
+        docstring). The key of `repo` is the ID of the repository, not its name here."""
+        chosen = [
+            (name, key)
+            for name, key in (
+                (shown.STATE, self.state),
+                (shown.ACTOR, self.actor),
+                (shown.REPO, self.repo),
+                (shown.NO_TASK, "" if self.no_task else None),
+            )
+            if key is not None
+        ]
+        if len(chosen) > 1 or (self.age is not None and self.older() == shown.ALL):
+            return None
+        return chosen[0] if chosen else (shown.OPEN, "")
+
+    def older(self) -> str:
+        """The age of the stored figures (`shown.AGES`) with the bound of `age`, `shown.ALL` without one."""
+        return next((name for name, hours in age.AGES.items() if hours == HOURS.get(self.age or "")), shown.ALL)
 
 
-@cache
-def _statement(
-    *, repo: bool, state: bool, person: bool, no_task: bool, age: bool, sort: str, after: bool
-) -> LiteralString:
-    """The one statement of the list (module docstring) for the filters that are set."""
-    order, keyset = _ORDERS[sort]
-    conditions: LiteralString = ""
-    if state:
-        conditions += " AND " + RANK + " = %(rank)s"
-    if age:
-        conditions += " AND p.created_at < %(now)s - make_interval(hours => %(hours)s)"
-    if person:
-        conditions += " AND (p.repo_id, p.number) IN (SELECT m.repo_id, m.number FROM mine m)"
-    if no_task:
-        conditions += " AND " + tasks.none_where("p")
-    entries = overview.ENTRIES.replace("{where}", "AND lower(s.name) = %(name)s" if repo else "")
-    mine: LiteralString = ", " + overview.mine_sql() if person else ""
-    after_rows: LiteralString = (
-        ", a AS (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
-        + RANK
-        + " AS rank FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-        + SHOWN_JOIN
-        + " WHERE p.id = %(after)s)"
-        if after
-        else ""
-    )
-    page_where: LiteralString = (" WHERE " + keyset) if after else ""
-    page_from: LiteralString = "open_rows o CROSS JOIN a" if after else "open_rows o"
+def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
+    """The condition on the counted rows of `hub.core_pull_shown` `s` for the filters that are set."""
+    conditions = scope.rows("s")
+    if found.kind != shown.ALL:
+        conditions += " AND s.release = %(release)s"
+    if found.repo is not None:
+        conditions += " AND s.repo_id = %(repo)s"
+    if found.state is not None:
+        conditions += " AND s.state = ANY(%(states)s)"
+    if found.actor is not None:
+        conditions += " AND s.next = %(actor)s"
+    if found.no_task:
+        conditions += " AND s.task_id IS NULL"
+    if found.age is not None:
+        conditions += " AND s.age_hours >= %(hours)s"
+    return " WHERE s.org_id = %(org)s AND s.counted" + conditions
+
+
+def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
+    """The one statement of a page (module docstring) for the filters that are set."""
+    order, keyset = _ORDERS[found.sort]
+    conditions = _conditions(found, scope)
+    source: LiteralString = "hub.core_pull_shown s"
+    if found.after is not None:
+        source += " JOIN hub.core_pull_shown a ON a.pull_id = %(after)s"
+        conditions += " AND " + keyset
     return (
-        "WITH "
-        + entries
-        + mine
-        + ", open_rows AS MATERIALIZED (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
-        + RANK
-        + " AS rank, h.review1_hidden, h.review2_hidden FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-        + SHOWN_JOIN
-        + " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
-        " AND p.state = 'open' AND p.release = %(release)s"
+        "SELECT s.pull_id, s.repo_id, s.number, p.title, p.author, p.base, s.release, s.created_at, p.updated_at,"
+        " s.changed_at, s.state, s.blockers, s.next, s.age_hours, s.task_id, s.wg_id, s.person_id, t.number,"
+        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END FROM (SELECT s.* FROM "
+        + source
         + conditions
-        + ")"
-        + after_rows
-        + ", page AS (SELECT o.id, o.changed, o.rank, o.review1_hidden, o.review2_hidden,"
-        " row_number() OVER (ORDER BY "
-        + order
-        + ") AS position FROM "
-        + page_from
-        + page_where
         + " ORDER BY "
         + order
-        + " LIMIT %(limit)s)"
-        " SELECT (SELECT count(*) FROM open_rows), (SELECT count(*) FROM entries e WHERE NOT e.current),"
-        " (SELECT count(*) FROM entries),"
-        " (SELECT coalesce(jsonb_agg(x.j ORDER BY x.position), '[]'::jsonb) FROM (SELECT o.position,"
-        " jsonb_build_object('id', p.id, 'repo', e.name, 'number', p.number, 'title', p.title, 'author', p.author,"
-        " 'draft', p.draft, 'base', p.base, 'release', p.release, 'created_at', p.created_at, 'updated_at',"
-        " p.updated_at, 'changed_at', o.changed, 'rank', o.rank, 'class', "
-        + _SHOWN["class"]
-        + ", 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current, 'ci', p.ci, 'review1_result', "
-        + _SHOWN["review1_result"]
-        + ", 'review1_on_head', "
-        + _SHOWN["review1_on_head"]
-        + ", 'review2_result', "
-        + _SHOWN["review2_result"]
-        + ", 'review2_on_head', "
-        + _SHOWN["review2_on_head"]
-        + ", 'work', (SELECT CASE WHEN n.wgs <@ %(readable)s::uuid[] THEN n.work ELSE n.outside END"
-        " FROM hub.core_pull_next n WHERE n.pull_id = p.id),"
-        " 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
-        " 'person', tp.person) AS j"
-        " FROM page o JOIN hub.core_pull p ON p.id = o.id"
-        " CROSS JOIN LATERAL (SELECT o.review1_hidden, o.review2_hidden) h JOIN entries e ON e.repo_id = p.repo_id"
-        + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
-        + " LEFT JOIN LATERAL (SELECT t.id AS rid) rt ON true"
-        " LEFT JOIN LATERAL (SELECT tt.wg_id, "
-        + PERSON
-        + " AS person FROM hub.task tt WHERE tt.id = rt.rid) tp ON true) x)"
+        + " LIMIT %(limit)s) s JOIN hub.core_pull p ON p.id = s.pull_id LEFT JOIN hub.task t ON t.id = s.task_id"
+        " ORDER BY " + order
     )
 
 
-def _time(value: str | None) -> str | None:
-    """A time as `jsonb_build_object` writes a `timestamptz`, in the format of the API."""
-    return None if value is None else format_time(datetime.fromisoformat(value))
-
-
-def blockers(item: Mapping[str, Any]) -> list[str]:
-    """Every stored fact of the row `item` that keeps it from its merge (`BLOCKERS`, module docstring)."""
-    found: list[str] = []
-    if item["draft"]:
-        found.append("draft")
-    if item["mergeable"] == "conflict":
-        found.append("conflict")
-    elif item["mergeable"] is None or not item["mergeable_current"]:
-        found.append("merge_state")
-    found += {"failure": ["checks_red"], "pending": ["checks_running"], "none": ["checks_none"]}.get(item["ci"], [])
-    if not item["ready"]:
-        for review in ("review1", "review2"):
-            if not item[f"{review}_on_head"] or item[f"{review}_result"] is None:
-                found.append(f"{review}_missing")
-            elif item[f"{review}_result"] != "no_defect":
-                found.append(f"{review}_defects")
-    if item["class"] == "superseded":
-        found.append("superseded")
-    if item["release"]:
-        found.append("release")
-    return found
-
-
-def _running(item: Mapping[str, Any]) -> bool:
-    """The checks of the head still run, or they passed and only GitHub's merge state for the current head and base is
-    not computed yet: nobody acts (module docstring, `next`)."""
-    if item["ci"] == "pending":
-        return True
-    return item["ci"] == "success" and (item["mergeable"] is None or not item["mergeable_current"])
-
-
-def _next(state: str, release: bool, person: str | None, *, running: bool = False) -> str:
-    """Who acts next (`NEXT`, module docstring)."""
-    if release:
-        return "release"
-    if state == "ready":
-        return "merge"
-    if state == "waiting" and running:
-        return "ci"
-    return "author" if person is None else "person"
-
-
-def _row(item: Mapping[str, Any], wgs: frozenset[str]) -> dict[str, Any]:
-    """One row of the answer from the values the statement read (module docstring)."""
-    state = STATES[int(item["rank"]) - 1]
-    visible = item["task_id"] is not None and item["task_wg"] in wgs
-    person = item["person"] if visible else None
+def _row(row: Sequence[Any], names: Mapping[str, str], wgs: frozenset[UUID]) -> dict[str, Any]:
+    """One row of the answer from the stored values (module docstring)."""
+    ident, repo, number, title, author, base, release, created, updated, changed, state, blockers, actor, *rest = row
+    hours, task, wg, person, task_number, work = rest
+    visible = task is not None and wg in wgs
     return {
-        "id": item["id"],
-        "repo": item["repo"],
-        "number": int(item["number"]),
-        "title": item["title"],
-        "author": item["author"],
-        "draft": item["draft"],
-        "base": item["base"],
-        "release": item["release"],
-        "created_at": _time(item["created_at"]),
-        "updated_at": _time(item["updated_at"]),
-        "changed_at": _time(item["changed_at"]),
+        "id": str(ident),
+        "repo": names[str(repo)],
+        "number": number,
+        "title": title,
+        "author": author,
+        "draft": state == "draft",
+        "base": base,
+        "release": release,
+        "created_at": format_time(created),
+        "updated_at": overview.time_of(updated),
+        "changed_at": format_time(changed),
         "state": state,
-        "blockers": blockers({**item, "ready": state == "ready"}),
-        "task": (
-            {"id": item["task_id"], "number": None if item["task_number"] is None else int(item["task_number"])}
-            if visible
-            else None
-        ),
-        "task_hidden": item["task_id"] is not None and not visible,
-        "person_id": person,
-        "next": _next(state, bool(item["release"]), person, running=_running(item)),
-        "work": item["work"],
+        "blockers": blockers,
+        "task": {"id": str(task), "number": task_number} if visible else None,
+        "task_hidden": task is not None and not visible,
+        "person_id": str(person) if visible else None,
+        "next": actor,
+        "age": age.name(hours),
+        "work": work,
     }
 
 
+def _former(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A row in the words of a client from before #4386 (module docstring): for the actors it does not know the one it
+    was told then, the responsible person, or the author where the caller sees none."""
+    state, actor = row["state"], row["next"]
+    if state in shown.REVIEWS:
+        state = shown.REVIEW
+    if actor in ("session", "hub"):
+        actor = "author" if row["person_id"] is None else "person"
+    return {**row, "state": state, "next": actor}
+
+
+def _total(connection: Connection, org_id: UUID, found: Filter, scope: shown.Scope, repo: str | None) -> int | None:
+    """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring)."""
+    figure = found.figure()
+    if figure is None:
+        return None
+    name, key = figure
+    figures = shown.read_figures(connection, org_id, scope, found.older())
+    return figures.get((found.kind, name, str(repo) if name == shown.REPO else key), 0)
+
+
 def open_all(
-    connection: Connection,
-    org_id: UUID,
-    user: UUID,
-    found: Filter,
-    *,
-    now: datetime,
-    records: bool = False,
+    connection: Connection, org_id: UUID, user: UUID, found: Filter, scope: shown.Scope = shown.WHOLE
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/pulls/open-all` (module docstring) for the caller `user` at the hub's time
-    `now`; `not_found` for a `repo` the setting does not name, `400 request_invalid` for an `after` that is no pull
-    request of the organization. `records` is the switch `records_decide` (`review_source.params`)."""
+    """The answer of `GET /v1/orgs/{org}/pulls/open-all` (module docstring) for the caller `user` and the pull requests
+    of `scope`; `not_found` for a `repo` the setting does not name, `400 request_invalid` for an `after` that is no pull
+    request of the organization, `409 client_outdated` for filters the former words cannot answer."""
+    if found.former and (found.present or found.figure() is None):
+        raise HubError("client_outdated")
     if found.after is not None and connection.execute(KNOWN, (found.after, org_id)).fetchone() is None:
         raise HubError("request_invalid", detail={"pointers": ["/after"]})
+    counted = shown.counted(connection, org_id)
+    entry = None if found.repo is None else counted.named(found.repo)
+    if found.repo is not None and entry is None:
+        raise HubError("not_found")
+    repo: str | None = None if entry is None else entry["id"]
     wgs = overview.readable(connection, org_id, user)
     size = OPEN_ALL_MAX if found.limit is None else found.limit
     params: dict[str, Any] = {
         "org": org_id,
-        "now": now,
-        "stale": overview.STALE_SECONDS,
         "release": found.kind == "release",
-        "limit": size + 1,
-        "name": found.repo,
+        "repo": repo,
+        "states": list(shown.REVIEWS) if found.state == shown.REVIEW else [found.state],
+        "actor": found.actor,
+        "hours": None if found.age is None else HOURS[found.age],
         "after": found.after,
         "readable": wgs,
-        **review_source.params(records),
+        "limit": size + 1,
+        **scope.params(),
     }
-    if found.state is not None:
-        params["rank"] = STATES.index(found.state) + 1
-    if found.age is not None:
-        params["hours"] = HOURS[found.age]
-    if found.person is not None:
-        # the person's open pull requests by their stored responsible task (`overview.mine_sql`)
-        params["tasks"] = overview.candidates(connection, org_id, found.person, wgs)
-    query = _statement(
-        repo=found.repo is not None,
-        state=found.state is not None,
-        person=found.person is not None,
-        no_task=found.no_task,
-        age=found.age is not None,
-        sort=found.sort,
-        after=found.after is not None,
-    )
-    # with a person the read runs without JIT and unprepared, as the person's reads of `overview` do (`overview.NO_JIT`,
-    # `overview._prepare`): the planner's estimate of one probe per task of the person passes `jit_above_cost`, and
-    # compiling took up to 2 s per request on one core (ADR-1191 V47)
-    filtered = found.person is not None
-    if filtered:
+    rows: list[Any] = []
+    total: int | None = None
+    if counted.known:
         connection.execute(overview.NO_JIT)
-    row = connection.execute(query, params, prepare=False if filtered else None).fetchone()
-    assert row is not None  # an aggregate without GROUP BY answers one row
-    total, uncounted, named, items = row
-    if found.repo is not None and named == 0:
-        raise HubError("not_found")
-    readable = frozenset(str(wg) for wg in wgs)
-    page = [_row(item, readable) for item in items[:size]]
-    more = len(items) > size
+        rows = connection.execute(_statement(found, scope), params, prepare=False).fetchall()
+        if entry is None or entry["current"]:  # the pull requests of any other repository are `uncounted`
+            total = _total(connection, org_id, found, scope, repo)
+    if total is None and found.former:
+        total = 0  # as before: nothing of what is asked for is counted, and `uncounted` says so
+    names = {one["id"]: one["name"] for one in counted.repos}
+    inside = [row for row in rows[:size] if str(row[1]) in names]
+    if len(inside) < len(rows[:size]):  # no writer leaves such a row (`shown.held`): an error, but the page answers
+        LOG.error("open-all of organization %s left out counted rows of repositories outside its setting", org_id)
+    page = [_row(row, names, frozenset(wgs)) for row in inside]
+    if found.former:
+        page = [_former(row) for row in page]
+    more = len(rows) > size
     return {
-        "total": int(total),
-        "uncounted": int(uncounted),
+        "total": total,
+        "uncounted": counted.uncounted,
         "pulls": page,
         "more": more,
-        "next": page[-1]["id"] if more else None,
+        "next": str(rows[size - 1][0]) if more else None,
+        "counted_at": overview.time_of(counted.counted_at),
     }

@@ -180,6 +180,10 @@ async def _row(data: Mapping[str, Any]) -> Operation:
             opened = None if key is None or blob is None else _open(key, found["id"], column, bytes(blob))
             if opened is not None:
                 found[column] = opened
+    # a row whose sealed result does not open (another key, or none yet) keeps its plain references: the device-only
+    # keys stay in the column, never in an `Operation`, the one form anything sent from here is made of (`DEVICE_ONLY`)
+    if isinstance(found.get("result"), Mapping):
+        found["result"] = stripped(found["result"])
     return Operation(**found)
 
 
@@ -202,10 +206,15 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id",)
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
-immutable ID of the repository of the head. The session's answer, the `operation.result` event and the sealed result
-never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know."""
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
+session's answer, the `operation.result` event and the sealed result
+never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
+rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
+sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
+result does not open, answered from its plain references), and a central executor's result in
+`central.operations.Executor`; only SQL on the plain column reads them."""
 
 
 def stripped(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -349,10 +358,10 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.commit": ("commit_sha", "parent_sha", "tree_sha", "files_changed", "merge_parent", "fork"),
     "github.rebase": (
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
-        "head_repo_id",
+        *("head_repo_id", "head_repo_id_kept"),
     ),
     # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`)
-    "github.push": ("sha", "fork", "head_repo_id"),
+    "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
@@ -453,6 +462,23 @@ async def commit_result(conn: AsyncConnection[Any], task_id: str, sha: str) -> d
     )
     row = await cur.fetchone()
     return None if row is None else dict(row[0])
+
+
+async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:
+    """The task's newest succeeded `github.get_pull_request` of the pull request **on this device** and the head it
+    showed (`REFERENCES`), one range of the index `operation_pull_state`; None without one. A read the hub hears nothing
+    of (`contexts.involvement`, `skipped`, for example while the hub kept no pull request outside the core repositories)
+    proves nothing there and is passed over."""
+    cur = await conn.execute(
+        "SELECT o.id::text, o.result->'head'->>'sha' FROM runner.operation o WHERE o.type = 'github.get_pull_request'"
+        " AND o.state = 'succeeded' AND lower(o.params->>'repo') = lower(%s) AND (o.params->>'number') = %s"
+        " AND o.task_id = %s AND o.result->'head'->>'sha' IS NOT NULL AND NOT EXISTS (SELECT 1"
+        " FROM runner.context_pr_involvement i WHERE i.operation_id = o.id AND i.state = 'skipped')"
+        " ORDER BY o.created_at DESC LIMIT 1",
+        (repo, str(number), task_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (str(row[0]), str(row[1]).lower())
 
 
 async def lock_session(conn: AsyncConnection[Any], session_id: str) -> None:

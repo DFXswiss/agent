@@ -32,7 +32,7 @@ REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 REVIEWED = "b" * 40
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
-ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID = (UUID(int=index) for index in range(1, 7))
+ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID, OPERATION = (UUID(int=index) for index in range(1, 8))
 ALL = Switches("dev", frozenset(features.FEATURES))
 """Every switch on: each kind is stored and decides (`records_decide`)."""
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
@@ -221,7 +221,16 @@ def test_a_visual_review_accepted_is_the_complete_record_the_store_takes(switche
     facts = visual_facts()
     answers, connection = connected({review_records.REPO: (REPO_ID,), review_records.PULL_HELD: (HEAD, True, False)})
     decision = review_records.decide_visual(
-        connection, "review.verdict", facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
+        connection,
+        "review.verdict",
+        facts,
+        switches=switches,
+        org=ORG,
+        wg=WG,
+        task=TASK,
+        session=SESSION,
+        operation=OPERATION,
+        now=NOW,
     )
     assert decision is not None
     assert (decision.reason, decision.accepted_as, review_records.refusal(decision)) == (None, outcome, None)
@@ -242,6 +251,7 @@ def test_a_visual_review_out_of_the_rules_is_refused_before_the_pull_request_is_
         wg=WG,
         task=TASK,
         session=SESSION,
+        operation=OPERATION,
         now=NOW,
     )
     assert decision is not None

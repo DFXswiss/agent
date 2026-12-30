@@ -181,10 +181,7 @@ describe('platform invitations', () => {
     fireEvent.click(await screen.findByTestId('platform-invites.item.menu.more'));
     fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
-      expect(screen.getAllByTestId('platform-invites.list.error').at(-1)).toHaveAttribute(
-        'data-code',
-        'invite_consumed',
-      ),
+      expect(screen.getByTestId('platform-invites.list.revoke-error')).toHaveAttribute('data-code', 'invite_consumed'),
     );
     const empty = await orgWorld();
     inviter(empty, true);
@@ -209,6 +206,10 @@ describe('platform invitations', () => {
     // neither still loading nor empty
     expect(screen.queryByTestId('lists.loading')).toBeNull();
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+    failing.client.on('GET /v1/platform/invites', () => ({ invites: [row('a')], next_before: null, total: 1 }));
+    fireEvent.click(screen.getByTestId('platform-invites.list.error.retry'));
+    expect(await screen.findAllByTestId('platform-invites.item')).toHaveLength(1);
+    expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
     cleanup();
     const empty = await orgWorld();
     inviter(empty, true);
@@ -265,10 +266,10 @@ describe('platform invitations', () => {
       expect(screen.getAllByTestId('platform-invites.item').map((node) => node.dataset.invite)).toEqual(['a', 'c']),
     );
     expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
-      '/v1/platform/invites?limit=100',
-      '/v1/platform/invites?before=c1&limit=100',
-      '/v1/platform/invites?limit=100',
-      '/v1/platform/invites?before=c1&limit=100',
+      '/v1/platform/invites?sort=newest&limit=100',
+      '/v1/platform/invites?sort=newest&before=c1&limit=100',
+      '/v1/platform/invites?sort=newest&limit=100',
+      '/v1/platform/invites?sort=newest&before=c1&limit=100',
     ]);
     expect(screen.queryByTestId('platform-invites.list.truncated')).toBeNull();
     // an old hub refuses the parameters: the whole list once more, cut at its cap
@@ -281,5 +282,84 @@ describe('platform invitations', () => {
     mount(old, at, '/platform/invites');
     await waitFor(() => expect(screen.getByTestId('platform-invites.list.truncated')).toBeVisible());
     expect(screen.getByTestId('platform-invites.list.truncated')).toHaveTextContent('only the newest invitations');
+  });
+
+  it('has the hub turn the order round and search by the ID, over the whole list', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    const rows = ['c', 'b', 'a'].map((id) => row(id));
+    w.client.on('GET /v1/platform/invites', (_body, target) => ({
+      invites: String(target).includes('sort=oldest') ? [...rows].reverse() : [...rows],
+      next_before: null,
+      total: rows.length,
+    }));
+    w.client.on('POST /v1/platform/invites/search', (body) => ({
+      invites: rows.filter((one) => one.invite_id.includes((body as { q: string }).q)),
+      next_before: null,
+    }));
+    const shown = () => screen.queryAllByTestId('platform-invites.item').map((node) => node.dataset.invite);
+    const targets = () => w.client.of('GET /v1/platform/invites').map((call) => call.target);
+    mount(w, all, '/platform/invites/all');
+    await waitFor(() => expect(shown()).toEqual(['c', 'b', 'a']));
+    const sort = screen.getByTestId('platform-invites.all.sort');
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    // the control stays while the hub is asked, and so does the focus on it
+    expect(screen.getByTestId('platform-invites.all.sort')).toBe(sort);
+    expect(shown()).toEqual([]);
+    await waitFor(() => expect(shown()).toEqual(['a', 'b', 'c']));
+    expect(screen.getByTestId('platform-invites.all.sort')).toBe(sort);
+    expect(screen.getByTestId('platform-invites.all.count')).toHaveTextContent('3 entries');
+    const search = screen.getByRole('searchbox', { name: 'Search by ID' });
+    // one read for what was typed, not one per letter
+    fireEvent.change(search, { target: { value: 'x' } });
+    fireEvent.change(search, { target: { value: ' b ' } });
+    await waitFor(() => expect(shown()).toEqual(['b']));
+    // the hub names no number of the hits, and the page counts none, though it read them all
+    expect(screen.queryByTestId('platform-invites.all.count')).toBeNull();
+    expect(targets()).toEqual([
+      '/v1/platform/invites?sort=newest&limit=100',
+      '/v1/platform/invites?sort=oldest&limit=100',
+    ]);
+    expect(w.client.of('POST /v1/platform/invites/search').map((call) => call.body)).toEqual([
+      { sort: 'oldest', q: 'b', limit: 100 },
+    ]);
+    // no hit is no empty list
+    fireEvent.change(search, { target: { value: 'none' } });
+    expect(await screen.findByTestId('platform-invites.all.none')).toBeVisible();
+    expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+  });
+
+  it('opens a saved search with one request, its text in the body', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    w.client.on('POST /v1/platform/invites/search', () => ({ invites: [row('b')], next_before: null }));
+    mount(w, all, '/platform/invites/all#q=b');
+    expect((await screen.findByTestId('platform-invites.item')).dataset.invite).toBe('b');
+    expect(w.client.of('POST /v1/platform/invites/search').map((call) => call.body)).toEqual([
+      { sort: 'newest', q: 'b', limit: 100 },
+    ]);
+    expect(w.client.of('GET /v1/platform/invites')).toEqual([]);
+    expect(await screen.findByRole('searchbox')).toHaveValue('b');
+  });
+
+  it('offers neither an order nor a search on a hub that knows none', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    w.client.on('GET /v1/platform/invites', (_body, target) => {
+      if (String(target).includes('sort=')) throw new HubError('request_invalid', 400);
+      return { invites: [row('b'), row('a')], next_before: null, total: 2 };
+    });
+    w.client.on('POST /v1/platform/invites/search', () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(w, all, '/platform/invites/all?sort=oldest#q=a');
+    await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(2));
+    expect(screen.queryByTestId('platform-invites.all.sort')).toBeNull();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
+    // the list as it is, never taken for the hits of the search
+    expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
+      '/v1/platform/invites?limit=100',
+    ]);
   });
 });

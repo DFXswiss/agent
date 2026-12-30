@@ -2,13 +2,14 @@
 // snapshots, one per slot of 30 minutes from their activation on; the hub answers every slot of the window as complete
 // (with its count), partial or missing (both without one), and the page draws only what the hub answers (rule E-58).
 //
-// - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?days=&person=` - for everyone (the total the page's
-//   table counts) or for one responsible person, within the workgroups the reader reads.
+// - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?days=&person=&wg=` - for everyone (the total the page's
+//   table counts) or for one responsible person in the chosen workgroup (without `wg` the default one).
 // - `historyChartData`: the points as the shared chart takes them: a partial or missing slot is null, so the line
 //   breaks there - never a zero and never a line across a gap.
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { readFor, setPerson } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The windows the hub answers, in days; 30 is the default. */
@@ -68,15 +69,17 @@ function point(value: unknown): HistoryPoint {
   return { at: when, open: open as number | null, state: state as PointState };
 }
 
-/** The address of the read of `org` for the window, the person and the age (`24h`, `3d`, `7d`, null for every age). */
+/** The address of the read of `org` for the window, the person in the workgroup `wg` (null: the default one) and the
+ *  age (`24h`, `3d`, `7d`, null for every age). */
 export function historyTarget(
   org: string,
   days: HistoryDays,
   person: string | null,
   age: string | null = null,
+  wg: string | null = null,
 ): string {
   const query = new URLSearchParams({ days: String(days) });
-  if (person !== null) query.set('person', person);
+  setPerson(query, person, wg);
   if (age !== null) query.set('age', age);
   return `/v1/orgs/${encodeURIComponent(org)}/pulls/open-history?${query.toString()}`;
 }
@@ -88,8 +91,9 @@ export async function loadOpenHistory(
   days: HistoryDays,
   person: string | null,
   age: string | null = null,
+  wg: string | null = null,
 ): Promise<OpenHistory> {
-  const body = await context.client.request('GET', historyTarget(org, days, person, age));
+  const body = await readFor(context, historyTarget(org, days, person, age, wg), person, 'counts');
   if (
     !isRecord(body) ||
     !isCount(body.slot_seconds) ||

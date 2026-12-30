@@ -318,7 +318,7 @@ grouping)."""
 
 PREPARED = False
 """The board's statements over the tasks of its topic are never prepared (`prepare=False`, as
-`agent_hub.pulls.overview._prepare`, `agent_hub.prflow.view.read` and `agent_hub.scheduler.reach`): PostgreSQL plans
+`agent_hub.pulls.read.PREPARE`, `agent_hub.prflow.view.read` and `agent_hub.scheduler.reach`): PostgreSQL plans
 them with the request's organization, topic and columns each time and never switches to a generic plan. psycopg
 prepares a statement at its fifth execution on a connection, and the generic plan guesses one task per topic: over a
 topic of 100,000 tasks the view's one read then took 726 ms instead of 45 ms and the count of a column's cards 2,466 ms

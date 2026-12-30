@@ -643,23 +643,33 @@ def _own_records(
 ) -> _Own:
     """The records `owner` uses for the own sessions besides the marked one (`access.own_serving`, ADR-1882) in the
     reviewer's request (`_access`): a free one serves on the devices that take such records and open it, and each keeps
-    the organization's away from those that take them unless the owner allows the crossing. One the hub's verdict does
-    not verify, one its provider refused and one that needs a login are no access, so they bar nothing."""
+    the organization's away from those devices unless the owner allows the crossing. It counts only on the kind of
+    devices the hub's verdict verifies it for (`verdict.where`), as in the walk; one that verifies nowhere, one its
+    provider refused and one that needs a login are no access, so they bar nothing."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - as in `_access`
-    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
+    from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415 - the same
 
-    mine = access.own_serving(connection, owner, kind, platform=_platform(connection), now=now)
-    every = frozenset(machine.id for machine in placed.machines) if mine else frozenset()
+    def serving(state: PlatformState | None) -> dict[UUID, UUID]:
+        found = access.own_serving(connection, owner, kind, platform=state, now=now)
+        return {release.id: release.owner for release in found}
+
+    alike: dict[Where, list[UUID]] = {}
+    for record, (_owner, where) in verdict.where(serving, _platform(connection), placed.kinds()).items():
+        alike.setdefault(where, []).append(record)
+    every = frozenset(machine.id for machine in placed.machines) if alike else frozenset()
     takers = shared.takes_own(connection, every) if every else set()
-    if not takers:
-        return _Own()
-    records, key = [release.id for release in mine], limits.own_key(owner, placed.family)
-    free, used_up = review2_fallback.judged(connection, records, None, key, model=model, now=now)
-    if free:
-        placed.add({opening.Opening(str(owner))}, OWN_RECORDS, without=every - takers)
-    if access.crosses(connection, owner, task):
-        return _Own(quota=used_up)
-    return _Own(quota=used_up, within=every - takers)
+    key, quota, barring = limits.own_key(owner, placed.family), False, set[str]()
+    for where, records in alike.items():
+        on = {machine.id for machine in placed.machines if machine.id in takers and where.on(machine.platform)}
+        if not on:
+            continue
+        free, used_up = review2_fallback.judged(connection, records, None, key, model=model, now=now)
+        if free:
+            placed.add({opening.Opening(str(owner))}, OWN_RECORDS, without=every - on)
+        quota, barring = quota or used_up, barring | on
+    if not barring or access.crosses(connection, owner, task):
+        return _Own(quota=quota)
+    return _Own(quota=quota, within=every - barring)
 
 
 def _holders(

@@ -426,7 +426,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every outdated VM of a workgroup with what holds it, `?vm=` one VM, `?kind=` its holds, the sessions that move along or the ones that continue without its state (§7.2)
   - Right: wg:read
 - Route: `/o/:org/w/:wg/settings/logs`
-  - Screen: every production log query of the workgroup (§12.8b)
+  - Screen: every production log query of the workgroup, newest or oldest first, with search and the filter by outcome, all the hub's (§12.8b)
   - Right: wg:read
 - Route: `/o/:org/w/:wg/settings/profiles`
   - Screen: every rights profile usable in the workgroup (§8.0)
@@ -548,13 +548,13 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every passkey of the account, newest first (§3.6)
   - Right: user
 - Route: `/settings/confirmations`
-  - Screen: every open confirmation of a step of the person (§8.3, ADR-1750; feature `step_confirmation`)
+  - Screen: every open confirmation of a step of the person, newest or oldest first, with search in the method, the route and the target (§8.3, ADR-1750; feature `step_confirmation`)
   - Right: user
 - Route: `/settings/agents`
   - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
   - Right: user
 - Route: `/settings/activity`
-  - Screen: every row of the account's audit, newest first (§8.3)
+  - Screen: every row of the account's audit, newest or oldest first (§8.3)
   - Right: user
 - Route: `/settings/preferences`
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
@@ -668,7 +668,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: platform invitations (§7.4)
   - Right: platform:inviter
 - Route: `/platform/invites/all`
-  - Screen: every platform invitation (§7.4)
+  - Screen: every platform invitation, newest or oldest first, with search by the ID (§7.4)
   - Right: platform:inviter
 - Route: `/platform/fleet`
   - Screen: the platform's devices and VMs: the figures and one row per device (§7.6)
@@ -4062,7 +4062,7 @@ Until the setting names a task no run can start, and the page says so.
   then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
   (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
   while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over
-  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list.
+  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list, whose list page has the same two orders.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4570,6 +4570,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The first ten members stand in the order of the column whose head was chosen, out of all of them; "Show all" leads to `/o/:org/members/all`, whose rows show the same facts and the same row menu, with a search by name and the orders of the heads.
   The link names the hub's number of the members (`GET /v1/orgs/{org}/members/count`), asked for only while there are more than ten; the members themselves come from the verified log.
   The ten newest invitations are asked for with `kind=user&state=current&limit=10`, and "Show all {n}" with the hub's total leads to `/o/:org/members/invites`; the orders of the heads are orders of the whole list there, which is read to its end while one is chosen.
+  A failed read of the figures is said above every member on `/o/:org/members/all`, whose rows come from the verified log, with "Try again".
+  Every list of invitations says why its read failed with "Try again"; the reason of a refused revocation is a line of its own without it, because reading the list again revokes nothing.
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
@@ -4672,6 +4674,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
+While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -4823,6 +4826,7 @@ The page
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
+The list page has the orders newest and oldest first and a search by the ID, both the hub's (§12.3c C4).
 
 ### 7.5 Org switcher
 
@@ -4852,7 +4856,7 @@ all still shown, in these places:
   **The free capacity** opens the card of the tiles, before every tile (contracts/changes/FLEET-FREE-CAPACITY.md): the hub's `free.pct` as "38.1% free" / "38,1 % frei" with a short bar whose fill is the free part.
   It always shows its one decimal place ("38.0% free"); with nothing free the bar is empty and the figure is red.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
-  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out, and so does the hub after an operator's change until its next build.
+  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; without `usable`, as an older hub answers, it is left out.
   On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2; ADR-3035 names the measured heights).
   The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
   It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
@@ -4875,7 +4879,9 @@ all still shown, in these places:
   An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
   Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
   The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
-  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  While the hub has no answer stored (before its first one, or when the stored one is gone), or the stored one misses a change of a device it would show, it refuses with `503 unavailable` and `Retry-After`.
+  That is no failure: the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  The list pages of the VMs and of the organizations of one device wait in the same way (`useBuiltRead`) and are read again every 15 s.
   An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
   A shown answer with a `built_at` no longer reads as live from the first failed read on, a `503` with `Retry-After` included and also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back.
   When the page is shown again after a pause, the shown answer with a `built_at` no longer reads as live at once, before the read that follows, and stays so while that read is slow or fails, until a current answer brings the live line back.
@@ -4963,6 +4969,8 @@ all still shown, in these places:
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its free capacity, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
+  Until the hub has answered the filter or the order just chosen, also after a failed read, the rows are marked as busy and "These devices still belong to the previous selection." / "Diese Geräte gehören noch zur vorherigen Auswahl." stands above them (`platform-fleet.devices.pending`), outside of the part marked as busy.
+  Without a row the list says that it is loading, never that no device matches, and after a failed read nothing beside the error.
   The page holds the first ten of the hub's order, the newest enrolment first until an order is chosen – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (the hub's `waiting_total`, no total of the page's own).
   Opened, it lists the at most ten devices of the hub's `waiting`, the oldest wait first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
@@ -4995,6 +5003,7 @@ all still shown, in these places:
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
   A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
+  Until the hub has answered the state just chosen, each group is marked as busy, names only how many VMs it has at all and shows none of the state before.
   The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen", beside the filter on one line (C2), leads there with the state.
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its free capacity.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
@@ -5759,6 +5768,8 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
+  The list page also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
+  Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
@@ -5770,7 +5781,9 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
   "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
+  The list page has the orders newest and oldest first and a search in the method, the route and the target of the step, both the hub's (§12.3c C4).
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
+  The list page has the orders newest and oldest first, both the hub's (§12.3c C4); it has no search, because no index holds the actions of an account.
 
 ### 8.4 Telegram (ADR-706)
 
@@ -6003,6 +6016,7 @@ the client shows nothing of this section and sends no `handling`.
   It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
   (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
   When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
+  It states no number of its rows: a VM stands with the rows of its sessions.
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
   View type of the UI health report:
@@ -7871,6 +7885,10 @@ A **list page** is a sub-page whose single purpose is one list.
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`): the log queries of a workgroup, the confirmations, the platform invitations and, by its order alone, the security activity.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
+    A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
+    A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
@@ -8151,6 +8169,7 @@ of them (`14-community.md` §4.2).
   per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
   The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
+  That page has the orders newest and oldest first, a search in the text of the queries and the filter "Outcome" / "Ergebnis" (running, successful, invalid query, error of the log store, timed out), all the hub's (§12.3c C4).
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

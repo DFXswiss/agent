@@ -122,7 +122,7 @@
   "open.history.freshness": "Stand alle 30 Min. · neuester {at} · seit {since}",
   "open.history.stale": "Der neueste Stand ist älter als eine Stunde: Der Hub hat seither keinen aufgenommen.",
   "open.history.gaps": "{count} von {total} Zeitfenstern ohne vollständige Zählung sind als Lücken gezeigt.",
-  "open.history.person-note": "Für die gewählte Person: die Pull Requests, deren verantwortlicher Task zu der Zeit ihr gehörte, in den Arbeitsgruppen, die du liest.",
+  "open.history.person-note": "Für die gewählte Person: die Pull Requests, deren verantwortlicher Task zu der Zeit ihr gehörte, in der gewählten Workgroup. Ist keine gewählt, gilt die Standard-Workgroup.",
   "open.all.search": "Repository suchen",
   "setting.title": "Übersicht offener Pull Requests",
   "setting.intro": "Die Repositories der Seite «Offene Pull Requests», in ihrer Reihenfolge. Der Hub liest sie bei GitHub und hält ihre Zahlen aktuell.",
@@ -192,6 +192,6 @@
   "open.repo.uncounted": "Der Agent hat keinen aktuellen Stand dieses Repositorys und zeigt darum keinen Pull Request.",
   "open.person": "Verantwortliche Person",
   "open.person.mine": "Meine",
-  "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört und in einer Workgroup steht, die du lesen kannst.",
+  "open.person.hint": "Gezählt wird ein Pull Request, wenn sein verantwortlicher Task der gewählten Person gehört und in der gewählten Workgroup steht. Ist keine gewählt, gilt die Standard-Workgroup.",
   "open.repo.capped": "Nur die neuesten {count} offenen Pull Requests sind geladen; die Reihenfolge gilt für diese."
 }

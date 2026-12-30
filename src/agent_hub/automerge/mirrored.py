@@ -334,11 +334,10 @@ class Mirrored:
             # a list without a status that counts says that none was lost, which only the ledger proves
             counted = any(derive.counts_as_check("status", item.context) for item in head.checks.statuses)
             return found if counted and self._entered(head.checks) else None
-        if path.endswith("/check-runs"):
-            # the hub's own displays alone prove no check, and a missing one shows in no count (ADR-3794)
-            proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered(head.checks))
-            return found if proven else None
-        return found or None
+        # the check runs: without `flows` the head answers no workflow runs (`heldchecks.Head.answer`). The hub's own
+        # displays alone prove no check, and a missing one shows in no count (ADR-3794)
+        proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered(head.checks))
+        return found if proven else None
 
     @staticmethod
     def _entered(checks: ci.HeadChecks) -> bool:

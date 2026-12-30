@@ -1,4 +1,6 @@
 {
   "repos": [{ "repo": "example-org/app", "open": 1 }],
-  "uncounted": 0
+  "uncounted": 0,
+  "figures": null,
+  "counted_at": null
 }

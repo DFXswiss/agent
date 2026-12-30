@@ -63,9 +63,11 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   reads it only before a further write of a request and in its looks at the merge queue, never after a refusal
   (`executor._record`, KONZEPT E-93).
 - **Why GitHub refused** (ADR-1660 section 4, addendum of 2026-12-29): every answer that is GitHub's refusal of the
-  merge call or of the enqueue - also a moved base, which stays `unclear` - carries GitHub's HTTP status and one class
-  of `CAUSES` by GitHub's own words (`refusal_cause`, `enqueue_cause`) in `Written.status` and `Written.cause`, which
-  the executor keeps in the request's audit row. GitHub's text is never kept, and no decision reads either.
+  merge call or of the enqueue - also a moved base, which stays `unclear`, and a `4xx` of the sent enqueue mutation
+  that is no rate limit, which stays `enqueued` with `unclear` (`WriterError.status`) - carries GitHub's HTTP status
+  and one class of `CAUSES` by GitHub's own words (`refusal_cause`, `enqueue_cause`) in `Written.status` and
+  `Written.cause`, which the executor keeps in the request's audit row. GitHub's text is never kept, and no decision
+  reads either.
 
 - **The organization's scope** (ADR-1778): the writer acts only for the organization whose installation the provider
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
@@ -222,11 +224,14 @@ assert TIMEOUT_SECONDS < ANSWER_SECONDS
 
 class WriterError(Exception):
     """A read of the writer failed: its `code` (`http_<status>`, `timeout`, `unreachable`, `invalid_answer`,
-    `rate_limited`), never a body, a header or a token."""
+    `rate_limited`), never a body, a header or a token; where GitHub refused the call (`_graphql`: a `4xx` that is no
+    rate limit and no `401`) also its HTTP `status` and the class of its words (`cause`, `refusal_cause`)."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, status: int | None = None, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.status = status
+        self.cause = cause
 
 
 class TokenRefused(WriterError):
@@ -409,7 +414,11 @@ class AppWriter:
         except httpx.TransportError:
             raise WriterError("unreachable") from None
         if answer.status_code != 200:
-            raise WriterError(f"http_{answer.status_code}")
+            code, status = f"http_{answer.status_code}", answer.status_code
+            if 400 <= status < 500 and status != 401 and not _rate_limited(answer):  # GitHub's refusal of the call
+                cause = refusal_cause(status, _json_or_empty(answer).get("message"))
+                raise WriterError(code, status=status, cause=cause)
+            raise WriterError(code)
         found = _json(answer)
         errors = found.get("errors")
         if isinstance(errors, list) and any(
@@ -613,8 +622,8 @@ class AppWriter:
             done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, scope)
         except TokenRefused:
             raise  # not sent: no answer GitHub may hold
-        except WriterError:
-            return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)
+        except WriterError as error:  # sent: GitHub may hold it (module docstring); a refusal keeps what it said
+            return Written("enqueued", code="unclear", status=error.status, cause=error.cause)
         classed = enqueue_class(done)
         if classed == ENQUEUED_CLASS:
             return Written("enqueued")
@@ -779,8 +788,16 @@ def _merge_signs(body: Mapping[str, Any]) -> bool:
     return any(isinstance(body.get(name), str) and SHA.fullmatch(body[name]) for name in ("sha", "merge_commit_sha"))
 
 
+RATE_LIMIT_STATUSES = frozenset({403, 429})
+"""The statuses GitHub answers its primary or secondary rate limit with."""
+
+
 def _rate_limited(answer: httpx.Response) -> bool:
-    """A `403` of GitHub's primary or secondary rate limit, which refuses nothing about the merge."""
+    """A `403` or `429` of GitHub's primary or secondary rate limit, which refuses nothing about the merge. Any other
+    status - a `422` that refuses the enqueue, say - is GitHub's answer to the call whatever its headers tell of the
+    quota, so it keeps its status and cause (Review 2 of #4445 at 3f45d4e5, finding 5)."""
+    if answer.status_code not in RATE_LIMIT_STATUSES:
+        return False
     return answer.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in answer.headers
 
 

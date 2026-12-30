@@ -9,6 +9,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `review` | `repo`, `sha`, `number`? | `first`: the defect-free Review 1 of the head (`records`, `record`, `unread`) |
 | `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
+| `joined` | `key` | `check_id` of the check the runner knows under the key, else None: it never starts one |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -118,6 +119,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
      shorter; a check the life ended is `timed_out` with the reason `lifetime` (never retried by the hub's schedule);
      the summary and timeline take at most the hub's `finalize_seconds`; a deletion that is not confirmed is logged
      `runner.alert run_vm_cleanup_pending` and repeated by the sweep. One command per VM as before.
+- **joined** (ADR-4463): what a `check` with this `key` would join, and never a new check. The controller asks it when
+  the answer to the start of a check an admin released past the review rule was lost: that release allows one execution,
+  so it sends `check` for the key once and only asks from then on. Where the area knows no such check - it ended longer
+  than `KEEP_S` ago, or the runner restarted - it answers `check_id` None and closes the key (`closed`): a `check` of it
+  that arrives late is refused `key_closed`, so the answer stays true.
 - **report** (ADR-691): one state of one check for the page of the head on agent.dfx.swiss - an event `ci.check` of
   the owner's workgroup, task and session with `ref` = `run` (the head as the controller follows it; `head` names its
   `repo`, `number` and `sha`), sealed and signed like every event of this device (`emit`). The controller names the
@@ -668,6 +674,9 @@ class Area:
     _keys: dict[str, tuple[asyncio.Lock, int]] = field(default_factory=dict)
     """Key -> the lock a `check` of it holds while it is decided and the number of `check` calls that hold or wait for
     it (`check`)."""
+    closed: dict[str, float] = field(default_factory=dict)
+    """Key -> when `joined` answered that nothing runs or ran under it (`clock`, kept `keep_s`): no `check` of it starts
+    one after that answer. In memory: a restart of the runner ends every call that could still arrive."""
     app_login: str | None = None
     """`<slug>[bot]` of the app "DFX Agent" the controller named (`app`); None until it did."""
     pulls: Any = None
@@ -704,6 +713,7 @@ class Area:
             "review": self.review,
             "capacity": self.capacity,
             "check": self.check,
+            "joined": self.joined,
             "result": self.result,
             "cancel": self.cancel,
             "audit": self.audit,
@@ -725,15 +735,18 @@ class Area:
     async def hub_starts(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The open starts of checks, the members' and the hub's own, and as `automatic` the hub's own alone
         (`ci.starts.HubStarts.open`), None from a hub that does not list them apart, and as `reruns` the members'
-        reruns of ended checks and as `session_reruns` the sessions', none from a hub that knows none; `unknown_op`
-        while the device is not enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub
+        reruns of ended checks, as `session_reruns` the sessions', as `past_review` the admins' starts past the
+        review rule and as `poll_only` the other starts the hub refused before ADR-4463, none from a hub that
+        knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
+        when the hub did not answer. `action`: whether the hub
         offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
         (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
         found = await self.starts.open(fresh=body.get("fresh") is True)
         lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
-        return {**lists, "session_reruns": self.starts.session_reruns, "action": self.starts.on}
+        apart = {"session_reruns": self.starts.session_reruns, "past_review": self.starts.past_review}
+        return {**lists, **apart, "poll_only": self.starts.poll_only, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
@@ -869,6 +882,7 @@ class Area:
         for ident, found in list(self.checks.items()):
             if found.ended_at is not None and now - found.ended_at >= self.keep_s:
                 del self.checks[ident]
+        self.closed = {key: at for key, at in self.closed.items() if now - at < self.keep_s}
 
     def _check_of(self, body: Mapping[str, Any]) -> Check:
         ident = body.get("check_id")
@@ -901,6 +915,27 @@ class Area:
         # the key is reserved across the awaited look at the archive: a second `check` of it (a controller that asks
         # again before the first answer) waits and then joins the check, so it is never started twice
         return await self._locked(key, lambda: self._check(key, owner, spec, spool / archive, facts, url=url))
+
+    async def joined(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The check a `check` with this key would join (module docstring, **joined**), under the key's lock: a `check`
+        still being decided is waited for."""
+        key = body.get("key")
+        if not isinstance(key, str) or KEY.fullmatch(key) is None:
+            raise LinkRefused("request_invalid")
+
+        async def look() -> Mapping[str, Any]:
+            found = self._kept(key)
+            if found is None:
+                self.closed[key] = self.clock()
+                return {"check_id": None}
+            return {"check_id": found.check_id, "cpus": found.spec.cpus}
+
+        return await self._locked(key, look)
+
+    def _kept(self, key: str) -> Check | None:
+        """The check of the key a new call joins: one that runs or ran, but none the controller superseded or stopped
+        (`NOT_JOINED`)."""
+        return next((it for it in self.checks.values() if it.key == key and it.cancel not in NOT_JOINED), None)
 
     async def _locked(self, key: str, work: Callable[[], Awaitable[Mapping[str, Any]]]) -> Mapping[str, Any]:
         """`work` while it holds the key (`check`, `build`): a second call of the key waits and then joins."""
@@ -1059,10 +1094,11 @@ class Area:
         self._prune()
         # a restarted controller asks again for a check that runs or ran; one it superseded is wanted again (the head
         # or the base's definition came back) and runs anew, and so does one it stopped (`NOT_JOINED`)
-        kept = (found for found in self.checks.values() if found.key == key and found.cancel not in NOT_JOINED)
-        joined = next(kept, None)
+        joined = self._kept(key)
         if joined is not None:
             return {"check_id": joined.check_id, "cpus": joined.spec.cpus}
+        if key in self.closed:
+            raise LinkRefused("key_closed")
         if not await bulkio.run(path.is_file):
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, head_env(head))

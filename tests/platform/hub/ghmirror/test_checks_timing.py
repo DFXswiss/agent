@@ -40,7 +40,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, projector, rebuild, runs, store
+from agent_hub.ghmirror import checkstore, ci, displays, projector, rebuild, runs, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import (
@@ -286,6 +286,7 @@ def test_every_statement_of_s4_reads_by_its_index_and_answers_for_its_owner(
     _store_plans(writer, SMALL)
     _consumer_plans(writer, MIDDLE_REPO, MIDDLE_SHA)
     _consumer_plans(writer, 1, f"{WORST:040x}")
+    _displays_plans(writer)
     _unheld_answers(writer)
     with writer.transaction(force_rollback=True):
         _rollup_answers(writer)
@@ -304,6 +305,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _store(writer)
     _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
     _consumer(writer, 1, f"{WORST:040x}", "worst")
+    _displays(writer)
     _unheld(writer)
     _rollup(writer)
     _pull_runs(writer)
@@ -436,6 +438,33 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
         _each_call(f"{_name(ci, statement)} {label}", functools.partial(_fetch, writer, statement, params))
     checks = functools.partial(ci.head_checks, writer, repository_id, OWNER, sha, NOW, enabled=True)
     _each_call(f"ci.head_checks {label}", checks)
+
+
+def _displays_plans(writer: psycopg.Connection[Any]) -> dict[str, dict[str, Any]]:
+    """`displays.HEAD`, which the answer of one pull request reads (ADR-3794), by its indexes on the middle and the
+    worst commit; the parameters of each. On the worst it reads its bound of runs and of statuses."""
+    asked = {}
+    for label, repository_id, sha in (("middle", MIDDLE_REPO, MIDDLE_SHA), ("worst", 1, f"{WORST:040x}")):
+        named = "SELECT full_name FROM hub.gh_repo WHERE id = %s AND owner = %s"
+        row = writer.execute(named, (repository_id, OWNER)).fetchone()
+        assert row is not None
+        params = {"name": row[0], "sha": sha, "limit": displays.MAX_ROWS + 1}
+        indexes = ("gh_position_pkey", "gh_repo_full_name", "gh_sync_reason_head", "gh_check_run_head", "gh_status_sha")
+        _uses(writer, displays.HEAD, params, *indexes)
+        found = writer.execute(displays.HEAD, params).fetchone()
+        assert found is not None
+        assert (len(found[3]) > displays.MAX_ROWS) is (label == "worst")
+        assert max(len(found[3]), len(found[4])) <= displays.MAX_ROWS + 1
+        asked[label] = params
+    return asked
+
+
+def _displays(writer: psycopg.Connection[Any]) -> None:
+    """The statement and the whole read timed on both commits."""
+    for label, params in _displays_plans(writer).items():
+        _each_call(f"displays.HEAD {label}", functools.partial(_fetch, writer, displays.HEAD, params))
+        whole = functools.partial(displays.of_head, writer, params["name"], params["sha"], (), CURRENT)
+        _each_call(f"displays.of_head {label}", whole)
 
 
 def _unheld_of(writer: psycopg.Connection[Any], params: tuple[int, str, str]) -> object:

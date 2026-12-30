@@ -360,6 +360,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pull_record", ORG_ROWS, append_only=True),
     # the comparisons of a new head with the head a review record names (ADR-2930), after the record (foreign key)
     TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
+    # when a verdict that waits for an observation of the hub first came (ADR-4405)
+    TableRule("pull_record_wait", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),
@@ -581,8 +583,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch the rows above are counted against (ADR-695, addendum of
     # 2026-12-29, 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Carried
-    # with the rows above so a restored hub keeps its proofs: a push the backup missed makes the next delivery begin a
-    # new line, which ends them, as a lost delivery does on the live hub; without these rows no proof would count
+    # with the rows above so a restored hub keeps its proofs: a push the backup missed puts the line in doubt with the
+    # next delivery until the hub's read confirms the head (20261229214500_core_default_head_confirmed), as a lost
+    # delivery does on the live hub; without these rows no proof would count
     # (`hub.core_head_chain`: no current line, no base), so leaving them out would only fail closed
     TableRule("core_default_head", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
@@ -922,8 +925,33 @@ EXCLUDED: Mapping[str, str] = {
         " trigger of subscription_usage fills them again from the restored rows"
     ),
     "core_pull_next": (
-        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        "the next step of every open pull request as a hub from before core_pull_shown held it writes and reads it"
+        " (migration 20261228113748_core_pull_next), derived: the job coordinator.next_steps works it out again"
+    ),
+    "core_pull_shown": (
+        "what a list shows of every open pull request, its next step included (migration"
+        " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
+        " again within seconds"
+    ),
+    "core_pull_counted": (
+        "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "core_pull_figure": (
+        "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " coordinator.next_steps counts them again within seconds"
+    ),
+    "core_pull_open_slot": (
+        "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
+        " hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_point": (
+        "the points of that chart per workgroup and person (migration 20261229140500_pull_figures), derived: the"
+        " restored hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_window": (
+        "what that chart says beside its line (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " pulls.open_history works it out again from the restored snapshots"
     ),
     "core_pull_acts": (
         "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
@@ -1223,6 +1251,14 @@ EXCLUDED: Mapping[str, str] = {
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
     ),
+    "list_total": (
+        "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
+        " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"
+        " and its job workgroups.list_totals counts them"
+    ),
+    "list_total_due": (
+        "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
@@ -1263,7 +1299,16 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
+    {
+        "github_delivery",
+        "github_delivery_raw",
+        "prompt_route_start",
+        "hub_start",
+        "gh_pull_event",
+        "gh_redelivery",
+        "core_pull_open_slot",
+        "core_pull_open_point",
+    }
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

@@ -562,7 +562,14 @@ class RunUsageBody(Strict):
     delta: UsageDelta
     cost_basis: Literal["provider", "list_price", "subscription_equivalent"]
     access_origin: Literal["own", "operator", "platform"]
+    subscription_id: Uuid7 | None = None
+    """The subscription record that served the requests (only towards a hub with `subscriptions.run_usage_records`)."""
     at: Time
+
+    @model_validator(mode="after")
+    def _optional_not_null(self) -> RunUsageBody:
+        _absent_not_null(self, ("subscription_id",))
+        return self
 
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}

@@ -35,7 +35,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import executor
+from agent_hub.merging import executor, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -457,10 +457,19 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
         # the bases of every organization (a writer without an organization limit) and of the writer's ready one
-        "executor._BASES": (executor._BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None}),
+        "executor._BASES": (
+            executor._BASES,
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None},
+        ),
         "executor._BASES (ready organization)": (
             executor._BASES,
             {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": [str(org)]},
+        ),
+        # the bases of the requests that wait for the hub's facts (`executor._settle_waiting`); the same over a backlog
+        # of 300,000 queued requests in `test_waiting_timing.py`
+        "executor._WAITING_BASES": (
+            executor._WAITING_BASES,
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck},
         ),
         "executor._OLDEST (queued)": (
             executor._OLDEST,
@@ -470,6 +479,19 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._OLDEST,
             {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
+        "executor._OLDEST_WAITING": (
+            executor._OLDEST_WAITING,
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
+        ),
+        # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
+        # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before
+        # the person's next own merge (`requests._end_refused`, `requests.gives_way`) and the mark of the new request
+        # (`requests._HIDES`), each of a live request of `VOLUME` or `JOB_VOLUME`, rolled back each call
+        "requests._STOPPED_END": (requests._STOPPED_END, (now, now, org, "dfxswiss/front-api", 7)),
+        "requests._REFUSED_WAITING": (requests._REFUSED_WAITING, (org, "dfxswiss/front-api", 7)),
+        "requests._GIVES_WAY": (requests._GIVES_WAY, (MEASURED_REQUEST,)),
+        "requests._REFUSED_NOW": (requests._REFUSED_NOW, ("act_refused", "act_refused", now, now, MEASURED_REQUEST)),
+        "requests._HIDES": (requests._HIDES, (now, MEASURED_REQUEST)),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
         # the same read with the review columns, while the switch `records_decide` is on
         "mergepolicy.engine._ROW_RECORDED": (merge_engine._ROW_RECORDED, (MEASURED_REQUEST,)),

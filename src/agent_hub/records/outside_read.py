@@ -49,6 +49,17 @@ A Ready the writer carried out without GitHub naming the head it marked (`outsid
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
 that read, and the writer decides it from them, as `prflow.ready` does with the reader's head.
 
+**The head** (ADR-4405). The facts name GitHub's head, and `WRITE` takes it into the row by the rules of
+`agent_hub.records.outside.MOVED`: a push of another account, GitHub's own update of a branch or a merge published
+another way names no registration, and the row would keep the old head for good. No verdict, start or other request
+asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
+reads this schedule makes anyway (`agent_hub.operations.review_records`), and the head a session's read named leaves
+`updated_at` and puts `head_at` aside (`outside.ASIDE`), so that move makes no row due, on this hub or the one before.
+The hub's own read of a head puts the time of the newest registration back into `head_at` and names its own time in
+`head_moved_at`.
+The hub before ADR-4405 writes `facts` and `read_at` alone; both versions' reads that showed a head stand against every
+older read (`outside._OBSERVED`), and one that failed or showed none stands against nothing.
+
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
 trigger).
@@ -88,6 +99,8 @@ PENDING_SECONDS = 300.0
 within five minutes, not half an hour."""
 RECHECK_SECONDS = 7 * 86400.0
 """How long the hub reads a closed row or one `OUT_OF_SCOPE` again every `QUIET_SECONDS` after its last change."""
+NEW_SECONDS = 300.0
+"""How long a new row may stay unread before it counts as one the hub does not read (`readable`)."""
 PER_PASS = 5
 """The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
 HOUR_MAX = 360
@@ -152,7 +165,8 @@ _BUSY: LiteralString = (
 `RECENT_SECONDS`), or whose head, records or facts changed within `RECENT_SECONDS` (module docstring, "The read
 budget")."""
 WRITE: LiteralString = (
-    "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    "UPDATE hub.pull_record_pull p SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
+    f" {outside.SEEN_SET},"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
     " CASE WHEN " + _SETTLED + " THEN 'infinity'::timestamptz ELSE %(now)s + %(slow)s::interval END"
     " WHEN " + _BUSY + " THEN %(now)s + %(fast)s::interval"
@@ -161,13 +175,14 @@ WRITE: LiteralString = (
     " ready_outcome = CASE WHEN ready_outcome = 'unconfirmed' AND ready_operation = %(asked)s"
     " AND %(facts)s::jsonb IS NOT NULL THEN 'compare' ELSE ready_outcome END,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
-    " THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
+    f" OR {outside.MOVED} THEN %(now)s ELSE updated_at END WHERE id = %(id)s"
 )
 """The read of one row by its primary key: its state (kept when the read names none), its facts, the read's time and
 the time of the next read (module docstring, "The read budget", the old values of the row: a closed row or one
 `OUT_OF_SCOPE` is never busy, `_SETTLED` never again, else `_BUSY` or pending checks sooner); `updated_at` moves only
-with a change. A Ready `UNCONFIRMED` before the read started (`asked`, its operation as `DUE` named it) becomes
-`COMPARE` when the read named facts."""
+with a change. The head the facts name becomes the row's (`outside.SEEN_SET`), so a head that moved without a
+registration of the platform stays behind no longer than the next read. A Ready `UNCONFIRMED` before the read started
+(`asked`, its operation as `DUE` named it) becomes `COMPARE` when the read named facts."""
 
 
 class Budget:
@@ -370,12 +385,25 @@ def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:
         return list(connection.execute(DUE, params).fetchall())
 
 
-def write_params(row: Any, state: str | None, facts: dict[str, Any] | None, now: datetime) -> dict[str, Any]:
-    """The parameters of `WRITE` for one row `DUE` named and its read."""
+def readable(pull: outside.Held, now: datetime) -> bool:
+    """Whether the hub's reader reads the row: not one `OUT_OF_SCOPE` or merged, and not one it never read although it
+    had `NEW_SECONDS` for it (a hub without a client, or an organization the installation does not belong to)."""
+    if pull.state in (OUT_OF_SCOPE, "merged"):
+        return False
+    return pull.read_at is not None or pull.created_at > now - timedelta(seconds=NEW_SECONDS)
+
+
+def write_params(
+    row: Any, state: str | None, facts: dict[str, Any] | None, now: datetime, *, began: datetime | None = None
+) -> dict[str, Any]:
+    """The parameters of `WRITE` for one row `DUE` named and its read, which `began` before GitHub was asked (`now`
+    without it)."""
     return {
         "id": row[0],
         "state": state,
         "facts": None if facts is None else Jsonb(facts),
+        "seen": None if facts is None else facts["head_sha"],
+        "began": now if began is None else began,
         "now": now,
         "recent": now - timedelta(seconds=RECENT_SECONDS),
         "fast": timedelta(seconds=READ_SECONDS),
@@ -400,7 +428,8 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
     rows = _due(context, scope, now, limit)
     for row in rows:
         budget.spend(now)
+        began = context.clock()
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
         with transaction(context.pool) as connection:
-            connection.execute(WRITE, write_params(row, state, facts, context.clock()))
+            connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
     return len(rows)

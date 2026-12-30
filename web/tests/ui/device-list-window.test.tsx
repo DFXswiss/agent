@@ -159,7 +159,7 @@ describe('every device', () => {
   });
 
   it('says why the hub answers no list, neither that it loads nor that there is no device', async () => {
-    const { w } = await world('bob');
+    const { w, dev1 } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
       throw new HubError('forbidden', 403);
     });
@@ -167,6 +167,10 @@ describe('every device', () => {
     expect(await screen.findByTestId('devices.error')).toHaveAttribute('data-code', 'forbidden');
     expect(screen.queryByTestId('devices.loading')).toBeNull();
     expect(screen.queryByTestId('devices.empty')).toBeNull();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubDevice(dev1)], next_before: null }));
+    fireEvent.click(screen.getByTestId('devices.error.retry'));
+    await waitFor(() => expect(listed()).toContain(dev1));
+    expect(screen.queryByTestId('devices.error')).toBeNull();
   });
 
   it('removes a retired device from the organization once the admin confirms it', async () => {
@@ -290,6 +294,9 @@ describe('the open device invitations', () => {
     expect(await screen.findByTestId('devices.invites.error')).toHaveAttribute('data-code', 'forbidden');
     expect(screen.queryByTestId('lists.loading')).toBeNull();
     expect(screen.queryByTestId('devices.invites.empty')).toBeNull();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => ({ invites: [], next_before: null, total: 0 }));
+    fireEvent.click(screen.getByTestId('devices.invites.error.retry'));
+    expect(await screen.findByTestId('devices.invites.empty')).toBeVisible();
   });
 
   it('is closed to a member who is no admin, and asks for nothing', async () => {

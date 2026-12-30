@@ -6,13 +6,15 @@ each with their stored deliveries, of which those of the newest twice `FOLLOWED`
 entries of the light checks that wait for good.
 
 Measured, each call and never an average: a page of the open pull requests (`_PAGE`), the runs without a check run of a
-page (`_NEW`), the check runs to follow (`_OPEN`, by `core_run_check_open`), the check run of an unclear creation
+page (`_NEW`), the core repositories (`_REPOS`), the check runs to follow (`_OPEN`, by `core_run_check_open`), the late
+ends in a window of the check runs (`_WINDOW`, `_LATE`, by the primary key), the check run of an unclear creation
 (`checkrun.ORPHAN`), the entries of the App that no row names (`_STRAY`), and the store of what GitHub shows
 (`_KEEP`)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -25,6 +27,7 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.prflow.test_cistatus_timing import CLOSED, ORG, PULLS, RUNS, SEEDED, SHA, _each_call, _seed
 from tests.platform.hub.quiet import quiet
 
+Fetched = Callable[[str, dict[str, Any]], list[Any]]
 FOLLOWED = 500
 """Check runs that say their run goes: more than run at once in all core repositories together."""
 WAITING = 50_000
@@ -88,6 +91,26 @@ def _shown(owner: psycopg.Connection[Any], repo: Any, clock: FixedClock) -> None
     )
 
 
+def _late_windows(owner: psycopg.Connection[Any], repo: Any, now: datetime, fetched: Fetched) -> None:
+    """The two statements of a window of late ends, the first one with a late end for each of its check runs."""
+    owner.execute(
+        "UPDATE hub.core_run_check SET failure = 'no_end', conclusion = 'cancelled' WHERE state = 'completed'"
+        " AND run_id <= %s",
+        (runchecks.LATE_SCAN * 10 + 1,),
+    )
+    owner.execute("ANALYZE hub.core_run_check")
+    for label, run in (("first", 10), ("middle", (PULLS + CLOSED) * 5)):  # the first check run is of the run 11
+        window = {"repo": repo, "run": run, "limit": runchecks.LATE_SCAN, "now": now}
+        assert fetched(runchecks._WINDOW, window) == [(repo, run + (runchecks.LATE_SCAN - 1) * 10 + 1)]
+        for statement in (runchecks._WINDOW, runchecks._LATE):
+            plan = " ".join(str(row[0]) for row in owner.execute("EXPLAIN " + statement, window).fetchall())
+            assert "core_run_check_pkey" in plan
+        _each_call(f"end of the {label} window", lambda window=window: fetched(runchecks._WINDOW, window))  # type: ignore[misc]
+        # every check run of the first window waits for its late end, the worst there is
+        assert len(fetched(runchecks._LATE, window)) == (runchecks.LATE_SCAN if label == "first" else 0)
+        _each_call(f"late ends of the {label} window", lambda window=window: fetched(runchecks._LATE, window))  # type: ignore[misc]
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_job_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -115,11 +138,15 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         assert len(fetched(runchecks._NEW, asked)) == runchecks.PAGE * (RUNS - 1)  # one of each head has its own
         _each_call(f"runs of the {label} page", lambda asked=asked: fetched(runchecks._NEW, asked))  # type: ignore[misc]
 
-    due = {"now": now, "silent": now, "limit": runchecks.PAGE}
+    [(listed, _org, _name)] = fetched(runchecks._REPOS, {})
+    _each_call("the core repositories", lambda: fetched(runchecks._REPOS, {}))
+    due = {"repos": [listed], "now": now, "silent": now, "limit": runchecks.PAGE}
     assert len(fetched(runchecks._OPEN, due)) == runchecks.PAGE
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + runchecks._OPEN, due).fetchall())
     assert "core_run_check_open" in plan
     _each_call("check runs to follow", lambda: fetched(runchecks._OPEN, due))
+
+    _late_windows(owner, repo, now, fetched)
 
     orphan = {"repository": 70, "owner": "invented-org", "sha": f"{7:040x}", "name": "ci", "repo": repo}
     orphan |= {"app": display.app()[0], "ended": True, "run": 71, "attempt": 1, "conclusion": "success"}

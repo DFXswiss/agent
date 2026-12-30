@@ -941,27 +941,42 @@ def _with_own(
     now: datetime,
 ) -> Subscriptions:
     """`found` with the records the owner uses for the own sessions besides the marked one (module docstring), on the
-    devices that take them; there the organizations' records count only for a session that may cross. A marked record
-    that serves no session (not `serves`) counts for nothing beside them. One statement without such a record."""
+    devices that take them and on whose kind each verifies (`verdict.where`, as `_judged`); there the organizations'
+    records count only for a session that may cross. A marked record that serves no session (not `serves`) counts for
+    nothing beside them. A view (no `devices`) judges the devices the organization's sessions run on. One statement
+    without such a record."""
     from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+    from agent_hub.subscriptions import shared, verdict  # noqa: PLC0415 - its imports reach the scheduler
 
     person = UUID(str(asked.owner))
-    held = access.own_serving(connection, person, walk.own_kind, platform=asked.platform, now=now)
-    takers = shared.takes_own(connection, devices) if held and devices else set()
-    if not held or (not takers if devices is not None else not shared.own_startable(connection, asked.org)):
+    if not shared.own_used(connection, [person], (walk.own_kind,)):
         return found
-    mine = tuple((str(release.id), str(release.owner)) for release in held)
+    judged = shared.session_devices(connection, asked.org) if devices is None else devices
+    takers = shared.takes_own(connection, judged) if judged else set()
+    if not takers:
+        return found
+    on = _on_platform(connection, takers) if asked.platform is not None else set[str]()
+
+    def serving(state: PlatformState | None) -> dict[str, str]:
+        given = access.own_serving(connection, person, walk.own_kind, platform=state, now=now)
+        return {str(release.id): str(release.owner) for release in given}
+
+    held = verdict.where(serving, asked.platform, {device in on for device in takers})
+    if not held:
+        return found
+    mine = tuple((name, owner) for name, (owner, _at) in held.items())
     crosses = _crosses(connection, asked.owner, task=asked.task, session=asked.session)
     own = found.own if serves else None
     if devices is None:
         beside = found.released if crosses else ()
         return replace(found, released=tuple(dict.fromkeys([*mine, *beside])), own=own)
-    ids, everywhere = frozenset(record for record, _owner in mine), frozenset(record for record, _ in found.released)
-    served = {}
+    by_kind = {kind: frozenset(name for name, (_owner, at) in held.items() if at.on(kind)) for kind in (True, False)}
+    everywhere = frozenset(record for record, _ in found.released)
+    served: dict[str, frozenset[str]] = {}
     for device in devices:
         others = everywhere if found.served is None else found.served.get(device, frozenset())
-        served[device] = others if device not in takers else ids | others if crosses else ids
+        ids = by_kind[device in on] if device in takers else frozenset[str]()
+        served[device] = ids if ids and not crosses else ids | others
     return replace(found, released=tuple(dict.fromkeys([*mine, *found.released])), own=own, served=served)
 
 

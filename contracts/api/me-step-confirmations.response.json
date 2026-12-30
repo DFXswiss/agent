@@ -23,7 +23,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 10001,
-      "description": "only with `limit` or `before`: every open confirmation, whatever the cursor; counted up to 10001, which means that many or more"
+      "description": "only in an answer to a page (`limit`, `before` or `sort`) (LISTS-VIEWS): every open confirmation, whatever the cursor; counted up to 10001, which means that many or more"
     }
   },
   "required": [

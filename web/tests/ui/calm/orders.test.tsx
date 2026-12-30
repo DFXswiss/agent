@@ -17,8 +17,8 @@ interface Read {
   readonly failed: boolean;
 }
 
-function Page({ read, loadMore }: { readonly read: Read; readonly loadMore: () => void }) {
-  useWholeList(SORTS, { ...read, loadMore });
+function Page(props: { readonly read: Read; readonly loadMore: () => void; readonly also?: boolean }) {
+  useWholeList(SORTS, { ...props.read, loadMore: props.loadMore }, props.also);
   return null;
 }
 
@@ -48,5 +48,16 @@ describe('the orders of a list page', () => {
     view.rerender(at({ ...idle, failed: true }));
     view.rerender(at({ ...idle, hasMore: false }));
     expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads on in the first order as well while the caller needs the whole list', () => {
+    const loadMore = vi.fn();
+    const read = { hasMore: true, loading: false, failed: false };
+    render(
+      <MemoryRouter initialEntries={['/page']}>
+        <Page read={read} loadMore={loadMore} also />
+      </MemoryRouter>,
+    );
+    expect(loadMore).toHaveBeenCalledTimes(1);
   });
 });

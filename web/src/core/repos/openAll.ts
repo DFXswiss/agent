@@ -2,25 +2,34 @@
 // order of 2026-12-22; contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all`, the full list of
 // the one page "Pull Requests" while the feature `pulls_one_page` is on.
 //
-// - `loadOpenAll`: one page of the feature or the release pull requests with the hub's filters and order; the hub
-//   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
-//   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
+// - `loadOpenAll`: one page of the feature or the release pull requests with the hub's filters and order; `total` is the
+//   hub's stored figure for exactly these filters, null for a set of filters it keeps none for (ADR-1516 section 13),
+//   and `uncounted` names the repositories it holds no current read of. Each row carries the hub's state, blockers,
+//   responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
 //   the one before - the rows the end of the list asked for. With the answer of the pages before (`held`) only the ones
 //   that follow it are read; every other read of the page reads all of them anew. The total and the next page are those
 //   of the last page read.
+// - The query `form` asks the hub for the states, actors and totals below; a client from before #4386 sends none and
+//   gets its former words. A hub from before does not know the parameter and refuses it (`400 request_invalid`): the
+//   page is then asked for once more without it, and its one state `review` is read as it is - but only where that hub
+//   means the same pull requests by the query (`formerlyKnown`); else the read fails and no wider list is shown.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { FORM, setPerson, unknownParameter } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
 export const KINDS = ['feature', 'release'] as const;
 export type OpenKind = (typeof KINDS)[number];
-/** The states of a row in the order `sort=state` orders them (ADR-1516 section 10). */
-export const STATES = ['draft', 'conflict', 'red', 'review', 'waiting', 'ready'] as const;
-export type OpenState = (typeof STATES)[number];
+/** The states of a row in the order `sort=state` orders them (ADR-1516 sections 10 and 13). */
+export const STATES = ['draft', 'conflict', 'red', 'review_defects', 'review_missing', 'waiting', 'ready'] as const;
+/** The former state of both `review_defects` and `review_missing`: the filter of a kept address, which the hub answers
+ *  with both, and the state of a row of a hub from before they were split. */
+export const REVIEW = 'review';
+export type OpenState = (typeof STATES)[number] | typeof REVIEW;
 /** What keeps a pull request from its merge, as the hub names it. */
 export const BLOCKERS = [
   'draft',
@@ -38,7 +47,7 @@ export const BLOCKERS = [
 ] as const;
 export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
-export const NEXT = ['person', 'author', 'merge', 'ci', 'release'] as const;
+export const NEXT = ['session', 'person', 'author', 'merge', 'ci', 'hub', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
 /** Which state of its next step holds (ADR-3368): `idle` says that nothing works on the pull request, `hidden` that its
  *  task lies in a workgroup the reader does not read. */
@@ -160,14 +169,16 @@ export interface OpenAllQuery {
   readonly state?: string;
   /** A user ID, `NO_TASK`, or absent. */
   readonly person?: string | null;
+  /** The workgroup the person's pull requests are of (null or absent: the default one); it goes only with a person. */
+  readonly wg?: string | null;
   readonly age?: string;
   readonly sort?: string;
 }
 
-/** The answer of one or more pages: every row read, the hub's total of the whole list, the repositories without a
- *  current read and the `after` of the next page (null on the last). */
+/** The answer of one or more pages: every row read, the hub's total of the whole list (null where it keeps none), the
+ *  repositories without a current read and the `after` of the next page (null on the last). */
 export interface OpenAll {
-  readonly total: number;
+  readonly total: number | null;
   readonly uncounted: number;
   readonly pulls: readonly OpenAllPull[];
   readonly next: string | null;
@@ -234,7 +245,7 @@ function pull(value: unknown): OpenAllPull {
     !isText(value.created_at) ||
     !isText(value.updated_at) ||
     !isText(value.changed_at) ||
-    !oneOf(STATES, value.state) ||
+    !oneOf<OpenState>([...STATES, REVIEW], value.state) ||
     !Array.isArray(value.blockers) ||
     !value.blockers.every((blocker: unknown) => oneOf(BLOCKERS, blocker)) ||
     typeof value.task_hidden !== 'boolean' ||
@@ -274,11 +285,20 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
     const value = query[name];
     if (value !== undefined && value !== '') found.set(name, value);
   }
-  if (query.person !== undefined && query.person !== null && query.person !== '') found.set('person', query.person);
+  if (query.person === NO_TASK) found.set('person', NO_TASK);
+  else if (query.person !== undefined && query.person !== '') setPerson(found, query.person, query.wg ?? null);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
   if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);
   return found;
+}
+
+/** Whether a hub from before `form` can answer exactly `query`. It has one state for both states of a review, and lists a
+ *  person's pull requests over every workgroup the reader reads: either would be a wider list under the same filter. */
+function formerlyKnown(query: OpenAllQuery): boolean {
+  const ofPerson = query.person !== undefined && query.person !== null && query.person !== '';
+  if (ofPerson && query.person !== NO_TASK) return false;
+  return query.state !== 'review_defects' && query.state !== 'review_missing';
 }
 
 /** One page of the list after the pull request `after` (null: the first page). */
@@ -289,12 +309,18 @@ export async function loadOpenAll(
   after: string | null,
   limit: number | null = null,
 ): Promise<OpenAll> {
-  const search = openAllQuery(query, after, limit).toString();
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
-  const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
+  const search = openAllQuery(query, after, limit);
+  search.set('form', FORM);
+  const body = await context.client.request('GET', `${route}?${search.toString()}`).catch((error: unknown) => {
+    if (!unknownParameter(error)) throw error;
+    if (!formerlyKnown(query)) invalid();
+    const former = openAllQuery(query, after, limit).toString();
+    return context.client.request('GET', former === '' ? route : `${route}?${former}`);
+  });
   if (
     !isRecord(body) ||
-    !isCount(body.total) ||
+    !(body.total === null || isCount(body.total)) ||
     !isCount(body.uncounted) ||
     !Array.isArray(body.pulls) ||
     typeof body.more !== 'boolean' ||

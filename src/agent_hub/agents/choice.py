@@ -299,7 +299,8 @@ class Access:
     """Those that have it through the operator's pool (`shared.Release.pooled`): it serves a platform device alone."""
     yields: frozenset[str] = frozenset()
     """The devices on which an own login gives way to another record of its account (`opening.yields_on`), and those
-    that do not take the records of the own sessions, where such a one is no own access."""
+    that do not take the records of the own sessions or on whose kind its record does not verify, where such a one is no
+    own access."""
     where: Where = ANYWHERE
     """The kinds of devices its record verifies on (`_where`)."""
     login: bool = True
@@ -911,8 +912,10 @@ def _own(
         item = Access(program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields)
         if not yields or seen.on(item):
             held.append(item)
-    untaken = frozenset(device.id for device in seen.devices if OWN_RECORDS not in device.opens)
-    held += [replace(item, yields=untaken) for item in mine]
+    untaken = {device.id for device in seen.devices if OWN_RECORDS not in device.opens}
+    for item in mine:
+        unverified = {device.id for device in seen.devices if not item.where.on(device.platform)}
+        held.append(replace(item, yields=frozenset(untaken | unverified)))
     asks = [(item.record, asked.user, SUBSCRIPTIONS[item.program], item.needs is None) for item in held]
     readings = readings_for(connection, asks)
     return [replace(item, reading=readings.get(item.record)) for item in held]

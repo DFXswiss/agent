@@ -52,12 +52,13 @@ const COUNTS = {
   ],
   total: 1234,
   uncounted: 1,
+  counted_at: null,
 };
 
 /** The setting of `count` repositories, each counted, as the hub answers it. */
 function long(count: number) {
   const repos = Array.from({ length: count }, (_, index) => ({ repo: `example-org/r${index}`, open: index }));
-  return { repos, total: repos.reduce((sum, repo) => sum + repo.open, 0), uncounted: 0 };
+  return { repos, total: repos.reduce((sum, repo) => sum + repo.open, 0), uncounted: 0, counted_at: null };
 }
 
 const PAGES = [
@@ -220,6 +221,7 @@ describe('the page "Open pull requests"', () => {
               repos_total: 1,
               total: null,
               uncounted: 1,
+              counted_at: null,
             });
         }),
     );
@@ -236,7 +238,7 @@ describe('the page "Open pull requests"', () => {
 
   it('names a setting without a repository instead of an empty table', async () => {
     const t = await taskWorld();
-    serveCounts(t, () => ({ repos: [], total: null, uncounted: 0 }));
+    serveCounts(t, () => ({ repos: [], total: null, uncounted: 0, counted_at: null }));
     mount(t, PAGES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.empty')).toHaveTextContent('No repository is set');
     expect(screen.queryByTestId('open-pulls.table')).toBeNull();
@@ -258,11 +260,23 @@ describe('the page "Open pull requests"', () => {
           return new Promise((resolve, reject) => {
             release = () =>
               succeeds
-                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 })
+                ? resolve({
+                    repos: [{ repo: 'example-org/old', open: 1 }],
+                    repos_total: 1,
+                    total: 1,
+                    uncounted: 0,
+                    counted_at: null,
+                  })
                 : reject(new HubError('unavailable', 503));
           });
         }
-        return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
+        return {
+          repos: [{ repo: 'example-org/new', open: 2 }],
+          repos_total: 1,
+          total: 2,
+          uncounted: 0,
+          counted_at: null,
+        };
       });
       mount(t, PAGES, `/o/${t.org}/pulls`);
       await waitFor(() => expect(release).not.toBeNull());
@@ -319,13 +333,25 @@ describe('the page "Open pull requests"', () => {
       oldCalls += 1;
       return new Promise((resolve) => {
         release = () =>
-          resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 });
+          resolve({
+            repos: [{ repo: 'example-org/old', open: 1 }],
+            repos_total: 1,
+            total: 1,
+            uncounted: 0,
+            counted_at: null,
+          });
       });
     });
     let newCalls = 0;
     t.client.on(`GET /v1/orgs/${other}/pulls/open-counts`, () => {
       newCalls += 1;
-      return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
+      return {
+        repos: [{ repo: 'example-org/new', open: 2 }],
+        repos_total: 1,
+        total: 2,
+        uncounted: 0,
+        counted_at: null,
+      };
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
@@ -413,6 +439,7 @@ describe('the page "Open pull requests"', () => {
       ],
       total: 7,
       uncounted: 1,
+      counted_at: null,
     };
     serveCounts(t, () => mixed);
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -486,7 +513,7 @@ describe('the page "Open pull requests"', () => {
 
   it('names a repository without an owner as plain text on both pages, because it has no page of its own', async () => {
     const t = await taskWorld();
-    serveCounts(t, () => ({ repos: [{ repo: 'noslash', open: 2 }], total: 2, uncounted: 0 }));
+    serveCounts(t, () => ({ repos: [{ repo: 'noslash', open: 2 }], total: 2, uncounted: 0, counted_at: null }));
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     const table = await screen.findByTestId('open-pulls.table');
     expect(within(table).getByTestId('open-pulls.name')).toHaveTextContent(/^noslash$/);
@@ -860,7 +887,12 @@ describe('one entry "Pull Requests"', () => {
 
   it("opens a repository's open pull requests inside the Agent, in pages with the way back", async () => {
     const t = await taskWorld();
-    serveCounts(t, () => ({ repos: [{ repo: 'Example-Org/App', open: 55 }], total: 55, uncounted: 0 }));
+    serveCounts(t, () => ({
+      repos: [{ repo: 'Example-Org/App', open: 55 }],
+      total: 55,
+      uncounted: 0,
+      counted_at: null,
+    }));
     const list = serveList(t, 'Example-Org/App');
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     const link = await screen.findByRole('link', { name: 'Open pull requests of Example-Org/App' });
@@ -1189,6 +1221,7 @@ describe('the filter by responsible person', () => {
         repos_total: 2,
         total: app + lib,
         uncounted: 0,
+        counted_at: null,
       };
     });
     return reads;
@@ -1266,19 +1299,20 @@ describe('the filter by responsible person', () => {
           pulls: Array.from({ length: 50 }, (_, index) => openPull(60 - index)),
           more: true,
           next: 11,
+          counted_at: null,
         };
       }
-      return { repo: 'example-org/app', open: 51, pulls: [openPull(3)], more: false, next: null };
+      return { repo: 'example-org/app', open: 51, pulls: [openPull(3)], more: false, next: null, counted_at: null };
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=${ada}`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.repo.row')).toHaveLength(50));
-    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}`]);
+    expect(reads).toEqual([`repo=example-org%2Fapp&person=${ada}&form=2`]);
     expect(screen.getByRole('combobox', { name: 'Responsible person' })).toHaveValue(ada);
     expect(screen.getByTestId('open-pulls.repo.back')).toHaveAttribute('href', `/o/${t.org}/pulls?person=${ada}`);
     readOn('open-pulls.repo.rows');
     await waitFor(() => expect(screen.getByTestId('open-pulls.repo.rows')).toHaveAttribute('data-total', '51'));
     expect(router.state.location.search).toBe(`?person=${ada}&pages=2`);
-    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}`);
+    expect(reads.at(-1)).toBe(`repo=example-org%2Fapp&after=11&person=${ada}&form=2`);
     // "All" through the shell's filter bar: the same pages, read without a person
     fireEvent.change(screen.getByRole('combobox', { name: 'Responsible person' }), { target: { value: '' } });
     await waitFor(() => expect(reads.at(-1)).toBe('repo=example-org%2Fapp&after=11'));
