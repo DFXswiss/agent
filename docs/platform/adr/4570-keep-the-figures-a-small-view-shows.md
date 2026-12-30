@@ -43,8 +43,9 @@ Status: Accepted (2026-12-30), on the decision of that day of the person who ord
 ## Consequences
 
 - A shown figure is up to about 70 s old while the job keeps up; `at` says when it was computed.
-- 20 people every 10 s are 120 a minute.
-  Above that number of members a row is renewed less often, and above about 600 it would pass the five minutes; the constants then have to grow with the measured time of a person.
+- The 10 s begin when a pass has ended.
+  A person took about 26 ms with 120 subscriptions and eight days of use (`test_subscription_overview_timing.py`, 2026-12-30), so a pass over 20 people takes about 1.6 s with its pauses, and about 100 people are computed a minute.
+  Above that number of members a row is renewed less often, and above about 500 it would pass the five minutes; the constants then have to grow with the measured time of a person.
 - The summary itself is still computed when a request asks for it, a deviation from E-101 from before this change that it neither adds to nor repairs.
 - The table is derived: no export carries it, and the job's first passes fill it.
 
