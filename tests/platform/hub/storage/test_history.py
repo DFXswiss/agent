@@ -128,9 +128,11 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
             assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
-    # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05)
+    # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05; who
+    # leads the CI controller, ADR-1316 P11a)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
     assert hub_wide == {
+        "ci_controller",
         "community_member",
         "community_moderator",
         "community_request",
