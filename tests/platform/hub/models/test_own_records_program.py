@@ -5,12 +5,13 @@ either program and only where a device of the workgroup takes such records."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import choice, combinations, review2_fallback
+from agent_hub.agents import choice, combinations, review2_fallback, review_child
 from agent_hub.device.features import OWN_RECORDS
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED
@@ -232,15 +233,16 @@ def test_a_device_behind_a_relay_with_an_older_executor_takes_no_part(keys: Keys
 
 def _refused_on_platform_devices(monkeypatch: pytest.MonkeyPatch, record: str) -> None:
     """The verdict of `record` is good without the platform state alone: it serves on no platform device."""
-    judge = verdict.of_records
+    read = verdict.where
 
-    def judged(connection: Any, held: Any, state: Any, **options: Any) -> dict[UUID, str]:
-        found = dict(judge(connection, held, state, **options))
-        if state is not None and UUID(record) in found:
-            found[UUID(record)] = "author_not_writer"
-        return found
+    def where(verified: Any, platform: Any, kinds: Any) -> dict[Any, Any]:
+        found = read(verified, platform, kinds)
+        return {
+            key: (item, verdict.Where(there=False) if str(getattr(item, "record", "")) == record else on)
+            for key, (item, on) in found.items()
+        }
 
-    monkeypatch.setattr(verdict, "of_records", judged)
+    monkeypatch.setattr(verdict, "where", where)
 
 
 @both
@@ -314,8 +316,16 @@ def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platfo
     """Review 2 of #4449: the verdict with the platform state alone would pass it over."""
     _task, session, ops = _reviewer(keys, monkeypatch)
     keys.bill.platform(keys.device)
+    keys.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", keys.org, keys.issuer.id)
     own = _used(keys, SECOND, 0)
-    _refused_on_platform_devices(monkeypatch, own)
+    judge, state = verdict.of_records, SimpleNamespace(operator_subscribed=lambda _org: False)
+
+    def judged(connection: Any, held: Any, platform: Any, **options: Any) -> dict[UUID, str]:
+        found = judge(connection, held, None if platform is state else platform, **options)
+        return found if platform is not state else {**found, UUID(own): verdict.UNVERIFIABLE}
+
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
+    monkeypatch.setattr(verdict, "of_records", judged)
     child = _child(keys, ops, session)
     assert _model(keys, child) == ASTRA
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)

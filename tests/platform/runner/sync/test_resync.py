@@ -307,7 +307,7 @@ def test_a_retry_waits_for_the_commit_whose_answer_was_lost(harness: Harness) ->
                 assert not retry.done()
             assert await retry
             async with env.pool.connection() as conn:
-                kept = await (await conn.execute("SELECT seq FROM runner.outbox")).fetchall()
+                kept = await (await conn.execute("SELECT origin_seq FROM runner.outbox")).fetchall()
             assert (len(kept), await position(env)) == (2, 1)
 
     run(body)

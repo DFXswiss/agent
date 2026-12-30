@@ -230,7 +230,8 @@ def test_the_hub_learns_which_subscription_served_a_run(store_dsn: str, takes: b
     one, which the order does not name. An older hub refuses the field, and the platform key is no subscription."""
     made = scene(store_dsn)
     record = "01a269d0-0000-7000-8000-0000000000a1"
-    ordered = access_order(source=source, **({} if source == "own" else {"subscription_id": record}))
+    named: dict[str, Any] = {} if source == "own" else {"subscription_id": record}
+    ordered = access_order(source=source, **named)
     resolver: Any = made.relay.resolver
     resolver.answers[SESSION] = families.Secret("SECRETMARKER", {"owner_id": OWNER, "record_id": record})
 
@@ -241,6 +242,7 @@ def test_the_hub_learns_which_subscription_served_a_run(store_dsn: str, takes: b
             await made.relay.run_pass(state)
             [found] = made.relay.book._served.values()
             assert found.record_id is None  # the run itself is never told
+            assert found.run_access is not None
             meter = made.placed.meters[PLACEMENT]
             assert meter.begin(MODEL, NOW) is None
             meter.finish(MODEL, found.run_access, usage())
