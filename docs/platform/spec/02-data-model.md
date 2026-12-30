@@ -1794,7 +1794,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
-    Never deleted (E-66); every overwrite of the five tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
+    Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
@@ -1810,6 +1810,13 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
+- Table: `measuring_night` (migration `20261230102058_measuring_nights`)
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL
+  - Keys: UNIQUE (`repo_id`, `night`); index (`repo_id`) WHERE `closed_at` IS NULL; index (`org_id`, `night` DESC, `id` DESC) WHERE `reason` IS NOT NULL
+  - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
+    The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
+    `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
+    After an outage of the hub at most the last 30 nights are named.
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL

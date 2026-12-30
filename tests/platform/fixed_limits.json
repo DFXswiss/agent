@@ -6303,6 +6303,7 @@
    "/oneOf/1/properties/changes/maxItems": "page"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
    "/properties/runs/maxItems": "page",

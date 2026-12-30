@@ -80,6 +80,7 @@ Status: Accepted (2026-11-22)
     - `pr_link_state`, `pr_link_figure`, `pr_link_task_total` → **contexts**: the stored state, age class and person of each linked pull request, the figures of a workgroup's links and the number of links of a task's list (contracts/changes/PULLS-LINK-STATES.md).
     - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
     - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
+    - `measuring_night` → **measuring**: per measured repository and night, whether it passed without a measuring run and the reason (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
   The values of `operator`, `hardware`, `host` and `entry` are not checked either.

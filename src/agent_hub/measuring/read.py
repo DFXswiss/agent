@@ -1,4 +1,5 @@
-"""The measuring runs of an organization as its members read them (ADR-2852), the newest first."""
+"""The measuring runs of an organization as its members read them (ADR-2852), and the nights without one, the newest
+first."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.measuring import store
 
 PAGE = 10
-"""The runs of one answer."""
+"""The runs of one answer, and its nights."""
 
 _COLUMNS = (
     "id",
@@ -39,12 +40,30 @@ _RUNS = (
     " ORDER BY m.created_at DESC, m.id DESC"
 )
 """One page of runs with the counts of their VMs and rows; `before` is the last run of the page before."""
+_NIGHTS = (
+    "SELECT n.id, r.full_name, r.alias, n.night, n.reason FROM (SELECT * FROM hub.measuring_night"
+    " WHERE org_id = %(org)s AND reason IS NOT NULL AND (%(before)s::uuid IS NULL OR (night, id) <"
+    " (SELECT night, id FROM hub.measuring_night WHERE org_id = %(org)s AND id = %(before)s))"
+    " ORDER BY night DESC, id DESC LIMIT %(limit)s) n JOIN hub.core_repo r ON r.id = n.repo_id"
+    " ORDER BY n.night DESC, n.id DESC"
+)
+"""One page of the nights without a run (`agent_hub.measuring.nights`); `before` as for the runs."""
 
 
 def runs(connection: store.Connection, org_id: UUID, before: UUID | None) -> tuple[list[dict[str, Any]], str | None]:
     """One page of runs, and the `before` of the next one, None on the last."""
     rows = connection.execute(_RUNS, {"org": org_id, "before": before, "limit": PAGE + 1}).fetchall()
     found = [_described(row) for row in rows[:PAGE]]
+    return found, found[-1]["id"] if len(rows) > PAGE else None
+
+
+def nights(connection: store.Connection, org_id: UUID, before: UUID | None) -> tuple[list[dict[str, Any]], str | None]:
+    """One page of the nights without a run, and the `nights_before` of the next one, None on the last."""
+    rows = connection.execute(_NIGHTS, {"org": org_id, "before": before, "limit": PAGE + 1}).fetchall()
+    found = [
+        {"id": str(ident), "repo": repo, "alias": alias, "night": night.isoformat(), "reason": reason}
+        for ident, repo, alias, night, reason in rows[:PAGE]
+    ]
     return found, found[-1]["id"] if len(rows) > PAGE else None
 
 
