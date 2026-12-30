@@ -52,7 +52,7 @@ SELECT {V7}, %(org)s, {V7}, 'dfxswiss/expired', n, 'e-' || n, repeat('a', 40), '
   %(now)s, %(now)s FROM generate_series(1, 20) n;
 INSERT INTO hub.merge_request ({_COLUMNS}, merge_sha, created_at, updated_at, ended_at)
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/ended', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
-  'ended-' || n, 'merged', repeat('c', 40), %(now)s, %(now)s, %(now)s FROM generate_series(1, 1000) n;
+  'merged-' || n, 'merged', repeat('c', 40), %(now)s, %(now)s, %(now)s FROM generate_series(1, 1000) n;
 INSERT INTO hub.merge_request ({_COLUMNS}, reason, cancel_requested, unconfirmed_at, created_at, updated_at)
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/waiting', n, 'w-' || n, repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
   'waiting-' || n, 'queued', 'merge_unconfirmed', n %% 2 = 0, %(now)s - interval '5 minutes',
@@ -97,10 +97,10 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
             {"org": ORG, "repo": "dfxswiss/waiting", "base": "w-2", "recheck": recheck},
         ),
     }
-    with writer.transaction(force_rollback=True):  # what the pass finds: every waiting base, the oldest of each
+    with writer.transaction(force_rollback=True):  # what the pass finds: the oldest of the 21 waiting bases first
         bases = writer.execute(*settled["executor._WAITING_BASES"]).fetchall()
-        assert len(bases) == 21, bases
-        assert ("dfxswiss/backlog", "develop") in {(row[1], row[2]) for row in bases}
+        assert len(bases) == executor.BASES_PER_PASS == 20, bases
+        assert (bases[0][1], bases[0][2]) == ("dfxswiss/backlog", "develop"), bases
         oldest = writer.execute(*settled["executor._OLDEST_WAITING (base of 200,000 queued)"]).fetchone()
         assert oldest is not None
         assert (oldest[executor.REASON], oldest[executor.NUMBER]) == ("merge_unconfirmed_workflows", 500005)
