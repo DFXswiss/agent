@@ -17,8 +17,8 @@ On 2026-12-30 every new head of the release pull request DFXswiss/backend#7169 s
 Nobody had ordered one: the rule of ADR-1929 did it (audit `ci.job` `accepted`, reason `release_rule`).
 The rules of that repository say the opposite, and its release gate already reads the rows of its two lists.
 
-The owner, 2026-12-30: "schwere prüfungen sind vollständig strengstens verboten in der ci! das einzige was erlaubt ist, ist zu prüfen ob die doku der schweren prüfungen die krietieren erfüllt."
-In English: heavy checks are completely and strictly forbidden in the CI; the only thing allowed is to check whether the documentation of the heavy checks meets the criteria.
+The owner decided on 2026-12-30 that the CI runs no heavy check at all, whoever asks for one.
+What the CI may still do is judge the recorded results of the heavy runs against the rules for them.
 
 ## Decision
 

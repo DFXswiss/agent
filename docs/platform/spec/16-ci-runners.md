@@ -56,7 +56,7 @@ permission: nothing of it is set up on a device anew or extended.
   (where the golden tests of the latter run today is open, §8.5, D-17); their current runners and fork-PR settings are
   part of the stage 0 inventory ([OPS]).
   `DFXswiss/agent` itself uses GitHub-hosted runners only
-  (`.github/workflows/platform-runner.yml:17,32-33,68`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
+  (`runs-on` of the workflows in `.github/workflows/`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
   switched off, the delegation of its pull requests' suites to the platform CI of section 18 (no self-hosted runner).
 - GitHub-hosted jobs stay as they are; moving them is not part of E-34.
 
@@ -944,8 +944,8 @@ the latest every two to three weeks (§3.3), with digest and fallback version (r
   - Finding: Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM
 - Kind: A main-suite alarm job
   - Finding: Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need
-- Kind: `DFXswiss/agent` `platform-runner.yml`
-  - Finding: Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`)
+- Kind: `DFXswiss/agent` workflows
+  - Finding: No macOS need: every job runs on a GitHub-hosted Linux runner (`runs-on` in `.github/workflows/`, read on 2026-12-30); public repository
 - Kind: `DFXswiss/realunit-app` golden tests
   - Finding: Current location to be clarified ([OPS], D-17)
 - Kind: RealUnit app tier 3 (iOS simulator, Maestro)
@@ -1934,7 +1934,7 @@ quotations are excerpts and are to be checked against the original before any le
 - Decisions and checks: [HOT-20](../decisions/HOT-20.md), [KOR-59](../decisions/KOR-59.md),
   [own-device manual check](../manual-checks/own-device.md), [M0 measurements](../measurements/M0.md).
 - Outside `docs/platform/`: `docs/a38-guard.md`, `.github/actions/a38-guard/action.yml`, `images/workvm.yaml`,
-  `images/workvm/provision.sh`, `.github/workflows/platform-runner.yml`, `.github/workflows/a38-guard.yml` (removed by ADR-871
+  `images/workvm/provision.sh`, `.github/workflows/`, `.github/workflows/a38-guard.yml` (removed by ADR-871
   phase 3), `.github/a38.json`.
 
 ### 16.5 Operator documentation

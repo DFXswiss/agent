@@ -4283,8 +4283,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
 - Then, per organization that names the pull request, the responsible task and person and the first ten other tasks that took part (`ResponsibleAnswer`, §5.6), with "Show all {n}" to `…/all?list=tasks&org=`.
-- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
-- For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
+- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Start checks" (`ui/cistart/CiStartSection.tsx`).
+- For a person with write access it holds the form that starts the named light checks, at least one, of the head the hub keeps; no heavy check runs in the CI (ADR-4552).
 - Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all {n}" with the hub's number (`total`) to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
   After a new start the section reads the list again; until the hub has answered the link names no number.
 - That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub while scrolling (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.

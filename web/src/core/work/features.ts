@@ -75,11 +75,11 @@ export const MERGE_REQUESTS = 'merge_requests';
 /** Whether this hub has merge requests switched on. */
 export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
 
-/** The start of the heavy checks of a head as a platform action (pull-request-records.md, "The comments end"): the
+/** The start of light checks of a head as a platform action (pull-request-records.md, "The comments end"): the
  *  pull request page offers it only while the hub has the switch on. */
 export const CI_START_ACTION = 'ci_start_action';
 
-/** Whether this hub has the start of heavy checks switched on. */
+/** Whether this hub has the start of checks switched on. */
 export const ciStartOn = (state: StoreState): boolean => featureOn(state.config.config, CI_START_ACTION);
 
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */

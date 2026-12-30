@@ -2333,7 +2333,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
-- **Since 2026-12-30 [ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)** (the owner's decision of that day, verbatim: „schwere prüfungen sind vollständig strengstens verboten in der ci! das einzige was erlaubt ist, ist zu prüfen ob die doku der schweren prüfungen die krietieren erfüllt.“): the point above no longer applies.
+- **Since 2026-12-30 [ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)** (the owner's decision of that day): the point above no longer applies.
   The platform CI starts no heavy check in any repository, not on a release head and not on an order; the merge gate counts none, and the CI only checks the rows of the heavy runs.
   Every sentence of this decision that has the platform command start a heavy check is replaced by this.
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):

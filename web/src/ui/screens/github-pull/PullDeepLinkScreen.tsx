@@ -326,7 +326,7 @@ export function MergeSections({
   );
 }
 
-/** "Heavy checks" once per organization and workgroup that links the pull request, only while the hub has the switch
+/** "Start checks" once per organization and workgroup that links the pull request, only while the hub has the switch
  *  `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"). */
 export function CiStartSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
   const { app } = useAppEnv();

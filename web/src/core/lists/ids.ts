@@ -138,7 +138,7 @@ export const LIST_IDS = [
   // with `?list=release` every workgroup of its release action (ADR-1821)
   'pulls.deeplink',
   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
-  // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
+  // the section "Start checks" of its page; docs/platform/pull-request-records.md, "The comments end")
   'ci.starts',
   // every note of tasks about one pull request in one organization, newest first, 20 a page from the hub (the list page of
   // the notes card of its page; ADR-2925)
