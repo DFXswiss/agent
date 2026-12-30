@@ -1106,10 +1106,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
     In the lists by `state` without `task` the `created_at` of a row equals its `opened_at`.
     `counts`, `stale_people`, `open_people`, their totals and `total` are rows of `hub.pr_link_figure`, stored for everybody and for each responsible person with each age: `open` alone or with one `kept` or one `auto`, `unknown` alone or with one `reason`, `obligation`.
     `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
-    `total` of a task's list without `state` is its row of `hub.pr_link_task_total`.
+    `total` of a task's list without `state` is its row of `hub.pr_link_task_total`, read only for a task of the workgroup of the path: another task answers without rows and without `total`, as one that does not exist.
     `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
     A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
-    A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end: the next request shows them
+    A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request, about 10 reopened links a report and every reported end: the next request shows them;
+    the pass such a request wakes works out the links beyond that share, and all of them where another writer of the figures was busy
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.

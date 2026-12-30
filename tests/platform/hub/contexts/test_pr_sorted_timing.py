@@ -101,6 +101,11 @@ def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
 def beside(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
     """The links, kept states and involvement rows of the workgroup once more in each of `BESIDE` further ones."""
     others, wg = [str(uuid7()) for _ in range(BESIDE)], checkpoints.scene.wg
+    owner.execute(  # real ones: the job stores figures for each
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) SELECT o, w.org_id, false, w.created_seq"
+        " FROM hub.wg w, unnest(%s::uuid[]) o WHERE w.id = %s",
+        (others, wg),
+    )
     owner.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
         " outcome_at, outcome_seen_at, assignee_id) SELECT o, l.epoch, l.tag, l.task_id, l.session_id, l.linked_by,"
@@ -222,7 +227,7 @@ def pages(read: Read, query: dict[str, str], limit: int = LIMIT) -> tuple[int, l
     """The number of the rows of a list and the time of each of its pages; the first page's `total` is that number where
     one is stored."""
     count = 0
-    total: int | None = 0
+    total: int | None = None
     took: list[float] = []
     cursor: str | None = None
     while True:
@@ -311,7 +316,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     quiet(migrated_db, "hub.pr_link")
     for _ in range(RUNS):
         answer, ms = read({"limit": "10", "total": "true"})
-        assert answer["total"] is None  # no figure of every link is stored, and none is counted (KONZEPT E-101)
+        assert "total" not in answer  # no figure of every link is stored, and none is counted (KONZEPT E-101)
         measured["every"].append(ms)
     task_links(owner, checkpoints, task)
     quiet_pass(migrated_db, checkpoints, "hub.pr_link", "hub.pr_involvement")
@@ -322,7 +327,9 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
         for limit in ("10", str(LIMIT)):
             for _ in range(RUNS):
                 answer, ms = read({**query, "limit": limit, "total": "true"})
-                assert (len(answer["items"]), answer["total"]) == (min(int(limit), count), None)
+                assert len(answer["items"]) == min(int(limit), count)
+                # the list of the task has a stored total, its list by state has none
+                assert answer.get("total", "absent") == ("absent" if "state" in query else count)
                 measured["of a task"].append(ms)
     hold(figures, measured)
 

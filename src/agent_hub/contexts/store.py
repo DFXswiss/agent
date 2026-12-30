@@ -1205,13 +1205,20 @@ def list_links(
     return answer
 
 
+_TASK_TOTAL = (
+    "SELECT f.links FROM hub.pr_link_task_total f JOIN hub.task t ON t.id = f.task_id"
+    " WHERE f.task_id = %s AND t.wg_id = %s"
+)
+
+
 def _total(connection: Connection, wg_id: UUID, choice: Choice, task_id: UUID | None) -> int | None:
     """The stored number of links of a list: the figure with exactly its filters (`Choice.figure`), for the list of a
-    task without a `state` its stored total; None for every other list and for a task without a stored total."""
+    task without a `state` its stored total; None for every other list and for a task without a stored total. The task
+    is one of the caller's workgroup: of another one the answer is the one of a task that does not exist."""
     if task_id is not None:
         if choice.state is not None:
             return None
-        found = connection.execute("SELECT links FROM hub.pr_link_task_total WHERE task_id = %s", (task_id,)).fetchone()
+        found = connection.execute(_TASK_TOTAL, (task_id, wg_id)).fetchone()
         return None if found is None else cast(int, found[0])
     if choice.state is None or choice.figure is None:
         return None

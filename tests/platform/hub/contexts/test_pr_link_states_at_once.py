@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -36,6 +37,14 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_outcomes import item, report
 from tests.platform.hub.contexts.test_pr_stale_people import BODY, linked, path, put_person, tag
+from tests.platform.hub.contexts.test_pr_who import hidden_workgroup, ops  # noqa: F401
+from tests.platform.hub.operations.support import Ops
+
+
+@pytest.fixture(autouse=True)
+def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No link another test of this process left to the next pass."""
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
 
 
 def remove(checkpoints: Checkpoints, link: str) -> None:
@@ -247,6 +256,110 @@ def test_a_pass_never_writes_back_what_it_read_before_a_members_change(checkpoin
     assert len(agreed(checkpoints)) == 2
 
 
+@pytest.mark.parametrize("moment", ["before the first snapshot", "between two snapshots"])
+def test_two_links_marked_same_while_a_pass_has_them_in_two_batches_count_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """A pass planned its batches with two links as two pull requests, then a member marked them as one. Whichever
+    batch reads the mark knows only one of the two links: it leaves the pull request out, so the pass never makes both
+    of them the counted one, and the next pass works it out."""
+    task, _session = checkpoints.outbox.session()
+    count = linkstates.BATCH + 1
+    links = sorted(linked(checkpoints, task, number) for number in range(1, count + 1))
+    stored_states(checkpoints)
+    assert len(agreed(checkpoints)) == count
+    scene, hub = checkpoints.scene, checkpoints.outbox.hub
+    wg, first, last = UUID(scene.wg), links[0], links[-1]  # the first and the last one the pass takes
+    batches, work_out = linkstates._batches, linkstates._work_out
+    worked: list[set[str]] = []
+
+    def mark() -> None:
+        actor = same.Actor("user", UUID(scene.writer.id), UUID(scene.org))
+        with hub.pool.connection() as connection, connection.transaction():
+            assert same.mark(connection, wg, actor, [(1, first), (1, last)], now=hub.clock()) == 1
+
+    def planned(connection: Any, *values: Any) -> Any:
+        found = list(batches(connection, *values))
+        if connection is own:  # and not the batch the mark plans for itself
+            homes = [{key[1] for pull in batch for key in pull} for batch in found]
+            assert [(first in home, last in home) for home in homes] == [(True, False), (False, True)]
+            if moment == "before the first snapshot":
+                mark()
+        return iter(found)
+
+    def working(connection: Any, each: UUID, keys: Any, *values: Any) -> Any:
+        result = work_out(connection, each, keys, *values)
+        if connection is own:
+            worked.append({key[1] for key in keys})
+            if moment == "between two snapshots" and len(worked) == 1:
+                mark()  # on a connection of its own, while the first snapshot is still open
+        return result
+
+    # every row changes, so the pass stores the figures by what it wrote; the first link is the newest of the two, so
+    # the mark counts it, and a batch that took the last one for a pull request of its own would count that as well
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link SET created_at = created_at - CASE WHEN tag = %s THEN 8 ELSE 9 END * interval '1 day'",
+        first,
+    )
+    with hub.pool.connection() as own, monkeypatch.context() as patched:
+        patched.setattr(linkstates, "_batches", planned)
+        patched.setattr(linkstates, "_work_out", working)
+        linkstates.refresh(own, wg, [(1, link) for link in links], hub.clock(), 90)
+    assert not any(last in batch for batch in worked)
+    assert agreed(checkpoints) == links[:-1]
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == links[:-1]
+    assert link_pass(checkpoints) == 0
+
+
+def test_a_total_of_another_workgroups_task_is_not_disclosed(checkpoints: Checkpoints, ops: Ops) -> None:  # noqa: F811
+    """Through a workgroup the caller reads, a task of another one answers as a task that does not exist: with a stored
+    total, with a stored 0, and to a person who reads both workgroups."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    hidden = hidden_workgroup(ops)
+    foreign, _session = scene.start_session(wg=hidden)
+    own, _session = checkpoints.outbox.session()
+    linked(checkpoints, own, 1)
+    link_pass(checkpoints)
+    assert total(checkpoints, own) == (1, 1)
+    assert error(scene.reader.browser.get(f"/v1/workgroups/{hidden}/pr-links"))[0] in (403, 404)
+    for stored in (747, 0):
+        desk.execute(
+            "INSERT INTO hub.pr_link_task_total (task_id, links) VALUES (%s, %s)"
+            " ON CONFLICT (task_id) DO UPDATE SET links = EXCLUDED.links",
+            *(foreign, stored),
+        )
+        for person in (scene.reader, scene.writer):
+            answers = [
+                error(person.browser.get(path(checkpoints), params={"total": "true", "task": task}))
+                for task in (foreign, str(uuid7()))
+            ]
+            assert answers[0] == answers[1] == (200, {"items": [], "next_cursor": None, "titles": {}})
+        own_place = f"/v1/workgroups/{hidden}/pr-links"
+        status, there = error(scene.writer.browser.get(own_place, params={"total": "true", "task": foreign}))
+        assert (status, there["total"]) == (200, stored)
+
+
+def test_a_tasks_total_counts_no_row_of_another_workgroup(checkpoints: Checkpoints, ops: Ops) -> None:  # noqa: F811
+    """A row of another workgroup that names the task, as its own or as the watching one, is in no list of the task:
+    neither a pass nor a member's change counts it."""
+    desk, hidden = checkpoints.outbox.desk, hidden_workgroup(ops)
+    task, _session = checkpoints.outbox.session()
+    linked(checkpoints, task, 1)
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at)"
+        " SELECT %s, l.epoch, l.tag, l.task_id, l.session_id, l.linked_by, l.sealed, l.created_at FROM hub.pr_link l"
+        " WHERE l.wg_id = %s",
+        *(hidden, checkpoints.scene.wg),
+    )
+    link_pass(checkpoints)
+    assert total(checkpoints, task) == (1, 1)
+    desk.execute("UPDATE hub.pr_link_state SET watcher_id = %s WHERE wg_id = %s", task, hidden)
+    body = {"epoch": 1, "tag": tag(2), "sealed": BODY, "task_id": task}
+    assert error(checkpoints.scene.writer.browser.post(path(checkpoints), json=body))[0] == 201
+    assert total(checkpoints, task) == (2, 2)
+
+
 def test_the_total_of_a_tasks_list_is_stored_and_counts_exactly_its_rows(checkpoints: Checkpoints) -> None:
     """The task's own links and those of a closed task it is the watching task of; no total before a pass counted it
     and with `state`; a link that moves to another task counts there."""
@@ -328,6 +441,85 @@ def test_a_pull_request_reported_as_opened_again_is_open_at_once(checkpoints: Ch
     late = {UUID(checkpoints.scene.wg): {(1, TAG): True}}  # the storing of the first report, after the second one
     linkstates.store_report(hub.pool, late, now=hub.clock(), online=90)
     assert agreed(checkpoints) == sorted([TAG, OTHER])
+
+
+def reported_ended(checkpoints: Checkpoints, count: int) -> tuple[str, list[str]]:
+    """A session with `count` links, all of them reported as closed; the session and the links. The hub holds no pull
+    request of them, so only the device says whether one goes on, and no row of the hub shows a pass the way back."""
+    task, session = checkpoints.outbox.session()
+    links = [linked(checkpoints, task, number, session=session) for number in range(1, count + 1)]
+    link_pass(checkpoints)
+    assert report(checkpoints, *(item(session, "closed", tag=link) for link in links))[0] == 200
+    assert {state_of(checkpoints, link) for link in links} == {("ended", "closed")}
+    link_pass(checkpoints)
+    return session, links
+
+
+def without_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The passes look only at the links that go on and those they were asked for."""
+    monkeypatch.setattr(linkstates, "_NEXT", f"SELECT * FROM ({linkstates._NEXT}) walk WHERE false")
+
+
+def test_every_link_a_report_opens_again_goes_on_after_the_pass_it_wakes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Eleven links: one batch before the answer, the one beyond it in the woken pass and not in the walk."""
+    session, links = reported_ended(checkpoints, linkstates.BATCH + 1)
+    without_walk(monkeypatch)
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    assert report(checkpoints, *(item(session, "open", tag=link) for link in links))[0] == 200
+    states = Counter(state_of(checkpoints, link)[0] for link in links)
+    assert (states, woken) == ({"unknown": linkstates.BATCH, "ended": 1}, [linkstates.JOB])
+    unknown = page(checkpoints, state="unknown", total="true", limit="50")
+    assert unknown["total"] == len(unknown["items"]) == linkstates.BATCH
+    link_pass(checkpoints)
+    unknown = page(checkpoints, state="unknown", total="true", limit="50")
+    assert unknown["total"] == len(unknown["items"]) == len(links)
+    assert linkstates.ASKED.take() == {}
+
+
+def test_a_report_that_ends_and_opens_links_stores_both(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page of closes and reopenings, more of these than a batch: the ends and the first reopenings before the answer,
+    the others in the pass."""
+    session, links = reported_ended(checkpoints, linkstates.BATCH + 2)
+    task = checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.pr_link LIMIT 1")[0][0]
+    going = [linked(checkpoints, task, number, session=session) for number in range(31, 34)]
+    link_pass(checkpoints)
+    without_walk(monkeypatch)
+    items = [item(session, "open", tag=link) for link in links] + [item(session, "closed", tag=link) for link in going]
+    items = items[::2] + items[1::2]
+    assert report(checkpoints, *items)[0] == 200
+    assert {state_of(checkpoints, link) for link in going} == {("ended", "closed")}
+    assert page(checkpoints, state="unknown", total="true")["total"] == linkstates.BATCH
+    link_pass(checkpoints)
+    unknown = page(checkpoints, state="unknown", total="true", limit="50")
+    assert (sorted(tags(unknown)), unknown["total"]) == (sorted(links), len(links))
+    assert {state_of(checkpoints, link) for link in going} == {("ended", "closed")}
+
+
+def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer holds the lock of the figures while a report opens a link again; the first pass of the workgroup
+    fails and leaves the link asked for, the next one stores it."""
+    session, [link] = reported_ended(checkpoints, 1)
+    without_walk(monkeypatch)
+    with checkpoints.outbox.hub.pool.connection() as holder, holder.transaction():
+        linkstates.hold(holder, UUID(checkpoints.scene.wg))
+        assert report(checkpoints, item(session, "open", tag=link))[0] == 200
+    assert state_of(checkpoints, link) == ("ended", "closed")
+
+    def refresh(connection: Any, *_: Any) -> Any:
+        connection.execute("SELECT 1 / 0")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(linkstates, "refresh", refresh)
+        assert link_pass(checkpoints) == 0
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link)[0] == "unknown"
 
 
 def test_a_report_and_a_members_change_of_another_link_never_wait_for_each_other(
@@ -417,9 +609,9 @@ def test_all_workgroups_of_a_report_share_its_time(checkpoints: Checkpoints, mon
     woken: list[str] = []
     afterwards = linkstates._afterwards
 
-    def slow(pool: Any, each: UUID, work: Callable[[Any], None], wait_ms: int) -> None:
+    def slow(pool: Any, each: UUID, keys: Any, work: Callable[[Any], Any], wait_ms: int) -> None:
         waits.append((each, wait_ms))
-        afterwards(pool, each, work, wait_ms)
+        afterwards(pool, each, keys, work, wait_ms)
         time.sleep(linkstates.HOLD_WAIT_MS / 1000)
 
     monkeypatch.setattr(linkstates, "_afterwards", slow)

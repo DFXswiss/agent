@@ -74,6 +74,12 @@ NAMED = replace(FACT, named=True, read="open", read_at=NOW)
 EARLIER, LATER = NOW - timedelta(minutes=5), NOW + timedelta(minutes=5)
 
 
+@pytest.fixture(autouse=True)
+def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No link another test of this process left to the next pass."""
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+
+
 def shown(*links: Fact) -> tuple[str, str | None]:
     """The state and reason of the pull request of `links`, which every row of it carries."""
     found = {(row.state, row.reason) for row in rows_of(links, {}, NOW)}
@@ -344,6 +350,30 @@ def test_a_pull_request_opened_again_is_open_after_the_next_pass(
     link_pass(checkpoints)
     assert state_of(checkpoints, link) == ("open", None)
     assert tags(page(checkpoints, state="open")) == [link]
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["unlisted_at = now()", "read_error = 'forbidden'", "reader = 'not_configured', reconcile_seconds = NULL"],
+)
+def test_an_open_row_the_reader_does_not_keep_now_opens_no_link_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Such a row says nothing (`Fact.held`), so its closed link takes no place among those looked at in every pass."""
+    task, _session = checkpoints.outbox.session()
+    link, desk, wg = linked(checkpoints, task, 1), checkpoints.outbox.desk, UUID(checkpoints.scene.wg)
+    tied(checkpoints, link, state="closed", closed_at=checkpoints.outbox.hub.clock())
+    link_pass(checkpoints)
+    desk.execute("UPDATE hub.core_pull SET state = 'open', closed_at = NULL")
+    monkeypatch.setattr(linkstates, "_NEXT", f"SELECT * FROM ({linkstates._NEXT}) walk WHERE false")
+
+    def opened() -> dict[UUID, list[tuple[int, str]]]:
+        with checkpoints.outbox.hub.pool.connection() as connection:
+            return LinkStates()._ended(connection)
+
+    assert opened() == {wg: [(1, link)]}
+    desk.execute(f"UPDATE hub.core_repo SET {change}")
+    assert opened() == {}
 
 
 def test_a_link_renamed_between_the_look_and_the_settling_keeps_no_end_of_the_old_pull_request(
@@ -758,7 +788,8 @@ def test_the_walk_goes_over_the_ended_links_in_pieces(
     with checkpoints.outbox.hub.pool.connection() as connection:
         single = linked(checkpoints, task, 9)
         batches = list(linkstates._batches(connection, wg, [(1, links[0]), (1, single)]))
-    assert sorted(map(sorted, batches)) == sorted([[(1, link) for link in links], [(1, single)]])
+    found = [[sorted(pull) for pull in batch] for batch in batches]
+    assert sorted(found) == sorted([[[(1, link) for link in links]], [[(1, single)]]])
 
 
 def test_a_members_change_wakes_the_job(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

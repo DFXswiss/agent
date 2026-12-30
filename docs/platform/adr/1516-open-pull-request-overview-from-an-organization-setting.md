@@ -354,9 +354,11 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an outcome for their own.
   Nobody waits for that lock under the global audit lock: a change whose transaction writes under the audit lock stores the states in a transaction of its own after its commit.
   So a list and its figures agree in every snapshot, and no transaction is long.
+- What a request changed beyond its share, or could not store because another writer was busy, it asks of the pass it wakes by the keys of the links: a link reported as opened again is stored as ended until then, and a pass finds only links that go on by itself.
+- A pass works out a pull request only when the snapshot of its facts holds exactly the links the pass planned for it, so two links marked as one meanwhile are never both the counted one.
 - The links of before are worked out by the job `contexts.link_states_fill` and not by the migration, which would hold every writer of a link back for the time of its batches.
   The job runs before the hub serves its first request, waits for another process instead of skipping, and stops the start when a link stays without a state.
-- A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; every other list answers null.
+- A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
 - The lists by state have the order of the organization's list, newest first by GitHub's opening.
 - There is no new feature switch.
 

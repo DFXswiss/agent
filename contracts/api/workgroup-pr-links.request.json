@@ -53,7 +53,7 @@
       "enum": ["waiting", "merging", "stopped"]
     },
     "total": {
-      "description": "contracts/changes/LISTS-LINKED-PULLS.md: the first page also answers total, for every list of the route; with cursor nothing more is answered",
+      "description": "contracts/changes/PULLS-LINK-STATES.md, Total: allowed with every list of the route; the first page (a request without cursor) also answers total where a figure with exactly the filters of the request is stored, and a later page or a list without such a figure (kept together with auto, a task's list with state, a task no pass has counted yet, the list of every link) leaves the field out",
       "type": "string",
       "enum": ["true"]
     },

@@ -26,7 +26,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 | `person`, `age` | every `state`, without `task` | as before, now also with `unknown` |
 | `sort` | every `state`, without `task` | `newest` (default), `oldest`; `need` with `open` only |
 | `kept`, `auto`, `people` | `state=open`, without `task` | as before |
-| `total` | every list | `true` |
+| `total` | every list; answered as **Total** below says | `true` |
 
 Any other combination is `400 request_invalid` at the name of the parameter.
 
@@ -91,6 +91,7 @@ A figure is stored for the workgroup and for each responsible person, each with 
 The list of a task without `state` has a stored total of its own: the task's links and the links of closed tasks it is the watching task of.
 A link a device made counts in it after the next pass, some seconds later, so until then a page may hold a link more than the total; a client never shows fewer than it loaded.
 It is absent for a task no pass has counted yet, as for one that never had a link.
+A task of another workgroup than the one of the path answers as a task that does not exist: no rows and no `total`, whatever is stored for it.
 
 Every other list answers without it: `kept` together with `auto`, a task's list with `state` and the list of every link.
 A client shows that there is more, never the number of the rows it loaded as the number of all.
@@ -110,9 +111,12 @@ Every change of a field is additive, so a client of before reads every answer: h
 - A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
   When a removed link stood for its pull request, one of the links left does from then on.
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
-- The end a device reports ends the pull request in the lists and figures before the report is answered, and a pull request reported as opened again takes its state then, too; the rest of an ended row follows in the next pass.
+- Every end a device reports ends the pull request in the lists and figures before the report is answered; the rest of an ended row follows in the next pass.
+- Of the links a device reports as opened again, about 10 of a workgroup take their state before the report is answered.
+  The others of the same report, which may name 50 links, stay ended until the pass the report wakes, which works out exactly these, usually below a second later.
 - A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.
-  When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states.
+  When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states of every link they named.
+- Two links marked as one pull request while a pass runs count once: the pass leaves a pull request whose links changed since it planned its work, and the next one takes it.
 - The auto-merge switch of a workgroup and its merge account change the shown auto-merge, its filter and the figures of the 500 newest links that go on in their own transaction, and of any more in the pass the change wakes.
 - What the conflict watch of a device reports (a conflict, its end, who was told, an auto-merge attempt) stands in the lists and figures after the next pass, which such a report wakes.
   The live frame `pr_watch` is sent at once with the new state, so for that moment, usually below a second, a list may still answer the state of before; the pass follows within 10 s at the latest.
