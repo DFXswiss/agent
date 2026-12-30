@@ -91,7 +91,7 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         by_id = {repo.id: repo for repo in readable}
         for repo_id, number in waiting:
             repo = by_id[repo_id]
-            assert len(store.open_pulls(connection, repo)) >= OPEN // REPOS
+            assert number in store.open_pulls(connection, repo)
             github = Repo("Second-Org", repo.full_name.partition("/")[2], 7, 70, "Organization", True, "main", None, 0)
             head = f"{number:040x}"
             github.refs["refs/heads/feature"] = head

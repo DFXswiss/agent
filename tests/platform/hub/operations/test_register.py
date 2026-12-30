@@ -748,6 +748,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link_outcome_compare_day",),
         ("pr_link_outcome_report_day",),
         ("pr_link_pull",),
+        # what the lists of links show, count and order by, by the link's tag, and its numbers per workgroup and per task
+        # (KONZEPT E-101, migration `20261229143000_pr_link_state`): `pr_link_state` names a pull request the hub keeps
+        # by its row's repository ID and number, with no branch, title or URL column
+        ("pr_link_figure",),
+        ("pr_link_state",),
+        ("pr_link_task_total",),
         ("pr_link_watch",),
         # the records of a core pull request and their findings in the clear facts of
         # docs/platform/pull-request-records.md (`pull_record.repo_id` references `hub.core_repo`,
