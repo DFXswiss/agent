@@ -80,6 +80,10 @@ What existed before this decision:
 - At most one live request (`queued` or `running`) of an organization exists per pull request: a second one is `conflict` reason `duplicate`, whoever of the organization asks.
 - Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one, and one that waits in its base's merge queue (section 4), is marked `cancel_requested`, and the executor honours that before its write or by taking it out of the merge queue first.
+  One that waits after a refusal that may hide a merge (`merge_unconfirmed`, `merge_unconfirmed_workflows`) is marked as well and keeps waiting for the hub's facts: `merged` where they show the merge, else `cancelled` at the latest after 10 minutes (`CONFIRM_SECONDS`), also behind a freeze and without a writer, since it writes nothing to GitHub (follow-up of #4428, Review 1 of #4445).
+  Meanwhile a new request for the pull request is refused `duplicate`, but the merge a person's own account writes (ADR-3726) ends such a stopped request `cancelled` with the reason `superseded` and takes its place at once, since GitHub would let the person merge; GitHub then judges the write.
+  The person's request is marked (`unconfirmed_at`): where GitHub refuses the write, it waits up to 10 minutes after GitHub's answer for the hub's facts, ends `merged` where they show a merge of the head, else `refused` with GitHub's reason; every other refusal of a person's merge ends it at once (Review 1 of #4445 at 3807646f).
+  The person's next own merge of the pull request never waits for that: it ends the waiting request `refused` with GitHub's reason and carries the mark on to its own request.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue
@@ -169,17 +173,24 @@ What existed before this decision:
 
   | Situation of a request that may hide a merge | What it comes to |
   | --- | --- |
-  | A refusal of a check, of the scope or of GitHub | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
+  | A refusal of a check, of the scope or of GitHub, while the hub's facts already show the merge with its commit | `merged` with that commit at once, also after a cancel (Review 2 of #4418 at fb803c50) |
+  | A refusal of a check, of the scope or of GitHub, without those facts | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
   | It waits; the hub's facts show the merge at the pinned head with its commit | `merged` with that commit |
-  | It waits; a cancel was asked | `cancelled` |
-  | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `failed` with `merge_unconfirmed` |
+  | It waits; a cancel was asked | waits on, also frozen or without a writer (Review 1 of #4445) |
+  | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `cancelled` after a cancel, else `failed` with `merge_unconfirmed` |
   | Claimed on facts that showed the merge, gone at the second read | waits on, until one of the rows above |
+  | Facts that showed the merge at a refusal, gone before the end, or the lease ran out | waits with its waiting reason, no attempt, no read or write at GitHub (Review 1 of #4428) |
   | The hub stops while it holds the claim; its lease runs out | `queued` with its waiting reason and no attempt |
   | The hub starts again | the same, read from the database alone |
 
   None of these rows ends `refused`, reads GitHub or writes to it again.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
+- A row that follows a refusal of GitHub, of the merge call or of the enqueue, also keeps GitHub's HTTP status (`github_status`) and the class of its reason (`github_cause`, addendum of 2026-12-29).
+  The class comes from GitHub's own words, from a closed list (`github_writer.CAUSES`): `workflows`, `queue`, `draft`, `head_moved`, `base_moved`, `review_required`, `required_check`, `merge_method`, `not_mergeable`, `forbidden`, `not_found`, `silent` (no message) and `other`.
+  GitHub's text itself is never kept, as it may name a file or a branch; no decision reads either field, so every outcome stays as it was.
+  The rows that carry them: `refused`, `cancelled` and `failed` right after such a refusal, `requeued` after an unclear answer (a moved base), at the begin of the wait for the facts and after an enqueue GitHub refused once sent (a `4xx` that is no rate limit, still `enqueued`), and `merged` where the facts prove the merge at the refusal.
+  None carry them after a stop of the hub (`lease_expired`), a token never given (`writer_unavailable`), a refused read of GitHub, or a later pass.
 - A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
 
 ### 5. The decision engine decides, the executor obeys
@@ -201,7 +212,7 @@ What existed before this decision:
 
 - `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it with who set it and when.
 - The freeze holds no free text: the hub keeps no text a person typed in the clear, so why it was frozen is said where people talk.
-- While frozen, the executor claims nothing of the organization but its requests that wait in a merge queue, which it takes out of the queue (section 4), new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
+- While frozen, the executor claims nothing of the organization but its requests that wait in a merge queue, which it takes out of the queue (section 4), and those a cancel stopped while they wait for the hub's facts, settled without a write (section 2), new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
 - Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well, and the executor checks it for every request of the hub's own paths (section 4).
 
 ### 7. Staged behind safe defaults
@@ -210,7 +221,7 @@ What existed before this decision:
 - Its writer is `agent_hub.merging.github_writer.AppWriter` with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of D-1 of ADR-1316).
   It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, `merging.jobs.tokens_of`; without it the writer stays fail-closed) for a token of exactly the request's repository and exactly the operation's permissions.
   `READ` serves its reads, `WRITE` (`contents` and `pull_requests` write) the merge and the merge queue's mutations; never an installation-wide token, also not as a fallback.
-  The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
+  The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is, but one a cancel stopped while it waits for the hub's facts, which it settles without a write (section 2).
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
 - The process writes of the working mode `coordinator` (the owner's decision of 2026-12-21 quoted in the header, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) take this credential path - the hub's shared credential provider of App 6080269 - but not this writer:
@@ -366,8 +377,10 @@ This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other 
 - **The workgroup** (section 2): an active admin asks for and cancels a merge in every workgroup of the organization that is not archived, without write access of their own (`merging.grants.may_ask`).
   Otherwise two admins would still differ by the workgroups each had joined, and an admin can give themself write access at any time.
   The same rule holds for the auto-merge setting of a linked pull request (`automerge.store.set_link`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10) and for its conflict auto-fix (`autofix.setting.set_setting`, [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 7).
-  Two settings stay with write access, because an admin loses nothing by it.
-  The merge constraints of a workgroup only copy a settings event a person with write access signed, so the route alone would give an admin nothing.
+  Two settings stay with write access, which an admin can give themself at any time.
+  The merge constraints of a workgroup belong to its settings, which only a person with write access saves: once a settings event exists, only its author sets the copy of it.
+  While a workgroup has no settings event, every person with write access can publish constraints (`scope_seq` 0, amendment of 2026-12-19), and an admin without it cannot.
+  That stays so, because the constraints become rules of the repository that an admin sets ([amendment of 2026-12-28](#amendment-of-2026-12-28-adr-3765)).
   The working mode `auto_merge` changes the task itself, and the setting of its pull request has the same effect on the merge.
   The hub's workflow starts take an admin by the role as well, there without a look at the workgroup (`workflowruns.target`).
   Everybody else still needs `wg:write`; reading the workgroup's requests and grants stays `wg:read`, which every admin has in every workgroup of the organization ([ADR-058](058-admins-read-every-workgroup.md)).

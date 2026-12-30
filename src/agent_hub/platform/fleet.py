@@ -100,8 +100,8 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   of that step (null while no device was measured in it), its start `ts`, the `devices` that reported, those `measured`
   and their `cores` -, null while no current step is computed. Beside it `summary.usable` counts the devices usable by
   their state alone, `online` or `restricted` by `capacity_low` alone, also one whose starts keep failing
-  (`agent_hub.platform.fleet_state.usable`); an answer laid over with an operator's change has it no more until the next
-  build (`figures_after`).
+  (`agent_hub.platform.fleet_state.usable`); an operator's change counts it again with the other figures
+  (`figures_after`).
 
 Every device also carries `free_shares` (`free_shares`): the free part of its CPU, memory and disk of its newest sample,
 1 less the shares of the use the row carries. Every device also carries `disk_free_bytes` (`disk_free`): the free space
@@ -926,11 +926,10 @@ def _summary(
     }
 
 
-def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]], *, usable: bool = True) -> dict[str, Any]:
+def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict[str, Any]:
     """`summary` counted from the lists of an answer that cut none of them: they hold every device and VM of the
     platform then, so each figure is the database's count by the same rules (`_summary`; `memory_alarmed` is its
-    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time. Without
-    `usable` the usable devices are neither counted nor named: only a build counts them (`figures_after`)."""
+    fresh alarm, `active_of` its active work, `group_of` its group) without reading them a second time."""
     groups = dict.fromkeys(GROUPS, 0)
     tests = dict.fromkeys(TEST_KINDS, 0)
     active_tests = dict.fromkeys(TEST_KINDS, 0)
@@ -946,7 +945,7 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]], *, usab
         # FLEET-STATE: each device in exactly one state, so the four add up to `devices`
         "states": fleet_state.counts_of(devices),
         "capacity_low": fleet_state.capacity_low_of(devices),
-        **({"usable": fleet_state.usable_of(devices)} if usable else {}),
+        "usable": fleet_state.usable_of(devices),
         "vms": len(vms),
         "memory_alarms": memory_alarmed(vms),
         "active_vms": sum(device["active"]["vms"] for device in devices),
@@ -1260,8 +1259,8 @@ Marks = dict[str, tuple[str, dict[str, Any] | None, str | None]]
 """Per device ID what the database holds of the fields an operator's change through the hub sets: its `state`
 (`removed` after a retirement, `agent_hub.platform.retire`), its `pause` (`pause_json`: `agent_hub.platform.pause`, also
 a release's) and its `vm_class` (`agent_hub.platform.vm_class`). The decisions of the devices (ADR-820) are no field of
-the answer. A read of the stored answer gives those of the devices alone that changed since the build
-(`agent_hub.platform.fleet_store.READ_SQL`)."""
+the answer. The hub reads those of the devices alone that changed since the build
+(`agent_hub.platform.fleet_store.CHANGED_SQL`)."""
 MARK_COLUMNS = (
     "d.id::text, d.state, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" d.placement_paused_release, {vm_size.class_sql('d')}"
@@ -1272,8 +1271,8 @@ MARK_SQL = (
     f" d.placement_paused_release, {vm_size.class_sql('d')})"
 )
 """The columns of `MARK_COLUMNS` of a device row `d` as the database writes them, one JSON array: the database compares
-what a device holds now with what it held in the build of an answer (`RAW_MARKS_SQL`) in the read of the answer
-(`agent_hub.platform.fleet_store.READ_SQL`), so a request decodes the `Marks` of the changed devices alone."""
+what a device holds now with what it held in the build of an answer (`RAW_MARKS_SQL`) after a change
+(`agent_hub.platform.fleet_store.CHANGED_SQL`), so the hub decodes the `Marks` of the changed devices alone."""
 RAW_MARKS_SQL = (
     f"SELECT coalesce(jsonb_object_agg(d.id::text, {MARK_SQL}), '{{}}')::text FROM hub.device d"
     " WHERE d.id = ANY(%s::uuid[])"
@@ -1324,13 +1323,11 @@ def figures_after(
     counted them, less those of the `devices` and `vms` that left it (a retired device leaves with its VMs), and with
     each `changed` device (its row before and now) counted as it stands now. Each figure is a sum over devices or VMs,
     so what is left is what the lists count then (`summary_of`, `hardware_total`, `work_state_of`); a changed `Marks`
-    moves only the `summary`, its `paused` and its `states`. `usable` is served only as a build stored it, never
-    counted in a request (KONZEPT E-101): after a change the stored count may be the one from before it, so the summary
-    leaves it out until the build this very read asked for has stored the new one."""
+    moves only the `summary`: its `paused`, its `states` and its `usable`. The hub counts this when the change is made
+    and stores it (`agent_hub.platform.fleet_store.lay`), never in a request that reads the answer (KONZEPT E-101)."""
     before = [*devices, *(row for row, _ in changed)]
     now = [row for _, row in changed]
-    stored = {name: value for name, value in figures["summary"].items() if name != "usable"}
-    summary = _less(stored, _less(summary_of(before, vms, usable=False), summary_of(now, [], usable=False)))
+    summary = _less(figures["summary"], _less(summary_of(before, vms), summary_of(now, [])))
     hardware = _less(figures["hardware_total"], hardware_total(devices))
     for name, count in _COUNTED_BY.items():
         hardware[name] = hardware[name] if hardware[count] else None

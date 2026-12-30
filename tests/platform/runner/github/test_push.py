@@ -77,6 +77,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             "commits": [{"sha": first, "verification": valid}],
             "before": None,  # the push created the branch (ADR-695 addendum of 2026-12-29)
             "boundaries": [],  # every commit besides the default branch is the task's own
+            "base": refs(github)["refs/heads/main"],  # the default branch's head the walk passed over
         }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
         # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
@@ -352,7 +353,7 @@ class _Graph:
         if "/compare/" not in path:
             return _Answer({"default_branch": "develop"})
         commits = [{"sha": sha, "parents": [{"sha": p} for p in parents]} for sha, parents in self.ahead.items()]
-        return _Answer({"total_commits": len(commits), "commits": commits})
+        return _Answer({"total_commits": len(commits), "commits": commits, "base_commit": {"sha": B}})
 
 
 H, C, M, F, X, B = (letter * 40 for letter in "1234ab")
@@ -442,7 +443,8 @@ def _scene(case: str) -> tuple[Served, dict[str, Any], str, set[str], dict[str, 
     served.refs = {"refs/heads/main": tip}
     listed = [{"sha": sha, "parents": [{"sha": parent} for parent in parents]} for sha, parents in ahead.items()]
     answers[f"/repos/{REPO}"] = {"default_branch": "main"}
-    answers[f"/repos/{REPO}/compare/main...{head}"] = {"total_commits": len(listed), "commits": listed}
+    compared = {"total_commits": len(listed), "commits": listed, "base_commit": {"sha": tip}}
+    answers[f"/repos/{REPO}/compare/main...{head}"] = compared
     return served, answers, head, mine, ahead, found
 
 
@@ -462,6 +464,19 @@ def test_the_commit_graph_names_the_boundaries_the_compare_names_and_costs_no_co
     served.raw = NO_PROTOCOL
     assert served.ask(lambda github: push.boundaries(github, REPO, head, mine)) == found
     assert served.rest == [f"/repos/{REPO}", f"/repos/{REPO}/compare/main...{head}"]
+
+
+def test_the_walk_names_the_head_of_the_default_branch_it_passed_over() -> None:
+    """Finding 3 of Review 2 of #4172 (ADR-695 addendum of 2026-12-29): the hub counts boundaries only while the
+    default branch's head the walk passed over is still a head of that branch since its last rewrite, so the walk names
+    it - over the Git protocol and from the compare's `base_commit` alike; a compare without it names no boundaries."""
+    served, answers, head, mine, _ahead, found = _scene("a foreign commit in between")
+    tip = served.refs["refs/heads/main"]
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (found, tip)
+    served.raw = NO_PROTOCOL
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (found, tip)
+    del answers[f"/repos/{REPO}/compare/main...{head}"]["base_commit"]
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (None, None)
 
 
 def test_a_graph_that_cannot_tell_asks_the_compare_and_nothing_answering_names_none() -> None:

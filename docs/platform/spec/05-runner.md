@@ -2584,6 +2584,9 @@ The record is bound to the request, never read from what the session runs on whe
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
 
 Deltas of different subscriptions are not merged.
+Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
+So the hub judges each one by the use the subscription had then.
+A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
 
 ### 6.3 Control, idle, resume, stop
 
@@ -3720,6 +3723,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+Each names the subscription record that served the requests (`subscription_id`) towards a hub that takes it (`subscriptions.run_usage_records`); the run itself is never told it.
 The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
@@ -3752,6 +3756,7 @@ Otherwise the runner provisions the direct form:
   An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
   Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
   The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
+  A record that did not serve them for its name or note alone is sealed with a `use` that names nobody when a client takes its last name and note.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
@@ -4215,6 +4220,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The last two run in tasks of their own, which the supervisor does not know: the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
   After these 7 s the request is cancelled, and an answer that comes later is lost.
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
+  Until that round ends the pollers of both programs pass over every login they have read already, and no renewal begins that is only due (`quota/ahead.py`), so a new login waits for at most the one read or renewal under way; the regular round after it makes up for the rest.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
@@ -4266,12 +4272,16 @@ An entry under `models` opens no access: Codex's models are listed there with th
   When the list comes while such an answer is being stored, the login leaves right after, and the sessions that hold it lose it (`cache.left_out`).
   So does a login whose deletion the device learns while its own write of it is under way, and any such login when the read or the write is cancelled at whatever place (`cache.storing`).
   Exactly that login leaves both places, told by its signature, never one that was stored meanwhile (`cache.recall`).
-  The first version of an own write stays until the owner is read with the next reconcile, because the deletion may be the one of the record before it, stored again under its ID.
+  It leaves each place on its own, so a failure at one never keeps it in the other.
+  The first version of an own write leaves too and is read again at once, because the deletion may be the one of the record before it, stored again under its ID, and only the hub can tell.
   An empty list of the second program counts only once the hub says that it serves that kind: until then it refuses such an answer and purges nothing.
+  Only a read that is cut short before it has that proof takes the login it just stored back, because nobody else would ask for it; one that is still there comes back with the next reconcile, or, while the hub does not serve that kind, with the next read by its ID.
+  A login that leaves this way takes the copy of the record it superseded with it: a withdrawal signed by a clock that is behind counts only while it is held, so the release it withdrew would serve again.
+  An answer that comes while an empty list still waits for its proof makes no copy newer than that list; the owner is read again.
   A copy this device wrote after it asked for the list, by the ID or under the owner, is maybe newer than the list: it is read again once every copy the list proves gone has left and the other records of the list are up to date, and only an answer to that read removes it.
   Each of the two copies has its own time of writing (`cache.wrote`): a later login under the owner keeps no old copy by the ID, and the other way round.
   While that read brings no answer the copy stays, and the owner is read with the next reconcile.
-  A copy under the owner whose record the hub still answers there, also in a former version, counts as newer than the list from then on (`subscriptions._gone_at_owner`).
+  A copy under the owner whose record the hub still answers there, also in a former version, counts as newer than the list from the beginning of that read on, unless this device learnt of a deletion since (`subscriptions._gone_at_owner`).
   When any of these reads is cancelled after the deletion is proven, the copies leave and the sessions hear of it before the cancellation goes on (`cache.finished`), and the owner is read with the next reconcile.
   An entry of the pool whose login is no longer the present one leaves the pool before the record is read again, and one whose newer login is held here already gives way once that one is opened, or leaves when the opening fails or is cancelled (`model.operator._shared_entry`).
   Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).

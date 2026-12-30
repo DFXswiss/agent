@@ -431,6 +431,9 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The first place tries at most one hand-over less than `HAND_OVERS_PER_PASS` while the pass took anything else, so the longest due always has a try (Review 2 of #4320).
    The pull request it splits stays due now with its turn and the links the pass decided of it, also one that was due again, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state; a newer build clears them.
    A build's own pass skips nothing and starts them anew, because a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready), so it still decides every link of its pull request at once.
+   It voids them already when it takes its mark and writes that mark into the entry (state rule 7, the carry revision), so no pass with a lower mark writes them back and no pass with a higher mark skips them, in either order of settling.
+   A pull request without an entry keeps its marks - of a carry, of the pass that removed its entry, of an entry dropped at the bound - and whoever enters it next starts it with them (state rule 8): a pass below them enters it due now without skipped links, one not below them settles it with its own mark.
+   Marks are kept for at most `WAITING_MAX` pull requests and past that under one floor for all, below which a pass decides again and never skips.
    The state rules of an entry say who may write what, by which mark (`hubdecide.Waiting`, Review 2 of #4320).
    A mark is a turn a pass takes before its snapshot begins, after every commit it must see (`_mark`); an entry a pass handed an attempt of gets the turn `_settle` takes after the hand-over's commit (state rule 3).
    An entry keeps the highest mark of a pass that settled it (`Waiting.settled`) and the highest mark of a read that found it finished (`Waiting.seen`), the windows included.
@@ -438,6 +441,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    What a pass wrote to the database itself it writes whatever the entry holds: one it handed an attempt of is asked in turn on the newer build, and one of which it took an attempt's outcome is, only where the rule before leaves the entry to a newer read, due now on the newer build when it was not due, without skipped links.
    A pass that took a pull request and reached none of its links leaves it as it was, unless it read a newer build of it or it is a build's own pass, whose build may carry facts under the same build time: it takes that build as the windows take a newer one and writes its mark.
    `test_two_overlapping_passes_keep_every_invariant` goes through every order of two overlapping passes for one pull request, with locks at each place, refused hand-overs, a carried Ready and a removed pull request, and then the next sweep.
+   Where the lower mark read the newer build, the build's own pass of that build comes as a third pass with a higher mark, in each place of the settlings.
    In each a live attempt is never forgotten and its end never skipped, a newer snapshot's result and a newer build are never lost to an older pass, and a split, newly built or carried pull request is due now.
    The simulations prove these bounds, and no others are claimed.
    In the scenes of `test_hubdecide_order.py` the ready one with the newest build is decided in the sweep of the event or the next: a freeze ended, a restart, a wake of a workgroup, and a new build whose own pass a lock ended, each at 280 finished pull requests of two links and at 12,500 of one, and 100 refused hand-overs ahead of it.
@@ -916,6 +920,16 @@ The merge is written for exactly the decided head (`sha` of GitHub's merge), so 
 The hub cannot compare a row with the operation's own parameters: they reach it sealed; the device takes repository, branch and head from exactly those parameters and the result, and the hub keeps a row only for a listed core repository of the operation's own organization and under the operation's own task.
 Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there (`hub.pull_record_pull` names only the newest head and the task of its registered write), so it cannot prove that nobody else committed below the present head.
 
+**A rewound or replaced default branch ends the proofs measured against it** (finding 3 of Review 2 of #4172, table `hub.core_default_head`).
+The boundaries are measured against the default branch as it was at the push; a forced update or a new default branch can take commits out of it that the walk passed over.
+So the walk names the default branch's head it passed over (`base_sha`, the push result's `base`), and the hub keeps the line of the default branch from GitHub's push deliveries.
+A forced push, a deleted branch, a lost delivery or one out of order, and the first push after the default branch changed begin a new line; within a line every head is an ancestor of the newest one.
+A row counts as proof only while its `base_sha` lies on the current line, so the exemption breaks (fail closed) and the owner's task's next push proves the head anew.
+The time of a row decides nothing: a walk against the old branch whose report reaches the hub after the rewrite was delivered (an offline device, a stalled outbox) stays outside the line.
+A comparison of times could not tell that case, since the hub learns of the walk only from that report, so the head the walk was measured against is needed.
+A head of the default branch whose delivery has not arrived yet counts from its delivery on; a row without `base_sha` (a runner from before, every row of before) proves nothing.
+A rewrite whose delivery is lost is seen at the next delivered push of the default branch, which then does not start at the kept head.
+
 Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
 These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
 So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
@@ -940,6 +954,8 @@ The branch is one range of an index that carries the task, each distinct task by
 `hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
 Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
 Its repair, hub migration `20261229142415_owner_head_write_repairs` (Review 2 of #4172), counts the branch of `hub.core_head_write` in characters and sets `owner_exempt` on every request still waiting in GitHub's merge queue that was enqueued before the column came.
+Hub migration `20261229160000_core_default_head` adds `hub.core_head_write.base_sha`, the table `hub.core_default_head`, seeded from the listed default branches' last delivered heads, and the line in `hub.core_head_chain`; the rows of before have no `base_sha` and prove nothing until the owner's task's next push.
+The line costs one insert per delivered push to a default branch and, per proof, one probe of the newest row and one range of the line (`test_merge_owners_timing.py`).
 There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-29: a head without a change is never set Ready and never merged

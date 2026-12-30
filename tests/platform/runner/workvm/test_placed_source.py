@@ -15,6 +15,7 @@ import io
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -34,13 +35,14 @@ from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.vnc.screen import VmScreen
 from agent_runner.vnc.screen import argv as screen_argv
-from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote
+from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote, service
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.work_cap import Cap
 
 from .kit import ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
@@ -357,6 +359,244 @@ def test_a_runner_without_placements_ends_a_start_answered_placed(world: World) 
         world.run(body)
     assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
     assert (rows(world), world.calls) == ([], [])
+
+
+ONE_CORE = Cap(1, frozenset({"task", "session", "browser"}))
+"""The hub's one-core rule of the session scopes (`work_cap_scopes`), as it comes while a ticket waits."""
+
+
+def capped(vms: WorkVms) -> Callable[[], Coroutine[Any, Any, None]]:
+    """A hook of `HubSide.on_poll`: the hub's cap comes while the poll is on its way."""
+
+    async def comes() -> None:
+        vms.deps.work_max_cpus = lambda: ONE_CORE
+
+    return comes
+
+
+def test_a_cap_that_comes_while_the_ticket_waits_ends_the_start_before_its_next_poll(world: World) -> None:
+    """The defect of #4329: a start the hub held waiting kept its size when the cap came and was placed with it. The
+    cap is judged again before each poll: the start ends with `vm_size_invalid` and its ticket closes."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer("placed"), answer("running"))
+        hub.on_poll = {1: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll", "close"]
+    assert (hub.cancelled, rows(world), world.calls) == ([], [], [])
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_cap_that_comes_with_the_first_placement_ends_exactly_that_placement(world: World, state: str) -> None:
+    """Review 2 of #4367: the answer that named the first placement came with the cap, which refused the start before
+    the placement was recorded, so nothing here could end it, and a VM whose `started` won against the `close` ran on
+    its target until the orphan pass. The placement is recorded first, and the refusal ends exactly it (`cancel`, which
+    also ends a VM that started meanwhile); nothing starts here."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer(state), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll", "poll", "close"]
+    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
+    assert [(state, placement) for state, _, placement, _ in rows(world)] == [("deleted", PLACEMENT)]
+    assert world.calls == []
+
+
+def test_a_cap_that_comes_after_the_placement_was_taken_ends_it_before_it_runs(world: World) -> None:
+    """The placement was taken and its VM does not run yet when the cap comes: the start ends, and so does the
+    placement on its target."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("accepted"), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
+    assert hub.actions[-1] == "close"
+    assert [state for state, *_ in rows(world)] == ["deleted"]
+
+
+def test_a_placed_vm_that_runs_when_the_cap_comes_is_kept_as_one_of_this_device(world: World) -> None:
+    """A VM that runs already on its target is held as a VM of this device that booted before the cap: the start takes
+    it, nothing ends it."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        await vms.request(session(), {"cpus": 4})
+        return hub
+
+    hub = world.run(body)
+    assert hub.cancelled == []
+    assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_each_poll_names_the_scope_only_while_the_hub_takes_it(world: World, named: bool) -> None:
+    """The source says what the VM is for (`scope`) in every poll, and only to a hub that names `work_start_scope`, so
+    an older hub never gets a field it refuses."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer("placed"), answer("running"))
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: named
+        await vms.request(session(), {"cpus": 4})
+        return hub
+
+    hub = world.run(body)
+    polls = [body for body in hub.asked if body["action"] == "poll"]
+    assert len(polls) == 3
+    assert [body.get("scope") for body in polls] == (["task"] * 3 if named else [None] * 3)
+
+
+def older_hub(
+    hub: HubSide, *, refuses_all: bool = False, rolled_back: Callable[[], bool] = lambda: True
+) -> Callable[[Mapping[str, Any]], Coroutine[Any, Any, Any]]:
+    """The work start route of a hub from before `work_start_scope` (a rollback) through the runner's own
+    `service.HubLink`: while `rolled_back` says so its validation refuses a body with the unknown field `scope`
+    `400 request_invalid`, every other one goes to `hub`; `refuses_all`: it refuses the one without as well."""
+
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            assert target == "/v1/device/work-start"
+            if ("scope" in body and rolled_back()) or refuses_all:
+                hub.asked.append(dict(body))
+                raise HubRefusal(400, "request_invalid")
+            found = await hub.start(body)
+            return found if isinstance(found, Mapping) else {"state": found}
+
+    return Link(SimpleNamespace()).start_request
+
+
+def scopes(hub: HubSide) -> list[tuple[str, str | None]]:
+    """The action and the scope of every request the hub got, refused ones included."""
+    return [(body["action"], body.get("scope")) for body in hub.asked]
+
+
+def test_a_hub_that_refuses_the_scope_is_asked_once_more_without_it(world: World) -> None:
+    """Review 2 of #4367: a runner that still holds the device state of a newer hub names the scope to a hub rolled back
+    to before it, which refuses the field, and the start failed. Each request of the ticket is sent once more without
+    the scope, and the next one names it again (Review 2 of 1b3c5a18: a ticket that dropped it once named it never
+    again); the start goes on as one of an older runner."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", "grant")
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub)
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["created"] is True
+        return hub
+
+    hub = world.run(body)
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task"), ("poll", None), ("close", None)]
+    assert len({body["ticket"] for body in hub.asked}) == 1
+
+
+def test_a_hub_rolled_back_and_upgraded_again_within_a_ticket_gets_the_scope_back(world: World) -> None:
+    """Review 2 of 1b3c5a18: the hub goes back to a version before `work_start_scope` while a ticket waits, and up
+    again. The refused request is sent once without the scope; every request after the upgrade names it again, so the
+    hub can place the start (it places only a start that names its scope)."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", "waiting", "grant")
+        rolled = [True]
+
+        async def upgraded() -> None:
+            rolled[0] = False
+
+        hub.on_poll = {2: upgraded}  # the second request reaches the hub: from then on it takes the field again
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, rolled_back=lambda: rolled[0])
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["created"] is True
+        return hub
+
+    hub = world.run(body)
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task"), ("poll", "task"), ("close", None)]
+
+
+def test_the_pass_hears_how_a_placement_stands_through_a_rollback_and_an_upgrade(world: World) -> None:
+    """Review 2 of 1b3c5a18: the polls of a placed VM's ticket (`_standing`) bypassed the fallback, so a hub rolled back
+    refused them and its word on the placement counted as none: a placement that ended went on here. Through the one
+    fallback of `service.HubLink.start_request` the pass hears the hub's word, and names the scope again once the hub
+    takes it."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], HubSide]:
+        hub = HubSide(standing=answer("running"))
+        rolled = [True]
+        placed = wire(world, vms, hub)
+        placed.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, rolled_back=lambda: rolled[0])
+        await recorded(vms)
+        first = await placed.settle(vms)
+        rolled[0] = False
+        hub.standing = answer("lost", reason="lease")
+        return first, await placed.settle(vms), hub
+
+    first, then, hub = world.run(body)
+    assert (first, then) == ([], [ID])
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+def test_a_refusal_of_the_request_without_the_scope_ends_the_start(world: World) -> None:
+    """The second ask is the only one: a hub that refuses it as well ends the start retryably, with no loop and no
+    refusal swallowed."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("grant")
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, refuses_all=True)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
+        return hub
+
+    hub = world.run(body)
+    polls = [body.get("scope") for body in hub.asked if body["action"] == "poll"]
+    assert polls == ["task", None]
+    assert world.calls == []
+
+
+def test_a_refusal_without_the_scope_is_never_asked_again() -> None:
+    """A request that named no scope and is refused `400 request_invalid` is no refusal of the scope: it ends the start
+    as every other refusal. One that named it is sent once more without it, and that refusal counts; no sender sees
+    `ScopeRefused` (`service.HubLink.start_request`)."""
+
+    async def refused(body: Mapping[str, Any]) -> tuple[type[Exception], list[tuple[str, str | None]]]:
+        hub = HubSide()
+        with pytest.raises(OperationFailed) as caught:
+            await older_hub(hub, refuses_all=True)(body)
+        return type(caught.value), scopes(hub)
+
+    assert asyncio.run(refused({"action": "poll"})) == (OperationFailed, [("poll", None)])
+    assert asyncio.run(refused({"action": "poll", "scope": "task"})) == (
+        OperationFailed,
+        [("poll", "task"), ("poll", None)],
+    )
 
 
 @pytest.mark.parametrize(
@@ -738,6 +978,25 @@ def test_without_the_hubs_word_a_placed_vm_goes_on(world: World, word: Any) -> N
     ended, hub = world.run(body)
     assert (ended, hub.cancelled) == ([], [])
     assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_the_poll_of_a_placed_ticket_names_its_scope_only_while_the_hub_takes_it(world: World, named: bool) -> None:
+    """Review 1 of #4367: the pass asks the hub for the state of a placed VM's ticket (`_standing`) and names the VM's
+    scope in that poll as in every poll of the start, and only to a hub that names `work_start_scope`."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide(standing=answer("running"))
+        placed = wire(world, vms, hub)
+        placed.names_scope = lambda: named
+        await recorded(vms)
+        return await placed.settle(vms), hub
+
+    ended, hub = world.run(body)
+    assert ended == []
+    assert hub.asked
+    assert {(body["action"], body.get("scope")) for body in hub.asked} == {("poll", "task" if named else None)}
 
 
 def test_a_vm_whose_session_ended_ends_with_it(world: World) -> None:

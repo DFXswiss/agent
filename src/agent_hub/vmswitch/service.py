@@ -8,12 +8,14 @@
   `switch_requested_by`) and the device is woken (hint `reconcile`, after the commit); a current VM (`upgrade` NULL)
   stores nothing. Either way the write is audited (`vm.switch_requested {vm_id, device_id, requested}`). The answer
   is the preview: the VM's status as reported (`shown`), `requested` and `requested_at`.
-- `shown(upgrade)`: the switch status as the device reported it with what the hub derives from it (KONZEPT E-58:
-  clients show these, they compute nothing): `status` - `switching`, `moves` (waiting without holds: it moves at the
-  next pass) or `held` - and `without_state`, the sessions a switch by hand continues without the state of the old VM
-  (a `checkpoint_impossible` hold with its session, HOT-24) with the save each continues from (`checkpoint_at`, null:
-  fresh). Derived at every read from the stored report, so nothing stored depends on it. None stays None (current).
-- `first(status, most)`: a `shown` status with at most `most` of its holds and sessions, and the number of all of each.
+- `shown(upgrade, derived)`: the switch status as the device reported it (`hub.vm.upgrade`) with what the hub derives
+  from it (`hub.vm.upgrade_shown`; KONZEPT E-58: clients show these, they compute nothing): `status` - `switching`,
+  `moves` (waiting without holds: it moves at the next pass) or `held` -, `without_state`, the sessions a switch by hand
+  continues without the state of the old VM (a `checkpoint_impossible` hold with its session, HOT-24) with the save each
+  continues from (`checkpoint_at`, null: fresh), and `holds_total`, `sessions_total` and `without_state_total`, how many
+  each list has. A trigger derives them when the report is stored (KONZEPT E-101, migration
+  `20261229181000_vm_upgrade_shown`), so a read computes nothing. None stays None (current).
+- `first(status, most)`: a `shown` status with at most `most` of its holds and sessions; its numbers are those of all.
 - `requested(connection, device)`: the VMs of the device with a request that are still live and outdated, oldest
   request first, with the time of the request (the desired state's `vm_switch` and `vm_switch_at`). The time is the
   hub's clock; the device compares it with the time it first reported a hold, so the usual clock skew between the two
@@ -53,13 +55,13 @@ def request_switch(
     assert org is not None
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org[0], write=True)
     row = connection.execute(
-        "SELECT device_id, golden_version, upgrade, switch_requested_at FROM hub.vm WHERE id = %s AND wg_id = %s"
-        " AND state <> 'deleted' FOR UPDATE",
+        "SELECT device_id, golden_version, upgrade, upgrade_shown, switch_requested_at FROM hub.vm"
+        " WHERE id = %s AND wg_id = %s AND state <> 'deleted' FOR UPDATE",
         (vm, wg),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    device, golden, upgrade, requested_at = row
+    device, golden, upgrade, derived, requested_at = row
     wake = None
     if upgrade is not None:
         requested_at = now  # the newest confirmation: it covers the holds the member saw (HOT-24)
@@ -90,23 +92,14 @@ def request_switch(
         "golden_version": golden,
         "requested": upgrade is not None,
         "requested_at": None if upgrade is None or requested_at is None else format_time(requested_at),
-        "upgrade": shown(upgrade),
+        "upgrade": shown(upgrade, derived),
     }
     return answer, wake
 
 
-def shown(upgrade: dict[str, Any] | None) -> dict[str, Any] | None:
-    """The reported switch status with `status` and `without_state` (module docstring)."""
-    if upgrade is None:
-        return None
-    holds = upgrade["holds"]
-    status = "switching" if upgrade["state"] == "switching" else "held" if holds else "moves"
-    without = [
-        {"session_id": hold["session_id"], "checkpoint_at": hold.get("checkpoint_at")}
-        for hold in holds
-        if hold["reason"] == "checkpoint_impossible" and "session_id" in hold
-    ]
-    return {**upgrade, "status": status, "without_state": without}
+def shown(upgrade: dict[str, Any] | None, derived: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The reported switch status with what the hub stored of it (module docstring); both None for a current VM."""
+    return None if upgrade is None or derived is None else {**upgrade, **derived}
 
 
 CUT = ("holds", "sessions", "without_state")
@@ -114,9 +107,8 @@ CUT = ("holds", "sessions", "without_state")
 
 
 def first(status: dict[str, Any], most: int) -> dict[str, Any]:
-    """A `shown` status for a page that names the first of each list: at most `most` rows of it, and `<list>_total`."""
-    rows = {name: status[name][:most] for name in CUT}
-    return {**status, **rows, **{f"{name}_total": len(status[name]) for name in CUT}}
+    """A `shown` status for a page that names the first of each list: at most `most` rows of it."""
+    return {**status, **{name: status[name][:most] for name in CUT}}
 
 
 def requested_read(device: UUID) -> Read:

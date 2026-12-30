@@ -42,6 +42,9 @@ selection.
 while `multi_agent` is off.
 `usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
 on every hub since the field, whatever the switches.
+`usage_parts: true` tells it that this hub takes the requests a `usage` item adds up (`parts`), likewise.
+`run_usage_records: true` tells it that this hub takes the subscription record that served a placed test run
+(`run_usage.subscription_id`), likewise.
 `primary_renewal: true` tells the runner that this hub takes the renewal of a person's own first-program login without a
 request (`PUT /v1/device/credentials/{owner}/claude_subscription` with `renewal: true`), on every hub since the field,
 whatever the switches - so it is no level of `api`, which stays 6 while `multi_agent` is off.
@@ -144,6 +147,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "outcomes": True,
         "addresses": True,
         "usage_unknown": True,
+        "usage_parts": True,
+        "run_usage_records": True,
         "primary_renewal": True,
         "renewal_claims": True,
         "read_copies": True,

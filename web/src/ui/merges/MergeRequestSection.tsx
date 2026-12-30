@@ -67,6 +67,9 @@ const SHORT = 12;
 const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
 /** The ended states at the shown head: the line says the reason and what happens next. */
 const ENDED: readonly Line[] = ['refused', 'failed', 'cancelled'];
+/** The reasons of a merge that waits after a refusal that may hide it (`executor.UNCONFIRMED_WAITING`): a stop of it
+ * lets the hub's facts decide first, so it ends merged where they show the merge. */
+const UNCONFIRMED: readonly string[] = ['merge_unconfirmed', 'merge_unconfirmed_workflows'];
 /** A label of the target's lines (the design's field label). */
 const TERM = 'text-xs font-medium text-gray-600';
 
@@ -216,7 +219,12 @@ function Current({
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">
-              {t('merge.state.cancel_requested')}
+              {/* a merge that waits after a refusal that may hide it: the hub's facts decide before the stop */}
+              {t(
+                request.reason !== null && UNCONFIRMED.includes(request.reason)
+                  ? 'merge.state.cancel_requested_unconfirmed'
+                  : 'merge.state.cancel_requested',
+              )}
             </span>
           )}
         </p>

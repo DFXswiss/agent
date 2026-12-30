@@ -202,6 +202,17 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `wg_device` [P]
   - Columns: (`wg_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL
   - Notes: effective assignments: explicit and through the organization (ADR-075)
+- Table: `list_total` ([KONZEPT E-101](../KONZEPT.md#e-101), hub migration `20261229204500_list_totals`)
+  - Columns: (`list`,`scope_id`) PK, `list` CHECK in (`outdated_vms`,`device_candidates`,`org_devices`), `scope_id` uuid (a workgroup, or the organization of `org_devices`; no FK), `totals` jsonb (an object of numbers: `all`, and for `org_devices` one per choice of the filters `retired` and `kind`, such as `none.org`)
+  - Notes: the totals that `GET /v1/workgroups/{wg}` with `outdated`, `GET /v1/workgroups/{wg}/device-candidates` and `GET /v1/orgs/{org}/devices` name beside their rows (`agent_hub.workgroups.totals`).
+    The job `workgroups.list_totals` counts the marked ones every 2 s, one process at a time.
+    While a mark of its scope stands, and before its first count, an answer leaves the total of its devices out and counts `outdated_total` from the rows it read.
+    History class `3c`, not exported.
+- Table: `list_total_due` (same migration)
+  - Columns: `id` bigint identity PK, `list` CHECK as above, `scope_id` uuid NULL (NULL: every scope of the list); index (`list`,`scope_id`); the writer may read and delete
+  - Notes: a mark per change that moves a stored total, inserted in the change's own transaction by the triggers `<table>_list_totals*` of `vm`, `wg_device`, `org_member`, `device`, `org` and `wg` (enabled always, so also in a restore) and never unique, so no writer waits for another one's mark.
+    The job removes the marks it read in the transaction of its count; a change that commits meanwhile keeps its own.
+    A change of a device or of an organization's platform access marks every scope.
 - Table: `org_device` [P] **(new, ADR-075)**
   - Columns: (`org_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL
   - Notes: assignments to the whole organization
@@ -530,6 +541,8 @@ Size limits from `04-crypto.md` E8.
   - Columns `kept_until` and `resumed_at` NULL (hub migration `20261227192456_work_placement_stopped`): until when the target keeps the disk of a stopped VM, set at the stop and NULL again once the VM runs, and the time of the last resume, which names the attempt in orders, reports and requests and never repeats.
     `stopped` always has `kept_until`; a `placed` or `accepted` placement with it is a resume.
     A repeated stop of a `stopped` placement moves `resumed_at` on by one millisecond (from `created_at` before the first resume), so a resume delivered after it names an older attempt.
+  - Column `scope` NULL CHECK in (`task`,`session`,`browser`,`run`) (hub migration `20261229121500_work_placement_scope`, `contracts/changes/ML-18-PLACED-VM-SCOPE.md`): what the VM is for, as the request that placed it named it; `run` is the test VM of one `test.run`, every other value an ordinary work VM, and NULL one whose request named no scope.
+    Written once by the insert and named in the target's orders (`work_placements`, `scope`).
   - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live or `stopped` (one such placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live or `stopped` (`work_placements` of the desired state).
     Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
@@ -807,6 +820,7 @@ Size limits from `04-crypto.md` E8.
   - Notes: the answer of an accepted `milestone.link_pr` or `milestone.link_task` (ADR-1049 §8): a repeated registration answers it and never links again
 - Table: `vm`
   - Columns: `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70)
+  - Column `upgrade_shown` jsonb NULL (hub migration `20261229181000_vm_upgrade_shown`, KONZEPT E-101): what the hub derives from `upgrade` for the pages, `status`, `without_state`, `holds_total`, `sessions_total` and `without_state_total` (`agent_hub.vmswitch.service.shown`); kept by the trigger `vm_upgrade_shown` for every writer, NULL without `upgrade`
   - Column `taken_at` timestamptz NULL (hub migration `20261220024000_vm_taken_at`, #1855): when the VM got its workgroup - its first report with one, or a session taking a pool VM - or left `stopped` again.
   - Partial index `vm_device_counted` (`device_id`, coalesce(`taken_at`,`created_at`)) WHERE `state` <> 'deleted': a device's live VMs created or taken since a time, whose disk the hub reserves until a measurement holds it (`agent_hub.scheduler.diskroom.reservations`; built concurrently, hub migration `20261220024001_vm_device_counted_index`, ADR-1191)
   - Partial index `vm_device_stopped` (`device_id`) WHERE `state` = 'stopped': a device's stopped VMs, whose disk the hub reserves while an occupying session names one (its restart; built concurrently, hub migration `20261220024002_vm_device_stopped_index`, ADR-1191)
@@ -1900,7 +1914,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `state` (`queued`, `running`, `merged`, `refused`, `cancelled`, `failed`), `reason` text NULL (1-40 of `[a-z_]`), `cancel_requested` boolean, `attempts` integer (0-10), `lease_until` and `claim_id` (both exactly while `running`),
     `merge_sha` text NULL (40 or 64 lower-case hex, exactly when `merged`), `created_at`, `updated_at`, `ended_at` NULL (exactly when ended),
     `enqueued_at` timestamptz NULL (while it waits in its base's merge queue, ADR-1660 section 4), `looked_at` timestamptz NULL (the executor's last look at it there; a bump column of its row history),
-    `unconfirmed_at` timestamptz NULL (when its wait after a refusal that may hide a merge began, set once, hub migration `20261229183000_merge_request_unconfirmed_at`), `blockers` text[] NULL (exactly when `refused` and kept: 1-20 codes of `[a-z0-9_]`, every rule that blocked the head in the order of the assessment, else the one reason; ADR-1822);
+    `unconfirmed_at` timestamptz NULL (when its wait after a refusal that may hide a merge began, set once, hub migration `20261229183000_merge_request_unconfirmed_at`; on a person's own merge in place of a request a cancel stopped, when that wait began, so GitHub's refusal waits for the facts first, ADR-1660 section 2),
+    `blockers` text[] NULL (exactly when `refused` and kept: 1-20 codes of `[a-z0-9_]`, every rule that blocked the head in the order of the assessment, else the one reason; ADR-1822);
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has the origin `api` or `release` and a `grant_id` or a `person_act`, or neither with the origin `api` into a base that is not `staging` or `main` (an admin's, hub migration `20261229150000_admin_merge_request`), a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
     indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`),
@@ -2004,15 +2019,27 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_request.owner_exempt` boolean NOT NULL DEFAULT false (hub migration `20261229120000_owner_head_writes`): the request's last assessment lifted such a person's exemption, so the executor asks that person's authority again right before the write and at each look in GitHub's merge queue (ADR-695 addendum of 2026-12-29, `merging.executor._owner_gone`).
     Hub migration `20261229142415_owner_head_write_repairs` sets it on every request still waiting in GitHub's merge queue (`queued` with `enqueued_at`) that was enqueued before the column came, whose exemption no column recorded
 - Table: `core_head_write`
-  - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz
-  - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`)
+  - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz, `base_sha` text NULL (40 or 64 hex)
+  - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`, `base_sha`)
   - Notes: the head a succeeded `github.push`, `github.rebase` or `github.create_branch` of a session published in a listed core repository (ADR-695 addendum of 2026-12-29, hub migration `20261229120000_owner_head_writes`, `agent_hub.automerge.heads`): what its `succeeded` transition named (`written`).
     `before_sha` and `created` are kept for the record and prove nothing; `boundaries` are a push's boundary commits (03-api.md, `written`), null when the device named none, so the row proves nothing.
-    The function `core_head_chain(repo, branch, head)` answers the task of the newest row with boundaries of the head and, recursively, of each boundary (one row per head, the newest by `at`).
-    It answers null when the proof breaks (a head or boundary no row with boundaries names, a head that rests on itself or on a head its proof already rests on, more than 200 heads with a head reached on two ways counted twice); the branch plays no part.
+    `base_sha` (hub migration `20261229160000_core_default_head`) is the head of the default branch the push's walk passed over (03-api.md, `written`); a row counts as proof only while it lies on the default branch's current line (`core_default_head`), and a row without it proves nothing.
+    The function `core_head_chain(repo, branch, head)` answers the task of the newest such row with boundaries of the head and, recursively, of each boundary (one row per head, the newest by `at` whose `base_sha` lies on the current line).
+    It answers null when the proof breaks (a head or boundary no such row names, a head that rests on itself or on a head its proof already rests on, more than 200 heads with a head reached on two ways counted twice); the branch plays no part.
     A merge owner's exemption (`owners.HEAD_OWN`) holds only while every such task is a task of that person and no row of a task of anybody else names the branch since two days before the pull request was opened: every commit the branch carries besides the default branch is then the work of that person's tasks.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
+- Table: `core_default_head`
+  - Columns: PK `id` bigint (identity), `org_id` (the repository's organization), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
+  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `line`) INCLUDE (`branch`, `sha`)
+  - Notes: one row per delivered push to a listed core repository's default branch (ADR-695 addendum of 2026-12-29, hub migration `20261229160000_core_default_head`, `agent_hub.automerge.heads.default_pushed` from `agent_hub.pulls.handoff`).
+    `line` is the `id` of the row that began the run of pushes that were not forced and each started where the one before ended, as `core_branch.linear_since` keeps it by time.
+    A forced push, a deleted branch, a lost delivery or one out of order, and the first push after GitHub's default branch changed begin a new line with the row's own `id`; a second hook's copy of the newest push adds no row.
+    The order is the `id`, never a clock; within a line every head is an ancestor of the newest one.
+    The current line is the line of the repository's newest row while that row names the branch `core_repo` names as default.
+    The migration seeds the line from `core_branch.pushed_sha` where the default branch is a listed branch; any other repository begins one with its next push to the default branch.
+    A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
+    The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
@@ -2875,13 +2902,15 @@ The backup exports none of them: a restored hub projects its audit again.
     the placement judges the free room of the session VMs by the same figures (`agent_hub.scheduler.sessionvms.STATEMENT`, ADR-3028);
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
 - Table: `fleet_answer`
-  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `pages` bytea NULL, `pages_of` bigint NULL (both or none), `form` smallint (0)
+  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `pages` bytea NULL, `pages_of` bigint NULL (both or none), `form` smallint (0), `moved` text NULL
   - Notes: the newest answer of `GET /v1/platform/fleet` the hub built outside the request (ADR-1191 §4, hub migration `20261226085904_fleet_answer`, `agent_hub.platform.fleet_store`):
     its number (`seq`, one more with every answer stored), the hub time it was built for (`built_at`), the answer as the hub writes it without the reader's own parts, the orgs' own parts of the CI checks and what each listed device held in the build's snapshot of its state, pause and class;
     `seq` and `built_at` name the answer together, as `seq` starts again when the row is written anew: a hub process that holds the bytes of that answer reads only the two with the right;
-    `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
+    `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare and the numbers the pages show (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
     `pages_of` the `seq` of the answer the index belongs to: a hub of an earlier release stores an answer without one, and its reader makes it then;
     `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
+    `moved` what an operator, a release or the platform log changed of the devices since the build, as JSON: the devices that left, the changed values of the others, the figures and totals as they stand then, and what each changed device held, which a read compares with the device;
+    `moved` (hub migration `20261229201500_fleet_answer_moved`, `fleet_store.lay`) is stored when the change is made and with every build, so no request counts it (KONZEPT E-101), and it is NULL while nothing changed;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `measurements` integer (≥ 1), `figures` integer (0..`measurements`), `cpu_use_sum`, `memory_use_sum`, `disk_use_milli_sum`, `use_milli_sum` bigint (≥ 0), `cores` integer NULL (≥ 1);
@@ -3288,6 +3317,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Before it looks for the end it takes an advisory lock of the transaction on `device_id`, `subscription_id` and `base_version`, and it locks no row.
     The trigger `renewal_handover_settled` (AFTER UPDATE, per row, for a confirmation that ends the renewal) takes the same lock and gives the same end to every open copy of the renewal that the confirmation did not see, with the same exception.
     So no copy is left open beside the end of its renewal, also when the first copies are stored at the same time or the hub code of before confirms with one statement.
+    Since pull request #4434 the confirmation of the hub code follows the same exception: without a `generation` it ends only the copy it addresses once a record of the ID was removed.
     One order of the locks holds: the rows of a renewal, then this lock; a hand-over waits for no row once it stored a copy.
     That migration gave the open copies left before the end of their sibling (`hub.row_history` keeps what they held).
     During a restore (`agent_hub.restoring`) the trigger `renewal_handover_reopened` stores every row as exported.
@@ -3692,6 +3722,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
+  - Tables (KONZEPT E-101): `list_total` (counted by the job `workgroups.list_totals` from `device`, `org_member`, `wg_device` and `vm`) and `list_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)

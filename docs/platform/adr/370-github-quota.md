@@ -371,11 +371,13 @@ The read of the repository itself (`GET /repos/{r}`, kept for minutes for all op
 | `github.checkout` | a branch | 2 | 0 | - |
 | `github.merge_base` | six files changed on both sides | 19 | 1 | the pull request, no Git data |
 | `github.commit` | one text, one binary file | 5 | 1 | `POST git/commits` |
-| `github.push` | a new branch | 2 | 0 | - |
+| `github.push` | a new branch | 3 | 0 | - |
 | `github.create_branch` | from a branch | 2 | 0 | - |
 | `github.bundle` | two branches | 2 | 0 | - |
 | `github.rebase` | three commits, three merged files | 26 | 3 | `POST git/commits` per commit |
-| all | | 58 | 5 | a factor of 11.6; Git data alone 57 to 4, 14.3 |
+| all | | 59 | 5 | a factor of 11.8; Git data alone 58 to 4, 14.5 |
+
+Since the ADR-695 addendum of 2026-12-29 the push's "before" holds a third request: without the Git protocol the boundary walk of the merge owner's head proof compares the default branch with the head (`push._compare`, `GET /repos/{r}/compare/{default}...{sha}`, R-140 of the runner's inventory); with it the walk is free.
 
 Applied to the measured 17 minutes, the 2402 requests of these operations become the 136 `POST git/commits`, a factor of 17.7.
 That is an estimate from the measurement and the bounds above, not a measurement; the meter names the new figure after the release.

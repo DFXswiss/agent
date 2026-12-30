@@ -293,6 +293,10 @@ class GitHubResponse:
     status: int
     data: Any
     headers: httpx.Headers
+    kept: bool = False
+    """The answer came from the response cache while it was fresh (`GitHubClient._fresh`), and GitHub was not asked:
+    nothing of this request confirms it (a repository deleted and made anew under its name since names another ID,
+    `access.repository`). An answer GitHub gave, confirmed with `304` or another request joined on its way is not."""
 
 
 @dataclass(frozen=True)
@@ -816,7 +820,7 @@ class GitHubClient:
         kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
         if self.cache.fresh(cached, window, self.wall()) and kept:
             self.count(resource_of(self.api_url + relative), endpoint, "fresh")
-            return _from_cache(cached)
+            return replace(_from_cache(cached), kept=True)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
             self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
         return None

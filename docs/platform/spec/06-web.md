@@ -4687,6 +4687,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
+While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -4867,7 +4868,7 @@ all still shown, in these places:
   **The free capacity** opens the card of the tiles, before every tile (contracts/changes/FLEET-FREE-CAPACITY.md): the hub's `free.pct` as "38.1% free" / "38,1 % frei" with a short bar whose fill is the free part.
   It always shows its one decimal place ("38.0% free"); with nothing free the bar is empty and the figure is red.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
-  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out, and so does the hub after an operator's change until its next build.
+  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; without `usable`, as an older hub answers, it is left out.
   On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2; ADR-3035 names the measured heights).
   The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
   It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
@@ -4890,7 +4891,9 @@ all still shown, in these places:
   An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
   Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
   The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
-  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  While the hub has no answer stored (before its first one, or when the stored one is gone), or the stored one misses a change of a device it would show, it refuses with `503 unavailable` and `Retry-After`.
+  That is no failure: the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  The list pages of the VMs and of the organizations of one device wait in the same way (`useBuiltRead`) and are read again every 15 s.
   An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
   A shown answer with a `built_at` no longer reads as live from the first failed read on, a `503` with `Retry-After` included and also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back.
   When the page is shown again after a pause, the shown answer with a `built_at` no longer reads as live at once, before the read that follows, and stays so while that read is slow or fails, until a current answer brings the live line back.
@@ -5286,7 +5289,7 @@ The same holds while the list is read again after a change: its rows stay, and t
 All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
-detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
+detail that opens below the line on request) and its use in one word (own sessions, own sessions and shared, shared with sessions, only
 measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
@@ -5340,12 +5343,11 @@ After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before, each failed write in a line of its own.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
-Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen and saves nothing before a choice is made.
-It says that the own sessions use the subscription now, and afterwards only where the chosen use releases it; a release needs at least one place, the pool or an organization, else only "Only measure" can be saved.
-It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same, and why it cannot be saved stays visible.
-After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
-Of a subscription whose use names the person itself (ADR-1882, "Built: the clients name the own sessions in a use") the form shows "Your own sessions" as a chosen place, never the person as an organization, and only the person's own choice there ends it.
-The card and the filter name a use of the person alone "own sessions"; one that also names an organization or the pool is "shared with sessions" there, as without the person.
+Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with the place "Your own sessions" chosen and saves nothing before another place or "Only measure" is chosen.
+It says that the own sessions use the subscription now only while the record on the screen does and no other save of the use may have changed it since; why it cannot be saved stays visible all the same.
+A place that is added there leaves the own sessions as they are, and after that save it is a subscription like any other; its form stays open too when the record cannot be read or opened again.
+"Your own sessions" is a place of every own subscription, beside the pool and the organizations, and any number of them can have it (ADR-1882, "Built: the own sessions as a use"); the form never shows the person as an organization, and only the person's own choice there ends it.
+The card and the lists name such a use "own sessions", and with other places "own sessions and shared".
 Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.

@@ -150,6 +150,7 @@ PLACES: Mapping[str, str] = {
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
     "cancelled": "last_attempt",
+    "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
@@ -198,6 +199,7 @@ ATTEMPT_REASONS = frozenset(
         "attempts_exhausted",
         "read_failed",
         "cancelled",
+        "superseded",
         "review_not_connected",
         "review_no_access",
         "review_refused",

@@ -1941,7 +1941,7 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
                                              # answer names that one, and its `use` stays as it is; when that leaves
-                                             # the own sessions out, `next` names the login that serves them first.
+                                             # the own sessions out, `next` names what releases it to them (`--own`).
                                              # When only the address matches and it is not clear whose login it is
                                              # (several with different uses, a released one of an unknown account, or
                                              # a released one while another subscription of your user does not open),
@@ -2717,6 +2717,7 @@ agent-platform subscriptions login --id <subscription_id>        # log it in aga
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions, in every organization
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, update it first
@@ -2898,10 +2899,12 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any of them the same way; a primary one is one like any other after it.
-`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+`use` takes any of them the same way, also the one named `own sessions`: after it that one is like any other.
+Name every `--org` and `--pool` the subscription keeps with each `use`: what you do not name ends.
+Only the own sessions stay without being named; `--no-own` beside another place, or `--measure`, ends them.
+`mailbox` takes a subscription of either provider by its `--id` as well.
+The one named `own sessions` was written by `claude login`, `claude connect` or `program login` and serves your user's own sessions, unless its use leaves them out.
+`use --own` gives any number of your user's other ones that use too.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2915,8 +2918,8 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-A primary one gets the same login command as `next` as every other one, whichever its provider.
-A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+Every one gets the same login command as `next`, whichever its provider.
+One marked `duplicate` is of an account one of your user's organizations holds as well.
 A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
@@ -2969,7 +2972,7 @@ now, so nothing was written to it; look at it before you run the command again.
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
-Of several ChatGPT subscriptions `--program` moves the primary one, else the first of `subscriptions list`; name another
+Of several ChatGPT subscriptions `--program` moves the one named `own sessions`, else the first of `subscriptions list`; name another
 one with `--id <subscription>`.
 Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
 it up with `--job`); a new transfer while an earlier job's item is pending is

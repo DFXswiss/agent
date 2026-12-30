@@ -655,16 +655,22 @@ describe('changes', () => {
     expect(left(programBody({ ...words, email }))).toEqual({ ...words, relogin: 'logged_out', email });
   });
 
-  it.each(KINDS)('of a $kind take a use as well when they serve the own sessions', async (one) => {
+  it.each(KINDS)('of a $kind keep the own sessions they serve when released to an organization', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
-    await hub.add(A, one.login({ name: 'First' }), { kind, primary: true });
+    const me = t.me.id;
+    await hub.add(A, one.login({ name: 'First', use: { pool: false, orgs: [me] } }), { kind, primary: true });
     const login = await hub.opened(A);
-    const use = { pool: false, orgs: [t.org] };
-    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    const use = { pool: false, orgs: [me, t.org].sort() };
+    // "only measure" of somebody who did not see the own sessions is refused, and nothing is written
+    const unseen = setSubscriptionUse(t.context, A, NOBODY, null);
+    await expect(unseen).rejects.toMatchObject({ code: 'use_changed', use: { pool: false, orgs: [me] } });
+    expect(hub.puts).toEqual([]);
+    // the mark counts as the use that names the person, seen or not
+    expect(await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org] })).toEqual(use);
     // by its ID with the use, whatever the program: the hub ends the mark
     expect(hub.puts).toHaveLength(1);
-    expect(hub.puts[0]).toMatchObject({ id: A, body: { expected_version: 1, use } });
+    expect(hub.puts[0]).toMatchObject({ id: A, body: { expected_version: 1, use: { ...use, own: true } } });
     expect(hub.puts[0]!.body.addresses).toHaveLength(1);
     expect(await hub.opened(A)).toEqual({ ...login, use });
     await labelSubscription(t.context, A, { name: 'Team' });
@@ -811,9 +817,10 @@ describe('changes', () => {
     expect(hub.puts.at(-1)!.body.use).toEqual({ ...own, own: true });
     expect((await hub.opened(A)).use).toEqual(own);
     hub.rows.set(A, named);
-    // a chosen use ends the mark, and with it the permission that was sealed for it
-    const use = { pool: false, orgs: [t.org] };
-    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    // a chosen use ends the mark, and the own sessions stay beside the organization
+    const use = { pool: false, orgs: [t.me.id, t.org].sort() };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: [t.org] })).toEqual(use);
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...use, own: true });
     expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use });
   });
 
@@ -823,6 +830,93 @@ describe('changes', () => {
     await hub.add(A, one.login({ name: 'Old' }), { kind: one.kind, primary: true });
     await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
     expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
+  });
+
+  it.each(KINDS)('of a $kind without their last note give the own sessions nothing new', async (one) => {
+    // the note alone, without a use, keeps the first provider's record from them; the second's serves them either way
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ note: 'measured only' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { note: '' });
+    const nobody = one.kind === 'claude_subscription' ? { use: NOBODY } : {};
+    expect(await hub.opened(A)).toEqual({ ...one.login({}), ...nobody });
+    expect('use' in hub.puts.at(-1)!.body).toBe(false);
+  });
+
+  it.each(KINDS)('of a $kind show and keep what they serve beside the own sessions', async (one) => {
+    const { t, hub } = await world();
+    const both = { pool: true, orgs: [t.me.id] };
+    await hub.add(A, one.login({ name: 'First', use: both }), { kind: one.kind, primary: true });
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: both });
+    // a page that has seen the own sessions alone ends no release it did not show
+    const own = { pool: false, orgs: [t.me.id] };
+    await expect(setSubscriptionUse(t.context, A, own, null)).rejects.toMatchObject({ code: 'use_changed' });
+    const wider = { pool: true, orgs: [t.me.id, t.org].sort() };
+    expect(await setSubscriptionUse(t.context, A, own, { pool: false, orgs: [t.me.id, t.org] })).toEqual(wider);
+    expect((await hub.opened(A)).use).toEqual(wider);
+  });
+
+  it.each(KINDS)('of a $kind lose the own sessions they serve only when the person ends them', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    const own = { pool: false, orgs: [t.me.id] };
+    for (const [id, wanted] of [
+      [A, null],
+      [B, { pool: false, orgs: [t.org] }],
+    ] as const) {
+      hub.rows.clear();
+      await hub.add(id, one.login({ name: 'First', use: own }), { kind, primary: true });
+      expect(await setSubscriptionUse(t.context, id, own, wanted)).toEqual(wanted ?? NOBODY);
+      expect((await hub.opened(id)).use).toEqual(wanted ?? NOBODY);
+      expect(hub.puts.at(-1)!.body.use).toEqual(wanted ?? NOBODY);
+    }
+  });
+
+  it.each([
+    ...KINDS.flatMap((one) => [
+      { ...one, words: { use: NOBODY }, held: NOBODY },
+      { ...one, words: { use: { pool: true, orgs: [] } }, held: { pool: true, orgs: [] } },
+    ]),
+    // a runner takes one of the first provider with a name and no use for one that is only measured
+    ...KINDS.filter(({ kind }) => kind === 'claude_subscription').map((one) => ({
+      ...one,
+      words: { name: 'Team' },
+      held: NOBODY,
+    })),
+  ])('of a marked $kind with $words give the own sessions only when chosen', async ({ kind, login, words, held }) => {
+    const { t, hub } = await world();
+    const own = { pool: held.pool, orgs: [t.me.id] };
+    const org = { pool: held.pool, orgs: [t.org] };
+    for (const [wanted, sent] of [
+      [org, org],
+      [own, { ...own, own: true }],
+    ] as const) {
+      hub.rows.clear();
+      await hub.add(A, login(words), { kind, primary: true });
+      expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: held });
+      expect(await setSubscriptionUse(t.context, A, held, wanted)).toEqual(wanted);
+      expect((await hub.opened(A)).use).toEqual(wanted);
+      expect(hub.puts.at(-1)!.body.use).toEqual(sent);
+    }
+  });
+
+  it.each(KINDS)('of a $kind are shown as the record says once its mark ended after the list', async (one) => {
+    const { t, hub } = await world();
+    const mark = (primary: boolean) => {
+      const list = hub.list();
+      const subscriptions = (list.subscriptions as object[]).map((row) => ({ ...row, primary }));
+      t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions }));
+    };
+    // another device chose "Only measure" between the list and the record
+    await hub.add(A, one.login({ use: NOBODY }), { kind: one.kind });
+    mark(true);
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: false, use: NOBODY });
+    // the record of an older hub says nothing of it: the list counts
+    hub.rows.clear();
+    await hub.add(A, one.login({}), { kind: one.kind, primary: true });
+    mark(true);
+    const { record } = hub.rows.get(A)!;
+    t.client.on(`GET /v1/subscriptions/${A}`, () => ({ owner_id: t.me.id, record }));
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: null });
   });
 
   it("seals no change the contract of the record's program refuses", async () => {

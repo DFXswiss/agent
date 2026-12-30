@@ -96,6 +96,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "addresses": True,
         "admin_private": True,
         "usage_unknown": True,
+        "usage_parts": True,
+        "run_usage_records": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
@@ -432,6 +434,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        # ML-18: this hub takes the scope of a work start and names it in a placement's order
+        "work_start_scope": True,
         "report_vm_assignment": True,
         "report_job_disk": True,
         "transition_resets": True,

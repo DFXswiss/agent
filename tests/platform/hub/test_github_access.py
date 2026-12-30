@@ -12,8 +12,9 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -452,6 +453,8 @@ class Installed:
         """Seconds each next given token's answer takes after GitHub evaluated the exchange (both clocks move on)."""
         self.withdrawn_in_flight = False
         """Whether `contents: write` is taken back while a slow answer is on its way."""
+        self.during: dict[int, Callable[[], None]] = {}
+        """What happens elsewhere while the exchange of that number is on its way, after GitHub gave the token."""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -477,6 +480,9 @@ class Installed:
             self.now[0] += self.slow.pop(0)
             if self.withdrawn_in_flight:
                 self.permissions["contents"] = "read"
+        meanwhile = self.during.pop(self.exchanges, None)
+        if meanwhile is not None:
+            meanwhile()
         return httpx.Response(201, json=answer)
 
 
@@ -631,6 +637,94 @@ def test_the_age_of_a_kept_token_runs_on_the_monotonic_clock(step: float) -> Non
     monotonic[0] = github_access.KEPT_SECONDS
     assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) != first
     assert installed.exchanges == 2
+    tokens.close()
+
+
+@pytest.mark.parametrize("workflows", [False, True])
+@pytest.mark.parametrize(
+    ("slow", "removed_during", "exchanges"),
+    [([], 1, 1), ([300.0], 1, 1), ([300.0], 2, 2)],
+)
+def test_a_repository_taken_off_the_list_during_an_exchange_gets_no_token(
+    workflows: bool, slow: list[float], removed_during: int, exchanges: int
+) -> None:
+    """Review 2 of #4420, finding 1 (security): the organization takes the repository off its list while an exchange
+    is on its way and GitHub still has it in the installation. The scope is judged again where the token is published:
+    `repository_refused`, nothing kept, and no further exchange - after the first exchange, after a late first one, and
+    after the second one that follows a late answer; a token of `workflows: write` alike. Red at a7c4a846: the token
+    was handed out, also the fresh one after the late answer."""
+    installed = Installed([NOW_EPOCH])
+    installed.permissions["workflows"] = "write"
+    installed.slow = list(slow)
+    tokens = _verifying(installed)
+    installed.during[removed_during] = lambda: setattr(tokens._scope, "_listed", frozenset())
+    asked = {**WRITE, "workflows": "write"} if workflows else WRITE
+    with pytest.raises(TokenUnavailable) as refused:
+        tokens.token("synthetic-org/alpha", asked, org=ORG_A)
+    assert refused.value.code == "repository_refused"
+    assert tokens._tokens == {}
+    assert (installed.exchanges, installed.others) == (exchanges, [])
+    tokens.close()
+
+
+class _WaitingLock:
+    """The token source's lock, whose acquisitions each take the next of `waits` seconds on the clock `now` - another
+    thread holds it meanwhile."""
+
+    def __init__(self, now: list[float], waits: list[float]) -> None:
+        self._lock = threading.Lock()
+        self._now, self._waits = now, waits
+
+    def __enter__(self) -> _WaitingLock:
+        self._lock.acquire()
+        if self._waits:
+            self._now[0] += self._waits.pop(0)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._lock.release()
+
+
+@pytest.mark.parametrize(
+    ("clock", "waits", "handed", "exchanges"),
+    [
+        ("both", [0.0, 300.0, 0.0], "ghs_0002", 2),  # past the age bound once it holds the lock: one fresh exchange
+        ("both", [0.0, 300.0, 300.0], "unreachable", 2),  # twice: the usual refusal, no third exchange
+        ("wall", [0.0, 3301.0, 0.0], "ghs_0002", 2),  # past GitHub's expiry margin once it holds the lock
+        ("both", [0.0, 299.0], "ghs_0001", 1),  # within both bounds: published
+    ],
+)
+def test_a_token_is_judged_where_it_is_published_under_the_lock(
+    clock: str, waits: list[float], handed: str, exchanges: int
+) -> None:
+    """Review 2 of #4420, finding 2 (security): an exchange that answers within the bounds may still wait for the lock
+    under which its token is published. The age (monotonic) and GitHub's expiry margin (wall clock) are judged inside
+    that lock: a token past either is dropped, never kept or handed out, and the one fresh exchange runs outside the
+    lock. Red at a7c4a846: the age was judged before the lock, the expiry not at all, and the late token was handed
+    out."""
+    installed, monotonic = Installed([NOW_EPOCH]), [0.0]
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    tokens = github_access.InstallationTokens(
+        found,
+        scope,
+        transport=httpx.MockTransport(installed.handler),
+        clock=lambda: installed.now[0],
+        monotonic=(lambda: installed.now[0]) if clock == "both" else (lambda: monotonic[0]),
+    )
+    tokens._lock = _WaitingLock(installed.now, list(waits))  # type: ignore[assignment]
+    if handed.startswith("ghs_"):
+        assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == handed + "t" * 32
+        assert [kept.value[:8] for kept in tokens._tokens.values()] == [handed]
+    else:
+        with pytest.raises(TokenUnavailable) as refused:
+            tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+        assert refused.value.code == handed
+        assert tokens._tokens == {}
+    assert (installed.exchanges, installed.others) == (exchanges, [])
     tokens.close()
 
 

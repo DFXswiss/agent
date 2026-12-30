@@ -328,6 +328,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
+            # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
+            ("list_total_mark",),
+            ("list_total_mark_member",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -439,6 +442,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # transaction that wrote it, also by the previous hub code
             ("topic_type_list_version",),
             ("vault_send_subject",),
+            # what the hub derives from a VM's switch status (KONZEPT E-101, migration 20261229181000_vm_upgrade_shown)
+            ("vm_upgrade_shown",),
             # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
             # trigger `workflow_status_archive_noted`)
             ("workflow_status_archive_noted",),
@@ -793,6 +798,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
+        "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
+        "list_total_mark",  # migration 20261229204500_list_totals
+        "list_total_mark_member",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reports the requests of ten seconds with the time of the last one alone; usage.parts, which subscriptions.usage_parts lets it send, names each with its time, so each is charged by the use its subscription had then"}

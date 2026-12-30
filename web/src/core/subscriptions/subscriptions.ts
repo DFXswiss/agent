@@ -33,9 +33,9 @@ import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
-import { type Program, providerOfKind } from '../credentials/subscriptions';
+import { kindOfProvider, type Program, providerOfKind } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
-import { listOwnKeys, mailboxSignsIn, type OwnKey } from '../credentials/records';
+import { leavesOwnOut, listOwnKeys, mailboxSignsIn, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -425,13 +425,14 @@ export function openedBody(body: unknown, provider: Program = 'claude'): Opened 
 }
 
 /** Verifies and opens an own subscription record of either provider (module comment), with the version of its verified
- *  header. `RequestError`/`CryptoError` with the code. */
+ *  header. `marked`: it names no use, and as the primary record it serves the own sessions (`leavesOwnOut`).
+ *  `RequestError`/`CryptoError` with the code. */
 export async function openSubscription(
   context: RequestsContext,
   id: string,
   answer: unknown,
   keys: readonly OwnKey[],
-): Promise<Opened & { readonly version: number }> {
+): Promise<Opened & { readonly version: number; readonly marked: boolean }> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const record = isRecord(answer) ? answer.record : null;
@@ -443,11 +444,18 @@ export async function openSubscription(
   const checked = await verifyCredential(record, sigKey);
   const key = keys.find((found) => found.epoch === checked.epoch);
   if (key === undefined) throw new RequestError('epoch_stale');
-  const opened = openedBody(parseJson(await openCredential(key.key, record, sigKey)), provider);
-  return { ...opened, version: checked.version as number };
+  const body = parseJson(await openCredential(key.key, record, sigKey));
+  const opened = openedBody(body, provider);
+  const words = body as Fields;
+  const marked = words.use === undefined && !leavesOwnOut(kindOfProvider(provider), words, userId);
+  return { ...opened, marked, version: checked.version as number };
 }
 
-function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
+function recordRow(
+  item: Listed,
+  opened: (Opened & { readonly marked: boolean }) | null,
+  code: string | null,
+): SubscriptionRow {
   // a record that does not open here shows "not verifiable" and nothing else (ADR-082 section 9.14): no use, no login
   // asked for – the hub's state and need come from plaintext no one signed for this owner. Its figures and whether it
   // counts are the hub's (`summary.ts`), from the database alone.
@@ -486,7 +494,8 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     email: opened.email,
     status,
     code,
-    use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
+    // the mark stands for the own sessions only until the record names a use (`Subscription.use`), as on its card
+    use: item.primary && opened.marked ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
     reading: item.reading,
     changedAt: item.updatedAt,
     need: found,
@@ -707,10 +716,13 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
       }
       try {
         const found = await openSubscription(context, item.id, answer, opened);
+        // whether it has the mark the record says, read after the list; the list counts where an older hub's says nothing
+        const said = isRecord(answer) ? answer.primary : undefined;
+        const row = typeof said === 'boolean' ? { ...item, primary: said } : item;
         // the record opened, so there is a user
         const email = found.email ?? (await storedAddress(userId!, opened, stored.get(item.id), found.version));
         if (email === null && holdsNone(held, item.id)) return null;
-        return recordRow(item, { ...found, email }, null);
+        return recordRow(row, { ...found, email }, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing

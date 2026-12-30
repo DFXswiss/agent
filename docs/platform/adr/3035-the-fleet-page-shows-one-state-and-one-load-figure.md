@@ -132,9 +132,9 @@ The pages of the fleet state what is still free, not how much is in use (contrac
   The hub is stopped while it migrates (ADR-1191 section 9), so no request waits for that update; it writes about 1,432 steps of the platform and of each device.
   Measured with 50 devices and 92 days of steps on 4 cores (`tr-8a6f6571d265`), it took 6 ms for 1,428 steps of the platform and 390 ms for 71,400 steps of the devices.
   The older steps, which no range shows, take theirs through the redo of point 6.
-- `summary.usable` is the count of the newest build and is never counted in a request either: after an operator's change the answer leaves it out until the next build.
-  The stored count would contradict the rows laid over it ("10 of 9 devices usable" after a retirement).
-  Nor does a request count them to subtract them (Review 2 of #3854).
+- `summary.usable` is the count of the newest build and is never counted in a request that reads the answer either.
+  The stored count alone would contradict the rows after an operator's change ("10 of 9 devices usable" after a retirement), so the answer left it out until the next build (Review 2 of #3854).
+  Since #4444 the change itself counts it again and stores it with the changed rows (`hub.fleet_answer.moved`, form 5 of the answer), so it stays in the answer.
 - The figure of the platform always shows its one decimal place ("38.0% free"); a device's figure is a whole percent.
 - The background build of the stored answer reads it, so no request gains a statement.
 - The averages of the use in both series round a half up, as the database does for the free figures, no longer to the even digit: 28.25 % in use reads 28.3 instead of 28.2, and 71.7 % free (Review 2 of #3854).

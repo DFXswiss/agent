@@ -180,6 +180,10 @@ async def _row(data: Mapping[str, Any]) -> Operation:
             opened = None if key is None or blob is None else _open(key, found["id"], column, bytes(blob))
             if opened is not None:
                 found[column] = opened
+    # a row whose sealed result does not open (another key, or none yet) keeps its plain references: the device-only
+    # keys stay in the column, never in an `Operation`, the one form anything sent from here is made of (`DEVICE_ONLY`)
+    if isinstance(found.get("result"), Mapping):
+        found["result"] = stripped(found["result"])
     return Operation(**found)
 
 
@@ -202,6 +206,22 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
+"""The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
+session's answer, the `operation.result` event and the sealed result
+never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
+rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
+sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
+result does not open, answered from its plain references), and a central executor's result in
+`central.operations.Executor`; only SQL on the plain column reads them."""
+
+
+def stripped(result: Mapping[str, Any]) -> dict[str, Any]:
+    """`result` without the `DEVICE_ONLY` keys: what the session, the event and the sealed row get."""
+    return {key: value for key, value in result.items() if key not in DEVICE_ONLY}
+
+
 async def _sealed(
     conn: AsyncConnection[Any], operation_id: str, fields: dict[str, object], key: bytes | None
 ) -> dict[str, object]:
@@ -222,7 +242,8 @@ async def _sealed(
     for column in present:
         value = fields[column]
         assert isinstance(value, Mapping)
-        plain = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        sealed = stripped(value) if column == "result" else value  # the device-only keys stay in `result` alone
+        plain = json.dumps(sealed, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         context = storage.operation_context(operation_id, column)
         out[f"{column}_ct"] = storage.seal_local(key, taskkeys.PURPOSE, context, plain)
         if column == "result":
@@ -337,16 +358,19 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.commit": ("commit_sha", "parent_sha", "tree_sha", "files_changed", "merge_parent", "fork"),
     "github.rebase": (
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
+        *("head_repo_id", "head_repo_id_kept"),
     ),
-    "github.push": ("sha",),  # `contexts.involvement.head_of`, `contexts.store.head_of_branch`
-    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork"),
+    # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`);
+    # `before`, the head it found, places a read of that head (`contexts.store.WRITTEN`)
+    "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept", "before"),
+    "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
     "github.comment": ("a38",),
-    "github.get_pull_request": ("head", "state"),  # `contexts.store.OPEN_NOW`: `open` or `closed`
+    "github.get_pull_request": ("head", "state", "head_repo_id"),  # `contexts.store.OPEN_NOW`: `open` or `closed`
     "github.get_issue": ("state", "pull_request"),  # the same, of an issue that is a pull request
-    "github.merge_base": ("branch", "up_to_date"),  # `contexts.involvement.UNMOVED`
+    "github.merge_base": ("branch", "up_to_date", "head_repo_id"),  # `contexts.involvement.UNMOVED`
     "test.run": ("run_id",),
     "review.verdict": ("profile",),
 }
@@ -354,8 +378,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
-references, never content. Of `head` only `ref` and `sha`
-(`references`). Every other type keeps `{}`. A key read in SQL that is not listed here fails
+references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` is `DEVICE_ONLY`. Every
+other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 

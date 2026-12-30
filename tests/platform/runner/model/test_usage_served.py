@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.model import access, gateways, operator, ordered, orders, served
+from agent_runner.model import access, gateways, merge, operator, ordered, orders, served, usage
 from agent_runner.model.operator import Entry, Use
 from agent_runner.subagents import guest_features
 from tests.platform.kind_cases import each_kind
@@ -227,6 +227,64 @@ async def held(found: FKit) -> list[str] | None:
 async def unknown(found: FKit) -> list[bool]:
     """Whether each `usage` item says that its subscription is not known, in order."""
     return [item.get("subscription_unknown", False) for item in await found.kit.of_kind("usage")]
+
+
+@pytest.mark.parametrize("origin", ["operator", "platform", "own", None])
+def test_the_parts_are_named_only_where_the_hub_judges_each_request(origin: str | None) -> None:
+    """A charged request a subscription served, with its time, towards a hub that takes them."""
+    hub = {"subscriptions": {"usage_parts": True}}
+    item = {"access_origin": origin, "subscription_id": RECORD, "at": "2026-12-29T18:00:01.000Z"}
+    assert usage._judged_each(hub, item) is (origin in ("operator", "platform"))
+    for older in (None, {}, {"subscriptions": {"usage_parts": 1}}, {"subscriptions": {"api": 11}}):
+        assert not usage._judged_each(older, item)
+    for lacking in ("subscription_id", "at"):
+        assert not usage._judged_each(hub, {name: value for name, value in item.items() if name != lacking})
+    assert not usage._judged_each(hub, {**item, "subscription_id": None})
+
+
+@pytest.mark.parametrize("takes", [True, False], ids=["hub-takes-parts", "older-hub"])
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_a_merged_item_carries_each_request_with_its_time_and_counts(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, program: str | None, takes: bool
+) -> None:
+    """From the journal through the merge into the outbox: the requests a shared subscription served, each with the
+    time of its record and its own counts, which add up to those of the item. An older hub gets the sums alone."""
+
+    async def lent(*_args: Any) -> str:
+        return "operator"
+
+    async def body(found: FKit) -> None:
+        monkeypatch.setattr(merge, "WINDOW_S", 10.0)
+        monkeypatch.setattr("agent_runner.billing.state.origin", lent)
+        await found.guest_knows(guest_features.SERVED_BY)
+        own_records(found.env, program)
+        shared = {**shares(found, monkeypatch), **({"usage_parts": True} if takes else {})}
+        fields, sid = program_fields(program), session_id()
+        first = order(1, "subscription", "shared", subscription_id=RECORD)
+        billing = {"api": 1, "active": True, "orgs": {}}
+        found.set_desired(state(listed(1, first, **fields), subscriptions=shared, billing=billing))
+        assert (await found.start(1, access=orders.parse(first), **fields)).started
+        await found.state(sid, "working")
+        model = FLASH if program is None else PROGRAM_MODEL
+        times = [f"2026-11-21T12:00:0{second}.000Z" for second in (1, 4, 6)]
+        for at, tokens in zip(times, (20, 1000, 3), strict=True):
+            found.guest.emit(sid, "usage", record(model, input_tokens=tokens, subscription_id=RECORD), at)
+        await found.consume()
+        async with found.kit.session_env.transaction() as conn:
+            await merge.flush(conn, found.kit.session_env, True)
+        (item,) = await found.kit.of_kind("usage")
+        assert (item["subscription_id"], item["at"], item["delta"]["requests"]) == (RECORD, times[-1], 3)
+        if takes:
+            parts = item["parts"]
+            assert [(part["at"], part["delta"]["input_tokens"]) for part in parts] == [
+                *zip(times, (20, 1000, 3), strict=True)
+            ]
+            assert item["delta"] == {name: sum(part["delta"][name] for part in parts) for name in item["delta"]}
+        else:
+            assert "parts" not in item
+        await found.env.sync.pusher.drain()  # the hub checks the item against contracts/outbox/usage.json
+
+    case(store_dsn, tmp_path, body)
 
 
 @pytest.mark.parametrize("program", [None, SECOND])

@@ -171,9 +171,12 @@ has no account).
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
   that name, `own` is free.
-  An item is free as well, whatever origin it reports, when its `subscription_id` names a subscription of the session's owner that served that person's own sessions at the request time (`agent_hub.subscriptions.shared.is_own`).
+  An item is free as well, whatever origin it reports, when its `subscription_id` names a subscription of the session's owner that served that person's own sessions at the request time (`agent_hub.subscriptions.shared.own_times`).
   A use that was changed, or a subscription that was removed or moved, before the item arrives changes nothing of that: the hub reads the replaced use in `row_history`.
-  The runner adds up the requests of ten seconds in one item (`agent_runner.model.merge`), which is judged by the time of the last one.
+  The runner adds up the requests of ten seconds in one item (`agent_runner.model.merge`), and names each of them with its time and counts in `parts` where the hub judges by the subscription.
+  The hub judges each part on its own and charges the ones that were not free, at the time of the last of them.
+  The hub refuses an item whose parts do not add up to its counts or whose last part has another time than the item, so nothing is charged that is not counted.
+  An item of an older runner has no `parts` and is judged as a whole by the time of its last request.
 
 ## 4a. Case 3: the provider key of an org device (ADR-081 §7)
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P3): the

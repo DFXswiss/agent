@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reports the use of a placed test run without the subscription that served it; run_usage.subscription_id, which subscriptions.run_usage_records lets it send, counts it for that subscription"}
