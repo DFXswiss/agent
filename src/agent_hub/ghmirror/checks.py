@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from agent_hub.dfx_app.display import same_app
 from agent_hub.ghmirror import reviews
 from agent_hub.ghmirror.facts import (
     ACTION_RE,
@@ -190,6 +191,16 @@ def _conclusion(item: Mapping[str, Any], status: str) -> str | None:
     return _word(item.get("conclusion")) if status == "completed" else None
 
 
+def _app(run: Mapping[str, Any], suite: Mapping[str, Any]) -> tuple[int | None, str | None]:
+    """The ID and the slug of the App of a check run: it names itself on the run or on its suite. Where both name one
+    and do not certainly name the same, the App is not known: neither part is kept, so the run is a check of the head
+    (`agent_hub.dfx_app.display.shown`) and replaces none (`agent_hub.ghmirror.ci`)."""
+    own, of = ((_id(app.get("id")), _text(app.get("slug"), LOGIN_BYTES)) for app in (run, suite))
+    if any(own) and any(of) and same_app(own, of) is not True:
+        return None, None
+    return of if own[0] is None else own
+
+
 def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
     item = _obj(payload.get("check_run"))
     run_id = _need(_id(item.get("id")), "check_run.id")
@@ -198,9 +209,8 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         return _need(value, f"check_run.{field}", "check_run", run_id)
 
     status = _status(item, "check_run", run_id)
-    suite, app = _obj(item.get("check_suite")), _obj(item.get("app"))
-    if _id(app.get("id")) is None:  # an App names itself on the run or on its suite
-        app = _obj(suite.get("app"))
+    suite = _obj(item.get("check_suite"))
+    app_id, app_slug = _app(_obj(item.get("app")), _obj(suite.get("app")))
     completed = _time(item.get("completed_at")) if status == "completed" else None
     return CheckRunFact(
         run_id,
@@ -208,8 +218,8 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         need(_sha(item.get("head_sha")), "head_sha"),
         need(_text(item.get("name"), NAME_BYTES), "name"),
         _id(suite.get("id")),
-        _id(app.get("id")),
-        _text(app.get("slug"), LOGIN_BYTES),
+        app_id,
+        app_slug,
         status,
         _conclusion(item, status),
         need(completed or _time(item.get("started_at")) or _time(suite.get("updated_at")), "started_at"),

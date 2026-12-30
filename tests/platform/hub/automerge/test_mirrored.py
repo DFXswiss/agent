@@ -260,7 +260,7 @@ STATES = {
     "statuses": State(statuses=[checks.status(1, "pending", 1), checks.status(2, "success", 2, context="other")]),
     "migrations": State(statuses=[checks.status(1, "failure", 1, context="agent/migrations")]),
     "no-checks": State(runs=[], flows=[]),
-    "merge-commit-red": State(merged=[failed("integration", 9, sha=MERGE)]),
+    "merge-commit-red": State(merged=[failed("integration", 9, sha=MERGE, suite=600)]),
     "light-status": State(statuses=[checks.status(9, "pending", 2, context=derive.LIGHT_STATUS)]),
 }
 ALONE = {
@@ -705,11 +705,11 @@ def test_a_check_of_the_merge_commit_the_ledger_has_not_reached_is_github_s(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
     news = {
-        "check_run": checks.run(9, "completed", 4, conclusion="success", sha=MERGE),
+        "check_run": checks.run(9, "completed", 4, conclusion="success", sha=MERGE, suite=600),
         "status": {**checks.status(9, "success", 4), "sha": MERGE},
-        "workflow_run": flow(1, "completed", 4, conclusion="success", suite=500, run_id=990, sha=MERGE),
+        "workflow_run": flow(1, "completed", 4, conclusion="success", suite=600, run_id=990, sha=MERGE),
     }
-    green = checks.run(8, "completed", 4, conclusion="success", name="other", sha=MERGE)
+    green = checks.run(8, "completed", 4, conclusion="success", name="other", sha=MERGE, suite=600)
     scene = Scene(stored, monkeypatch, State(merged=[green]))
     scene.clock.advance(100)
     stored.deliver((event, news[event]))
@@ -838,7 +838,7 @@ def test_a_merge_commit_s_check_the_hub_knows_otherwise_is_asked_at_github(
         stored.deliver(("status", {**checks.status(9, "success", 2, context="lint"), "sha": MERGE}))
         scene.healthy()
     else:
-        green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE)
+        green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE, suite=600)
         scene = Scene(stored, monkeypatch, State(merged=[green]))
     assert scene.held().merge_of(MERGE) is not None
     scene.execute(

@@ -865,6 +865,11 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
 - Amended on 2026-12-23 (#2256): not covered is a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID; it makes no head `unknown`, and the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
 - Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror with the switch on (`agent-hub ghmirror rebuild`); until then `head_checks` answers `unknown` with the reason `not_projected`, and a rebuild with the switch off leaves S4's tables as they are.
 - Amended on 2026-12-23 (#2256): a replay from the first stored delivery counts as projected only when the rebuild's clearing emptied S4's tables, that is ran to its end with the switch on (`gh_position.checks_cleared`); such a replay also records a delivery whose object ID cannot be read with the commit it names, once.
+- Amended on 2026-12-30 (#4451): a consumer's rule is stricter than the pull reader's, and a head it calls `success` is one the rule above called so too.
+  A newer run supersedes an older one only when both are beyond doubt of the same App, by ID and slug, and of the same workflow; an unknown workflow supersedes nothing.
+  A run that may be one of GitHub Actions, by its ID, its slug or for want of both, makes its commit `unknown` until its workflow file is known.
+  So does a run whose suite's workflow runs name no file at their newest, several files or another commit.
+  A status in one of the hub's own contexts is left out only when the hub's App posted it.
 - Amended on 2026-12-23 (#2318): S4's comparison is not built, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
   The lines "Compared" and "Measurement after the release" above are therefore not built for S4.
   There is no comparison with `hub.core_check`, none of the rollup with the anchor's query, and none of the merge facts' check lists with `filter=latest` and `filter=all`.
