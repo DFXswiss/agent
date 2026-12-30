@@ -44,6 +44,9 @@ These rules hold on, for the state of each link and for the counted link, with e
 5. What the hub holds of another pull request, found by the name of one of several links marked as one, says nothing of theirs.
    An end the conflict watch keeps for that link ends the link alone, for the hub may have stored it by that name, and the time of such a close counts for no other link; what a device reported as the link's outcome holds for all of them as before.
    Where the hub's own records tie the links to different pull requests, or without a tie their names say different ones, the links have ended only once each of these has, and they are open while one of them is.
+   A close the conflict watch keeps for a link of one of these counts among the closes of that pull request alone, and it ends the link for itself only beside a link that goes on, as a reported close does.
+   So links that are all closed are open again, all of them, once one of these pull requests was read as open after its own closes.
+   On the conflict watch of a closed task's link the hub then stores no end, and `checking` again once the pull request that row names and the hub's record ties to the task is open.
    By a name the hub stores an end on the conflict watch only where it says the pull request the links are, and none while it is not known which one that is.
    One end does not follow from this rule: the one stored by a name while nothing tied any of the links.
    When a tie to another pull request follows later, no job takes it back.

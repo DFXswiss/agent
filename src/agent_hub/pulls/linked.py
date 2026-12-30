@@ -145,7 +145,8 @@ everywhere else. The two conditions are no complements: they overlap, and the ov
   (`test_both_jobs_settle_a_link_once_in_either_order`).
 - Only `reader_ended`: a link an open task adopted (develop's rule of #2216, the watching device writes it as well)
   and a link no row of `hub.pr_link_pull` names.
-- Neither: a link of a group whose ties say different pull requests (`held.TIED`).
+- Neither stores an end on a link of a group whose ties say different pull requests (`held.TIED`); `reader_ended` alone
+  opens such a link again, by the tie of its own watch row.
 - Only `settle`: an overview-only repository, a pull request the hub's records do not tie to the link's task, every
   repository outside the core list, and a core repository whose reader is not current (a read error or failure, a
   reader not `ok`, unlisted): there `reader_ended` takes nothing and this job reads the pull request itself, so no

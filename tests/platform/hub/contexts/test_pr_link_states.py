@@ -836,7 +836,7 @@ def test_a_name_is_spread_only_while_its_group_is_as_it_was_read(
 
 def test_the_readers_end_is_stored_only_where_all_ties_say_its_pull_request(checkpoints: Checkpoints) -> None:
     """`watch.reader_ended` for a link whose watch row names a merged pull request tied to its task: marked as one with
-    a link tied to another pull request it takes no end, alone it does."""
+    a link tied to another pull request it takes no end, alone it does. A kept close is open again by its own tie."""
     first, second = beside(checkpoints)
     desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
     desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'")
@@ -857,6 +857,17 @@ def test_the_readers_end_is_stored_only_where_all_ties_say_its_pull_request(chec
         with hub.pool.connection() as connection, connection.transaction():
             return [link for _org, _wg, _epoch, link in watch.reader_ended(connection, now=hub.clock())]
 
+    assert ended() == []
+    [(merged_at, closed_at)] = desk.rows("SELECT merged_at, closed_at FROM hub.core_pull WHERE number = 2")
+    desk.execute("UPDATE hub.core_pull SET state = 'open', merged_at = NULL, closed_at = NULL WHERE number = 2")
+    desk.execute("UPDATE hub.pr_link_watch SET state = 'closed' WHERE tag = %s", second)
+    assert ended() == [second]
+    assert desk.rows(KEPT, second) == [("checking", False, False)]
+    desk.execute(
+        "UPDATE hub.core_pull SET state = 'merged', merged_at = %s, closed_at = %s WHERE number = 2",
+        merged_at,
+        closed_at,
+    )
     assert ended() == []
     desk.execute("UPDATE hub.pr_link SET same_epoch = NULL, same_tag = NULL")
     assert ended() == [second]

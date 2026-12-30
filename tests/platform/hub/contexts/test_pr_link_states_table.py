@@ -206,15 +206,19 @@ def expected_as(links: Sequence[Link], hubs: Sequence[Hub], pull: str) -> tuple[
     """The state of each link if they are the pull request `pull`, and the place of the counted one while it goes on:
     `before` with the differences of the contract, each by its number there."""
     # 5: what the hub holds of another pull request, by the name of one of the links, says nothing of this one. That
-    # name can also be where the end on the link's own watch comes from: it ends this link alone
+    # name can also be where the end on the link's own watch comes from: it ends this link alone. Of a link that says
+    # another one of the pull requests they can be, a merge does so too; a close is a report like any other, but its
+    # time is one of the other pull request
+    pulls = candidates(hubs)
     strays = [hub.says not in (None, pull) for hub in hubs]
-    hubs = [Hub() if stray else hub for hub, stray in zip(hubs, strays, strict=True)]
-    alone = [stray and link.told.watch in ("merged", "closed") for link, stray in zip(links, strays, strict=True)]
+    ends = [("merged",) if hub.says in pulls else ("merged", "closed") for hub in hubs]
+    alone = [stray and link.told.watch in own for link, stray, own in zip(links, strays, ends, strict=True)]
     merged = [own and link.told.watch == "merged" for link, own in zip(links, alone, strict=True)]
     told = [
-        link._replace(told=Told(link.told.outcome, None)) if own else link
-        for link, own in zip(links, alone, strict=True)
+        link._replace(told=Told(link.told.outcome, None)) if own else link._replace(watch_at=None) if stray else link
+        for link, own, stray in zip(links, alone, strays, strict=True)
     ]
+    hubs = [Hub() if stray else hub for hub, stray in zip(hubs, strays, strict=True)]
     held = holds(hubs)
     # 1: a merge ends every link, whoever says it: before, a link beside a merged one stayed in the list of its task,
     # and a merge only the hub held ended nothing
@@ -469,7 +473,32 @@ def test_two_links_whose_tie_or_name_says_the_same_or_another_pull_request(first
             continue  # a link that says nothing contradicts nothing: the cases of "the same"
         for links, hubs in each_timed([first, second], [mine, other._replace(pull=pull)], next(turn)):
             broken.append(wrong(links, hubs))
+            if pull != "R#1":  # without the oracle: which of the two pull requests is named first decides nothing
+                turned = [hub._replace(pull="R#2" if hub.pull == "R#1" else "R#1") for hub in hubs]
+                broken.append(None if shown(links, hubs) == shown(links, turned) else f"turned: {links} {hubs}")
     assert [case for case in broken if case is not None][:5] == []
+
+
+def shown(links: Sequence[Link], hubs: Sequence[Hub]) -> list[tuple[str, str | None, bool]]:
+    """The state of each link and whether it is the counted one."""
+    rows = rows_of([fact(place, link, hubs[place]) for place, link in enumerate(links)], {}, NOW)
+    return [(row.state, row.reason, row.counted) for row in rows]
+
+
+@pytest.mark.parametrize("by_name", [False, True], ids=["ties", "names"])
+@pytest.mark.parametrize("pulls", [("R#1", "R#2"), ("R#2", "R#1")], ids=["in order", "turned"])
+def test_a_kept_close_ends_no_link_alone_where_ties_or_names_contradict_each_other(
+    pulls: tuple[str, str], by_name: bool
+) -> None:
+    """The case of the review of 95fa00f2: each watch kept a close at 0, and each pull request was read as open at 1."""
+    links = [Link(Told(None, "closed"), None, 0, False, False)] * 2
+    hubs = [Hub("open", "current", "unread", core_at=1, by_name=by_name, pull=pull) for pull in pulls]
+    assert wrong(links, hubs) is None
+    assert shown(links, hubs) == [(*OPEN, False), (*OPEN, True)]
+    # the close of the one read as open before it is the last word on that one, and the other one is open all the same
+    links[0] = links[0]._replace(watch_at=2)
+    assert wrong(links, hubs) is None
+    assert shown(links, hubs) == [(*OPEN, False), (*OPEN, True)]
 
 
 ELSEWHERE = Hub("merged", "current", "unread", 3, by_name=True, pull="R#2")

@@ -51,8 +51,9 @@ nor its own read, nor its opening, nor an end on that link's watch row, which `p
 that name; such an end ends that link alone (`_alone`), and the time of such a close is none of the group's. Where two
 ties, or without a tie two names, contradict each other, the group has ended only once each of these pull requests has,
 and it is open while one of them is: the hub does not know which one it is, and a link too many in the list is seen, a
-missing one is not. What a device reported of a link holds for the whole group in every case: the device read the pull
-request of the link's own body.
+missing one is not. No link of these is a stranger then: a close kept on its watch counts among those of its own pull
+request, and ends the link for itself only as a reported one does. What a device reported of a link holds for the whole
+group in every case: the device read the pull request of the link's own body.
 
 **The counted link** (`_counted`) of a pull request keeps the rule of PR-LINK-SAME: a link that has not ended before one
 that has, a watched one before another, then the newest. It alone is in a list and in a figure; an open obligation
@@ -453,15 +454,9 @@ def _as_of(link: Fact, pull: str | None) -> Fact:
 
 
 def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
-    """The state of the pull request of `links` and its reason (module docstring)."""
-    return _decided(links)[0]
-
-
-def _decided(links: Sequence[Fact]) -> tuple[tuple[str, str | None], str | None]:
-    """The state of the pull request of `links` with its reason, and the pull request it is of. Where the hub's records
-    say several ones, it has ended only once each of them has."""
-    found = [(_state_as([_as_of(link, pull) for link in links]), pull) for pull in _pulls(links)]
-    return min(found, key=lambda each: _GOES_ON_FIRST.index(each[0]))
+    """The state of the pull request of `links` and its reason (module docstring). Where the hub's records say several
+    ones, it has ended only once each of them has."""
+    return min((_state_as([_as_of(link, pull) for link in links]) for pull in _pulls(links)), key=_GOES_ON_FIRST.index)
 
 
 def _state_as(links: Sequence[Fact]) -> tuple[str, str | None]:
@@ -479,20 +474,22 @@ def _state_as(links: Sequence[Fact]) -> tuple[str, str | None]:
     return (UNKNOWN, _reason_of(links)) if held is None else (OPEN, None)
 
 
-def _alone(link: Fact, pull: str | None) -> bool:
-    """Whether the kept state of its watch ends `link` for itself beside the links of the pull request `pull`: an end
-    its own name of another pull request may have stored there."""
-    return link.watch == "merged" or (link.watch == CLOSED and link.pull not in (None, pull))
+def _alone(link: Fact, pulls: Sequence[str | None]) -> bool:
+    """Whether the kept state of its watch ends `link` for itself beside links that are one of `pulls` (`_pulls`): an
+    end its own name of another pull request than all of these may have stored there."""
+    return link.watch == "merged" or (link.watch == CLOSED and link.pull not in (None, *pulls))
 
 
-def _own(link: Fact, links: Sequence[Fact], pull: str | None, state: str, reason: str | None) -> tuple[str, str | None]:
-    """The state of `link` and its reason beside those of its pull request `pull`, of the links `links` (module
+def _own(
+    link: Fact, links: Sequence[Fact], pulls: Sequence[str | None], state: str, reason: str | None
+) -> tuple[str, str | None]:
+    """The state of `link` and its reason beside those of the pull request of `links`, which is one of `pulls` (module
     docstring): a link reported closed has ended for itself while another one goes on, and one whose watch kept the end
     of another pull request, by its own name, always has (`_alone`)."""
     if link.watch == "merged":
         return ENDED, "merged"
     beside = link.reported is not None and any(other.reported is None for other in links)
-    if state != ENDED and (beside or _alone(link, pull)):
+    if state != ENDED and (beside or _alone(link, pulls)):
         return ENDED, CLOSED
     return state, reason
 
@@ -536,12 +533,12 @@ def _missing(link: Fact) -> str:
     return "not_core" if link.tied else "not_tied"
 
 
-def _counted(links: Sequence[Fact], pull: str | None) -> Fact:
-    """The link that stands for its pull request `pull` (PR-LINK-SAME; module docstring), never one that has ended for
-    itself by its watch while another one goes on (`_own`)."""
+def _counted(links: Sequence[Fact], pulls: Sequence[str | None]) -> Fact:
+    """The link that stands for its pull request, one of `pulls` (PR-LINK-SAME; module docstring), never one that has
+    ended for itself by its watch while another one goes on (`_own`)."""
 
     def place(link: Fact) -> tuple[Any, ...]:
-        goes_on = (link.reported is None, not _alone(link, pull))
+        goes_on = (link.reported is None, not _alone(link, pulls))
         return (*goes_on, link.worked, link.created_at, link.epoch, link.tag.encode())
 
     return max(links, key=place)
@@ -583,18 +580,18 @@ def _auto(acts: bool, view: Mapping[str, Any] | None) -> str | None:
 
 def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
     """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
-    (state, reason), pull = _decided(links)
-    counted = _counted(links, pull)
+    state, reason = _state_of(links)
+    pulls = _pulls(links)
+    counted = _counted(links, pulls)
     opened, known = _opened(links)
     found = []
     hours = age_class(opened, now)
-    pulls = _pulls(links)
     read_from = {link.pull: (link.repo_id, link.number) for link in links}
     for link in links:
         # a link whose name says another pull request than the group is: its state is of the group's (`_REOPENED`)
         repo_id, number = read_from[link.pull if link.pull in (None, *pulls) else pulls[0]]
         seen = shown.get(link.key, {})
-        own, why = _own(link, links, pull, state, reason)
+        own, why = _own(link, links, pulls, state, reason)
         row = Row(
             link.epoch,
             link.tag,

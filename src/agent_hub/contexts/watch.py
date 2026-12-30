@@ -1956,7 +1956,7 @@ _READER_ENDED = (
     " AND CASE WHEN (cp.state IN ('merged', 'closed') AND w.state <> cp.state)"
     " OR (cp.state = 'open' AND w.state = 'closed') THEN"
     " EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
-    f" AND x.task_id = l.task_id) AND {_ONE_PULL} END OFFSET 0) c"
+    f" AND x.task_id = l.task_id) AND (cp.state = 'open' OR {_ONE_PULL}) END OFFSET 0) c"
     " WHERE w.repo_id IS NOT NULL AND w.state <> 'merged'"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
     " UPDATE hub.pr_link_watch w SET state = e.state, conflict_key = NULL, conflict_since = NULL,"
@@ -1969,10 +1969,11 @@ watch row names a pull request (`repo_id`, `number`) the hub's own records tie t
 (`hub.core_pull_task`) in a repository the reader keeps current (the repository conditions of `_PULL_STATE`; the hub's
 state, never a device's word), and whose kept state is not `merged` and differs from the reader's: ended (`merged`,
 `closed`), or open again after a stored `closed` (reopened). Where a tie of a link marked as one with it, or its own
-newest one, says another pull request, it is not known which one the links are, and nothing is stored (`_ONE_PULL`,
-looked up only for a link that would change). It sets `state`, `checked_at` and
-`polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
-(`SKIP LOCKED`). The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
+newest one, says another pull request, it is not known which one the links are, and no end is stored (`_ONE_PULL`,
+looked up only for a link that would end); open again needs no more than the row's own tie, because the links are open
+while one of these pull requests is. It sets `state`, `checked_at` and `polled_at` and clears the conflict columns and
+`reason`. A row another writer holds is left to the next pass (`SKIP LOCKED`).
+The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
 watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
 `pr_link_watch_reader` (migration `20261222225014_pr_link_watch_reader`), each one's link, task, repository, pull
 request and tie by primary or unique key in a lateral subquery the planner keeps per row (`OFFSET 0`), and the update
