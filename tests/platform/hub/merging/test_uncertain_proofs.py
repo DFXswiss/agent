@@ -24,7 +24,10 @@ The follow-up of #4452 added one test per point of a further analysis, each red 
    text as its own record, and the approval failed with the database's unique violation.
 4. The migration stopped on a stored signature it could not read.
 5. An approval the previous hub code wrote during a rolling start got no gesture, so the same gesture in another
-   encoding counted again."""
+   encoding counted again.
+
+Two more tests of points 1 and 2: the settlement while the rollout holds the waiting request (it skips it and waits for
+nothing), and a cancel while the read of a retry runs (red at eadee6f5: it went back `read_failed` with its mark)."""
 
 from __future__ import annotations
 
@@ -40,9 +43,12 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.keys import P256_ORDER
+from agent_hub.db.pool import transaction
 from agent_hub.deploy import sshsig
+from agent_hub.merging import executor, requests
 from agent_hub.merging.github_writer import WriterError
 from agent_hub.merging.policy import Pinned
+from agent_hub.personacts import settle
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
@@ -248,6 +254,33 @@ def test_a_settlement_that_commits_while_the_rollout_decides_records_the_merge_o
     assert (approval, merge) == ("ordered", mine)
 
 
+def test_a_settlement_while_the_rollout_holds_the_request_skips_it_and_waits_for_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point 1, the other interleaving: the settlement runs in a transaction of its own while the rollout holds the
+    waiting request's row lock (`requests._LIVE_LOCK`) and has not decided yet. The settlement skips the locked request
+    and waits for no lock (its transaction waits 2 seconds at most, so a wait in a circle fails instead of hanging),
+    and the rollout ends the request `merged` itself and is answered with it: one record of the merge."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    ended: list[int] = []
+    original = requests._end_proven
+
+    def end_proven(connection: Connection, *args: Any, **named: Any) -> tuple[Any, ...] | None:
+        with transaction(release.hub.pool) as other:
+            other.execute("SET LOCAL lock_timeout = '2s'")
+            ended.append(settle.settle(other, release.hub.clock()))
+        return original(connection, *args, **named)
+
+    monkeypatch.setattr(requests, "_end_proven", end_proven)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert ended == [0]  # the settlement ran while the rollout held the request, and skipped it
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    assert (status, body["merge_request"]["id"], body["merge_request"]["state"]) == (200, mine, "merged"), body
+
+
 def test_a_second_release_text_orders_nothing_for_a_merge_the_first_one_ordered(checkpoints: Checkpoints) -> None:
     """Point 3: release text A ordered the person's merge, GitHub refused the write, the facts prove the merge; a
     rollout approval with another valid text B of the same pull request and head. It is refused `request_ordered`,
@@ -332,6 +365,37 @@ def test_a_lease_taken_back_ends_merged_by_the_proof_without_a_writer(checkpoint
     assert state(checkpoints, ident) == ("merged", None, 1)
     [(sha,)] = checkpoints.outbox.desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident)
     assert (sha, off.reads, off.calls) == ("e" * 40, [], [])
+
+
+def test_a_cancel_while_the_read_of_a_retry_runs_waits_for_the_facts(checkpoints: Checkpoints) -> None:
+    """Point 2, a cancel while the worker holds the lease: the request was tried once (an unclear answer), the next
+    claim reads GitHub, and the cancel comes while that read runs and fails. The request waits for the hub's facts from
+    then like `S` and ends `cancelled` after the wait without them, also without a writer. Red at eadee6f5: `_unread`
+    judged the claim's row from before the cancel and put the request back `read_failed` with its mark, where without a
+    writer it waited for ever."""
+    engine, first = Engine(), Counted(answer="unclear")
+    ident = queued(checkpoints, 3106, engine)
+    run(checkpoints, engine, first)
+    assert state(checkpoints, ident)[::2] == ("queued", 1)  # back after the unclear answer, one attempt
+    desk = checkpoints.outbox.desk
+
+    @dataclass
+    class CancelledWhileRead(Unread):
+        """A read of GitHub that fails, during which the person cancels the request."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            return super().merged_at(request)
+
+    reading = CancelledWhileRead()
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, reading)
+    assert (state(checkpoints, ident)[:2], len(reading.reads)) == (("queued", UNCONFIRMED), 1)
+    off = Counted(on=False)
+    later(checkpoints, CONFIRM_SECONDS + 1)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident)[:2] == ("cancelled", "cancelled")
+    assert (len(first.calls), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
 def _migration_text(writer: str) -> str:

@@ -225,7 +225,7 @@ What existed before this decision:
   | `L` | a cancel | `S`: only marked, it waits from the cancel for the facts, also without a writer (note 6) |
   | `L` | a writer is available | the next claim reads GitHub's answer first and ends it `merged` where GitHub merged it, never a second write |
   | `L` | no writer is available, no cancel, no proof | waits like every ordinary request; the proof ends it `merged` (first row, note 12) |
-  | `L` marked by a cancel | the claim's read of GitHub fails | `merged` where the proof is there; else `S`, from then (note 12) |
+  | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails | `merged` where the proof is there; else `S`, from then (note 12) |
   | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
   | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
   | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
@@ -251,6 +251,7 @@ What existed before this decision:
   Note 12: new with the follow-up of #4452 (point 2).
   Before, `R` went back as `L` with its mark (`lease_expired`) and waited for a writer for ever, a failed read ended it `cancelled` at once without looking at the proof, and `L` with proof but without a writer stayed open; the table permitted the last.
   Now `executor._EXPIRED` stops `R` (`merge_unconfirmed`, `unconfirmed_at`), `executor._unread` and `executor._back` look at the facts and stop a marked request instead of ending it, and every pass ends `L` `merged` from the proof (`executor._settle_tried`, index `merge_request_tried`).
+  `executor._unread` reads the cancel from the request as it stands after the failed read (`_fresh`), not from the claim, so a cancel that came while the read ran stops it as well.
   Note 13: new with the follow-up of #4452 (point 1).
   The rollout locks the live request of the pull request before it decides (`requests._LIVE_LOCK`), and reads a merge a settlement committed before that lock as the one record (`requests._MERGED_AT`).
   The settlement takes the row lock alone and skips a locked row, and every writer that takes the pull request's advisory lock takes it before its row lock, so the locks are taken in one order and nobody waits in a circle.

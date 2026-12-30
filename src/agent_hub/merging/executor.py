@@ -1202,15 +1202,20 @@ def _unread(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> 
     those facts as every request a cancel stopped after an attempt (`_unsettled_end`: `merged` with them, `cancelled`
     after `CONFIRM_SECONDS`), since its earlier write may have merged - before, the cancel ended it `cancelled` at once
     without looking at the facts the hub had (follow-up of #4452, point 2); after `MAX_ATTEMPTS` it ends `failed`
-    (`read_failed`), else it waits `RECHECK_SECONDS`."""
+    (`read_failed`), else it waits `RECHECK_SECONDS`. The cancel is read from the request as it stands now (`_fresh`),
+    not from the claim: one that came while the read ran is honoured as well, never put back with `read_failed` and
+    its mark, where it waited for a writer for ever."""
     with pool.connection() as connection:
         merged, sha = _merge_known(connection, row)
     if merged and sha is not None:
         return _merged(pool, clock, row, sha)
     with pool.connection() as connection, connection.transaction():
         now = clock()
-        if row[CANCEL]:
-            return _unsettled_end(connection, row, now, MERGE_UNCONFIRMED, known=True, begins=True)
+        fresh = _fresh(connection, row)
+        if fresh is None:
+            return "lost"
+        if fresh[CANCEL]:
+            return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, known=True, begins=True)
         if int(row[ATTEMPTS]) >= MAX_ATTEMPTS:
             return "read_failed" if _end(connection, row, "failed", READ_FAILED, now) else "lost"
         done = _update(
