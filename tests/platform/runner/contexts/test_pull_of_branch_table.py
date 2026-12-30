@@ -1250,8 +1250,8 @@ def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
 
 
 def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
-    """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows with
-    many classes (`_random_world`), by the task's rows and by those of other tasks."""
+    """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows
+    with many classes (`_random_world`), by the task's rows and by those of other tasks."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
