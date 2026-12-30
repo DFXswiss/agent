@@ -200,6 +200,24 @@ def test_a_cancel_reaches_the_area_and_an_order_no_longer_listed_is_forgotten() 
     asyncio.run(body())
 
 
+def test_a_check_a_stopping_runner_leaves_to_the_next_one_is_not_reported_as_ended() -> None:
+    """Its task is over while its job runs on: neither this pass nor a later one names an end or starts it again."""
+    area, hub, kept = Area(state="running", exit_code=None), Hub(), hub_checks.HubState()
+    kept.area = cast(Any, area)
+
+    async def body() -> None:
+        await hub_checks.step(cast(Any, hub), [order()], kept)
+        await _settle(kept)
+        for _ in range(2):
+            await hub_checks.step(cast(Any, hub), [order(state="running")], kept)
+            await _settle(kept)
+
+    asyncio.run(body())
+    assert [report["state"] for report in hub.reports] == ["running"]
+    assert [event["state"] for event in area.events] == ["queued", "running"]
+    assert (len(area.asked), kept.outcomes, kept.done, area.forgotten) == (1, {}, {}, [])
+
+
 @pytest.mark.parametrize("listed", ["running", "placed", "gone"])
 def test_a_check_of_the_runner_before_goes_on_and_one_not_running_here_is_stopped(listed: str) -> None:
     """One the hub still lists as `running` ends with its result, on every later pass too. One it no longer lists is
