@@ -258,8 +258,10 @@ class SubscriptionPoller(OwnLogins):
                 await self.gave_none(owner, outcome.RATE_LIMITED, now, version)
                 continue
             known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
-            if known and now < state.next_at:
-                continue
+            if known:
+                if now < state.next_at:
+                    continue
+                ahead.made(self.context)
             await self.poll(owner, state, now)
         held = {state.record_id for state in self.owners.values()}
         for record_id in [name for name in {*self.restored, *self.mailboxes} if name not in held]:

@@ -842,6 +842,8 @@ class ProgramRenewer(OwnLogins):
         if grant is None:
             self._hold(slot, now, login)  # a passing failure: nothing is known of the login
             return False
+        if not forced:
+            ahead.made(self.context)
         request = {
             "grant_type": "refresh_token",
             "client_id": PROGRAM_OAUTH_CLIENT_ID,

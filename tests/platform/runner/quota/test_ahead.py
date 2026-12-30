@@ -63,12 +63,14 @@ def test_a_renewal_that_is_only_due_waits(store_dsn: str, kind: str, owner: str,
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
 
 
+@pytest.mark.parametrize("rounds", [0, ahead.MOST_ROUNDS], ids=["regular", "owed"])
 @pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 def test_a_slow_read_of_another_subscription_holds_a_new_login_up_once(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, rounds: int
 ) -> None:
     """Two subscriptions are due and the first one's read is slow when the third one's login is noticed: that one is
-    read next, the second one with the regular round after it."""
+    read next, the second one with the regular round after it - also when the slow read is of the round that makes up
+    for the ones before it (Review 2 of #4453)."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused = set()
@@ -86,8 +88,10 @@ def test_a_slow_read_of_another_subscription_holds_a_new_login_up_once(
 
         async def once(starts: Callable[[], None] = lambda: None) -> None:
             async with lock:
+                ahead.begin_round(context)
                 starts()
                 await scene.tick(at[0])
+                ahead.end_round(context, done=True)
 
         poller = scene.further if kind == KIND else scene.program
         poller.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(slow))
@@ -95,6 +99,7 @@ def test_a_slow_read_of_another_subscription_holds_a_new_login_up_once(
         monkeypatch.setattr(after_login, "running_service", lambda _context: service)
         setattr(context, after_limit.ROUND, SimpleNamespace(run=once))
         at[0] += POLL_S
+        ahead.of(context).rounds = rounds
         regular = asyncio.create_task(once())
         await begun.wait()
         new = scene.hub.add(login_of(kind, "new"), owner=ORG_A, kind=kind)
@@ -153,6 +158,52 @@ def test_notices_without_a_pause_do_not_keep_a_login_unread(
         assert read == [0, 0, 1, 0, 0, 1, 0]
 
     run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_each_round_that_makes_up_reads_one_login_that_is_due(store_dsn: str, kind: str) -> None:
+    """Review 2 of #4453: a new login waits for one of the overdue logins, never for all of them."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.hub.add(login_of(kind, "1"), owner=ORG_A, kind=kind)
+        await scene.tick(NOW)
+        found = ahead.of(scene.env.context)
+        found.running = True
+        found.waiting.add("somebody else")
+        read = []
+        for step in range(5):
+            before = len(provider.reads)
+            ahead.begin_round(scene.env.context)
+            await scene.tick(NOW + POLL_S + step)
+            ahead.end_round(scene.env.context, done=True)
+            read.append(len(provider.reads) - before)
+        assert read == [0, 0, 1, 0, 1]
+        assert sorted(provider.reads[2:]) == ["access-0", "access-1"]
+
+    run(store_dsn, kind, ORG_A, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_round_that_makes_up_renews_one_login_that_is_only_due(store_dsn: str, kind: str) -> None:
+    def due(name: str) -> dict[str, Any]:
+        return {**login_of(kind, name), "expires_at": time_text(NOW + 60)}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.hub.add(due("1"), owner=ORG_A, kind=kind)
+        found = ahead.of(scene.env.context)
+        found.running, found.rounds = True, ahead.MOST_ROUNDS
+        found.waiting.add("somebody else")
+        asked = []
+        for step in range(4):
+            ahead.begin_round(scene.env.context)
+            await scene.tick(NOW + step)
+            ahead.end_round(scene.env.context, done=True)
+            asked.append(provider.asked)
+        assert asked == [1, 1, 2, 2]
+
+    run(store_dsn, kind, ORG_A, body, login=due("0"))
 
 
 def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

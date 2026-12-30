@@ -368,6 +368,8 @@ class ProgramQuotaPoller:
                 return
         elif now < state.next_at or ahead.only_new(self.context):  # read already: a new login goes first
             return
+        else:
+            ahead.made(self.context)
         await self.poll(item, state, now)
 
     @staticmethod
