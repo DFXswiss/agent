@@ -88,10 +88,10 @@ local CI report to Review 1 takes the time of the clean, counting Review 1 recor
 defect-free Review 1 comment's (`Reviews.review1_at`, the guard's `review_at`): without such a record no report counts
 (`a38_guard.REVIEW1_UNRECORDED`, fail closed). While the hub answers that the comments decide, everything is read as
 above. Where Review 2 follows the hub's merge (`Reviews.follows`, the hub's answer for the read pull request and its
-base; from a hub that takes no such question `review_records.follows`, the repositories and bases of the last device
-state; named by the hub from its setting only while its switch `hub_self_merge` is on; ADR-1153, amendments of
-2026-12-24, 2026-12-26 and 2026-12-27), a missing Review 2 holds no merge there; a Review 2 record of the head with a
-merge blocker holds it as everywhere.
+base, by an admin's release or the setting; from a hub that takes no such question `review_records.follows`, the
+repositories and bases of the last device state; named by the hub from its setting only while its switch
+`hub_self_merge` is on; ADR-1153, amendments of 2026-12-24, 2026-12-26, 2026-12-27 and 2026-12-30), a missing Review 2
+holds no merge there; a Review 2 record of the head with a merge blocker holds it as everywhere.
 """
 
 from __future__ import annotations

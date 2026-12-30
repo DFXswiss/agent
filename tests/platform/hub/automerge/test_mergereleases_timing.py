@@ -58,6 +58,14 @@ SELECT gen_random_uuid(), %(org)s, true, %(admin)s, %(now)s FROM generate_series
 TABLES = ("hub.core_pull_task", "hub.core_pull_merge_release", "hub.task_merge_release")
 
 
+def _read(browser: Any, path: str) -> Callable[[int], None]:
+    def call(_index: int) -> None:
+        response = browser.get(path)
+        assert response.status_code == 200, response.text
+
+    return call
+
+
 @pytest.mark.timing
 def test_the_routes_of_the_releases_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -90,13 +98,6 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
     }
     measured: dict[str, list[float]] = {}
 
-    def read(path: str) -> Callable[[int], None]:
-        def call(_index: int) -> None:
-            response = scene.reader.browser.get(path)
-            assert response.status_code == 200, response.text
-
-        return call
-
     def save(path: str, *, changing: bool) -> Callable[[int], None]:
         def call(index: int) -> None:
             wanted = "review1" if changing and index % 2 == 0 else "inherit"  # an even count ends with `inherit`
@@ -117,11 +118,11 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
 
     for path in paths.values():
         for index in range(WARM):
-            read(path)(index)
+            _read(scene.reader.browser, path)(index)
             save(path, changing=True)(index)
     gc.collect()
     for name, path in paths.items():
-        measure(f"{name}, read", read(path), CALLS)
+        measure(f"{name}, read", _read(scene.reader.browser, path), CALLS)
         measure(f"{name}, changing", save(path, changing=True), CALLS)
         measure(f"{name}, unchanged", save(path, changing=False), CALLS)
     with Holder(migrated_db, AUDIT_LOCK).holds_running():

@@ -102,7 +102,8 @@ class Read:
     """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests
     the hub merges at once (`agent_hub.automerge.owners`), read by the same statement: either lifts `not_admin`."""
     review2_after: str | None = None
-    """The base Review 2 follows into by the organization's setting (`agent_hub.automerge.mergerules.FACT`)."""
+    """The base Review 2 follows into by an admin's release or the organization's setting
+    (`agent_hub.automerge.mergerules.FACT`)."""
 
 
 NOT_TIED = Read(mapped=False)

@@ -215,7 +215,7 @@
   "tree.found.review_follows": "Folgt nach dem Merge",
   "tree.found.review_released_pull": "Folgt nach dem Merge: ein Admin hat diesen Pull Request freigegeben",
   "tree.found.review_released_task": "Folgt nach dem Merge: ein Admin hat seine Aufgabe freigegeben",
-  "tree.found.review_found":"Mit Funden, Reparatur nach dem Merge",
+  "tree.found.review_found": "Mit Funden, Reparatur nach dem Merge",
   "tree.found.blockers_after": "{count} benannt, Reparatur nach dem Merge",
   "tree.found.reviews_not_asked": "Dieses Ziel verlangt keine",
   "tree.found.no_blockers": "Kein Merge-Blocker",

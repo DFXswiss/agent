@@ -250,8 +250,8 @@ def _reviews(
     *,
     switches: Any,
 ) -> dict[str, Any]:
-    """The answer, with the base the hub keeps as `review2_follows` where the setting says so for the current head,
-    whatever the switch."""
+    """The answer, with the base the hub keeps as `review2_follows` where a release or the setting says so for the
+    current head, whatever the switch."""
     full_name, head, number = asked
     if not switches.enabled(RECORDS_DECIDE):
         return {"records": False, "reason": "switch"}

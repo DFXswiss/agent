@@ -215,7 +215,7 @@
   "tree.found.review_follows": "Follows after the merge",
   "tree.found.review_released_pull": "Follows after the merge: an admin released this pull request",
   "tree.found.review_released_task": "Follows after the merge: an admin released its task",
-  "tree.found.review_found":"With findings, repaired after the merge",
+  "tree.found.review_found": "With findings, repaired after the merge",
   "tree.found.blockers_after": "{count} named, repaired after the merge",
   "tree.found.reviews_not_asked": "This target asks for none",
   "tree.found.no_blockers": "No merge blocker",
