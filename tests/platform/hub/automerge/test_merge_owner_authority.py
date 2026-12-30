@@ -361,8 +361,8 @@ def read_found(
     branch: str | None = None,
     github_id: int | None = None,
 ) -> bool:
-    """The hub's background read of the scene's repository, which begins more than `heads.STALE_S` seconds after the
-    hub's clock stood (the clock advances): GitHub answered the default branch (`branch`, the kept one unless named) at
+    """The hub's background read of the scene's repository, which begins more than `heads.WINDOW_S` seconds after the
+    hub's clock stood (the clock advances; GitHub's stale minute and the clocks' allowed difference): GitHub answered the default branch (`branch`, the kept one unless named) at
     `tip`, `contained` and the tip contained in it, for the repository `github_id` (the kept one unless named), as
     `pulls.reader._write_first` keeps it (`heads.answered`, then the repository's row, then `decide_again`); whether
     the answer named a base."""
@@ -371,7 +371,7 @@ def read_found(
     [(stored, kept_tip)] = desk.rows("SELECT github_id, ancestry_tip FROM hub.core_repo WHERE id = %s", repo)
     named = kept if branch is None else branch
     identity = stored if github_id is None else github_id
-    began = desk.hub.clock.advance(heads.STALE_S + 1)
+    began = desk.hub.clock.advance(heads.WINDOW_S + 1)
     inside = tuple(dict.fromkeys((tip, *contained)))
     # the read asks the kept tip and the bases (`heads.wanted`), each named as wanted; GitHub's answer per commit
     bases = tuple(base for base in inside if base != kept_tip)

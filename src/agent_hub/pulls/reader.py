@@ -482,8 +482,8 @@ class Reader:
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
-        keeps what it proves against the chain of the default branch's ancestry before the failure is raised (`_partial`,
-        follow-up of #4526, point S5)."""
+        keeps what it proves against the chain of the default branch's ancestry before the failure is raised
+        (`_partial`, follow-up of #4526, point S5)."""
         first, bases = page.first, page.bases
         try:
             return parse_page(
