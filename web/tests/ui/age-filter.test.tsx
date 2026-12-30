@@ -292,7 +292,7 @@ describe('the age filter on the list pages', () => {
       scene(t, [await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 } })]);
     } else scene(t);
     switches(t, true);
-    const at =`/o/${t.org}/${path.replace(':wg', t.wg)}`;
+    const at = `/o/${t.org}/${path.replace(':wg', t.wg)}`;
     const { router } = mount(t, ROUTES, at);
     expect((await screen.findAllByTestId(first)).length).toBeGreaterThan(0);
     const said = () => screen.getByTestId(`${testId}.changed`).firstElementChild;
