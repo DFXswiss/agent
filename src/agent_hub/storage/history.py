@@ -519,19 +519,21 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
-        # (20261223022051_ci_placement_history_started_at) as well; `refused` only grows, so it needs no watch
+        # (20261223022051_ci_placement_history_started_at) as well, and the devices that refused it, which a check of
+        # the hub's own queue forgets when no other one takes it (20261230133000_hub_ci_controller)
         "ci_placement": (
             Kept(
                 (("session", "session_id"),),
                 ("id",),
-                watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib"),
+                watched=("target_id", "state", "cancel", "started_at", "placed_at", "memory_mib", "refused"),
                 events="UPDATE",
                 changed=True,
             ),
         ),
         # the CI controller of the hub (20261230133000_hub_ci_controller): the time a device's controller last asked,
-        # and the claim of a pass, move alone; the short-lived download link of a check is never kept
-        "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at",)),),
+        # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
+        # never kept
+        "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
         "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the

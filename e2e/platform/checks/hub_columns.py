@@ -635,11 +635,11 @@ child_jobs: tasks | id:uuid session_id:uuid reported_at:time ended_at:time
 child_prompt: tasks | operation_id:uuid session_id:uuid routed_at:time accepted_at:time refusal:code
 ci_handover: cichecks | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid source_id:uuid target_id:uuid
   object_id:uuid memory_mib:number state:code cancel:code outcome:json started_at:time created_at:time updated_at:time
-ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number heavy:flag command:clear cwd:clear
+ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number command:clear cwd:clear
   cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
   counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
   ended_at:time
-ci_controller: cichecks | id:number heard_at:time
+ci_controller: cichecks | id:number heard_at:time seen_at:time leading:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
   settled_at:time created_at:time ended_at:time

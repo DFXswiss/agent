@@ -889,7 +889,7 @@ EXCLUDED: Mapping[str, str] = {
         " writes the row again"
     ),
     "ci_controller": (
-        "runtime state: when a device's CI controller last asked for its starts (ADR-1316 P11a), no org's data; a"
+        "runtime state: when a device's CI controller last asked and whether the hub leads (ADR-1316 P11a); a"
         " restored hub begins with the row of its migration and waits its 5 minutes of silence anew"
     ),
     "quota_unopened": (

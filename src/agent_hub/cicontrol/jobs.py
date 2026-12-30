@@ -1,5 +1,6 @@
-"""The passes of the hub's CI controller (ADR-1316 P11a and P11b). Each runs in every hub process and does nothing while
-a device's CI controller still asks for its starts (`lead`), so the hub takes over by itself once that one is gone.
+"""The passes of the hub's CI controller (ADR-1316 P11a and P11b). Each runs in every hub process. While a device's
+CI controller still asks for its starts the hub takes no head (`lead`); it takes over by itself once that one is gone.
+When one comes back, the hub brings the heads it took to their end: it follows their checks and writes their statuses.
 
 - `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
   those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
@@ -36,12 +37,17 @@ minutes."""
 Definitions = dict[tuple[str, str], definition.Definition | None]
 
 
+def able(context: Any) -> bool:
+    """Whether the hub could coordinate the checks: the App of DFX Agent is there."""
+    return context.config.features.enabled(CI_START_ACTION) and bool(statuses.WRITER[0].available())
+
+
 def leads(context: Any) -> bool:
-    """Whether the hub coordinates the checks now: no device's controller does, and the App of DFX Agent is there."""
-    if not context.config.features.enabled(CI_START_ACTION) or not statuses.WRITER[0].available():
+    """Whether the hub coordinates the checks now: it could, and no device's controller does."""
+    if not able(context):
         return False
     with transaction(context.pool) as connection:
-        return lead.leads(connection, context.clock())
+        return lead.leads(connection)
 
 
 def _tell(devices: Iterable[str]) -> None:
@@ -99,14 +105,17 @@ class Pass:
             return "definition"
         return None
 
-    def heads(self) -> None:
+    def heads(self, *, led: bool) -> None:
+        """End the heads that are over; a hub that leads also takes new ones and lets the reviewed ones go."""
         now = self.context.clock()
         for head in self._standing().values():
             reason = self._over(head)
             if reason is not None:
                 self._change(store.end_head, head.id, reason, now)
-            elif self.pulls[head.key].cleared:
+            elif led and self.pulls[head.key].cleared:
                 self._change(store.clear, head.id)
+        if not led:
+            return
         taken = self._standing()
         for key, pull in self.pulls.items():
             found, bearer = self.wanted(pull), self.bearers.get(key)
@@ -154,12 +163,18 @@ class Pass:
 
 
 def plan(context: Any) -> int:
-    if not leads(context):
+    if not able(context):
+        return 0
+    with transaction(context.pool) as connection:
+        led = lead.look(connection, context.clock())
+        idle = not led and not store.open_heads(connection)
+    if idle:
         return 0
     found = Pass(context)
-    found.heads()
+    found.heads(led=led)
     found.follow()  # before the starts: a rerun of a check that just ended finds its end
-    found.starts()
+    if led:
+        found.starts()
     found.queue()
     return found.done
 
@@ -191,7 +206,7 @@ def links(context: Any) -> int:
 
 
 def write_statuses(context: Any) -> int:
-    return statuses.write(context) if leads(context) else 0
+    return statuses.write(context) if able(context) else 0
 
 
 def write_migrations(context: Any) -> int:

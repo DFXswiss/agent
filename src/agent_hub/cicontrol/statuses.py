@@ -36,7 +36,7 @@ _DUE = (
     " WHERE h.settled_at IS NULL AND h.post_after <= %s ORDER BY h.post_after, h.id LIMIT %s"
 )
 _CHECKS = (
-    "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.heavy, c.cpus, c.attempt, c.held,"
+    "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
     " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at FROM hub.ci_check c"
     " LEFT JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE c.head_id = ANY(%s::uuid[]) ORDER BY c.head_id, c.name, c.n DESC"
@@ -64,7 +64,6 @@ class Check:
     place: int
     id: UUID
     name: str
-    heavy: bool
     cpus: int
     attempt: int
     held: bool
@@ -106,8 +105,7 @@ def _waits(check: Check, now: datetime) -> str:
     if check.placement == "requested" and check.asked_at is not None and check.asked_at <= now - ROOM_AFTER:
         return texts.no_room(check.cpus, check.asked_at)
     if check.reason is not None and check.placement is None:  # the run before ended with it
-        attempts = ci_retry.HEAVY_ATTEMPTS if check.heavy else ci_retry.ATTEMPTS
-        return f"retry {check.attempt}/{attempts} after {check.reason}"
+        return f"retry {check.attempt}/{ci_retry.ATTEMPTS} after {check.reason}"
     return "queued"
 
 

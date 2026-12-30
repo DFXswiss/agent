@@ -1257,15 +1257,16 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     target's occupancy (`ci_placement_target`); a row is kept after the check ended (E-66: the writer has no
     `DELETE`), and a change of its target, state, cancel, claim time, placement time or VM size (`started_at`,
     `placed_at` and `memory_mib`, since `20261223022051_ci_placement_history_started_at`) is kept in `row_history`
-    (`ci_placement_history`); `refused` only grows, so its earlier values stay in the current one.
+    (`ci_placement_history`); so is a change of `refused` since `20261230133000_hub_ci_controller`, as a check of the hub's own queue empties it when no other device takes it.
     Since migration `20261230133000_hub_ci_controller` a row may come from the hub's own queue: it has `check_id` → `ci_check`
     (unique), and `source_id`, `ticket`, `epoch`, `order_sealed` and `result_sealed` are null; its `result` jsonb (at most 2,000
     characters) is the state, the counts and the durations in plain.
     `priority` (0-2, default 2) orders the waiting rows
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
-  - Columns: `id` PK (always 1), `heard_at`
+  - Columns: `id` PK (always 1), `heard_at`, `seen_at`, `leading` (default false)
   - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
-    The hub coordinates the checks itself once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
+    The hub coordinates the checks itself (`leading`) once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
+    `seen_at` is when the hub last looked while it waited: time in which the hub was down itself is no silence.
     A momentary state: not in the export
 - Table: `ci_head` (same migration)
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha`, `base`, `digest` (12 hex: the definition `.agent/ci.json` of the base), `wg_id`, `task_id`, `session_id` → `session` (who bears the checks),
@@ -1274,7 +1275,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: UNIQUE (`repo_id`, `number`) WHERE `state` = 'open'; index (`post_after`, `id`) WHERE `settled_at` IS NULL
   - Notes: a head of a pull request whose checks the hub runs under one definition; never deleted (E-66), an overwritten row is kept in `row_history`
 - Table: `ci_check` (same migration)
-  - Columns: `id` PK, `head_id` → `ci_head`, `org_id`, `name`, `place` (its place in the definition), `heavy`, `command`, `cwd`, `cpus`, `timeout_seconds`, `n` (the run of this name, the newest counts), `attempt`, `held` (it waits for the Review 1),
+  - Columns: `id` PK, `head_id` → `ci_head`, `org_id`, `name`, `place` (its place among the light checks of the definition), `command`, `cwd`, `cpus`, `timeout_seconds`, `n` (the run of this name, the newest counts), `attempt`, `held` (it waits for the Review 1),
     `state` (`queued`, `running`, `passed`, `failed`, `timed_out`, `cancelled`, `error`), `reason` NULL, `not_before`, `counts` jsonb NULL, `exit_code` NULL, `duration_ms` NULL, `url` NULL with `url_at` (GitHub's short-lived download link of the head, emptied when the check ends), `posted` NULL,
     `created_at`, `started_at` NULL, `ended_at` NULL
   - Keys: UNIQUE (`head_id`, `name`, `n`); index (`head_id`) WHERE `state` is `queued` or `running`

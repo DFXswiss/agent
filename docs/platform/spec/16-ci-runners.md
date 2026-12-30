@@ -2648,11 +2648,13 @@ A pass starts the runs first and records the nights afterwards, so a record that
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
 Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
-The rules of the steps of section 18.1 hold unchanged: which heads are checked, the definition from the base branch, light before heavy, the Review 1 before the heavy checks, the statuses and their words.
+The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
+The hub runs no heavy check, on a release head and on an order neither (the owner's decision of 2026-12-30): a start that names one, or none, ends `refused` with `unknown_check`.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
    No switch decides that, so stopping the service or losing its device hands over by itself.
-   A controller that comes back silences the hub again.
+   Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
+   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.

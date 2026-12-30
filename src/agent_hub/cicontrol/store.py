@@ -9,7 +9,7 @@ A function that changes something answers the devices to tell (`reconcile`), or 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -36,8 +36,6 @@ RELEASE, UNBLOCKS, OTHER = 0, 1, 2
 """The order of the queue: a release, a repair of the base branch every other pull request waits for, every other."""
 UNBLOCKS_LABEL = "unblocks-develop"
 UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
-RELEASE_HEAVY = ("staging", "main")
-"""The release whose head runs every heavy check by itself (ADR-1929)."""
 CI_LABEL = "ci"
 FINAL = ("passed", "failed", "timed_out", "cancelled", "error")
 STARTS_AT_ONCE = 100
@@ -204,16 +202,15 @@ def _insert(
     connection: Connection, head: UUID, org: UUID, check: Check, place: int, *, n: int, held: bool, now: datetime
 ) -> None:
     connection.execute(
-        "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, heavy, command, cwd, cpus, timeout_seconds, n,"
+        "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n,"
         " attempt, held, state, not_before, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, 'queued', %s, %s)",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 1, %s, 'queued', %s, %s)",
         (
             uuid7(int(now.timestamp() * 1000)),
             head,
             org,
             check.name,
             place,
-            check.heavy,
             check.command,
             check.cwd,
             check.cpus,
@@ -229,7 +226,7 @@ def _insert(
 def open_head(
     connection: Connection, pull: Pull, bearer: Bearer, definition: Definition, now: datetime
 ) -> list[str] | None:
-    """Take the head under the definition: its light checks are queued, for a release into `main` the heavy ones too."""
+    """Take the head under the definition and queue its checks."""
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     made = connection.execute(
         "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
@@ -255,10 +252,8 @@ def open_head(
     )
     if made.rowcount == 0:
         return None  # another pass took it
-    heavy_too = pull.release and (pull.head, pull.base) == RELEASE_HEAVY
     for place, check in enumerate(definition.checks):
-        if heavy_too or not check.heavy:
-            _insert(connection, ident, pull.org, check, place, n=1, held=not pull.cleared, now=now)
+        _insert(connection, ident, pull.org, check, place, n=1, held=not pull.cleared, now=now)
     if definition.checks:
         accepted = {"stage": "accepted", "reason": None, "result": None, "duration_ms": None, "workvm_id": None}
         _audit(connection, ident, now, accepted, None)
@@ -275,16 +270,17 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
     if over.rowcount == 0:
         return None
     told = "stopped" if reason == "definition" else reason  # what a device knows (`hub.ci_placement.cancel`)
-    running = connection.execute(
-        "UPDATE hub.ci_placement p SET cancel = %s FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id"
-        " AND p.state = 'running' AND p.cancel IS NULL RETURNING p.target_id::text",
-        (told, head),
-    ).fetchall()
+    # the waiting ones first: one a device claims meanwhile is running for the second statement
     waiting = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'ended', cancel = %s, reason = 'cancelled', ended_at = %s"
         " FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id AND p.state IN ('requested', 'placed')"
         " RETURNING p.target_id::text",
         (told, now, head),
+    ).fetchall()
+    running = connection.execute(
+        "UPDATE hub.ci_placement p SET cancel = %s FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id"
+        " AND p.state = 'running' AND p.cancel IS NULL RETURNING p.target_id::text",
+        (told, head),
     ).fetchall()
     ended = connection.execute(
         "UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, url = NULL, url_at = NULL"
@@ -339,20 +335,18 @@ def _end_of(state: str, reason: str | None, result: Mapping[str, Any] | None) ->
     )
 
 
-def pause(end: End, heavy: bool, attempt: int) -> timedelta | None:
+def pause(end: End, attempt: int) -> timedelta | None:
     """How long a check waits for its next run after an infrastructure fault (`capacity.ci_retry`), None for an end that
     stands. A run that does not count (`ci_retry.UNCOUNTED`) is repeated however often it happens."""
-    attempts = ci_retry.HEAVY_ATTEMPTS if heavy else ci_retry.ATTEMPTS
-    reasons = ci_retry.HEAVY_REASONS if heavy else ci_retry.REASONS
-    if end.state != "error" or end.reason not in reasons:
+    if end.state != "error" or end.reason not in ci_retry.REASONS:
         return None
-    if attempt >= attempts and end.reason not in ci_retry.UNCOUNTED:
+    if attempt >= ci_retry.ATTEMPTS and end.reason not in ci_retry.UNCOUNTED:
         return None
     return timedelta(seconds=ci_retry.BACKOFF_S[min(attempt, len(ci_retry.BACKOFF_S)) - 1])
 
 
 MOVED = (
-    "SELECT c.id, c.head_id, c.heavy, c.attempt, c.cpus, p.state, p.reason, p.result, p.started_at"
+    "SELECT c.id, c.head_id, c.attempt, c.cpus, p.state, p.reason, p.result, p.started_at"
     " FROM hub.ci_head h JOIN hub.ci_check c ON c.head_id = h.id AND c.state IN ('queued', 'running')"
     " JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE h.state = 'open' AND (p.state IN ('ended', 'gone') OR (p.state = 'running') <> (c.state = 'running'))"
@@ -360,8 +354,8 @@ MOVED = (
 )
 """The checks whose placement went on: claimed, given back to the queue or over."""
 AGAIN = (
-    "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, heavy, command, cwd, cpus, timeout_seconds, n,"
-    " attempt, held, state, reason, not_before, created_at) SELECT %s, head_id, org_id, name, place, heavy, command,"
+    "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n,"
+    " attempt, held, state, reason, not_before, created_at) SELECT %s, head_id, org_id, name, place, command,"
     " cwd, cpus, timeout_seconds, n + 1, attempt + %s, held, 'queued', %s, %s, %s FROM hub.ci_check WHERE id = %s"
 )
 """The next run of a check a fault of the platform ended; it carries the reason of the run before."""
@@ -370,7 +364,7 @@ AGAIN = (
 def follow(connection: Connection, now: datetime) -> list[str] | None:
     """Take the state of the placements into the checks; an infrastructure fault queues the check again."""
     rows = connection.execute(MOVED).fetchall()
-    for check, head, heavy, attempt, cpus, placement, reason, result, started in rows:
+    for check, head, attempt, cpus, placement, reason, result, started in rows:
         if placement == "running":
             connection.execute(
                 "UPDATE hub.ci_check SET state = 'running', started_at = %s, url = NULL, url_at = NULL WHERE id = %s",
@@ -398,7 +392,7 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
             ),
         )
         _audit_end(connection, head, check, end, cpus=cpus, now=now)
-        wait = pause(end, heavy, attempt)
+        wait = pause(end, attempt)
         if wait is not None:
             ident = uuid7(int(now.timestamp() * 1000))
             counted = int(end.reason not in ci_retry.UNCOUNTED)
@@ -411,11 +405,6 @@ RUNNABLE = (
     " FROM hub.ci_head h JOIN hub.ci_check c ON c.head_id = h.id AND c.state = 'queued'"
     " WHERE h.state = 'open' AND NOT c.held AND c.not_before <= %(now)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.ci_placement p WHERE p.check_id = c.id)"
-    # the heavy checks of a head run one after the other
-    " AND (NOT c.heavy OR NOT EXISTS (SELECT 1 FROM hub.ci_check e WHERE e.head_id = h.id AND e.heavy"
-    " AND e.state IN ('queued', 'running') AND NOT e.held AND (e.place, e.n) < (c.place, c.n)))"
-    " AND (NOT c.heavy OR NOT EXISTS (SELECT 1 FROM hub.ci_check e JOIN hub.ci_placement p ON p.check_id = e.id"
-    " WHERE e.head_id = h.id AND e.heavy AND e.id <> c.id AND e.state IN ('queued', 'running')))"
     " ORDER BY h.priority, c.created_at, c.place, c.id"
 )
 """The checks that may run and are not in the queue yet."""
@@ -474,31 +463,11 @@ def _newest(connection: Connection, head: UUID) -> dict[str, tuple[Any, ...]]:
     return {row[0]: row[1:] for row in rows}
 
 
-def _never_ran(connection: Connection, start: Start, names: Sequence[str]) -> bool:
-    """Whether one of the named checks has no end on the head, neither the hub's own nor a device's before it."""
-    contexts = [f"agent/{name}" for name in names]
-    asked = {"org": start.org, "repo": start.repo, "head": start.sha, "contexts": contexts}
-    ended = {row[0] for row in connection.execute(starts.ENDED, asked).fetchall()}
-    return not set(contexts) <= ended
-
-
-def _refusal(
-    connection: Connection,
-    start: Start,
-    head: Head,
-    definition: Definition,
-    *,
-    names: Sequence[str],
-    newest: Mapping[str, tuple[Any, ...]],
-) -> str | None:
-    checks = [definition.named(name) for name in names]
-    if None in checks:
-        return "unknown_check"
+def _refusal(start: Start, head: Head, definition: Definition) -> str | None:
+    if not start.automatic and (not start.checks or None in map(definition.named, start.checks)):
+        return "unknown_check"  # also a heavy check, and a start without a name, which meant every heavy one
     if (start.rerun or start.past_review or start.by_admin) and start.wg != head.wg:
         return "other_workgroup"
-    heavy = [check.name for check in checks if check is not None and check.heavy and check.name not in newest]
-    if start.rerun and heavy and _never_ran(connection, start, heavy):
-        return "unknown_check"  # a rerun starts no heavy check for the first time (ADR-889)
     return None
 
 
@@ -507,27 +476,22 @@ def take(
 ) -> list[str] | None:
     """Carry out the start on its head and end it: `taken`, or `refused` with the reason. A check that waits or runs
     already is not started twice; a rerun runs a finished one again whatever its end was, any other start only one that
-    did not get to an end of its own, or a heavy one that failed."""
-    if start.automatic:
-        names: Sequence[str] = [check.name for check in definition.checks if not check.heavy]
-    else:
-        names = start.checks or [check.name for check in definition.checks if check.heavy]
-    newest = _newest(connection, head.id)
-    reason = _refusal(connection, start, head, definition, names=names, newest=newest)
+    did not get to an end of its own."""
+    reason = _refusal(start, head, definition)
     if not starts.end_by_hub(connection, start.id, reason, now):
         return None
     if reason is not None:
         return []
+    newest = _newest(connection, head.id)
     for place, check in enumerate(definition.checks):
-        if check.name not in names:
+        if not start.automatic and check.name not in start.checks:
             continue
         ident, n, state, held = newest.get(check.name, (None, 0, None, False))
         if state in ("queued", "running"):
             if held and start.past_review:
                 connection.execute("UPDATE hub.ci_check SET held = false WHERE id = %s", (ident,))
             continue
-        again = state in ("error", "cancelled") or (check.heavy and state in ("failed", "timed_out"))
-        if state is None or start.rerun or again:
+        if start.rerun or state in (None, "error", "cancelled"):
             held = not cleared and not start.past_review
             _insert(connection, head.id, start.org, check, place, n=n + 1, held=held, now=now)
     return []

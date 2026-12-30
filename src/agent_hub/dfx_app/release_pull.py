@@ -8,8 +8,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-RULES = (("develop", "staging"), ("staging", "main"))
-"""The release pull requests: head and base."""
+from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS
+
 WRITES = (("POST", re.compile(r"pulls")),)
 
 
@@ -44,4 +44,4 @@ def allowed(sent: Any) -> bool:
     ):
         return False
     pair = (sent["head"], sent["base"])
-    return pair in RULES and sent["title"] == title(*pair)
+    return pair in RELEASE_PAIRS and sent["title"] == title(*pair)

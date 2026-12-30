@@ -188,7 +188,8 @@ The inventory lists them with their items:
 - P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); the owner decided D-1 for it on 2026-12-30.
   Built on that day (#4534).
   `agent_hub.cicontrol` runs in the hub: it reads the open pull requests from the hub's own records, orders the checks, writes `agent/<check>`, `agent/ci` and `agent/migrations`, and opens the release pull requests.
-  It leads only once no device's CI controller has asked for its starts for 5 minutes (`cicontrol.lead`), so a device and the hub never write for the same head and no switch is needed: uninstalling the service of the device, or the loss of the device, hands over by itself.
+  It leads only once no device's CI controller has asked for its starts for 5 minutes (`cicontrol.lead`), and time in which the hub was down itself does not count, so no switch is needed: uninstalling the service of the device, or the loss of the device, hands over by itself.
+  It runs light checks only: the owner forbade heavy checks in the CI on 2026-12-30.
   The dispatches of the light checks and their check runs already ran on the hub (`agent_hub.prflow`).
   `agent/migrations` is written only as `success`: the merge judges the migrations on the hub, also beside a green status, and never lifts another state of this status.
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.

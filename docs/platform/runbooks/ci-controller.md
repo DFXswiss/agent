@@ -609,7 +609,8 @@ settings.
 ### 8.1 Hand the controller over to the hub and switch the device off
 
 Since #4534 the hub runs the controller itself ([16 §18.1c](../spec/16-ci-runners.md), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a and P11b).
-It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on, and the two never write for the same head.
+It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on; time in which the hub was down itself does not count.
+A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so both statuses end.
 Keep this order; the checks pause for the 5 minutes of step 4 and for nothing else.
 
 1. **Release**: the hub, the central executor and the runner of every device run a release with #4534.

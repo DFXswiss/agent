@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS
 from agent_hub.cicontrol import jobs, migrations, releases
 from agent_hub.dfx_app import release_pull
 from agent_hub.measuring.writer import NotWritten
@@ -120,7 +121,7 @@ def test_an_open_release_is_left_alone(scene: Scene, said: Said) -> None:
 
 
 def test_the_operation_opens_nothing_but_the_release_a_device_opened() -> None:
-    for head, base in release_pull.RULES:
+    for head, base in RELEASE_PAIRS:
         assert release_pull.title(head, base) == controller.release_title(head, base)
         assert release_pull.body(head, base, 4) == controller.release_body(head, base, 4)
         sent = {"title": release_pull.title(head, base), "head": head, "base": base, "body": "text"}

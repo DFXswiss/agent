@@ -380,10 +380,11 @@ class Due:
 
 
 def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
-    """The rows the next round of the job decides, at most `DUE_MAX` (oldest request first): every `requested` row,
-    then the `placed` and `running` ones whose target is offline and whose bound has passed (`PLACED_LOST` for a placed
-    one, `RUNNING_LOST` for a running one, counted as `_lost` counts: from `offline_since`, never before the placement
-    or the claim). A row still within its bound is never selected, so it never holds the place of a row past its bound
+    """The rows the next round of the job decides, at most `DUE_MAX`: the `requested` rows (oldest first), then the
+    `placed` and `running` ones whose target is offline and whose bound has passed. These have their places first, since
+    a check of the hub's own queue may stay `requested` for long. The bound is `PLACED_LOST` for a placed one and
+    `RUNNING_LOST` for a running one, counted as `_lost` counts: from `offline_since`, never before the placement or
+    the claim. A row still within its bound is never selected, so it never holds the place of a row past its bound
     (Review 1 pass 3, defect 2); `_lost` checks the bound again under the row's lock (`decide`). Two indexed reads
     (`ci_placement_open`, `ci_placement_target` and the primary key of `hub.device_presence`), never the ended rows."""
     requested = [
@@ -396,9 +397,6 @@ def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
             (DUE_MAX,),
         ).fetchall()
     ]
-    left = DUE_MAX - len(requested)
-    if left <= 0:
-        return requested
     cut = now - timedelta(seconds=online_seconds)
     # since when the target is offline, as `offline_since` and `_lost` count it: its disconnect, else its stale last
     # heartbeat (`cut` without one), the placement's own time without a presence row; never before the placement
@@ -415,9 +413,10 @@ def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
         f" AND ((p.state = 'placed' AND {since} <= %(placed)s)"
         f" OR (p.state = 'running' AND GREATEST({since}, p.started_at) <= %(running)s))"
         " ORDER BY p.placed_at, p.id LIMIT %(left)s",
-        {"cut": cut, "placed": now - PLACED_LOST, "running": now - RUNNING_LOST, "left": left},
+        {"cut": cut, "placed": now - PLACED_LOST, "running": now - RUNNING_LOST, "left": DUE_MAX},
     ).fetchall()
-    return [*requested, *(Due(str(ident), str(state), hub) for ident, state, hub in offline)]
+    lost = [Due(str(ident), str(state), hub) for ident, state, hub in offline]
+    return [*requested[: DUE_MAX - len(lost)], *lost]
 
 
 def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) -> tuple[tuple[str, ...], str] | None:

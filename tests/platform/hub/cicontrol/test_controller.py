@@ -8,6 +8,9 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.cicontrol import jobs, lead, statuses, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.events.store import ci_run_binding
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring.writer import NotWritten
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
@@ -72,11 +75,69 @@ def test_the_hub_stays_silent_while_a_devices_controller_asks_and_takes_over_aft
     assert not jobs.leads(scene.context)
     scene.turn()
     assert (scene.github.posted, scene.checks()) == ([], {})
-    scene.hub.clock.advance(int(lead.SILENT.total_seconds()) + 60)
+    scene.wait(int(lead.SILENT.total_seconds()))
     scene.desk.online(scene.checkpoints.outbox.device)
-    assert jobs.leads(scene.context)
     scene.turn()
+    assert jobs.leads(scene.context)
     assert set(scene.checks()) == {"checks", "format"}
+
+
+def test_the_time_the_hub_was_down_is_no_silence_of_the_controller(scene: Scene) -> None:
+    scene.review()
+    assert device_open(scene.checkpoints)[0] == 200
+    scene.wait(60)
+    scene.hub.clock.advance(3600)  # no hub looked, and no controller could ask
+    scene.wait(int(lead.SILENT.total_seconds()))
+    assert not jobs.leads(scene.context)
+    assert scene.checks() == {}
+    scene.wait(60)
+    assert jobs.leads(scene.context)
+    scene.hub.clock.advance(3600)  # a hub that leads goes on after its own restart
+    jobs.plan(scene.context)
+    assert jobs.leads(scene.context)
+
+
+def test_a_controller_that_comes_back_leaves_no_status_of_the_hub_open(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    assert scene.github.last() == ("pending", "0 of 2 running, 2 queued")
+    assert device_open(scene.checkpoints)[0] == 200
+    assert not jobs.leads(scene.context)
+    rerun = scene.start("checks", rerun=True)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+    assert scene.ended(rerun)[0] == "open"  # the controller's
+    scene.set(head_sha="d" * 40)
+    scene.turn()
+    heads = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
+    assert [tuple(row) for row in heads] == [(HEAD, "ended")]
+
+
+def test_every_device_that_carries_a_check_of_a_run_writes_its_page(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    first, second = scene.orders()
+    devices = [str(row[0]) for row in scene.desk.rows("SELECT id FROM hub.device ORDER BY id")]
+    own = str(scene.checkpoints.outbox.device.id)
+    other = next(device for device in devices if device != own)
+    owner = first["owner"]
+    header = {name: owner[f"{name}_id"] for name in ("session", "task")} | {"scope_id": owner["wg_id"]}
+
+    def bind(author: str, **changed: str) -> str | None:
+        with scene.hub.pool.connection() as connection:
+            try:
+                ci_run_binding(connection, {**header, "author": author, "ref": first["run"], **changed})
+            except HubError as refused:
+                return refused.code
+        return None
+
+    assert [bind(own), bind(other)] == [None, "author_not_writer"]
+    scene.desk.execute("UPDATE hub.ci_placement SET target_id = %s WHERE id = %s", other, second["id"])
+    assert [bind(own), bind(other)] == [None, None]
+    scene.report(first, "refused")
+    assert bind(own) is None  # it gave the check back after its first event
+    assert bind(own, task=uuid7()) == "author_not_writer"
 
 
 def test_a_push_ends_the_head_before_and_stops_its_running_check(scene: Scene) -> None:
@@ -164,11 +225,10 @@ def test_the_pause_before_the_next_run() -> None:
         return store.End(state, reason)
 
     cut = ended("runner_restarted")
-    assert None not in {store.pause(cut, heavy, attempt) for heavy in (False, True) for attempt in (1, 2, 3)}
-    assert store.pause(ended("vm_lost"), False, 2) is not None
-    assert store.pause(ended("vm_lost"), False, 3) is None
-    assert store.pause(ended("vm_lost"), True, 1) is None
-    assert store.pause(ended("runner_restarted", "failed"), False, 1) is None
+    assert None not in {store.pause(cut, attempt) for attempt in (1, 2, 3)}
+    assert store.pause(ended("vm_lost"), 2) is not None
+    assert store.pause(ended("vm_lost"), 3) is None
+    assert store.pause(ended("runner_restarted", "failed"), 1) is None
 
 
 def test_a_check_its_device_gave_back_waits_for_another_device(scene: Scene) -> None:
@@ -181,29 +241,29 @@ def test_a_check_its_device_gave_back_waits_for_another_device(scene: Scene) -> 
     assert scene.checks()[order["check"]["name"]][0] == "queued"
 
 
-def test_a_start_runs_the_heavy_checks_one_after_the_other(scene: Scene) -> None:
+@pytest.mark.parametrize(
+    ("checks", "named"),
+    [((), {}), (("e2e",), {}), (("checks", "e2e"), {}), (("e2e",), {"rerun": True}), (("e2e",), {"past_review": True})],
+)
+def test_no_start_runs_a_heavy_check(scene: Scene, checks: tuple[str, ...], named: dict[str, bool]) -> None:
     scene.review()
     scene.turn()
     scene.carry()
-    start = scene.start()
+    start = scene.start(*checks, **named)
     scene.turn()
-    assert scene.ended(start) == ("taken", None, True, None)
-    assert scene.carry() == ["e2e"]
-    scene.turn()
-    assert scene.carry() == ["suite"]
-    scene.turn()
-    assert scene.github.last() == ("success", "4 of 4 passed")
+    assert scene.ended(start) == ("refused", "unknown_check", True, None)
+    assert scene.orders() == []
+    assert scene.github.last() == ("success", "2 of 2 passed")
 
 
 def test_a_rerun_runs_a_finished_check_again_and_an_unknown_one_is_refused(scene: Scene) -> None:
     scene.review()
     scene.turn()
     scene.carry()
-    rerun, unknown, never = scene.start("checks", rerun=True), scene.start("nothing"), scene.start("e2e", rerun=True)
+    rerun, unknown = scene.start("checks", rerun=True), scene.start("nothing")
     scene.turn()
-    assert scene.ended(rerun)[0] == "taken"
+    assert scene.ended(rerun) == ("taken", None, True, None)
     assert scene.ended(unknown)[:2] == ("refused", "unknown_check")
-    assert scene.ended(never)[:2] == ("refused", "unknown_check")
     assert scene.checks()["checks"][2] == 2
     assert scene.carry() == ["checks"]
 
@@ -233,7 +293,7 @@ def test_a_definition_github_does_not_give_leaves_the_heads_as_they_are(scene: S
     assert len(scene.orders()) == 2
 
 
-def test_a_release_into_main_runs_every_check_before_other_heads(scene: Scene) -> None:
+def test_a_release_into_main_runs_its_light_checks_before_other_heads(scene: Scene) -> None:
     scene.branch("main", "f" * 40)
     scene.branch("staging", HEAD)
     scene.set(base="main", head="staging", release=True, draft=False)
@@ -245,9 +305,9 @@ def test_a_release_into_main_runs_every_check_before_other_heads(scene: Scene) -
         NUMBER,
     )
     scene.turn()
-    assert set(scene.checks()) == {"checks", "format", "e2e", "suite"}
+    assert set(scene.checks()) == {"checks", "format"}
     assert scene.desk.rows("SELECT DISTINCT priority FROM hub.ci_placement")[0][0] == 0
-    assert set(scene.carry()) == {"checks", "format", "e2e"}
+    assert scene.carry() == ["checks", "format"]
 
 
 def test_a_pull_request_of_nobody_gets_no_check(scene: Scene) -> None:

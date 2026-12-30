@@ -5,7 +5,6 @@
     ["org_id", "uuid"],
     ["name", "text"],
     ["place", "smallint"],
-    ["heavy", "boolean"],
     ["command", "text"],
     ["cwd", "text"],
     ["cpus", "integer"],

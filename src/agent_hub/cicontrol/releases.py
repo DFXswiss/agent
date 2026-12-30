@@ -1,6 +1,6 @@
 """The release pull requests of the repositories whose checks the platform runs (spec 16 section 18.2): when none is
-open for a pair of `release_pull.RULES` and its head branch has commits the base lacks, the hub opens it with the App of
-DFX Agent. It never merges, pushes or touches a fork.
+open for a pair of the release path (`pull_text.RELEASE_PAIRS`) and its head branch has commits the base lacks, the hub
+opens it with the App of DFX Agent. It never merges, pushes or touches a fork.
 
 What is open and where the branches stand comes from the hub's own records; GitHub is asked only for the number of
 commits, once per pair of commits and `AGAIN`. GitHub keeps one open pull request per head and base, so two hub
@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS
 from agent_hub.cicontrol import store
 from agent_hub.coordinator import light
 from agent_hub.db.pool import transaction
@@ -63,7 +64,7 @@ _answered: dict[tuple[str, str, str], tuple[str, str, datetime]] = {}
 def run(context: Any) -> int:
     """One pass; the number of pull requests opened."""
     now = context.clock()
-    names = sorted({name for pair in release_pull.RULES for name in pair})
+    names = sorted({name for pair in RELEASE_PAIRS for name in pair})
     with transaction(context.pool) as connection:
         found = store.pulls(connection, context.config.features.enabled(RECORDS_DECIDE))
         rows = connection.execute(BRANCHES, (names, list(light.PLATFORM))).fetchall()
@@ -71,7 +72,7 @@ def run(context: Any) -> int:
     commits = {(repo_id, name): sha for _org, repo_id, _repo, name, sha in rows}
     count = 0
     for org, repo_id, repo in sorted({(row[0], row[1], row[2]) for row in rows}, key=lambda row: str(row[1])):
-        for head, base in release_pull.RULES:
+        for head, base in sorted(RELEASE_PAIRS):
             at, on = commits.get((repo_id, head)), commits.get((repo_id, base))
             if at is None or on is None or at == on or (repo_id, head, base) in standing:
                 continue

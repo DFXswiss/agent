@@ -5,13 +5,14 @@
 -- The hub follows the pull requests whose checks the platform runs itself (`agent_hub.cicontrol`), as the service
 -- `agent-ci` of one device did:
 --
--- - `hub.ci_controller` is one row: when a device's CI controller last asked the hub for its starts. While one does, the
---   hub waits; after it went silent the hub leads. The row begins with the time of this migration, so a hub that starts
---   on it waits for a controller that still runs.
+-- - `hub.ci_controller` is one row: when a device's CI controller last asked the hub for its starts (`heard_at`), when
+--   the hub last looked while it waited (`seen_at`: the time it was down itself is no silence of the controller) and
+--   whether the hub leads (`leading`). The row begins with the time of this migration, so a hub that starts on it waits
+--   for a controller that still runs.
 -- - `hub.ci_head` is one row per head the hub checks under one definition (`digest`, of `.agent/ci.json` on the base):
 --   who bears it, and what stands on GitHub of its aggregate status (`posted`). `settled_at` says that its last status is
 --   written, or that none is due.
--- - `hub.ci_check` is one row per run of a check of a head (`n` counts the runs of a name; the newest one counts). The
+-- - `hub.ci_check` is one row per run of a light check of a head (`n` counts the runs of a name; the newest one counts). The
 --   command is the definition's, from the base branch; the code of the head never reaches the hub: `url` is GitHub's
 --   short-lived download link, which only the device that carries the check gets and which the hub empties when the check
 --   ended.
@@ -22,14 +23,17 @@
 --
 -- `hub.ci_start.by_hub`: the hub ended the start itself, so no device is named.
 --
--- The hub deletes no row (rule E-66) and keeps every overwritten one without the link. Additive: the previous hub code
+-- The hub deletes no row (rule E-66) and keeps every overwritten one without the link. The history of `ci_placement`
+-- also keeps `refused`, which a check of the hub's own queue empties when no other device takes it. Additive: the previous hub code
 -- reads none of the new tables, and the hub writes no placement of its own before a device's controller has been silent.
 
 CREATE TABLE hub.ci_controller (
   id        smallint    PRIMARY KEY CHECK (id = 1),
-  heard_at  timestamptz NOT NULL
+  heard_at  timestamptz NOT NULL,
+  seen_at   timestamptz NOT NULL,
+  leading   boolean     NOT NULL DEFAULT false
 );
-INSERT INTO hub.ci_controller (id, heard_at) VALUES (1, now());
+INSERT INTO hub.ci_controller (id, heard_at, seen_at) VALUES (1, now(), now());
 
 CREATE TABLE hub.ci_head (
   id          uuid        PRIMARY KEY,
@@ -66,7 +70,6 @@ CREATE TABLE hub.ci_check (
   org_id           uuid        NOT NULL,
   name             text        NOT NULL CHECK (name ~ '^[a-z0-9][a-z0-9_-]{{0,39}}$'),
   place            smallint    NOT NULL CHECK (place BETWEEN 0 AND 19),
-  heavy            boolean     NOT NULL,
   command          text        NOT NULL CHECK (length(command) BETWEEN 1 AND 4096),
   cwd              text        NOT NULL CHECK (length(cwd) BETWEEN 1 AND 255),
   cpus             integer     NOT NULL CHECK (cpus BETWEEN 1 AND 64),
@@ -95,7 +98,7 @@ CREATE TABLE hub.ci_check (
 CREATE INDEX ci_check_open ON hub.ci_check (head_id) WHERE state IN ('queued', 'running');
 
 CREATE TRIGGER ci_controller_history AFTER UPDATE OR DELETE ON hub.ci_controller
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('hub', '', 'id', '', '', '', 'heard_at');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('hub', '', 'id', '', '', '', 'heard_at,seen_at');
 CREATE TRIGGER ci_head_history AFTER UPDATE OR DELETE ON hub.ci_head
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '', 'post_after');
 CREATE TRIGGER ci_check_history AFTER UPDATE OR DELETE ON hub.ci_check
@@ -122,6 +125,14 @@ ALTER TABLE hub.ci_placement ADD CONSTRAINT ci_placement_ordered_by CHECK (
 ) NOT VALID;
 ALTER TABLE hub.ci_placement ADD CONSTRAINT ci_placement_result CHECK (length(result::text) <= 2000) NOT VALID;
 CREATE UNIQUE INDEX ci_placement_check ON hub.ci_placement (check_id) WHERE check_id IS NOT NULL;
+DROP TRIGGER ci_placement_history ON hub.ci_placement;
+CREATE TRIGGER ci_placement_history AFTER UPDATE ON hub.ci_placement
+  FOR EACH ROW WHEN (OLD.target_id IS DISTINCT FROM NEW.target_id OR OLD.state IS DISTINCT FROM NEW.state
+    OR OLD.cancel IS DISTINCT FROM NEW.cancel OR OLD.started_at IS DISTINCT FROM NEW.started_at
+    OR OLD.placed_at IS DISTINCT FROM NEW.placed_at OR OLD.memory_mib IS DISTINCT FROM NEW.memory_mib
+    OR OLD.refused IS DISTINCT FROM NEW.refused)
+  EXECUTE FUNCTION hub.keep_row('session', 'session_id', 'id', '',
+    'target_id,state,cancel,started_at,placed_at,memory_mib,refused', '');
 
 ALTER TABLE hub.ci_start ADD COLUMN by_hub boolean NOT NULL DEFAULT false;
 ALTER TABLE hub.ci_start DROP CONSTRAINT ci_start_check1;

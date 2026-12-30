@@ -132,8 +132,16 @@ class Scene:
         self.set(review1_result="no_defect", review1_head_sha=head, review1_count=1)
 
     def silent(self) -> None:
-        """No device's controller has asked for as long as the hub waits."""
-        self.desk.execute("UPDATE hub.ci_controller SET heard_at = %s", self.hub.clock() - lead.SILENT)
+        """No device's controller has asked for as long as the hub waits, so it leads."""
+        self.desk.execute(
+            "UPDATE hub.ci_controller SET heard_at = %s, leading = true", self.hub.clock() - lead.SILENT
+        )
+
+    def wait(self, seconds: int, *, step: int = 30) -> None:
+        """Time goes on while the hub looks every `step` seconds."""
+        for _ in range(0, seconds, step):
+            self.hub.clock.advance(step)
+            jobs.plan(self.context)
 
     def start(self, *checks: str, rerun: bool = False, past_review: bool = False, actor: bool = True) -> str:
         scene = self.checkpoints.scene

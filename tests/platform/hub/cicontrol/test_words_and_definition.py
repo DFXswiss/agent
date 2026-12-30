@@ -44,17 +44,18 @@ def test_the_stamp_stands_in_front_and_the_text_keeps_githubs_bound() -> None:
     "checks",
     [
         CHECKS,
-        [{"name": "one", "command": "make", "cpus": 2}],
-        [{"name": "one", "command": "make", "size": "standard", "cwd": "web"}],
+        [{"name": "one", "command": "make", "cpus": 2}],  # without a kind: heavy
+        [{"name": "one", "kind": "light", "command": "make", "size": "standard", "cwd": "web"}],
     ],
 )
-def test_a_definition_is_read_as_the_runner_read_it(checks: list[dict[str, Any]]) -> None:
+def test_the_light_checks_are_read_as_the_runner_read_them(checks: list[dict[str, Any]]) -> None:
     raw = document(checks)
     found = definition.parse(raw)
     assert found.invalid is None
-    assert [(c.name, c.command, c.cwd, c.cpus, c.timeout_seconds, c.heavy) for c in found.checks] == [
-        (c.name, c.command, c.cwd, c.cpus, c.timeout_seconds, c.kind == runner_definition.HEAVY)
+    assert [(c.name, c.command, c.cwd, c.cpus, c.timeout_seconds) for c in found.checks] == [
+        (c.name, c.command, c.cwd, c.cpus, c.timeout_seconds)
         for c in runner_definition.parse(raw)
+        if c.kind == runner_definition.LIGHT
     ]
 
 

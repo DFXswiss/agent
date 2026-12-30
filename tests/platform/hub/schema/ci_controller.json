@@ -1,12 +1,14 @@
 {
   "columns": [
     ["id", "smallint"],
-    ["heard_at", "timestamp with time zone"]
+    ["heard_at", "timestamp with time zone"],
+    ["seen_at", "timestamp with time zone"],
+    ["leading", "boolean"]
   ],
   "writer": ["SELECT", "UPDATE"],
   "notes": {
     "columns": [
-      "hub migration 20261230133000_hub_ci_controller: when a device's CI controller last asked the hub for its starts (ADR-1316 P11a)"
+      "hub migration 20261230133000_hub_ci_controller: when a device's CI controller last asked the hub for its starts, when the hub last looked and whether it leads (ADR-1316 P11a)"
     ],
     "writer": [
       "never deleted (E-66, migration 20261230133000_hub_ci_controller)"

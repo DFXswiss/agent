@@ -1,6 +1,7 @@
 """The checks of a repository as the hub's CI controller runs them: `.agent/ci.json` of a base branch (spec 16 section
 18.1 step 3). Which document fits says the merge gate's own reading (`automerge.rules.gate.definition_of`), so the
-controller never runs a check the gate does not know."""
+controller never runs a check the gate does not know. Only the light checks of the document count here: no heavy check
+runs in the CI, by itself or on an order (the owner's decision of 2026-12-30)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,6 @@ KEPT = 200
 @dataclass(frozen=True)
 class Check:
     name: str
-    heavy: bool
     command: str
     cwd: str
     cpus: int
@@ -35,8 +35,8 @@ class Check:
 
 @dataclass(frozen=True)
 class Definition:
-    """`digest` stands in front of every status written under this definition, as the merge gate reads it. `invalid`
-    says why the document does not fit; then there are no checks."""
+    """`digest` stands in front of every status written under this definition, as the merge gate reads it. `checks` are
+    its light checks. `invalid` says why the document does not fit; then there are none."""
 
     digest: str
     checks: tuple[Check, ...] = ()
@@ -50,7 +50,6 @@ def _check(data: Mapping[str, Any]) -> Check:
     size = data.get("size")
     return Check(
         name=str(data["name"]),
-        heavy=data.get("kind", gate.HEAVY) != gate.LIGHT,
         command=str(data["command"]),
         cwd=str(data.get("cwd", ".")),
         cpus=int(data["cpus"]) if size is None else vm_size.OLD_NAMES[str(size)],
@@ -64,7 +63,8 @@ def parse(raw: bytes) -> Definition:
         gate.definition_of(raw)
     except gate.DefinitionError as error:
         return Definition(digest, invalid=f"{gate.PATH} invalid at /{error}")
-    return Definition(digest, tuple(_check(item) for item in json.loads(raw)["checks"]))
+    light = [item for item in json.loads(raw)["checks"] if item.get("kind", gate.HEAVY) == gate.LIGHT]
+    return Definition(digest, tuple(_check(item) for item in light))
 
 
 class Definitions(Access):
