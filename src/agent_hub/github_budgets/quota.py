@@ -97,8 +97,8 @@ hub cannot name stays null and the client writes the kind with the ID. Nothing i
 with the current figures, no request does.
 
 Every statement reaches its rows through a primary key, so the read of 90 days costs the hours of `core` and not those
-of every resource (ADR-1191: the request and each statement within 100 ms). The job's statements name at most `CHUNK`
-identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
+of every resource (ADR-1191: the request and each statement within its maximum). The job's statements name at most
+`CHUNK` identities or `SLICES` slices each, so more identities make a pass longer and no statement of it.
 """
 
 from __future__ import annotations
@@ -127,8 +127,8 @@ RANGES = {
 minutes, the others the hours; at most `MAX_STEPS` steps."""
 MAX_STEPS = 360
 PAGE = 16
-"""The identities of one page: the read of a day costs up to 1,440 minutes each, and every request holds 100 ms with as
-many (ADR-1191, `test_github_quota_read_timing`)."""
+"""The identities of one page: the read of a day costs up to 1,440 minutes each, and every request holds its maximum
+with as many (ADR-1191, `test_github_quota_read_timing`)."""
 OVERVIEW = 10
 """The identities of the overview: a list on a page of the organization shows ten and leads to the full one (E-39)."""
 ROWS = 100

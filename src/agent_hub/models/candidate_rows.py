@@ -239,8 +239,8 @@ OF_RECORD = (
 its use names (or reaches through the pool) that have a list."""
 PAGE = 500
 """The rows one statement of the job's discovery (`known`) reads at most: each statement reads one page along a key, so
-its time does not grow with the number of lists or uses (ADR-1191: every statement within 100 ms, also a job's). One
-statement over all of them crossed 100 ms at 1,000 uses (110.1 ms, tr-338c969c3cfa)."""
+its time does not grow with the number of lists or uses (ADR-1191: every statement within its maximum, also a job's).
+One statement over all of them crossed 100 ms at 1,000 uses (110.1 ms, tr-338c969c3cfa)."""
 LISTS_FIRST = "SELECT l.org_id, l.platform FROM hub.access_candidate_list l ORDER BY 1, 2 LIMIT %(n)s"
 LISTS_NEXT = (
     "SELECT l.org_id, l.platform FROM hub.access_candidate_list l"

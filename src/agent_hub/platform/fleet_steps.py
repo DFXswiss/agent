@@ -98,7 +98,7 @@ RECENT = timedelta(hours=1)
 CATCH_UP = timedelta(hours=6)
 """The most 300-s steps a pass computes forwards after a standstill; the rest follows with the next passes."""
 CHUNK = timedelta(minutes=15)
-"""The measurements one statement of `DEVICE_FILL` sums: 60 rows per device, so a statement stays far within 100 ms
+"""The measurements one statement of `DEVICE_FILL` sums: 60 rows per device, so a statement stays far within its maximum
 also at a few hundred devices (ADR-1191 section 1)."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LATE_WINDOWS = 8

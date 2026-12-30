@@ -508,7 +508,7 @@ def _unlogged(body: object) -> bool:
 PARTS = 4
 """The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
 between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
-up to 130.3 ms in an idle test VM, over the 100 ms of a request."""
+up to 130.3 ms in an idle test VM, over the 100 ms a request had then."""
 
 
 def part_of(

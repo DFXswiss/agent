@@ -9,7 +9,7 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    build whose device is not present while it builds or uploads is `lost` and placed again, at most four times per
    build. A running build is never stopped for a feature or a channel its executor no longer announces. Both are read
    once per pass for all builds, as the newest record of every rule's reads (`last_reads`), so a pass stays within the
-   bound of 100 ms at the volume of V18 (`test_loop_timing.py`).
+   maximum at the volume of V18 (`test_loop_timing.py`).
 2. **Heads.** For every rule in force the job read the head of the rule's branch with the hub's read-only App
    (ADR-1137); what the read gave is recorded in `hub.central_build_read` when it differs from the newest record (a
    failed read with GitHub's code, message and HTTP status and the App account's quota, a branch that does not exist

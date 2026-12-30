@@ -3,8 +3,8 @@
 
 Every statement reads or writes by key, by the unique `(hook, delivery_id)`, through a partial index of the open gaps
 that starts with `hook`, or by a range of the primary key of `hub.github_delivery_raw`, so it reads only the hook's own
-gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within 100 ms whatever the tables hold
-(ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
+gaps; every one that changes gaps changes at most `BATCH` of them, so each stays within its maximum whatever the tables
+hold (ADR-1191; the job's statements are timed as the job's, `agent_hub.http.timing`;
 `tests/platform/hub/monitoring/test_delivery_ledger_timing.py` asserts each plan). The open gaps per hook and reason are
 counted on the hook's row as they open and close (`open_failed`, `open_signature`, `open_unstored`), so no reader counts
 them.

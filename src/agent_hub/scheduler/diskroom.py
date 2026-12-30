@@ -288,7 +288,7 @@ of a program placed on the device that need a new VM not known yet (`vm_id` and 
 `session_vm_awaited`) reserves the session VMs of its size on the device's class that hold them, and every stopped VM a
 session just placed or resumed names reserves its restart - each for at most `PENDING`: a session that hangs without a
 VM longer holds no room (ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that
-next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what keeps the statement
+next change - on the safe side -, but never longer than `WINDOW`: the floor `%(floor)s` is also what kept the statement
 within 100 ms (ADR-1191) - against the correlated bound alone the planner guessed a thousand grants per device, and at
 300 devices the plan's JIT compilation took 93 of 99 ms for some 6 ms of index probes."""
 WINDOW = timedelta(minutes=10)

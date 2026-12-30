@@ -45,7 +45,7 @@ takes only a sample that is not older.
   (`agent_hub.subscriptions.stepcourse`) for the seconds up to the job's next pass.
 - `record_rows` computes those rows from the samples given: the one function the write path, the job
   `subscriptions.fill_gaps` and the backfill use.
-- Every lookup of a sample reads at most two index rows (100 ms per statement, ADR-1191): an owner's samples of a
+- Every lookup of a sample reads at most two index rows (the maximum of a statement, ADR-1191): an owner's samples of a
   record along `subscription_sample_owner_bucket`.
 - `prune(connection, now, credential, batch=BATCH)`: one step of the job `subscriptions.prune_steps` - the steps
   older than their length keeps of the next `batch` records after `credential` (each found by one probe of the primary

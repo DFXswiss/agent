@@ -77,7 +77,7 @@ other than the cursor it locked follows a writer that set no marks (the release 
 of the rollups' retention once more (`FLEET_MARK`, `generate_series`); the pass of the fleet's steps recomputes them
 at eight per pass, those that reach the retention edge within a day first. No mark is deleted.
 
-Every statement of the pass stays within ADR-1191's 100 ms (#2074, #2752): the pass reads the buckets of the received
+Every statement of the pass stays within ADR-1191's maximum (#2074, #2752): the pass reads the buckets of the received
 samples once (`read_touched`, in slices), and every recompute takes the keys that follow from them as parameters, a
 chunk, an hour, a two-hour bucket or a day per statement; the back-fills, the fold and the prunes go in such steps
 too. Limit: this is not proven for the passes that fold a history not folded yet, where one statement took over 100 ms
@@ -374,7 +374,7 @@ INFINITY = datetime.max.replace(tzinfo=UTC)
 CHUNK = 250
 """The touched keys one statement takes. For the buckets of `ROLLUP` (#2074): its time follows the buckets it rolls up,
 about 40 µs each on a work VM with 1 core (chunks of 500 took 13-30 ms in a pass, but up to 81 ms in a catch-up pass
-over hours of history), so a chunk stays far within ADR-1191's 100 ms however many buckets a pass touches. Likewise the
+over hours of history), so a chunk stays far within ADR-1191's maximum however many buckets a pass touches. Likewise the
 two-hour buckets of `COARSE_FILL`, the device steps of `STEP_FILL`, the buckets of `USAGE_ENTITY_FILL` and the VMs of
 `NAMED_HOURS` (#2752)."""
 ROLLUP = (
@@ -1153,7 +1153,7 @@ def _chunks(connection: Connection, statement: str, names: tuple[str, ...], keys
 
 def roll_up_buckets(connection: Connection, bounds: dict[str, Any], touched: Touched | None = None) -> int:
     """The rollups of the buckets the pass touched (`TOUCHED`, read here unless given) inside the pass's transaction,
-    `CHUNK` buckets per `ROLLUP` (#2074): each `ROLLUP` stays within ADR-1191's 100 ms however many buckets the pass
+    `CHUNK` buckets per `ROLLUP` (#2074): each `ROLLUP` stays within ADR-1191's maximum however many buckets the pass
     touched. Without JIT compilation (`NO_JIT`): the plan's cost is above the server's JIT threshold, and compiling took
     30-40 ms of each run at 400 work VMs, more than the read itself. The number of buckets written."""
     keys = (touched or read_touched(connection, bounds["since"])).counted()

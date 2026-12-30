@@ -52,9 +52,9 @@ ALL = "all"
 PRICE_MAX = 1_000_000_000_000
 """The highest monthly price of a tier in micro-USD (1 000 000 USD; the contract and the table's CHECK)."""
 ASSIGNMENTS_MAX = 500
-"""Assignments in one write (the contract): the largest body, every tier and 500 assignments, holds the 100 ms of
-ADR-1191 on the volume data set with room for a full collection of the hub process; 1 000 did not (ADR-1164,
-"Consequences")."""
+"""Assignments in one write (the contract): the largest body, every tier and 500 assignments, held 100 ms, the bound of
+ADR-1191 at that time, on the volume data set with room for a full collection of the hub process; 1 000 did not
+(ADR-1164, "Consequences")."""
 
 
 def _all(value: str | None, pointer: str) -> bool:

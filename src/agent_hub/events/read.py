@@ -8,8 +8,8 @@ in ascending `scope_seq` after a cursor, with the optional filters `kinds`, `tas
   browser record is read on demand);
 - `limit` events at most, at most `max_bytes` (default `PAGE_BYTES`) of stored event bytes (header text, `ct` and
   `sig`) and no further segment (below) once `PAGE_SECONDS` have passed - but always the first matching event -, so
-  the call stays within 100 ms (ADR-1191) and an answer well below the 8 MiB the signed clients accept, however large
-  the events are (HOT-29) and wherever they lie; `next_after` is the `scope_seq` of the last returned event when
+  the call stays within its maximum (ADR-1191) and an answer well below the 8 MiB the signed clients accept, however
+  large the events are (HOT-29) and wherever they lie; `next_after` is the `scope_seq` of the last returned event when
   further matching events exist, else None, so a page that ends early loses nothing: the reader goes on behind it;
   a page that ended before `limit` events although more exist says so with `short`: true (else the field is absent);
   `head` is the scope's current `scope_seq` (0 while it has no event, and 0 for a caller that asks for no head,
@@ -79,11 +79,11 @@ PAGE_DEFAULT = 200
 PAGE_MAX = 1000
 PAGE_BYTES = 1024 * 1024
 """Stored event bytes of one page at most (beyond its first event): as JSON (`ct` and `sig` in b64u, about 4/3) an
-answer stays below 1.5 MiB, which the hub reads, builds and sends well within 100 ms (ADR-1191 section 5)."""
+answer stays below 1.5 MiB, which the hub reads, builds and sends well within the maximum (ADR-1191 section 5)."""
 PAGE_SECONDS = 0.03
 """How long a page reads on: after the segment that passes it the page ends, and the next page goes on behind it. A
 page from memory never gets there; one whose rows come from the disk ends after fewer events instead of taking longer
-than the 100 ms of its call (ADR-1191 section 4: a smaller page)."""
+than the maximum of its call (ADR-1191 section 4: a smaller page)."""
 SEGMENT_EVENTS = 50
 """The events one statement by kind reads at most: they lie apart, each a read of its own."""
 WINDOW_EVENTS = 100

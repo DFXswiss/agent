@@ -127,8 +127,9 @@ RECORDS_TOTAL_MAX: Final = 10_000
 index and one more, whatever the pull request holds; that one more says "more than `RECORDS_TOTAL_MAX`"."""
 MAX_ORDER_TODOS: Final = 20
 """To-dos of origin `order` one `POST /v1/tasks` carries at most (`agent_hub.records.store.add_order_todos`): each is a
-sealed event the request stores beside the task's own, so the bound keeps the creation within 100 ms by construction
-(ADR-1191); a task gets more to-dos afterwards through `POST /v1/tasks/{task}/todos`, within `MAX_OPEN_TODOS`."""
+sealed event the request stores beside the task's own, so the bound keeps the creation within its maximum by
+construction (ADR-1191); a task gets more to-dos afterwards through `POST /v1/tasks/{task}/todos`, within
+`MAX_OPEN_TODOS`."""
 
 VisualResult = Literal["approved", "rejected"]
 VISUAL_RESULTS: Final = ("approved", "rejected")

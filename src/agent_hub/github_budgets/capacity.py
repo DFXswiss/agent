@@ -37,7 +37,7 @@ word of a window that ended long ago; it adds its counts and holds, never its re
 - `over_target`: `peak_share` is above `TARGET_SHARE` (60 %), the target of ADR-1914 section 3.
 
 The figures cover one row per budget and hour: at most `MAX_HOURS` rows per budget, read through the index on `hour`
-(ADR-1191: a request and each statement within 100 ms).
+(ADR-1191: a request and each statement within its maximum).
 """
 
 from __future__ import annotations

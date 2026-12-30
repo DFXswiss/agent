@@ -18,7 +18,7 @@ answer holds at most `limit` events (default 200, max 1000) and, like a page of 
 `agent_hub.events.read.PAGE_BYTES` of stored event bytes over all scopes (always at least one event; HOT-29); a
 scope that left events behind ends the page. The page also ends once it read for `agent_hub.events.read.PAGE_SECONDS`
 over all its scopes and holds an event (ADR-1191: a pull whose rows come from the disk answers with fewer events
-instead of taking longer than 100 ms). The scopes come in the order of the cursors (sorted by scope ID without
+instead of taking longer than its maximum). The scopes come in the order of the cursors (sorted by scope ID without
 cursors), each ascending by `scope_seq`, as `{scope_id, scope_seq, received_at, event}`; `more` is true while further
 matching events exist after the returned ones.
 

@@ -137,7 +137,7 @@ def owes_notice(repo_id: LiteralString) -> LiteralString:
     the few rules of the notice and their repositories once per statement and probes the set for each row (a hashed
     subplan), as `NOTICED` and `NAMED` do. A subquery per row made the reader of the links of the largest report
     (`hubfacts.kept_many`, whose lateral join computes the facts of every link of a pull request before it keeps the
-    newest) exceed the 100 ms of a statement (ADR-1191)."""
+    newest) took more than 100 ms (ADR-1191)."""
     return (
         f"COALESCE({repo_id} IN (SELECT nr.id FROM hub.core_merge_rule nm JOIN hub.core_repo nr"
         " ON nr.org_id = nm.org_id AND lower(nr.full_name) = nm.repo WHERE nm.database_notice), false)"

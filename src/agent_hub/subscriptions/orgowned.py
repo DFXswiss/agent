@@ -1079,8 +1079,8 @@ MAX_PART = 100
 """The most records of one part (`put_rotation_records`)."""
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 """The most ciphertext of all records of one rotation in parts: `finish_rotation` copies it in one statement and the
-next rotation's first part removes it in one, each within 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point
-5). More than one `rotate_org` ever took: its body of 4 MiB held about 3 MiB of ciphertext in base64url before
+next rotation's first part removes it in one, each within its maximum (ADR-1191, ADR-1882 "Built: a limit per program"
+point 5). More than one `rotate_org` ever took: its body of 4 MiB held about 3 MiB of ciphertext in base64url before
 `MAX_ROTATED_CHARS`."""
 UPLOAD_KEPT = timedelta(hours=1)
 """How long an uploaded record waits for its `finish_rotation` before `prune_uploads` removes it."""

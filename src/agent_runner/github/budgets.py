@@ -82,8 +82,8 @@ MAX_EVENTS = 100
 MAX_OWNERS = 100
 MAX_CALLS = 400
 """The breakdown items a report carries at most in all its budgets together (the hub's `routes.MAX_CALLS`, which
-refuses a report with more): the hub writes them in one statement within 100 ms. The first ones in the report's order
-go; the rest stays on its budget for the next report (`_within`), and the hub ranks them (E-76)."""
+refuses a report with more): the hub writes them in one statement within its maximum. The first ones in the report's
+order go; the rest stays on its budget for the next report (`_within`), and the hub ranks them (E-76)."""
 MAX_SESSION_CALLS = 200
 """The session counts a report carries at most in all its budgets together (the hub's `routes.MAX_SESSION_CALLS`)."""
 HELD_ALERT = "github_person_held"

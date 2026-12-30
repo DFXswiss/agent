@@ -82,12 +82,12 @@ Connection = psycopg.Connection[Any]
 
 FOLD_BATCH = 250
 """The marked tasks one fold step takes at most. Each writes up to two rows of each dimension per task (part 2): a
-step of 1,000 took 140 ms at 5,000 tasks of 1,000 people (inventory V67), one of 250 stays within 100 ms."""
+step of 1,000 took 140 ms at 5,000 tasks of 1,000 people (inventory V67), one of 250 less than 100 ms."""
 BUILD_BATCH = 2000
 """The tasks one statement of the full count reads at most (`full_counts`)."""
 BUILD_STEP = 500
 """The tasks one backfill step counts at most: a step of 2,000 took up to 179 ms at 5,000 tasks of 1,000 people with
-the rows per dimension (inventory V67), one of 500 stays within 100 ms; a step is one transaction, so this also
+the rows per dimension (inventory V67), one of 500 less than 100 ms; a step is one transaction, so this also
 bounds the time the job holds its row locks."""
 ZERO_PAGE = 2000
 """The kept rows of a workgroup one step of a new generation sets to zero at most, over its four tables (`_zero`): one
@@ -616,7 +616,7 @@ PRESENT_MAX = 5000
 """The tasks of a request's workgroups up to which a counter request takes the present read while the kept counts
 cannot answer it exactly (Review 2 of #2239 at b4948d6, finding 1). Over it the request answers `counting` instead
 (`counting`): the present read of 100,000 tasks took up to 185.1 ms, 203 of 203 requests of
-`/v1/me/tasks/counts?people=1` over 100 ms in the scene of 400 workgroups, and no bound of its statement or index keeps
+`/v1/me/tasks/counts?people=1` over 100 ms in the scene of 400 workgroups, and no bound of its statement or index kept
 it within 100 ms (inventory V67, which also holds the figures of both answers)."""
 _PRESENT_FITS_SQL = "SELECT count(*) FROM (SELECT 1 FROM hub.task t WHERE t.wg_id = ANY(%s) LIMIT %s) n"
 """At most `PRESENT_MAX + 1` tasks of the workgroups, along the index of the tasks of a workgroup."""

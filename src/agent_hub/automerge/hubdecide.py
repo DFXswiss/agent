@@ -348,7 +348,7 @@ FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "re
 FINISHED_START = (UUID(int=0), 0)
 """The cursor before every key: a window from the start."""
 WINDOWS_PER_SWEEP = 5
-"""The most windows each statement reads in one sweep (`_scan`), each a call of its own within 100 ms
+"""The most windows each statement reads in one sweep (`_scan`), each a call of its own within its maximum
 (`test_hubdecide_timing.py`): 500 keys per sweep, and a round over the 12,500 finished pull requests of that test, with
 the empty window that ends it, takes 26 sweeps (`_FINISHED_AFTER`)."""
 _FINISHED_AFTER: dict[str, tuple[UUID, int]] = {}
@@ -491,8 +491,8 @@ _LINKS_OF = (
 waiting list: `turn` is the place of the pull request in it) without an outcome and without a live attempt (or with a
 handed one whose request ended, `_ENDED_ATTEMPT`), by their `ROWS_PER_PULL` newest task links each: at most
 `SCAN_LIMIT` times `ROWS_PER_PULL` index rows, whatever the number of open pull requests or of a pull request's task
-links (a statement of its own, so each stays within 100 ms). The links come in the order of their pull requests in the
-list, so the first due pull request is gone through first; a link of two of them is named once, with the earlier.
+links (a statement of its own, so each stays within its maximum). The links come in the order of their pull requests in
+the list, so the first due pull request is gone through first; a link of two of them is named once, with the earlier.
 Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
 request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
 `auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the
@@ -1037,7 +1037,7 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
 
 PATIENCE = (0.02, 0.05, 0.1, 0.2, 0.3)
 """The waits in seconds between the tries of a patient decision (`decide_finished`): the audit lock is held for single
-decisions and requests, each within 100 ms."""
+decisions and requests, each within its maximum."""
 READY_JOB = "prflow.ready"
 """The job that writes the hub's Ready (`agent_hub.prflow.ready.JOB`)."""
 

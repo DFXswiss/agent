@@ -16,11 +16,11 @@ the answers say `projected_at` null and `current` false meanwhile. A reset stopp
 database ended before `_finish`) leaves the marker, and the next run of the reset deletes the rest and clears it. Then
 the job projects the audit again in its steps, beside the running hub; over the dead rows the reset left, until a
 vacuum clears them, a step and a read of `_write_series` can take over 100 ms (the figures of the steps after a reset:
-inventory entry V-PR1834, `docs/platform/hub-call-inventory/V-PR1834.md`). The tables are not part of `agent-hub
-rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks on every table
-it rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit rows, so
-every writer of the hub would wait that long. The tests compute the same tables in one transaction (`rebuild` of
-`tests/platform/hub/reports/support.py`) and compare them with what the job kept, byte for byte.
+inventory entry V-PR1834, now in `docs/platform/hub-call-inventory/M-PR4525.md`, its text in git). The tables are not
+part of `agent-hub rebuild-projections` (`agent_hub.backup.rebuild.NOT_PROJECTED`): that command holds `EXCLUSIVE` locks
+on every table it rebuilds for its whole transaction, and computing this projection there took 145 s per 2,000,000 audit
+rows, so every writer of the hub would wait that long. The tests compute the same tables in one transaction (`rebuild`
+of `tests/platform/hub/reports/support.py`) and compare them with what the job kept, byte for byte.
 
 **Why a job and not the writing transaction.** 02-data-model.md section 2 point 3 updates a projection in the
 transaction of its source row. The audit row is appended last, under the global audit lock

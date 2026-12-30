@@ -836,7 +836,7 @@ def test_the_routes_are_those_of_the_inventory_as_the_hub_names_them(tmp_path: P
     head = "| Method | Path | Auth | Kind | State |\n|---|---|---|---|---|\n"
     (directory / "GET_a.md").write_text(head + "| GET | `/a` | anon | plain | not measured |\n", encoding="utf-8")
     (directory / "WEBSOCKET_ws_id.md").write_text(
-        head + "| WEBSOCKET | `/ws/{id}` | device | websocket | open, section 5 |\n", encoding="utf-8"
+        head + "| WEBSOCKET | `/ws/{id}` | device | websocket | measured |\n", encoding="utf-8"
     )
     assert REPOSITORY(tmp_path) == {"GET /a", "GET /ws/{id}"}
     (directory / "GET_b.md").write_text("no table\n", encoding="utf-8")
