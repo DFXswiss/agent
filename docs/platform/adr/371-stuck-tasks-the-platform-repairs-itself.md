@@ -7,6 +7,7 @@ A continuation (section 3, the Summary's last sentence) still keeps the person o
 Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 keeps a `resuming` monitor session of an older runner whose runs on it report `ok` for at most 60 min.
 Amended (2026-12-27, #3392), section 1: the cause of a sign-in the platform could not use holds for both agent programs: `model_access_unavailable`, and `combination_unavailable` with the detail `credential` of a pinned task, when the owner holds a credential that serves the task (`agent_hub.sessions.model_kinds`).
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
+Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): a placed test run or work VM asks a device with repeated start failures last and does not leave it out.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
