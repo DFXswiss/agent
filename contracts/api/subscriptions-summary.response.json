@@ -179,7 +179,7 @@
           "$ref": "../common.json#/$defs/time"
         },
         "releases": {
-          "description": "the next moments within seven days at which the mean of these subscriptions rises if nothing more is used: when, by how many percentage points and to which share, with one decimal; a rise that rounds to zero counts with the next one; null without a figure",
+          "description": "the next moments within seven days at which the mean of these subscriptions rises if nothing more is used: when, by how many percentage points and to which share, with one decimal; a rise that rounds to zero counts with the next one; null without a figure. They are the next ones as of `at`, so when the answer is read the first ones can be past",
           "anyOf": [
             {
               "type": "array",
@@ -191,7 +191,7 @@
                   },
                   "gain_percent": {
                     "type": "number",
-                    "exclusiveMinimum": 0,
+                    "minimum": 0.1,
                     "maximum": 100
                   },
                   "free_percent": {
@@ -223,7 +223,7 @@
           "maxItems": 10
         },
         "urgency": {
-          "description": "`paused`: the urgencies of tasks the hub pauses now for the caller's organizations (ADR-1148); `lowest_free_percent`: the share that decides it, null without a fresh figure; `low_runs_again_at`: when it reaches the threshold of `low` again if nothing more is used, null while it is not below it and when that is not within seven days",
+          "description": "`paused`: the urgencies of tasks the hub pauses now for the caller's organizations (ADR-1148); `lowest_free_percent`: the lowest of the shares that decide it, null without a fresh figure; `low_runs_again_at`: when all of these shares are at the threshold of `low` again if nothing more is used, null while none is below it and when one of them does not get there within seven days; as of `at`, so it can be past when the answer is read",
           "type": "object",
           "properties": {
             "paused": {
@@ -253,7 +253,7 @@
           "additionalProperties": false
         },
         "tokens": {
-          "description": "the tokens of `day`, a day of `zone`, until `at` and the average per day of the seven days before it; `providers` the entry of all of them (`provider` null) and one per provider with use; `prepared` false while the hub still sums hours of these days",
+          "description": "the tokens of `day`, a day of `zone`, until `at` and the average per day of the seven days before it; `providers` the entry of all of them (`provider` null) and one per provider of which the caller has a listed subscription or use, 0 without use; `prepared` false while the hub still sums hours of these days",
           "type": "object",
           "properties": {
             "zone": {

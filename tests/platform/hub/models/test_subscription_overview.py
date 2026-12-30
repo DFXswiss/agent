@@ -8,6 +8,7 @@ every answer of the route is checked against its contract by the test client."""
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -18,15 +19,27 @@ from psycopg.types.json import Jsonb
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import Switches
+from agent_hub.scheduler import settings
 from agent_hub.subscriptions import hours, jobs, overview, summary
 from agent_hub.subscriptions.summary import Row, Window
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
+from tests.platform.hub.models.candidate_support import pin
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _further
+from tests.platform.hub.models.test_access import _further, _private_org, _task
+from tests.platform.hub.models.test_access_urgency import OPENAI, _low, _placed
+from tests.platform.hub.models.test_admin_private_access import (
+    _admin_org,
+    _admits,
+    _obeying_on,
+    _private_wg,
+    _released,
+    _role,
+)
 from tests.platform.hub.models.test_subscription_preview_recovery import NOW, D, H, record
 from tests.platform.hub.models.test_subscription_summary import _scene, _summary
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.urgency.support import recorded, started, subject
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.usage.test_subscription_hours import _record as stored_record
@@ -183,6 +196,16 @@ def test_the_tokens_of_the_day_and_the_average_before_it(keys: Keys) -> None:
     }
 
 
+def test_a_provider_with_a_listed_subscription_and_no_use_has_an_entry_of_zero(keys: Keys) -> None:
+    """So a small view says "0 today" for it and not that nothing is known."""
+    stored_record(keys.bill.meter, keys.bill.meter.scene.writer, "openai_subscription")
+    _pass(keys)
+    assert _overview(keys)["tokens"]["providers"] == [
+        {"provider": None, "today": 0, "average": 0},
+        {"provider": "openai", "today": 0, "average": 0},
+    ]
+
+
 # --- the job and the route ---
 
 
@@ -272,6 +295,7 @@ def test_every_member_is_computed_once_a_minute_and_a_failure_holds_up_nobody(
     assert [row[0] for row in keys.rows(stored)] == members[1:]
     monkeypatch.setattr(overview, "compute", real)
     monkeypatch.setattr(overview, "PEOPLE", 20)
+    assert _pass(keys, job) == 0  # the failed person waits a minute like everybody
     fresh = overview.Pass()
     assert _pass(keys, fresh) == 1  # only the person without a row
     assert _pass(keys, fresh) == 0  # every row is younger than a minute
@@ -282,18 +306,64 @@ def test_every_member_is_computed_once_a_minute_and_a_failure_holds_up_nobody(
 # --- the paused urgencies ---
 
 
-def _spent(keys: Keys, used: float, resets: str) -> None:
-    """A subscription of the organization whose 5 hours are `used` percent full, read a minute ago."""
+@pytest.fixture
+def bound(keys: Keys) -> Iterator[None]:
+    """The decision reads the hub configuration it is bound to (`agent_hub.scheduler.settings`)."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _spent(keys: Keys, used: float, resets: str, orgs: list[str] | None = None) -> None:
+    """A subscription of the organization (or `orgs`) whose 5 hours are `used` percent full, read a minute ago."""
     fetched = keys.hub.clock() - timedelta(minutes=1)
-    _further(keys, keys.bill.scene.writer.id, windows=[window("five_hour", used, resets)], fetched=fetched)
+    windows = [window("five_hour", used, resets)]
+    _further(keys, keys.bill.scene.writer.id, windows=windows, fetched=fetched, orgs=orgs)
+
+
+def _in(keys: Keys, hours_ahead: float) -> str:
+    return format_time(keys.hub.clock() + timedelta(hours=hours_ahead))
+
+
+def _kept(keys: Keys, org: str, free: float, variant: str = "general") -> None:
+    """The figure of `org` in one variant as the job `urgency.sweep` keeps it now."""
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.urgency_figure (org_id, variant, free_percent, measured_at, computed_at)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        org,
+        variant,
+        free,
+        now,
+        now,
+    )
+
+
+def _ordered(keys: Keys, session: str, record: str | None = None) -> None:
+    """The session's current order is on a subscription of the organization (`record`)."""
+    keys.execute(
+        "INSERT INTO hub.session_access (session_id, seq, kind, source, key, cause, applied, decided_at)"
+        " VALUES (%s, 1, 'subscription', 'shared', %s, '{}', true, %s)",
+        session,
+        record or new_id(),
+        keys.hub.clock(),
+    )
+
+
+def _urgency(keys: Keys) -> Json:
+    """The urgencies after a pass."""
+    _pass(keys)
+    found: Json = _overview(keys)["urgency"]
+    return found
 
 
 def test_the_paused_urgencies_and_when_low_runs_again(keys: Keys) -> None:
     """The kept figure of the organization decides (5 %: below 10 and 6, not below 3); `low` runs again at the reset
     of the subscription it counts. A figure of five minutes ago decides nothing any more."""
-    later = format_time(keys.hub.clock() + timedelta(hours=2))
+    later = _in(keys, 2)
     _spent(keys, 95.0, later)
-    started(keys)
+    _started, session = started(keys)
+    _ordered(keys, session)
     urgency_jobs.sweep(keys.hub)
     _pass(keys)
     found = _overview(keys)["urgency"]
@@ -315,6 +385,100 @@ def test_an_urgency_whose_task_is_still_held_is_paused_above_its_threshold(keys:
     found = _overview(keys)["urgency"]
     assert (found["paused"], found["low_runs_again_at"]) == (["normal"], None)
     assert found["lowest_free_percent"] == pytest.approx(80.0)
+
+
+@pytest.mark.parametrize(("hours_ahead", "again"), [(5, True), (8 * 24, False)])
+def test_low_runs_again_when_the_last_organization_is_back(keys: Keys, hours_ahead: int, again: bool) -> None:
+    """Two organizations below the threshold of `low`: the lower one is back after two hours, the other one later or not
+    within the week. The time is that of the later one, never the first one's; none is known without both."""
+    other = _admin_org(keys)
+    _spent(keys, 95.0, _in(keys, 2))
+    _spent(keys, 92.0, _in(keys, hours_ahead), orgs=[other])
+    _kept(keys, keys.org, 5.0)
+    _kept(keys, other, 8.0)
+    expected = _in(keys, hours_ahead) if again else None
+    assert _urgency(keys) == {
+        "paused": ["low", "normal"],
+        "lowest_free_percent": pytest.approx(5.0),
+        "low_runs_again_at": expected,
+    }
+
+
+def test_a_task_held_in_a_workgroup_the_person_does_not_read_is_not_named(keys: Keys) -> None:
+    wg = new_id()
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", wg, keys.org)
+    task, session = started(keys, wg_id=wg)
+    assert recorded(keys, subject(keys, session, task), 5.0).hold
+    assert _urgency(keys)["paused"] == []
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)",
+        wg,
+        keys.bill.scene.writer.id,
+    )
+    keys.hub.clock.advance(overview.EVERY.total_seconds())
+    assert _urgency(keys)["paused"] == ["normal"]
+
+
+def test_the_figure_of_another_quota_decides_only_while_it_holds_a_task(keys: Keys) -> None:
+    """5 % of the second program beside 80 % of the first one: nothing is paused until a task waits for the second."""
+    _low(keys, program=OPENAI)
+    again = _in(keys, 3)
+    _kept(keys, keys.org, 80.0)
+    _kept(keys, keys.org, 5.0, OPENAI)
+    found = _urgency(keys)
+    assert (found["paused"], found["lowest_free_percent"]) == ([], pytest.approx(80.0))
+    task, session = started(keys)
+    assert recorded(keys, subject(keys, session, task, family=OPENAI), 5.0).hold
+    keys.hub.clock.advance(overview.EVERY.total_seconds())
+    assert _urgency(keys) == {
+        "paused": ["low", "normal"],
+        "lowest_free_percent": pytest.approx(5.0),
+        "low_runs_again_at": again,
+    }
+
+
+def test_a_private_task_on_an_organizations_subscription_counts_that_organizations_figure(
+    keys: Keys, bound: None
+) -> None:
+    """ADR-1907, through the decision itself: the session of the admin's private organization is held by the figure of
+    the organization that holds its subscription, though the hold carries the private organization."""
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    private = _private_org(keys, keys.device)
+    wg = _private_wg(keys, private)
+    _low(keys, program=OPENAI)
+    again = _in(keys, 3)
+    session = _obeying_on(keys, org_id=private, wg_id=wg)
+    _task(keys, session, org_id=private, wg_id=wg)
+    pin(keys, session)
+    _kept(keys, keys.org, 5.0, OPENAI)
+    order = _placed(keys, session)
+    assert order is not None
+    assert order.reason == rule.REASON
+    assert keys.rows("SELECT org_id::text FROM hub.urgency_hold") == [(private,)]
+    assert _urgency(keys) == {
+        "paused": ["low", "normal"],
+        "lowest_free_percent": pytest.approx(5.0),
+        "low_runs_again_at": again,
+    }
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["the organization's", "also its own"])
+def test_a_record_released_for_the_private_organization_counts_its_own_figure(keys: Keys, own: bool) -> None:
+    """The order names the record: released for the organization alone that organization's figure judges, released for
+    the private organization as well its own does, and it has none here (`access.figure_org`)."""
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
+    record = _released(keys, [keys.org, private] if own else [keys.org], 95.0)
+    task, session = started(keys, org_id=private, wg_id=_private_wg(keys, private))
+    _ordered(keys, session, record)
+    assert recorded(keys, subject(keys, session, task, org=UUID(private), fable=True), 5.0).hold
+    _kept(keys, keys.org, 5.0, "fable")
+    found = _urgency(keys)
+    if own:
+        assert (found["paused"], found["lowest_free_percent"]) == (["normal"], None)
+    else:
+        assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
 
 
 @switched_off

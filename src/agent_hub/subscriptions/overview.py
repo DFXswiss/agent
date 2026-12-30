@@ -7,21 +7,22 @@ switch "Fable" off (`general` of the summary), over every provider:
 
 - `releases`: the next releases if nothing more is used (`agent_hub.subscriptions.summary.releases`);
 - `tenths`: how many subscriptions stand in each tenth of the scale of net free (`summary.tenths`);
-- `paused`: the urgencies of tasks the hub pauses now (ADR-1148) - those whose threshold the deciding share is below,
-  and those of the tasks in the workgroups the person reads that it still holds. The deciding share
-  (`lowest_free_percent`) is the lowest kept figure (`hub.urgency_figure`) of the person's organizations: the general
-  one of each, and that of another quota only while such a task is held by it. Without a fresh figure the rule holds
-  nothing (`agent_hub.urgency.rule`, fail open), so none is below a threshold then. `low_runs_again_at` is when that
-  share reaches the threshold of `low` again if nothing more is used, null while `low` is not paused by it and when
-  that does not happen within the preview;
+- `paused`: the urgencies of tasks the hub pauses now (ADR-1148) - those whose threshold a deciding share is below, and
+  those of the tasks in the workgroups the person reads that it still holds. The deciding shares are the kept figures
+  (`hub.urgency_figure`) of the person's organizations: the general one of each, and that of another quota only while
+  such a task is held by it, for a task of an admin's private organization the figure of the organization that judges
+  it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a fresh figure the rule holds nothing
+  (`agent_hub.urgency.rule`, fail open), so none is below a threshold then. `low_runs_again_at` is when all of them
+  are at the threshold of `low` again if nothing more is used, null while none is below it and when one of them does
+  not get there within the preview;
 - `tokens`: the tokens of the day until now and the average per day of the seven days before, for all providers
-  (`provider` null) and for each one, of the lines `workspace` of "Token use per hour" (`agent_hub.subscriptions.hours`).
-  A day is one of `ZONE`, the zone the hub already counts its days in for bookings and nightly runs. `tokens_prepared`
-  is false while the hub still sums hours of these days.
+  (`provider` null) and for each one with a listed subscription or use, of the lines `workspace` of "Token use per
+  hour" (`agent_hub.subscriptions.hours`). A day is one of `ZONE`, the zone the hub already counts its days in for
+  bookings and nightly runs. `tokens_prepared` is false while the hub still sums hours of these days.
 
 **Who writes it.** The job `subscriptions.overview` (`Pass`) alone, `PEOPLE` people per pass by their ID and each one
 again after `EVERY`: it computes in a transaction that locks nothing and stores the row in a short one of its own. A
-person whose computation fails is logged and holds up nobody else.
+person whose computation fails is logged, holds up nobody else and comes again after `EVERY` like everybody.
 
 **Who reads it.** `served` reads one row and computes nothing. It answers a row only while it is younger than `STALE`
 and the person's organizations are still those it was made for, so nobody reads figures of an organization after leaving
@@ -46,7 +47,9 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, URGENCY_QUOTA_PAUSE
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs, platform_state
+from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import hours, summary, usagedays
+from agent_hub.subscriptions.shared import admin_orgs_by, released_in, walk_kinds
 from agent_hub.urgency import rule, store
 
 Connection = psycopg.Connection[Any]
@@ -69,20 +72,23 @@ DUE = (
     "SELECT m.principal_id FROM (SELECT DISTINCT principal_id FROM hub.org_member"
     " WHERE kind = 'user' AND removed_seq IS NULL AND principal_id > %(after)s) m"
     " LEFT JOIN hub.subscription_overview o ON o.user_id = m.principal_id"
-    " WHERE o.computed_at IS NULL OR o.computed_at <= %(before)s ORDER BY m.principal_id LIMIT %(count)s"
+    " WHERE (o.computed_at IS NULL OR o.computed_at <= %(before)s) AND m.principal_id <> ALL(%(failed)s::uuid[])"
+    " ORDER BY m.principal_id LIMIT %(count)s"
 )
-"""The next people by their ID without a row of the last `EVERY`."""
+"""The next people by their ID without a row or a failure of the last `EVERY`."""
 FIGURES = (
     "SELECT org_id, variant, free_percent FROM hub.urgency_figure WHERE org_id = ANY(%(orgs)s)"
     " AND computed_at > %(fresh)s AND free_percent IS NOT NULL ORDER BY free_percent, org_id, variant"
 )
 """The kept figures the rule judges by, the lowest first."""
 HOLDS = (
-    "SELECT DISTINCT h.org_id, h.variant, t.urgency FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
-    " JOIN hub.task t ON t.id = h.task_id WHERE h.org_id = ANY(%(orgs)s) AND h.released_at IS NULL"
+    "SELECT DISTINCT h.org_id, h.variant, t.urgency, a.key FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
+    " LEFT JOIN hub.session_access a ON a.session_id = h.session_id AND a.source = 'shared'"
+    " WHERE h.org_id = ANY(%(orgs)s) AND h.released_at IS NULL"
     " AND s.state <> ALL(%(ended)s) AND s.wg_id = ANY(%(wgs)s)"
 )
-"""The quotas and the urgencies of the tasks held now in the workgroups the person reads."""
+"""The quotas, the urgencies and the ordered subscriptions of the tasks held now in the workgroups the person reads."""
 KEEP = (
     "INSERT INTO hub.subscription_overview AS o (user_id, org_ids, releases, tenths, paused, lowest_free_percent,"
     " low_runs_again_at, zone, day, tokens, tokens_prepared, computed_at) VALUES (%(user)s, %(orgs)s, %(releases)s,"
@@ -152,6 +158,36 @@ class Shared:
         return self._again[key]
 
 
+def _judge(
+    connection: Connection, org: UUID, admin: Sequence[str], key: str, variant: str, platform: PlatformState | None
+) -> UUID:
+    """The organization whose figure judges a session of the private organization `org` on the subscription `key`, as
+    the decision finds it (`agent_hub.models.access.figure_org`, ADR-1907): the holder of a further program's record,
+    `org` itself where the record is released for it, else the first of `admin` it is released for."""
+    from agent_hub.models.access import HOLDER  # noqa: PLC0415 - the decision imports the summary
+
+    served, kinds = [org, *(UUID(other) for other in admin)], walk_kinds()
+    if variant not in (rule.GENERAL, rule.FABLE):
+        holder = connection.execute(HOLDER, (key, served)).fetchone()
+        if holder is not None:
+            return UUID(str(holder[0]))
+        kinds = (BY_FAMILY[variant].kind,)
+    releases = released_in(connection, [str(one) for one in served], platform, kinds=kinds)
+    named = next((release.orgs() for release in releases if str(release.id) == key), [])
+    return org if not named or str(org) in named else UUID(named[0])
+
+
+def _quotas(connection: Connection, held: Sequence[Sequence[Any]], shared: Shared) -> set[tuple[UUID, str]]:
+    """The quotas the tasks of `held` (`HOLDS`) are held by, each with the organization whose figure judges."""
+    served = admin_orgs_by(connection, sorted({str(row[0]) for row in held}), on=shared.admin)
+    found = set()
+    for org, variant, _urgency, key in held:
+        admin = served.get(str(org))
+        judge = org if admin is None or key is None else _judge(connection, org, admin, key, variant, shared.platform)
+        found.add((judge, str(variant)))
+    return found
+
+
 def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Shared) -> Urgency:
     """The urgencies paused for the person (module docstring); none while the switch of the rule is off. The workgroups
     are read only for the organizations with an open hold, as `store.summary_holds` reads them."""
@@ -163,22 +199,23 @@ def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Sh
     readable = [wg for org in holding for wg in readable_workgroups(connection, org, user)]
     named = {"orgs": holding, "wgs": readable, "ended": list(store.ENDED_STATES)}
     held = connection.execute(HOLDS, named).fetchall() if readable else []
-    quotas = {(org, variant) for org, variant, _urgency in held}
-    urgencies = {found for _org, _variant, found in held}
+    quotas = _quotas(connection, held, shared) if held else set()
+    urgencies = {row[2] for row in held}
     figures = connection.execute(FIGURES, {"orgs": list(orgs), "fresh": shared.now - rule.STALE}).fetchall()
-    deciding = next(
-        (
-            (org, str(variant), float(free))
-            for org, variant, free in figures
-            if variant == rule.GENERAL or (org, variant) in quotas
-        ),
-        None,
-    )
-    if deciding is None:
+    deciding = [
+        (org, str(variant), float(free))
+        for org, variant, free in figures
+        if variant == rule.GENERAL or (org, variant) in quotas
+    ]
+    if not deciding:
         return Urgency(tuple(name for name in rule.THRESHOLDS if name in urgencies))
-    org, quota, lowest = deciding
+    lowest = deciding[0][2]
     below = {name for name, mark in rule.THRESHOLDS.items() if lowest < mark}
-    again = shared.again(connection, org, quota) if "low" in below else None
+    # `low` runs everywhere again only when the last of these quotas is back at its threshold
+    paused = [(org, quota) for org, quota, free in deciding if free < rule.THRESHOLDS["low"]]
+    times = [shared.again(connection, org, quota) for org, quota in paused]
+    known = [at for at in times if at is not None]
+    again = max(known) if known and len(known) == len(times) else None
     return Urgency(tuple(name for name in rule.THRESHOLDS if name in below | urgencies), lowest, again)
 
 
@@ -251,16 +288,19 @@ def keep(connection: Connection, found: Overview, now: datetime) -> None:
 
 class Pass:
     """The job `subscriptions.overview` (module docstring): one pass goes on after the last person of the pass before,
-    from the first one again once none was left. The place lives in the hub's process."""
+    from the first one again once none was left. The place and the failures of the last `EVERY` live in the hub's
+    process."""
 
     def __init__(self) -> None:
         self.after = UUID(int=0)
+        self.failed: dict[UUID, datetime] = {}
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of rows stored."""
         now, stored = context.clock(), 0
+        self.failed = {user: at for user, at in self.failed.items() if at > now - EVERY}
         with context.pool.connection() as connection, connection.transaction():
-            due = {"after": self.after, "before": now - EVERY, "count": PEOPLE}
+            due = {"after": self.after, "before": now - EVERY, "failed": list(self.failed), "count": PEOPLE}
             people = [row[0] for row in connection.execute(DUE, due).fetchall()]
             shared = Shared(now, platform_state(connection, context.config.platform_root_key), context.config.features)
         for user in people:
@@ -272,6 +312,7 @@ class Pass:
                         keep(connection, found, now)
                 stored += 1
             except Exception as error:
+                self.failed[user] = now
                 LOG.warning("subscriptions.overview_failed user=%s error=%s", user, type(error).__name__)
             sleep(PAUSE_SECONDS)
         self.after = people[-1] if len(people) == PEOPLE else UUID(int=0)
