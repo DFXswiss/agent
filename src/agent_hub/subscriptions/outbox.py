@@ -136,7 +136,7 @@ def record_run_usage(item: ItemContext, body: RunUsageBody) -> None:
     facts = runs.facts(item, body.placement_id)  # the row the base handler read for this item
     org, owner = facts.org_id, facts.owner_id
     admin = admin_orgs(item.connection, org, owner, on=item.push.admin, devices=False)
-    orgs = tuple([str(org), *admin]) if admin else ()
+    orgs = (str(org), *admin) if admin else ()
     key = Served(body.subscription_id, slot_of(measured(item, body.at)), "", str(facts.id), orgs)
     item.together(write, [Use(None, (key, [getattr(body.delta, name) for name in COUNTS]))])
 

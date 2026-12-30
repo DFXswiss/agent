@@ -217,8 +217,7 @@ class FurtherPoller(OwnLogins):
                     self.handed.add(waiting.id)
                     continue  # the central executor writes it (ADR-538 step P2)
                 await self.renewals().write(waiting, now)
-        for owner in [name for name in self.listed if name not in named]:
-            del self.listed[owner]
+        self.listed = {owner: at for owner, at in self.listed.items() if owner in named}
         seen: set[str] = set()
         for owner in named:
             if now - self.listed.get(owner, -POLL_S) >= POLL_S:

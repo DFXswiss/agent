@@ -204,7 +204,7 @@ def run_usage_with_record() -> dict[str, Any]:
     [("usage", "parts", usage_with_parts), ("run_usage", "subscription_id", run_usage_with_record)],
     ids=["usage", "run_usage"],
 )
-def test_usage_a_rolled_back_hub_refuses_for_a_newer_field_goes_once_more_without_it(
+def test_usage_a_rolled_back_hub_refuses_for_a_newer_field_goes_once_more_without_it(  # noqa: PLR0917 - the cases
     harness: Harness,
     monkeypatch: pytest.MonkeyPatch,
     fails: bool,
