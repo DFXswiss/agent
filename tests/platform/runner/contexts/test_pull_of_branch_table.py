@@ -311,7 +311,13 @@ def knowledge(rng: random.Random, write: Write, workers: dict[int, str]) -> list
         branch = write.branch + "/other" if pull.other_branch else write.branch
 
         def creation(
-            at: float, existing: bool, pull: Pull = pull, task: str = task, number: int = number, branch: str = branch
+            at: float,
+            existing: bool,
+            *,
+            pull: Pull = pull,
+            task: str = task,
+            number: int = number,
+            branch: str = branch,
         ) -> Row:
             name = pull.head.name_at(at)
             fork = {} if pull.head.upstream or name is None else {"fork": name}
