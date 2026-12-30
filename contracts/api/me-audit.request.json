@@ -22,6 +22,14 @@
     "credential": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "only the versions of this one own credential record: the rows credential.put written for it, newest first; the ID of another person's record answers an empty page; not together with from or to (400 request_invalid, pointer /credential)"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by seq: newest first (the order without it) or the other way round; asks for a page with its total (LISTS-VIEWS); not together with credential (400 request_invalid, pointer /sort)"
     }
   },
   "additionalProperties": false

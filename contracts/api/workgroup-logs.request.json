@@ -10,6 +10,32 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the start of the query: newest first (the order without it) or the other way round; asks for a page (LISTS-VIEWS)"
+    },
+    "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S",
+      "description": "only the queries whose LogQL text holds this text, whatever its case; asks for a page (LISTS-VIEWS)"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "running",
+        "ok",
+        "params_invalid",
+        "upstream_error",
+        "timeout"
+      ],
+      "description": "only the queries with this stored outcome, running: without one yet; asks for a page (LISTS-VIEWS)"
     }
   },
   "required": [],

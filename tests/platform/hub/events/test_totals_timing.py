@@ -180,6 +180,15 @@ def _invitations(estate: Estate, measure: Measure) -> None:
     measure(estate.founder, platform, "invites", 200, MORE, limit="200", before=first["next_before"])
     measure(estate.heavy, platform, "invites", 10, MORE, limit="10")
     measure(estate.nobody, platform, "invites", 0, 0, limit="10")
+    # the oldest first, and a search no invitation fits: a full window without a row and without a total (LISTS-VIEWS)
+    for actor in (estate.founder, estate.heavy):
+        first = measure(actor, platform, "invites", 200, MORE, limit="200", sort="oldest")
+        measure(actor, platform, "invites", 200, MORE, limit="200", sort="oldest", before=first["next_before"])
+        for sort in ("newest", "oldest"):
+            first = measure(actor, platform, "invites", 0, None, limit="200", sort=sort, q="no such ID")
+            measure(
+                actor, platform, "invites", 0, None, limit="200", sort=sort, q="no such ID", before=first["next_before"]
+            )
 
 
 def _logs_and_profiles(estate: Estate, measure: Measure) -> None:
@@ -187,6 +196,14 @@ def _logs_and_profiles(estate: Estate, measure: Measure) -> None:
     logs = f"/v1/workgroups/{wg}/logs"
     first = measure(estate.founder, logs, "queries", 10, MORE, limit="10")
     measure(estate.founder, logs, "queries", 200, MORE, limit="200", before=first["next_before"])
+    # LISTS-VIEWS: the oldest first, every row a hit, and none
+    first = measure(estate.founder, logs, "queries", 200, MORE, limit="200", sort="oldest")
+    measure(estate.founder, logs, "queries", 200, MORE, limit="200", sort="oldest", before=first["next_before"])
+    for sort in ("newest", "oldest"):
+        for count, asked in ((200, {"q": "XX", "outcome": "ok"}), (0, {"q": "error"}), (0, {"outcome": "running"})):
+            first = measure(estate.founder, logs, "queries", count, None, limit="200", sort=sort, **asked)
+            behind = first["next_before"]
+            measure(estate.founder, logs, "queries", count, None, limit="200", sort=sort, before=behind, **asked)
     profiles = f"/v1/workgroups/{wg}/agent-profiles"
     whole = len(estate.founder.browser.get(profiles).json()["profiles"])
     measure(estate.founder, profiles, "profiles", min(10, whole), whole, limit="10")
@@ -219,6 +236,12 @@ def _account_audit(estate: Estate, measure: Measure) -> None:
         first = measure(user, audit, "rows", 10, MORE, limit="10")
         measure(user, audit, "rows", 200, MORE, limit="200", before=first["next_before"])
         measure(user, audit, "rows", 50, None)
+    # the oldest first (LISTS-VIEWS), over every time and in the window that ends far in the past
+    for user, counted in ((estate.heavy, MORE), (estate.medium, older)):
+        for window, total in (({}, MORE), (past, counted)):
+            first = measure(user, audit, "rows", 200, total, limit="200", sort="oldest", **window)
+            behind = first["next_before"]
+            measure(user, audit, "rows", 200, total, limit="200", sort="oldest", before=behind, **window)
 
 
 def _history(estate: Estate, measure: Measure) -> None:

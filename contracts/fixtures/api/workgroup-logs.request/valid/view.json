@@ -1,0 +1,6 @@
+{
+  "limit": "50",
+  "sort": "oldest",
+  "q": "level=\"error\"",
+  "outcome": "running"
+}

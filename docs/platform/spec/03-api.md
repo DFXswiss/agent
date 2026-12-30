@@ -78,6 +78,12 @@ places and their reasons are listed there.
     both page newest first by the UUIDv7 task or session ID, cursor time 0; `12-billing.md` section 6).
     Key material (`/v1/wraps`, catch-up, device wraps) and the membership of `GET /v1/orgs/{org}` stay complete by design.
     A hub older than these parameters refuses them with `400 request_invalid`; a client then repeats the request once without them.
+- Topic: Order, search and filters of a list
+  - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`) and `q`, the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
+    Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`.
+    With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; `total` stands only on a first page whose 250 rows held the whole list.
+    They look only through fields the answer shows this reader, of rows this reader may read.
+    No line of the hub's process log names the query of a request.
 - Topic: Rights
   - Rule: Every endpoint lists its right (§3).
     Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes).
@@ -361,6 +367,7 @@ The hub is operated as exactly one process
   - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields,act}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50,
     each with the decisive fields of its body (`fields`, with the defaults the handler fills in), and with `act`, the whole act on GitHub it asks for (ADR-3819), null for every other step; the web client and every agent of the user read it
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, every open confirmation, bounded: 10001 means more than 10000.
+  - Order and search (contracts/changes/LISTS-VIEWS.md): `sort` by the time it expires, and `q` in the method, the route and the target.
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
   - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`)
   - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;
@@ -591,6 +598,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/platform/invites` / `POST /v1/platform/invites/{id}/revoke`
   - Right: platform:inviter
   - Request → Response: list (`?before=&limit=` optional, §1 Pagination, with `total` of the invitations the caller may list, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`)
+  - Order and search of the list (contracts/changes/LISTS-VIEWS.md): `sort` by the creation, and `q` in the ID, among the invitations the caller may list; the state is neither, for it follows from three stored times and the clock.
 
 ### 4.3 Organizations, membership log, wraps
 
@@ -756,6 +764,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     only an admin of its organization switches it, not on an archived workgroup, `403`; audit `logs.release` `{enabled}`; the same state again changes nothing)
     and the record of its log queries newest first (ADR-086 paging, key `(started_at, operation_id/attempt)`; without `before`/`limit` the newest 200 and `truncated` when cut, with either `total`, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests) - the LogQL text and metadata, never a log line;
     `configured`: the hub holds a login at the log store
+  - Order, search and filter (contracts/changes/LISTS-VIEWS.md): `sort` by `started_at`, `q` in the LogQL text, and `outcome` (`running` for none yet).
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
   - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
   - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, E-66; audit `host.release {enabled}`).
@@ -4611,6 +4620,8 @@ Follow-up requests
     `credential` (the ID of a credential record) keeps the caller's rows `credential.put` of that record, one per version somebody wrote: who, when and `detail.version`, never the content;
     another person's record finds nothing, a rotation of the credential key is a row of the key (`credential.rotate`) and not listed, and together with `from` or `to` it is `400 request_invalid` at `/credential` (index of migration `20261226100841_audit_account_credential`);
     with `before` or `limit` and without `credential` also `total`, the rows of the time window, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests
+  - Order (contracts/changes/LISTS-VIEWS.md): `sort` by `seq`, `newest` or `oldest`, asks for a page with its `total`; together with `credential` it is `400 request_invalid` at `/sort`.
+    The org audit has no other order than newest first.
 
 **Rows no list answers.**
 Neither list - nor the device's audit read of a workgroup for a process analysis (§6.1) - answers the rows `task.rank`

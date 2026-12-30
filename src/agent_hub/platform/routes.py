@@ -52,7 +52,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import paging, tally, views
 from agent_hub.features import DEVICE_RETIREMENT
 from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -301,12 +301,19 @@ async def create_invite(body: CreateInviteRequest, context: Context, principal: 
 
 @router.get("/v1/platform/invites", auth="browser", right="platform:inviter", read_resource="platform.invites")
 async def list_invites(
-    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
+    q: str | None = None,
 ) -> dict[str, Any]:
-    window = paging.window(before, tally.bounded_limit(limit), invites.MAX_LISTED)
+    asked = views.view(sort, q)
+    window = views.window(asked, before, tally.bounded_limit(limit), invites.MAX_LISTED)
     now = context.clock()
     user = user_of(principal)
-    return await in_transaction(context, lambda c: invites.listing(c, user, now, window))
+    return await in_transaction(context, lambda c: invites.listing(c, user, now, window, asked))
 
 
 @router.post("/v1/platform/invites/{id}/revoke", auth="browser", right="platform:inviter")

@@ -169,6 +169,40 @@ def test_the_total_counts_the_queries_of_the_workgroup_alone(logs: Logs, monkeyp
     assert view(logs, limit="1")[1]["total"] == 2  # more than the bound
 
 
+def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> None:
+    """LISTS-VIEWS: the order by the start, a search in the LogQL text and the stored outcome, for the rows of the
+    workgroup alone."""
+    task = new_id()
+    texts = ['{app="api"} |= "Timeout"', '{app="web"}', '{app="api"} |= "timeout"', "of another workgroup: timeout"]
+    outcomes = ["ok", None, "timeout", "ok"]
+    for age, (text, outcome) in enumerate(zip(texts, outcomes, strict=True)):
+        logs.earlier(owner=logs.scene.writer.id, task=task, count=1, age=60 * (len(texts) - age))
+        logs.desk.execute("UPDATE hub.log_query SET logql = %s, outcome = %s WHERE logql = 'x'", text, outcome)
+    logs.desk.execute("UPDATE hub.log_query SET wg_id = %s WHERE logql = %s", new_id(), texts[3])
+
+    def found(**query: str) -> tuple[list[str], int | None]:
+        status, body = view(logs, **query)
+        assert status == 200, body
+        return [row["query"] for row in body["queries"]], body.get("total")
+
+    assert found(sort="oldest") == (texts[:3], 3)
+    assert found(sort="newest") == (texts[2::-1], 3)
+    assert found(q="TIMEOUT") == ([texts[2], texts[0]], 2)
+    assert found(q="TIMEOUT", sort="oldest", outcome="ok") == ([texts[0]], 1)
+    assert found(outcome="running") == ([texts[1]], 1)
+    assert found(outcome="params_invalid") == ([], 0)
+    first = view(logs, sort="oldest", limit="2")[1]
+    rest = view(logs, sort="oldest", limit="2", before=first["next_before"])[1]
+    assert ([row["query"] for row in rest["queries"]], rest["next_before"]) == ([texts[2]], None)
+    url = f"/v1/workgroups/{logs.scene.wg}/logs"
+    wrong = {"sort": "outcome", "q": " ", "outcome": "failed", "before": first["next_before"]}
+    for name, value in wrong.items():
+        response = logs.scene.reader.browser.get(url, params={name: value}, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+    # a stranger learns nothing by a search either
+    assert view(logs, logs.scene.stranger, q="timeout")[0] == 404
+
+
 def test_a_query_still_running_has_no_outcome_yet(logs: Logs) -> None:
     logs.earlier(owner=logs.scene.writer.id, task=new_id(), count=1)
     [running] = view(logs)[1]["queries"]

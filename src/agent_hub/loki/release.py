@@ -10,7 +10,8 @@
   at the log store at all (`configured`), and the record of its log queries, newest first and paged (ADR-086 section
   2, key `(started_at, operation_id/attempt)`; every page with the bounded `total`, `agent_hub.events.tally`): task,
   session, task owner, the person of the turn, the LogQL text, the time range, limit and direction, the outcome and the
-  number of entries - never a log line. The readers of the workgroup see the same queries in the history of its tasks
+  number of entries - never a log line. A page takes the order, a search in the LogQL text and the filter `outcome`
+  (`agent_hub.events.views`). The readers of the workgroup see the same queries in the history of its tasks
   already; this is their one list.
 """
 
@@ -25,7 +26,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
-from agent_hub.events import paging, tally
+from agent_hub.events import paging, views
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -36,6 +37,21 @@ _LISTED = (
     " direction, outcome, entries, started_at, finished_at"
 )
 """The columns of a log query as `_query` reads them."""
+_SOURCE = views.Source(
+    table="hub.log_query",
+    columns=_LISTED,
+    where="wg_id = %(wg)s",
+    at="started_at",
+    keys=("operation_id", "attempt"),
+    searched=("logql",),
+)
+"""The record of a workgroup; every reader of the workgroup sees each of these columns of every row."""
+OUTCOMES = {
+    "running": "outcome IS NULL",
+    **{name: f"outcome = '{name}'" for name in ("ok", "params_invalid", "upstream_error", "timeout")},
+}
+"""The filter `outcome`: `running` for a query without one yet, else the stored outcome (migration
+`0106_production_logs`)."""
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -52,9 +68,9 @@ def _key(text: str) -> tuple[UUID, int]:
     return UUID(operation), int(attempt)
 
 
-def window(before: str | None, limit: str | None) -> paging.Window:
-    """The window of a request for the log queries."""
-    return paging.window(before, limit, QUERIES_CAP, _key)
+def window(before: str | None, limit: str | None, asked: views.View = views.PLAIN) -> paging.Window:
+    """The window of a request for the log queries in the view `asked`."""
+    return views.window(asked, before, limit, QUERIES_CAP, _key)
 
 
 def _release(connection: Connection, wg: UUID) -> dict[str, Any]:
@@ -88,29 +104,17 @@ def _query(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def view(connection: Connection, wg: UUID, *, configured: bool, page: paging.Window) -> dict[str, Any]:
-    """The answer of `GET /v1/workgroups/{wg}/logs` (module docstring); the caller checked `wg:read`."""
-    params: dict[str, Any] = {"wg": wg}
-    keyset = ""
-    if page.before is not None:
-        params["at"], (params["id"], params["attempt"]) = page.before
-        keyset = " AND (started_at, operation_id, attempt) < (%(at)s, %(id)s, %(attempt)s)"
-    found = tally.read(
-        connection,
-        page,
-        params,
-        count="SELECT 1 FROM hub.log_query WHERE wg_id = %(wg)s",
-        rows=f"SELECT {_LISTED} FROM hub.log_query"
-        f" WHERE wg_id = %(wg)s{keyset} ORDER BY started_at DESC, operation_id DESC, attempt DESC LIMIT %(limit)s",
-        columns=_LISTED,
-        order="r.started_at DESC, r.operation_id DESC, r.attempt DESC",
-    )
-    last = found.rows[-1] if found.more else None
+def view(
+    connection: Connection, wg: UUID, *, configured: bool, page: paging.Window, asked: views.View = views.PLAIN
+) -> dict[str, Any]:
+    """The answer of `GET /v1/workgroups/{wg}/logs` (module docstring) in the view `asked`, which made `page`
+    (`window`); the caller checked `wg:read`."""
+    found = views.read(connection, _SOURCE, {"wg": wg}, page, asked)
     return {
         **_release(connection, wg),
         "configured": configured,
         "queries": [_query(row) for row in found.rows],
-        **page.extra(None if last is None else (last[13], f"{last[0]}/{last[1]}")),
+        **page.extra(found.last),
         **found.fields,
     }
 

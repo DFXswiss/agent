@@ -68,6 +68,10 @@ such rows (`account_statement`), then the page's rows are read from the table (`
 audit read from the table is one random read on a cold cache, and no account walks the audit of everyone else, whatever
 its rows and its window.
 
+`sort` (`newest`, the order without it, or `oldest`, the same rows the other way round) asks for a page as well. It is
+offered here and not for an org: the walk that keeps an org's list bounded for every filter and reader goes downwards
+only (`agent_hub.audit.walk`). `sort` does not combine with `credential` (`400 request_invalid`, pointer `/sort`).
+
 With `credential` (a record ID) it answers the versions of that one own credential record alone: the rows
 `credential.put` the user or an agent of the user wrote for it, newest first (`_credential_versions`). They are read
 through the index `audit_account_credential`, whose key holds the user, so the ID of another person's record finds
@@ -114,7 +118,7 @@ from agent_hub.audit.search import MARK, Search, unpacked
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
-from agent_hub.events import ahead, paging, tally
+from agent_hub.events import ahead, paging, tally, views
 from agent_hub.orgs.rights import org_role
 
 Connection = psycopg.Connection[Any]
@@ -170,9 +174,9 @@ _SHOWN = timedelta(milliseconds=1)
 _LAST_SHOWN = datetime.max.replace(tzinfo=UTC) - _SHOWN
 
 
-def encode_before(seq: int) -> str:
-    """The opaque cursor of a row."""
-    return b64u_encode(canonical({"seq": seq}))
+def encode_before(seq: int, *, oldest: bool = False) -> str:
+    """The opaque cursor of a row; one of the account audit's order `oldest` names that order."""
+    return b64u_encode(canonical({"seq": seq, "sort": views.OLDEST} if oldest else {"seq": seq}))
 
 
 SEQ_MAX = MAX_SAFE_INTEGER
@@ -181,15 +185,17 @@ bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every c
 (the statements cast it, `::bigint`) and stays a bound of the window's index (Review 2 of #1709)."""
 
 
-def decode_before(text: str) -> int:
+def decode_before(text: str, *, oldest: bool = False) -> int:
     """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`: longer than `paging.CURSOR_MAX`
-    before anything is decoded, and also JSON nested too deep to read."""
+    before anything is decoded, also JSON nested too deep to read, and a cursor of the other order (`oldest`)."""
     try:
         if len(text) > paging.CURSOR_MAX:
             raise ValueError("cursor too long")
         seq = json.loads(b64u_decode(text))["seq"]
-        if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX or encode_before(seq) != text:
+        if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX:
             raise ValueError("not a cursor")
+        if encode_before(seq, oldest=oldest) != text:
+            raise ValueError("not a cursor of this order")
     except (CryptoError, ValueError, TypeError, KeyError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return seq
@@ -705,8 +711,26 @@ def _periods(window: Window) -> tuple[date | None, date | None, list[date]]:
     )
 
 
+@dataclass(frozen=True)
+class _Way:
+    """How the account's page goes through its rows: by `(- seq)` and by `seq` in SQL, behind a place and up to one (in
+    `(- seq)`), up to a place by `seq`, and the oldest or newest row of a set within the bound no row lies beyond."""
+
+    entries: str
+    rows: str
+    behind: str
+    until: str
+    reaches: str
+    farthest: str
+    bound: str
+
+
+_NEWEST_FIRST = _Way("(- seq)", "DESC", ">", "<=", ">=", "min", "greatest(1")
+_OLDEST_FIRST = _Way("(- seq) DESC", "ASC", "<", ">=", "<=", "max", f"least({SEQ_MAX}")
+
+
 def account_statement(
-    user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool
+    user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool, oldest: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """The statement that finds a page of the account audit, and its parameters: the `_KEYS` of `limit` + 1 rows, newest
     first, and, `counted`, the `total` (`tally.joined`). It reads index entries only, but for
@@ -725,10 +749,14 @@ def account_statement(
     - `open`: the other periods with a head from the floor on, for most pages none or one. Only their rows are read.
     - `page`: the newest `limit` + 1 of the rows found.
 
+    With `oldest` all of it is the other way round (`_Way`): the oldest row of each period, the rows above the cursor and
+    the newest row the page can hold, read from the same indexes backwards. The total is the same.
+
     Every read, also the one of the total, asks for an order its index yields. The first and the last day of the window
     hold rows outside it, and the period of the cursor's row newer ones; the index entries of these are read and left
     out, never one of another account. While some pages of the table are not all-visible, PostgreSQL may read the rows
     of a short window by `audit_actor_at` from the table instead, which is as fast."""
+    way = _OLDEST_FIRST if oldest else _NEWEST_FIRST
     whole_from, whole_to, days = _periods(window)
     params: dict[str, Any] = {
         "user": user,
@@ -745,7 +773,7 @@ def account_statement(
     }
     inside = "" if window.since is None else " AND at >= %(since)s"
     inside += "" if window.before is None else " AND at < %(until)s"
-    below = "" if cursor is None else " AND (- seq) > - %(cursor)s::bigint"
+    behind = "" if cursor is None else f" AND (- seq) {way.behind} - %(cursor)s::bigint"
 
     def edge(rows: str, order: str) -> str:
         """The oldest or the newest month with one of `rows` that lies wholly in the window."""
@@ -757,8 +785,8 @@ def account_statement(
         """The first `most` of `rows` in each period of `source`."""
         return (
             f"SELECT s.agent_id, s.by_day, s.period, r.seq FROM {source} AS s CROSS JOIN LATERAL (SELECT seq"
-            f" FROM hub.audit WHERE {rows} AND {period} = s.period{inside}{below}{more}"
-            f" ORDER BY (- seq) LIMIT {most}) AS r"
+            f" FROM hub.audit WHERE {rows} AND {period} = s.period{inside}{behind}{more}"
+            f" ORDER BY {way.entries} LIMIT {most}) AS r"
         )
 
     def heads(accounts: str, rows: str) -> str:
@@ -785,22 +813,24 @@ def account_statement(
         return " UNION ALL ".join(reads)
 
     nobody = "(SELECT NULL::uuid AS agent_id)"
-    certain = " AND (- seq) <= (SELECT - f.seq FROM floor AS f)"
+    certain = f" AND (- seq) {way.until} (SELECT - f.seq FROM floor AS f)"
     page = (
         f"WITH heads AS MATERIALIZED ({heads(nobody, _OWN)} UNION ALL {heads(_AGENTS, _AGENT)}),"
-        " top AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h ORDER BY h.seq DESC LIMIT 1),"
+        " top AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h"
+        f" ORDER BY h.seq {way.rows} LIMIT 1),"
         f" newest AS MATERIALIZED ({rows_of('top', '')}),"
-        " floor AS MATERIALIZED (SELECT greatest(1,"
-        " (SELECT min(n.seq) FROM newest AS n HAVING count(*) = %(limit)s),"
-        " (SELECT min(n.seq) FROM (SELECT DISTINCT seq FROM heads ORDER BY seq DESC LIMIT %(limit)s) AS n"
-        " HAVING count(*) = %(limit)s)) AS seq),"
-        " open AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h, floor AS f WHERE h.seq >= f.seq"
-        " EXCEPT SELECT t.agent_id, t.by_day, t.period FROM top AS t),"
+        f" floor AS MATERIALIZED (SELECT {way.bound},"
+        f" (SELECT {way.farthest}(n.seq) FROM newest AS n HAVING count(*) = %(limit)s),"
+        f" (SELECT {way.farthest}(n.seq) FROM (SELECT DISTINCT seq FROM heads ORDER BY seq {way.rows}"
+        " LIMIT %(limit)s) AS n HAVING count(*) = %(limit)s)) AS seq),"
+        " open AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h, floor AS f"
+        f" WHERE h.seq {way.reaches} f.seq EXCEPT SELECT t.agent_id, t.by_day, t.period FROM top AS t),"
         " page AS MATERIALIZED (SELECT DISTINCT ON (r.seq) r.seq, r.agent_id, r.by_day, r.period"
-        f" FROM (SELECT * FROM newest UNION ALL {rows_of('open', certain)}) AS r ORDER BY r.seq DESC LIMIT %(limit)s)"
+        f" FROM (SELECT * FROM newest UNION ALL {rows_of('open', certain)}) AS r"
+        f" ORDER BY r.seq {way.rows} LIMIT %(limit)s)"
     )
     if not counted:
-        return f"{page} SELECT {_KEYS} FROM page ORDER BY seq DESC", params
+        return f"{page} SELECT {_KEYS} FROM page ORDER BY seq {way.rows}", params
 
     def bounded(rows: str) -> str:
         span = "" if window.since is None else f" AND {_DAY} >= %(first_day)s::date"
@@ -812,11 +842,14 @@ def account_statement(
         f" (SELECT r.seq FROM {_AGENTS} AS s CROSS JOIN LATERAL {bounded(_AGENT)} AS r LIMIT %(bound)s)"
         " LIMIT %(bound)s"
     )
-    return f"{page} {tally.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, 'r.seq DESC')}", params
+    return f"{page} {tally.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, f'r.seq {way.rows}')}", params
 
 
-def account_rows_statement(user: UUID, keys: list[tuple[Any, ...]]) -> tuple[str, list[Any]]:
-    """The statement that reads the rows of `keys` (`_KEYS`) from the table, newest first, and its parameters.
+def account_rows_statement(
+    user: UUID, keys: list[tuple[Any, ...]], *, oldest: bool = False
+) -> tuple[str, list[Any]]:
+    """The statement that reads the rows of `keys` (`_KEYS`) from the table, newest first, with `oldest` the other way
+    round, and its parameters.
 
     The rows of an account lie scattered over the audit, so on a cold cache each is one random read: 200 of them one
     after the other took over 100 ms. A bitmap scan names its reads to the system ahead (`effective_io_concurrency`),
@@ -828,7 +861,8 @@ def account_rows_statement(user: UUID, keys: list[tuple[Any, ...]]) -> tuple[str
         whose = "actor_id = %s AND org_id IS NULL AND actor_kind <> 'device'" if agent is None else "agent_id = %s"
         conditions.append(f"({whose} AND {_DAY if by_day else _MONTH} = %s::date AND (- seq) = %s::bigint)")
         params += [user if agent is None else agent, period_start, -seq]
-    return f"SELECT {COLUMNS} FROM hub.audit WHERE {HIDDEN} AND ({' OR '.join(conditions)}) ORDER BY seq DESC", params
+    way = "ASC" if oldest else "DESC"
+    return f"SELECT {COLUMNS} FROM hub.audit WHERE {HIDDEN} AND ({' OR '.join(conditions)}) ORDER BY seq {way}", params
 
 
 def list_account_audit(
@@ -840,19 +874,23 @@ def list_account_audit(
     window: Window,
     credential: UUID | None = None,
     counted: bool = False,
+    oldest: bool = False,
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
     inside the time window (`parse_window`); with `credential` the versions of that own record alone; `counted`: with
-    the `total` of the window (module docstring), which is counted only then and never with `credential`."""
-    cursor = None if before is None else decode_before(before)
+    the `total` of the window (module docstring), which is counted only then and never with `credential`; `oldest`: the
+    oldest first, whose cursors belong to that order alone."""
+    cursor = None if before is None else decode_before(before, oldest=oldest)
     if credential is not None:
         if window != Window():
             raise HubError("request_invalid", detail={"pointers": ["/credential"]})
         return _account_page(_credential_versions(connection, user, credential, cursor, limit), limit)
     total, keys, found = 0, list[tuple[Any, ...]](), list[tuple[Any, ...]]()
     if not window.empty:
-        statement, params = account_statement(user, cursor=cursor, limit=limit, window=window, counted=counted)
+        statement, params = account_statement(
+            user, cursor=cursor, limit=limit, window=window, counted=counted, oldest=oldest
+        )
         with connection.transaction():
             connection.execute(NO_JIT)
             keys = connection.execute(statement, params).fetchall()
@@ -860,9 +898,9 @@ def list_account_audit(
                 total, keys = tally.split(keys)
             if keys:
                 connection.execute(READ_AHEAD)
-                found = connection.execute(*account_rows_statement(user, keys[:limit])).fetchall()
+                found = connection.execute(*account_rows_statement(user, keys[:limit], oldest=oldest)).fetchall()
     rows = [row(record) for record in found]
-    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(keys) > limit else None}
+    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"], oldest=oldest) if len(keys) > limit else None}
     return {**page, "total": total} if counted else page
 
 

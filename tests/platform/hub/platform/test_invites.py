@@ -62,12 +62,18 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     assert ([item["invite_id"] for item in rest["invites"]], rest["next_before"]) == (order[3:], None)
     assert (first["total"], rest["total"]) == (4, 4)  # every page names the hub's total of the list
     assert set(client.get("/v1/platform/invites").json()) == {"invites"}
+    # the other way round, the ID deciding between those of one moment (LISTS-VIEWS)
+    back = client.get("/v1/platform/invites", params={"sort": "oldest", "limit": "3"}).json()
+    asked = {"sort": "oldest", "before": back["next_before"]}
+    end = client.get("/v1/platform/invites", params=asked).json()
+    assert [item["invite_id"] for item in (*back["invites"], *end["invites"])] == order[::-1]
     monkeypatch.setattr(platform_invites, "MAX_LISTED", 2)
     capped = client.get("/v1/platform/invites").json()
     assert ([item["invite_id"] for item in capped["invites"]], capped["truncated"]) == (order[:2], True)
     # the last one has more digits than Python converts
     refused = [("before", value) for value in ("", "x", b64u_encode(b"[" * 12000))]
     refused += [("limit", value) for value in ("", "0", "1" * 4301)]
+    refused += [("sort", "state"), ("q", " "), ("before", back["next_before"])]
     for name, value in refused:
         response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
@@ -161,6 +167,17 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     # the total counts what the caller may list: another user's invitation shows in no number either
     totals = [client.get("/v1/platform/invites", params={"limit": "1"}).json()["total"] for client in (alice, holder)]
     assert totals == [1, 2]
+    # neither does a search or an order tell of another user's invitation (LISTS-VIEWS)
+    for client, query, listed in (
+        (alice, {"q": theirs}, []),
+        (alice, {"q": mine.lower()}, [mine]),
+        (alice, {"sort": "oldest"}, [mine]),
+        (holder, {"q": theirs}, [theirs]),
+        (holder, {"sort": "oldest"}, [mine, theirs]),
+    ):
+        body = client.get("/v1/platform/invites", params=query).json()
+        assert ([item["invite_id"] for item in body["invites"]], body["total"]) == (listed, len(listed))
+        assert body["next_before"] is None
     refused = alice.post(f"/v1/platform/invites/{theirs}/revoke", json={})
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")  # another user's invitation
     assert alice.post(f"/v1/platform/invites/{mine}/revoke", json={}).status_code == 200

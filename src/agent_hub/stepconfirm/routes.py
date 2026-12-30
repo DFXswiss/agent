@@ -1,7 +1,8 @@
 """Routes of the person's step confirmations (ADR-1750 gap G1; feature `step_confirmation`; `person`):
 
 - `GET /v1/me/step-confirmations` (`user`): the user's open confirmations, for the web client and the user's agents;
-  with `before` or `limit` one page of them with `next_before` and `total`.
+  with `before` or `limit` one page of them with `next_before` and `total`; `sort` and `q` choose the order and search
+  (`agent_hub.events.views`) and ask for a page as well.
 - `POST /v1/me/step-confirmations/{confirmation_id}/confirm` (`user`, a browser session only: an entry of
   `agents.scope.EXCEPTIONS`): the person's confirmation with a fresh passkey assertion.
 - `POST /v1/me/step-confirmations/{confirmation_id}/decline` (`user`): the person's or an agent's decline.
@@ -17,7 +18,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.fields import Empty, Strict
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -37,17 +38,24 @@ class ConfirmRequest(Strict):
     request: dict[str, Any] | None = None
 
 
-def _open(context: HubContext, user: UUID, window: paging.Window) -> dict[str, Any]:
+def _open(context: HubContext, user: UUID, window: paging.Window, asked: views.View) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return person.open_confirmations(connection, user, context.clock(), window)
+        return person.open_confirmations(connection, user, context.clock(), window, asked)
 
 
 @router.get(PATH, auth="browser", right="user", read_resource="me.step_confirmations", feature=STEP_CONFIRMATION)
 async def get_step_confirmations(
-    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
+    q: str | None = None,
 ) -> dict[str, Any]:
-    window = paging.bounded_window(before, limit, person.LIST_LIMIT, UUID)
-    return await asyncio.to_thread(_open, context, cast(UUID, principal.principal_id), window)
+    asked = views.view(sort, q)
+    window = views.window(asked, before, limit, person.LIST_LIMIT, UUID)
+    return await asyncio.to_thread(_open, context, cast(UUID, principal.principal_id), window, asked)
 
 
 @router.post(PATH + "/{confirmation_id}/confirm", auth="browser", right="user", feature=STEP_CONFIRMATION)
