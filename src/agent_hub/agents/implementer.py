@@ -17,6 +17,8 @@ which could give it the other one.
   A reviewer never pushes, its rights profile refuses it.
 - **Without a named pull request**, or for one nobody of the workgroup is known to have pushed to, it is the session of
   the task that pushed last, however long ago (the partial index `operation_task_pushed`), else the requesting one.
+- **Last** is the push that ended last, in both reads: of pushes that overlap, the end decides which state the branch
+  has (`COALESCE(finished_at, created_at)`, the `at` of an involvement row).
 - **The child** runs its task's program (`TASKS`) or gets a combination of its own with the other program and the access
   kind of the task (`agent_hub.agents.choice.on_program`). It waits for a device of that program instead of changing to
   the other one, and so does its next attempt (`agent_hub.sessions.child_retry`).
@@ -49,19 +51,19 @@ SOLE_LINKS = MAX_TAGS + 1
 """The links of the task read to tell that it has no other pull request than the named one: one more than one pull
 request can have, so another one is always among them."""
 PROGRAM_SQL = (
-    "WITH last AS (SELECT o.id, o.session_id, o.created_at FROM hub.operation o"
+    "WITH last AS (SELECT o.id, o.session_id, COALESCE(o.finished_at, o.created_at) AS at FROM hub.operation o"
     " WHERE o.task_id = %(task)s AND o.type = 'github.push' AND o.state IN ('accepted', 'executing', 'succeeded')"
-    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1),"
+    " ORDER BY COALESCE(o.finished_at, o.created_at) DESC, o.id DESC LIMIT 1),"
     " told AS (SELECT i.session_id, i.at FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS p(epoch, tag)"
     " CROSS JOIN LATERAL (SELECT v.session_id, v.at FROM hub.pr_involvement v WHERE v.wg_id = %(wg)s"
     " AND v.epoch = p.epoch AND v.tag = p.tag AND v.role = 'pushed' ORDER BY v.at DESC, v.id DESC LIMIT 1) i"
     " ORDER BY i.at DESC LIMIT 1),"
-    " untold AS (SELECT l.session_id FROM last l WHERE (l.created_at > %(untold)s OR (SELECT bool_and(k.mine) FROM"
+    " untold AS (SELECT l.session_id FROM last l WHERE (l.at > %(untold)s OR (SELECT bool_and(k.mine) FROM"
     " (SELECT EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS p(epoch, tag)"
     " WHERE p.epoch = o.epoch AND p.tag = o.tag) AS mine FROM hub.pr_link o WHERE o.task_id = %(task)s"
     f" LIMIT {SOLE_LINKS:d}) k))"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement v WHERE v.id = l.id)"
-    " AND NOT EXISTS (SELECT 1 FROM told t WHERE t.at > l.created_at))"
+    " AND NOT EXISTS (SELECT 1 FROM told t WHERE t.at > l.at))"
     " SELECT COALESCE(sc.agent_program, tc.agent_program) FROM hub.session s"
     " LEFT JOIN hub.task_combination tc ON tc.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"

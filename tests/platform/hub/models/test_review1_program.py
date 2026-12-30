@@ -7,6 +7,7 @@ free subscription. The runner's sentence is tested in `tests/platform/runner/ope
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -15,8 +16,9 @@ import pytest
 from agent_hub.agents import choice, combinations, implementer
 from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.device.features import CHILD_REFUSAL, SUBAGENT_BESIDE
-from agent_hub.operations import child_refusal
+from agent_hub.operations import child_refusal, review_records
 from agent_hub.records import store
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_org_program_records import _mark
@@ -47,6 +49,7 @@ from tests.platform.hub.models.test_program_choice import (
 from tests.platform.hub.models.test_review_child import ROOM, _accepted, _features
 from tests.platform.hub.operations.support import NOT_CONTRACT
 from tests.platform.hub.operations.test_review_records import ACCEPTED, HEAD, REPO, refused, seed, told, verdict
+from tests.platform.hub.operations.test_review_records_timing import LANES, V7
 
 __all__ = ("_no_relay", "ready")  # the fixtures of the program choice
 
@@ -162,7 +165,8 @@ def _told(keys: Keys, operation: str, name: str, epoch: int = 1) -> None:
     """The device reported the pull request of a push, as it does within a poll."""
     keys.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-        " SELECT id, wg_id, %s, %s, task_id, session_id, 'pushed', repeat('S', 378) || 'Q', created_at, created_at"
+        " SELECT id, wg_id, %s, %s, task_id, session_id, 'pushed', repeat('S', 378) || 'Q',"
+        " COALESCE(finished_at, created_at), COALESCE(finished_at, created_at)"
         " FROM hub.operation WHERE id = %s",
         epoch, _tag(name), operation,
     )  # fmt: skip
@@ -229,6 +233,57 @@ def test_a_push_of_a_device_that_does_not_know_the_pull_request_counts_while_it_
     assert program_of((2, "x"), (1, "a")) == PROGRAM[OTHER[kind]]
     keys.execute(linked, keys.bill.scene.wg, _tag("b"), task, session, keys.hub.clock())
     assert program_of((1, "a")) == PROGRAM[kind]  # it can belong to the other one: the last reported push decides
+
+
+@both
+@pytest.mark.parametrize(
+    ("known", "unknown", "newest"),
+    [((0, 20), (10, 30), "unknown"), ((10, 20), (0, 30), "unknown"), ((0, 30), (10, 20), "known")],
+)
+def test_of_pushes_that_overlap_the_one_that_ended_last_decides(
+    keys: Keys, kind: str, known: tuple[int, int], unknown: tuple[int, int], newest: str
+) -> None:
+    """Red before (Review 2 of #4517): the end of a reported push was compared with the begin of one whose device does
+    not know the pull request, and that one was sought by its begin. The pull request is the only one of the task."""
+    task, session, _better = _started(keys, kind)
+    reported = _pushes(keys, session)
+    child = str(_subagent(keys, session)["child_session_id"])
+    unreported = _pushes(keys, _working(keys, child))
+    start = keys.hub.clock()
+    for operation, (began, ended) in ((reported, known), (unreported, unknown)):
+        keys.execute(
+            "UPDATE hub.operation SET state = 'succeeded', created_at = %s, finished_at = %s WHERE id = %s",
+            start + timedelta(seconds=began), start + timedelta(seconds=ended), operation,
+        )  # fmt: skip
+    _told(keys, reported, "a")
+    keys.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        keys.bill.scene.wg, _tag("a"), task, session, start,
+    )  # fmt: skip
+    keys.hub.clock.advance(10 * implementer.UNTOLD.total_seconds())
+    with keys.hub.pool.connection() as connection:
+        found = implementer.program_of(connection, **_values(keys, task, session, (1, "a")))
+        alone = implementer.program_of(connection, **_values(keys, task, session))
+    expected = PROGRAM[kind] if newest == "known" else PROGRAM[OTHER[kind]]
+    assert (found, alone) == (expected, expected)
+
+
+def test_the_lanes_of_a_review_are_read_from_their_index(keys: Keys, migrated_db: HubDatabase) -> None:
+    """With thousands of children of one session PostgreSQL chooses to scan the table for a condition `=` with a limit
+    (measured 5.6 ms at 100,000 sessions, growing with the table); sequential scans stay allowed here to show it."""
+    _task, session, _better = _started(keys, FIRST)
+    with migrated_db.admin(autocommit=False) as admin:
+        admin.execute("SET LOCAL session_replication_role = replica")
+        children = LANES.format(v7=V7, parents="SELECT id, task_id AS task FROM hub.session WHERE id = %(session)s")
+        admin.execute(children, {"now": keys.hub.clock(), "session": session, "children": 5000})
+        admin.execute("ANALYZE hub.session")
+    given = {"session": UUID(session), "children": review_records.MAX_CHILDREN + 1}
+    with keys.hub.pool.connection() as connection:
+        plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + review_records.RAN, given))
+        read = connection.execute(review_records.RAN, given).fetchall()
+    assert "session_parent" in plan
+    assert "Seq Scan" not in plan
+    assert len(read) == review_records.MAX_CHILDREN + 2
 
 
 def test_the_implementer_is_read_from_the_end_of_two_indexes(keys: Keys) -> None:

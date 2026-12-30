@@ -33,7 +33,7 @@
   ],
   "indexes": [
     "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text) AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
-    "(task_id, created_at DESC, id DESC) WHERE ((type = 'github.push'::text) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text, 'succeeded'::text])))",
+    "(task_id, COALESCE(finished_at, created_at) DESC, id DESC) WHERE ((type = 'github.push'::text) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text, 'succeeded'::text])))",
     "(wg_id, created_at DESC, id DESC)",
     "(device_id, decided_at) WHERE (executor_id IS NOT NULL)",
     "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",

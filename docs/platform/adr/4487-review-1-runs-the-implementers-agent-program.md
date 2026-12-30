@@ -34,6 +34,7 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
    The implementer is the session of the workgroup that pushed to that pull request last, however long ago.
    A device that knows the pull request of a push reports it within seconds; until it has, for at most two minutes, the newest push of the task counts for the named one.
    A device that never opened or read the pull request reports nothing for its pushes: where the named one is the only pull request linked to the task, the newest push of the task counts for it without a time limit.
+   Of pushes that overlap, the one that ended last is the newest.
    Without a named pull request, or for one no session is known to have pushed to, it is the session of the task that pushed last, else the requesting one.
 2. Where that session runs the task's own program, the reviewer does too, without a choice.
 3. Where it runs another one, the reviewer gets a combination of its own with that program and waits for a device of it.
