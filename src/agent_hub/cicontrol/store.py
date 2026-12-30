@@ -553,7 +553,8 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     rows = connection.execute(
         "SELECT p.id::text, p.wg_id::text, p.cpus, p.state, p.cancel, h.id::text, h.org_id::text, h.task_id::text,"
         " h.session_id::text, c.id::text, c.name, c.command, c.cwd, c.timeout_seconds, r.full_name, h.number,"
-        " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END FROM hub.ci_placement p"
+        " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END, p.placed_at"
+        " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
         " JOIN hub.core_repo r ON r.id = h.repo_id"
         " WHERE p.target_id = %s AND p.state IN ('placed', 'running') ORDER BY p.placed_at, p.id",
@@ -576,9 +577,10 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "cpus": row[2],
                 "timeout_seconds": row[13],
             },
-            "head": {"repo": row[14], "number": row[15], "sha": row[16], "base": row[17]},
+            "head": {"repo": row[14], "number": row[15], "sha": row[16], "base_ref": row[17]},
             "queued_at": row[18],
             "url": row[19],
+            "placed_at": row[20],
         }
         for row in rows
     ]

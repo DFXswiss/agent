@@ -185,6 +185,10 @@
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },
+    "agent_runner.ci.hub_checks": {
+      "REPORT_TRIES": "transport",
+      "WATCH_S": "transport"
+    },
     "agent_runner.ci.measuring": {
       "RETRY_S": "transport"
     },

@@ -16,8 +16,11 @@ from agent_hub.device.state import OMIT, Section, StateRequest
 def provide(request: StateRequest) -> Mapping[str, Any]:
     if not request.announced(HUB_FEATURE):
         return {"ci_checks": OMIT}
-    orders = store.device_orders(request.connection, request.device_id)
-    return {"ci_checks": [{**order, "queued_at": format_time(order["queued_at"])} for order in orders] or OMIT}
+    orders = [
+        {**order, **{name: format_time(order[name]) for name in ("queued_at", "placed_at")}}
+        for order in store.device_orders(request.connection, request.device_id)
+    ]
+    return {"ci_checks": orders or OMIT}
 
 
 SECTION = Section(fields=("ci_checks",), provide=provide)

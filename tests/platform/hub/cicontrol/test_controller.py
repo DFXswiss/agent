@@ -1,0 +1,248 @@
+"""The CI controller of the hub and its queue (ADR-1316 P11a and P11b): real PostgreSQL, the jobs as the hub runs them,
+the routes as a device calls them; GitHub is a double (`support.GitHub`)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from agent_hub.cicontrol import jobs, lead, statuses
+from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.measuring.writer import NotWritten
+from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
+from tests.platform.hub.cistart.support import device_open
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.merging.support import HEAD
+from tests.platform.hub.tasks.support import audit_rows
+
+__all__ = ["github", "scene"]
+
+
+def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_gets_its_statuses(scene: Scene) -> None:
+    """The whole way of a head with no controller on any device: held until its Review 1, placed, linked, claimed,
+    reported and green."""
+    scene.turn()
+    assert scene.orders() == []
+    assert scene.github.last() == ("pending", "waiting for a clean Review 1 record of this head")
+    scene.review()
+    scene.turn()
+    found = scene.orders()
+    assert [order["check"]["name"] for order in found] == ["checks", "format"]
+    [order, _other] = found
+    assert order["check"] == {
+        "name": "checks",
+        "command": "make checks",
+        "cwd": ".",
+        "cpus": 1,
+        "timeout_seconds": 600,
+    }
+    assert order["head"] == {"repo": BACKEND, "number": NUMBER, "sha": HEAD, "base_ref": "develop"}
+    assert (order["state"], order["url"], order["owner"]["task_id"]) == ("placed", LINK, scene.task)
+    assert scene.report(order, "running")["claimed"] is True
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("pending", "running")
+    [claimed] = [item for item in scene.orders() if item["id"] == order["id"]]
+    assert (claimed["state"], claimed["url"]) == ("running", None)
+    scene.report(order, "ended")
+    scene.carry()
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert scene.github.last() == ("success", "2 of 2 passed")
+    assert scene.orders() == []
+    before = len(scene.github.posted)
+    scene.turn()
+    assert len(scene.github.posted) == before  # nothing is written twice
+    assert {(row[0], row[2]) for row in audit_rows(scene.desk, "ci.job")} == {("hub", None)}
+
+
+def test_the_queue_of_the_hub_serves_whatever_the_switch_of_the_placement_says(scene: Scene) -> None:
+    scene.review()
+    with switched_off(scene.hub, CI_CHECK_ANYWHERE):
+        scene.turn()
+        assert scene.carry() == ["checks", "format"]
+        scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_the_hub_stays_silent_while_a_devices_controller_asks_and_takes_over_after_it(scene: Scene) -> None:
+    scene.review()
+    assert device_open(scene.checkpoints)[0] == 200
+    assert not jobs.leads(scene.context)
+    scene.turn()
+    assert (scene.github.posted, scene.checks()) == ([], {})
+    scene.hub.clock.advance(int(lead.SILENT.total_seconds()) + 60)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    assert jobs.leads(scene.context)
+    scene.turn()
+    assert set(scene.checks()) == {"checks", "format"}
+
+
+def test_a_push_ends_the_head_before_and_stops_its_running_check(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    order = scene.orders()[0]
+    scene.report(order, "running")
+    scene.turn()
+    scene.set(head_sha="d" * 40)
+    scene.turn()
+    [stopped] = [item for item in scene.orders() if item["id"] == order["id"]]
+    assert stopped["cancel"] == "superseded"
+    assert scene.github.last("agent/checks") in {
+        ("error", "superseded by a newer head"),
+        ("pending", "waiting for a clean Review 1 record of this head"),
+    }
+    heads = scene.desk.rows("SELECT head_sha, state, reason FROM hub.ci_head ORDER BY created_at")
+    assert [tuple(row) for row in heads] == [(HEAD, "ended", "superseded"), ("d" * 40, "open", None)]
+    scene.report(order, "ended", state="cancelled", reason="superseded")
+    scene.turn()
+    assert {item["id"] for item in scene.orders()} & {order["id"]} == set()
+
+
+def test_a_closed_pull_request_ends_its_checks(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.set(state="closed")
+    scene.turn()
+    assert scene.orders() == []
+    assert {state for state, _reason, _n in scene.checks().values()} == {"cancelled"}
+
+
+def test_a_new_definition_on_the_base_checks_the_head_again_under_its_digest(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    scene.github.raw = document([{"name": "checks", "kind": "light", "command": "make other", "cpus": 1}])
+    scene.turn()
+    [order] = scene.orders()
+    assert order["check"]["command"] == "make other"
+
+
+def test_a_definition_that_does_not_fit_is_said_on_the_head(scene: Scene) -> None:
+    scene.github.raw = b"{}"
+    scene.turn()
+    state, text = scene.github.last() or ("", "")
+    assert state == "error"
+    assert text.startswith(".agent/ci.json invalid at ")
+
+
+def test_a_fault_of_the_platform_is_run_again_after_its_pause_and_a_failure_stands(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    first, second = scene.orders()
+    for order in (first, second):
+        scene.report(order, "running")
+    scene.report(first, "ended", state="error", reason="vm_lost", exit_code=None)
+    scene.report(second, "ended", state="failed", exit_code=1)
+    scene.turn()
+    assert scene.checks()["checks"] == ("queued", "vm_lost", 2)
+    assert scene.checks()["format"] == ("failed", None, 1)
+    assert scene.orders() == []
+    scene.turn(3600)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    scene.silent()
+    scene.turn()
+    assert scene.carry() == ["checks"]
+
+
+def test_a_check_its_device_gave_back_waits_for_another_device(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    order = scene.orders()[0]
+    scene.report(order, "refused")
+    scene.turn()
+    assert order["id"] not in {item["id"] for item in scene.orders()}
+    assert scene.checks()[order["check"]["name"]][0] == "queued"
+
+
+def test_a_start_runs_the_heavy_checks_one_after_the_other(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry()
+    start = scene.start()
+    scene.turn()
+    assert scene.ended(start) == ("taken", None, True, None)
+    assert scene.carry() == ["e2e"]
+    scene.turn()
+    assert scene.carry() == ["suite"]
+    scene.turn()
+    assert scene.github.last() == ("success", "4 of 4 passed")
+
+
+def test_a_rerun_runs_a_finished_check_again_and_an_unknown_one_is_refused(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry()
+    rerun, unknown, never = scene.start("checks", rerun=True), scene.start("nothing"), scene.start("e2e", rerun=True)
+    scene.turn()
+    assert scene.ended(rerun)[0] == "taken"
+    assert scene.ended(unknown)[:2] == ("refused", "unknown_check")
+    assert scene.ended(never)[:2] == ("refused", "unknown_check")
+    assert scene.checks()["checks"][2] == 2
+    assert scene.carry() == ["checks"]
+
+
+def test_a_start_past_the_review_runs_the_checks_of_an_unreviewed_head(scene: Scene) -> None:
+    scene.turn()
+    scene.start("checks", past_review=True)
+    scene.turn()
+    assert scene.carry() == ["checks"]
+
+
+def test_a_status_github_did_not_take_is_written_later(scene: Scene) -> None:
+    jobs.plan(scene.context)
+    scene.github.fault = NotWritten("status_http_502")
+    assert jobs.write_statuses(scene.context) == 0
+    scene.github.fault = None
+    assert jobs.write_statuses(scene.context) == 0  # the claim still stands
+    scene.hub.clock.advance(int(statuses.AGAIN.total_seconds()) + 1)
+    assert jobs.write_statuses(scene.context) == 3
+
+
+def test_a_definition_github_does_not_give_leaves_the_heads_as_they_are(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.github.fault = NotWritten("definition_http_502")
+    jobs.plan(scene.context)
+    assert len(scene.orders()) == 2
+
+
+def test_a_release_into_main_runs_every_check_before_other_heads(scene: Scene) -> None:
+    scene.branch("main", "f" * 40)
+    scene.branch("staging", HEAD)
+    scene.set(base="main", head="staging", release=True, draft=False)
+    scene.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, head_sha, base, '{\"fork\": false}', true, now(), now()"
+        " FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        scene.repo,
+        NUMBER,
+    )
+    scene.turn()
+    assert set(scene.checks()) == {"checks", "format", "e2e", "suite"}
+    assert scene.desk.rows("SELECT DISTINCT priority FROM hub.ci_placement")[0][0] == 0
+    assert set(scene.carry()) == {"checks", "format", "e2e"}
+
+
+def test_a_pull_request_of_nobody_gets_no_check(scene: Scene) -> None:
+    scene.review()
+    scene.set(responsible_task=None)
+    scene.turn()
+    assert scene.checks() == {}
+
+
+def test_an_old_link_is_fetched_again_until_the_device_claims(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    fetched = scene.github.links
+    assert jobs.links(scene.context) == 0
+    scene.hub.clock.advance(int((jobs.LINK_FRESH + timedelta(seconds=1)).total_seconds()))
+    assert jobs.links(scene.context) == 2
+    assert scene.github.links == fetched + 1  # one link serves both checks of the head
+    assert scene.desk.rows("SELECT count(*) FROM hub.row_history WHERE old_values::text LIKE '%%codeload%%'")[0][0] == 0
+
+
+def test_without_the_app_of_dfx_agent_the_hub_leads_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(GitHub, "available", lambda _self: False)
+    assert not jobs.leads(scene.context)

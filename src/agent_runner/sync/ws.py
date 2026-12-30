@@ -213,6 +213,7 @@ FEATURES = (
     "login.program_options",
     "subscriptions.own_words",
     "child.refusal",
+    "ci.hub_check",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -339,7 +340,9 @@ that record its first name or note only while every device of the owner announce
 a device;
 `child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
 contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
-only to such a device."""
+only to such a device;
+`ci.hub_check` - it runs the checks of the hub's own CI queue (`ci_checks` of the device state, ADR-1316 P11b,
+`agent_runner.ci.hub_checks`), so the hub places one only on such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

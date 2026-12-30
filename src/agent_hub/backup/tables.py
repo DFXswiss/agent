@@ -470,6 +470,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("run_relay_ask", SESSION_ROWS, append_only=True),
     TableRule("run_relay_key", SESSION_ROWS, append_only=True),
     TableRule("run_relay_grant", SESSION_ROWS, append_only=True),
+    # the heads the hub checks and their checks (20261230133000_hub_ci_controller): before the placements that name
+    # them
+    TableRule("ci_head", ORG_ROWS),
+    TableRule("ci_check", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),

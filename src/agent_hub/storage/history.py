@@ -529,6 +529,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the CI controller of the hub (20261230133000_hub_ci_controller): the time a device's controller last asked,
+        # and the claim of a pass, move alone; the short-lived download link of a check is never kept
+        "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at",)),),
+        "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
+        "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (

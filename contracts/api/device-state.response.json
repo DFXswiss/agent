@@ -2395,6 +2395,181 @@
             "additionalProperties": false
           }
         },
+        "ci_checks": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ADR-1316 P11b (agent_hub.cicontrol, only for a runner that announced ci.hub_check): the checks of the hub's own CI queue placed on this device that have not ended - ID, workgroup, cores, state, the hub's cancel, the run of its head, who bears it, the check with its command from the base branch, the head, and GitHub's short-lived download link of the head's code (null until the hub fetched it, and once the device claimed the check); absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 64
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "running"
+                ]
+              },
+              "cancel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "superseded",
+                      "closed",
+                      "definition",
+                      "stopped"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "run": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "owner": {
+                "type": "object",
+                "properties": {
+                  "org_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wg_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "org_id",
+                  "wg_id",
+                  "task_id",
+                  "session_id"
+                ],
+                "additionalProperties": false
+              },
+              "key": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "check": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+                  },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "cwd": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "cpus": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "timeout_seconds": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 5280
+                  }
+                },
+                "required": [
+                  "name",
+                  "command",
+                  "cwd",
+                  "cpus",
+                  "timeout_seconds"
+                ],
+                "additionalProperties": false
+              },
+              "head": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140
+                  },
+                  "number": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sha": {
+                    "type": "string",
+                    "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  "base_ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "repo",
+                  "number",
+                  "sha",
+                  "base_ref"
+                ],
+                "additionalProperties": false
+              },
+              "queued_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "placed_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "cpus",
+              "state",
+              "cancel",
+              "run",
+              "owner",
+              "key",
+              "check",
+              "head",
+              "queued_at",
+              "placed_at",
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        },
         "ci_place": {
           "type": "boolean",
           "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"

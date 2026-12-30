@@ -1050,6 +1050,24 @@ class Estate:
                 (new_id(), device.id, "0" * 31 + "1", self.session, wg, device.id, now, now, now, now),
             ),
             (
+                # a head the hub checked and its one check, every column filled but the reason of an unfit definition
+                # (migration 20261230133000_hub_ci_controller)
+                "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id,"
+                " session_id, priority, state, reason, posted, post_after, settled_at, created_at, ended_at)"
+                " SELECT %s, r.org_id, r.id, 7, %s, 'develop', '0123456789ab', %s, %s, %s, 2, 'ended', 'closed',"
+                " 'success [0123456789ab] 1 of 1 passed', %s, %s, %s, %s FROM hub.core_repo r WHERE r.org_id = %s"
+                " ORDER BY r.id LIMIT 1",
+                (new_id(), "c" * 40, wg, self.task, self.session, now, now, now, now, org),
+            ),
+            (
+                "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, heavy, command, cwd, cpus,"
+                " timeout_seconds, n, attempt, held, state, not_before, counts, exit_code, duration_ms, posted,"
+                " created_at, started_at, ended_at) SELECT %s, h.id, h.org_id, 'light', 0, false, 'make light', '.', 2,"
+                " 600, 1, 1, false, 'passed', %s, '{}', 0, 1000, 'success [0123456789ab] passed in 0m01s', %s, %s, %s"
+                " FROM hub.ci_head h WHERE h.session_id = %s",
+                (new_id(), now, now, now, now, self.session),
+            ),
+            (
                 # the work VM of that start placed on the device and ended when the device deleted it, kept as its
                 # record (ML-18, migration 20261222222426_work_placement)
                 "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"

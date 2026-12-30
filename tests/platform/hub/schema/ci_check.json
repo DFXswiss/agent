@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["head_id", "uuid"],
+    ["org_id", "uuid"],
+    ["name", "text"],
+    ["place", "smallint"],
+    ["heavy", "boolean"],
+    ["command", "text"],
+    ["cwd", "text"],
+    ["cpus", "integer"],
+    ["timeout_seconds", "integer"],
+    ["n", "integer"],
+    ["attempt", "integer"],
+    ["held", "boolean"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["not_before", "timestamp with time zone"],
+    ["counts", "jsonb"],
+    ["exit_code", "integer"],
+    ["duration_ms", "bigint"],
+    ["url", "text"],
+    ["url_at", "timestamp with time zone"],
+    ["posted", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["started_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "command",
+    "counts",
+    "cwd",
+    "name",
+    "posted",
+    "url"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261230133000_hub_ci_controller: a run of a check of such a head (ADR-1316 P11b); command is the base branch's, url GitHub's short-lived link"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261230133000_hub_ci_controller)"
+    ]
+  }
+}
