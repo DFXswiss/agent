@@ -1660,7 +1660,8 @@ Newest = tuple[dict[str, Any] | None, dict[str, Any] | None]
 
 async def _newest_own(read: Any, repo: str, head: str, login: str, name: str = platform_light.STATUS) -> Newest | None:
     """The newest status of the context `name` (the aggregate's, or that of the migrations for `_migration_statuses`)
-    of any account and the newest one of `login`, from GitHub's list of the head's statuses (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
+    of any account and the newest one of `login`, from GitHub's list of the head's statuses
+    (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
     with more statuses than `CHECK_PAGES` pages hold is not held for that while the controller's newest one stands on
     an early page (finding 4 of Review 2 of #3884). GitHub returns the list "in reverse chronological order. The first
     status in the list will be the latest one" (REST API, "List commit statuses for a reference"), and its IDs grow
@@ -1736,8 +1737,8 @@ async def _own_runs(
     read: Any, repo: str, head: str, name: str = platform_light.STATUS
 ) -> dict[int, dict[str, Any]] | None:
     """The check runs `name` (the aggregate's, or that of the migrations for `_migration_statuses`) the platform's App
-    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the digest
-    in `external_id`: the hub's mirror keeps none, and the query with a page keeps it from answering
+    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the
+    digest in `external_id`: the hub's mirror keeps none, and the query with a page keeps it from answering
     (`heldchecks.Head.answer`). None where an entry of that name has no ID or names no App, so its owner is unproven, or
     the list goes on beyond `CHECK_PAGES` pages."""
     path = f"/repos/{repo}/commits/{head}/check-runs"

@@ -7,8 +7,8 @@ When one comes back, the hub brings the heads it took to their end: it follows t
   GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
 - `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
   code itself; the hub never holds it.
-- `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a device's
-  controller left (`statuses`, `checkruns`).
+- `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a
+  device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
 - `cicontrol.releases` opens the release pull requests (`releases`).
 """

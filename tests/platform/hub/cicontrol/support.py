@@ -72,9 +72,9 @@ class CheckRun:
 
 
 class GitHub:
-    """What the controller reads and writes at GitHub. `answer` stands in for GitHub's to the next writes of a check run:
-    `held:…` and `refused:…` for one that wrote nothing, `unclear:…` for one GitHub carried out all the same while
-    `arrives` is true."""
+    """What the controller reads and writes at GitHub. `answer` stands in for GitHub's to the next writes of a check
+    run: `held:…` and `refused:…` for one that wrote nothing, `unclear:…` for one GitHub carried out all the same
+    while `arrives` is true."""
 
     def __init__(self) -> None:
         self.raw: bytes | None = document()

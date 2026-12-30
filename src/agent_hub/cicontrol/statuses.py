@@ -1,15 +1,15 @@
-"""What the heads the hub checks show on GitHub: `agent/<check>` for each check and their aggregate `agent/ci`, both under
-the digest of the definition, as the merge gate and the merge executor read them. They are check runs of the App of DFX
-Agent (`checkruns`, ADR-4550), written through the coordinator's operation `ci.checks`.
+"""What the heads the hub checks show on GitHub: `agent/<check>` for each check and their aggregate `agent/ci`, both
+under the digest of the definition, as the merge gate and the merge executor read them. They are check runs of the App
+of DFX Agent (`checkruns`, ADR-4550), written through the coordinator's operation `ci.checks`.
 
 A pass compares what each name should say with what GitHub took last (`hub.ci_report`) and writes only a difference. It
 claims the head first (`post_after`), so two hub processes never write it at once; a write that failed is tried again
 after `AGAIN`. The checks come before the aggregate, so the aggregate never says more than they do.
 
-**A commit status that stands is kept true.** A status can never be deleted, so one written before the hub reported check
-runs would stay `pending`, or red after the check passed. Where one of a name stands on the commit, from the hub or from
-a device's controller (`_STANDING`), every later report goes there as well (operation `status.hub`). No other head ever
-gets one.
+**A commit status that stands is kept true.** A status can never be deleted, so one written before the hub reported
+check runs would stay `pending`, or red after the check passed. Where one of a name stands on the commit, from the hub
+or from a device's controller (`_STANDING`), every later report goes there as well (operation `status.hub`). No other
+head ever gets one.
 
 **A head that is over** ends its check runs: with the words of its checks when it was pushed over or closed, and as
 replaced when it goes on under a new definition. A name that never showed anything gets nothing. An end GitHub does not

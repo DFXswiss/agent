@@ -39,8 +39,9 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
     owner.execute("SET LOCAL session_replication_role = replica")  # the heads need no session here
     owner.execute(
         "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
-        f" priority, state, reason, post_after, settled_at, created_at, ended_at) SELECT {head}, %s, %s, n, " + SHA + ","
-        " 'develop', '0123456789ab', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 2,"
+        f" priority, state, reason, post_after, settled_at, created_at, ended_at) SELECT {head}, %s, %s, n, "
+        + SHA
+        + ", 'develop', '0123456789ab', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 2,"
         " CASE WHEN n > %s THEN 'ended' ELSE 'open' END, CASE WHEN n > %s THEN 'closed' END, %s,"
         " CASE WHEN n > %s THEN %s::timestamptz END, %s, CASE WHEN n > %s THEN %s::timestamptz END"
         " FROM generate_series(1, %s::integer) AS n",

@@ -1,6 +1,6 @@
-"""The check runs with which the hub's CI controller reports a head (ADR-4550): `agent/<check>` and `agent/ci` of the App
-`dfx-agent`, as the controller of a device writes them (`agent_runner.ci.github.AppGitHub.check_run`). GitHub shows a
-check that waits (`queued`), one that runs with the turning symbol (`in_progress`) and its result.
+"""The check runs with which the hub's CI controller reports a head (ADR-4550): `agent/<check>` and `agent/ci` of the
+App `dfx-agent`, as the controller of a device writes them (`agent_runner.ci.github.AppGitHub.check_run`). GitHub shows
+a check that waits (`queued`), one that runs with the turning symbol (`in_progress`) and its result.
 
 **One check run per phase** (`show`). A check run changes while its phase stays and when it ends. Every other phase gets
 a new check run: one that ended never goes back, and GitHub sends no delivery for a start, so the check run that says
@@ -11,11 +11,11 @@ one counts, so the newest check run of a name always says what holds. Every read
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
 GitHub's deliveries (`_ADOPT`) and sent again only when none arrived within `SETTLED`.
 
-**No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the head
-is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the check runs
-a device's controller left when it stopped, and one whose creation was answered so late that the hub had made another. It
-works only while the hub leads (`lead`), so it never ends what a device's controller still reports. On a head the hub
-checks, it waits until the hub's own check runs stand there.
+**No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the
+head is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the
+check runs a device's controller left when it stopped, and one whose creation was answered so late that the hub had
+made another. It works only while the hub leads (`lead`), so it never ends what a device's controller still reports. On
+a head the hub checks, it waits until the hub's own check runs stand there.
 
 Each write takes its room from the one budget the hub's writes to GitHub share (`prflow.live`, "Pace")."""
 
@@ -217,8 +217,8 @@ def _phase_of(newest: Run | None) -> str | None:
 def _body(
     name: str, summary: str, phase: str, conclusion: str | None, *, now: datetime, target: Target | None
 ) -> dict[str, Any]:
-    """The check run as GitHub gets it (`ci_checks.refusal` holds the form); without a `target` it keeps its link and its
-    digest."""
+    """The check run as GitHub gets it (`ci_checks.refusal` holds the form); without a `target` it keeps its link and
+    its digest."""
     found: dict[str, Any] = {
         "name": name,
         "status": phase,

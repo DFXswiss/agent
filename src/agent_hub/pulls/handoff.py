@@ -33,13 +33,13 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   it is stored with workflow `''`. Of two runs of one name in one workflow the one with the higher ID keeps the row,
   whatever their times: an earlier run that ends late takes it from no newer one that runs. The rollup counts only the
   newest run of a name (`derive.counted_results`), so an earlier run whose row a re-run could not take counts no more.
-  Then the CI rollup (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
-  with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
-  suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
-  ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the page of the pull request
-  (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head: it writes nothing and queues no read, and neither
-  does the App's own check suite, which ends with every such run; the App's verdicts (`agent/approval`, `agent/<name>`)
-  each come as a check run of their own.
+  Then the CI rollup (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed
+  again. A suite is named by its app and a new one is stored with workflow `''`, so the suites of one app on one head
+  (one per GitHub Actions workflow) share one row, the newest suite wins; suites do not count in the rollup, and the
+  reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose). A check run of the hub's own App
+  that only shows a run on the page of the pull request (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head:
+  it writes nothing and queues no read, and neither does the App's own check suite, which ends with every such run; the
+  App's verdicts (`agent/approval`, `agent/<name>`) each come as a check run of their own.
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was
