@@ -671,6 +671,8 @@ develop's pull-request views came after the gate's registries and failed them, a
   `pr_links` (1 000): the founder links pull requests through the hub's own `link_by_user` with sealed
   bodies, 3 of 4 to the big task – the workgroup's view and the task's tab both exceed one hub page (100) and the
   window (200); the situation view's `ensureLinks` reads them in 5 of its 10 pages.
+  Amended 2026-12-29 (`contracts/changes/PULLS-LINK-STATES.md`): the hub holds these 1 000 as open, by its own read of each named pull request.
+  `pr_links_unknown` (160, a quarter for each reason) and `pr_links_ended` (40, merged and closed) of the small task stand beside them, so the list of the unknown ones has more than one page and no ended one is in a list of the workgroup.
 - **Data set.**
   `task_links` (1 000, ADR-455 section 4): the big task "relates to" 1 000 other tasks – the hub's bound
   per task –, rows without content inserted directly; the task page's links (`list:task.links`, measured with

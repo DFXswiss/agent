@@ -470,6 +470,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
         ),
+        "pr_link_state": (
+            "latest",
+            "one row per link of a pull request: state, reason, person and age class (20261229143000_pr_link_state)",
+        ),
+        "pr_link_figure": (
+            "latest",
+            "one row per workgroup, person with a link, age bound and figure; the job contexts.link_states deletes"
+            " those of a workgroup that is gone (20261229143000_pr_link_state)",
+        ),
+        "pr_link_task_total": (
+            "latest",
+            "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"

@@ -835,7 +835,7 @@ describe('the list pages of a workgroup (switch on)', () => {
     }
   });
 
-  it('says "more than" where the hub stopped counting, and shows a failed further page above the rows', async () => {
+  it('shows the exact total of the hub, and a failed further page above the rows', async () => {
     const t = await taskWorld();
     await scene(t);
     const first = { ...(await sealedRow(t, { task: TASK, ref: A })), person_id: t.me.id };
@@ -848,8 +848,8 @@ describe('the list pages of a workgroup (switch on)', () => {
     });
     switches(t, true);
     mount(t, ROUTES, page(t, 'all'));
-    expect(await screen.findByTestId('pulls.all.total')).toHaveTextContent('more than 10,000 in total');
-    expect(screen.getByTestId('pulls.all.total')).toHaveAttribute('data-total', '10000');
+    expect(await screen.findByTestId('pulls.all.total')).toHaveTextContent(/^10,001 in total$/);
+    expect(screen.getByTestId('pulls.all.total')).toHaveAttribute('data-total', '10001');
     expect(screen.queryByTestId('pulls.error.list')).toBeNull();
     readOn('pulls.all.rows');
     const error = await within(screen.getByTestId('pulls.all.intro')).findByTestId('pulls.error.list');
@@ -904,30 +904,31 @@ describe('the list pages of a workgroup (switch on)', () => {
   it('shows the open and the old ones of every person, in the order of the hub or by name', async () => {
     const t = await taskWorld();
     await scene(t);
-    named(t, { [t.me.id]: 'Zora', [t.ada.id]: 'Anna' });
+    const [anna] = await actors('anna'); // `t.ada` is `t.me` here, and the client refuses a person named twice
+    named(t, { [t.me.id]: 'Zora', [anna!.id]: 'Anna' });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       ...NONE,
       counts: { open: 3, conflict: 0, untold: 0, waiting: 0, stale: 1 },
       stale_people: [{ person_id: t.me.id, count: 1 }],
       open_people: [
         { person_id: t.me.id, count: 2 },
-        { person_id: t.ada.id, count: 1 },
+        { person_id: anna!.id, count: 1 },
       ],
     }));
     switches(t, true);
     mount(t, ROUTES, page(t, 'people'));
     await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
     const persons = () => screen.getAllByTestId('pulls.people.row').map((row) => row.dataset.person);
-    expect(persons()).toEqual([t.me.id, t.ada.id]);
+    expect(persons()).toEqual([t.me.id, anna!.id]);
     const [some, none] = screen.getAllByTestId('pulls.people.stale');
     expect(some).toHaveTextContent(/^older than 24 h 1 · should be 0$/);
     expect(some).toHaveClass('text-red-800');
     expect(none).toHaveTextContent(/^older than 24 h 0$/);
     expect(none).toHaveClass('text-gray-600');
     fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
-    await waitFor(() => expect(persons()).toEqual([t.ada.id, t.me.id]));
+    await waitFor(() => expect(persons()).toEqual([anna!.id, t.me.id]));
     fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'count' } });
-    await waitFor(() => expect(persons()).toEqual([t.me.id, t.ada.id]));
+    await waitFor(() => expect(persons()).toEqual([t.me.id, anna!.id]));
   });
 
   it('never says "no person" where the hub answers no numbers per person', async () => {

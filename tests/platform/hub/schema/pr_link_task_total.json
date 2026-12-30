@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["task_id", "uuid"],
+    ["links", "integer"]
+  ],
+  "primary_key": ["task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the number of links the list of a task holds (migration 20261229143000_pr_link_state)"
+    ]
+  }
+}
