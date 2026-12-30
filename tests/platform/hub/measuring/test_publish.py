@@ -312,8 +312,8 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
     assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 7),
-        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 7),
+        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 8),
+        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 8),
     ]
     said = publish.facts(run, rows, 0)
     assert ([*said.red, *said.slow, *said.worse], [row.entry for row in said.unfinished]) == ([], ["x", "y"])
@@ -487,11 +487,12 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
             held,
             None,
             False,
+            None,
         )
 
     def time(name: str, line: str, held: float) -> tuple[Any, ...]:
         lines = took(name, OLD, line), took(name, AT, "630.0")
-        return TIME, name, "fail", 630.0, *lines, True, None, "run", earlier, held, None, None, False
+        return TIME, name, "fail", 630.0, *lines, True, None, "run", earlier, held, None, None, False, None
 
     rows = [
         test("passed in an entry", "fail", "pass", earlier),
