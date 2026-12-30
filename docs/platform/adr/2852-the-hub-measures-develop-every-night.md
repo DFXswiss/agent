@@ -32,7 +32,8 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
    Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
    The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
-   The job opens the row of the coming night of each measured repository beforehand, so the first pass after an outage also names the nights the hub was down, the last 30 at most.
+   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first.
+   A pass starts the runs before it records anything: a record that fails is logged, leaves its night open for the next pass and takes no start away.
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
    A night whose run failed or was stopped has a run and is no night without one; an environment without a night keeps none.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.

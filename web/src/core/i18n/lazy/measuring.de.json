@@ -69,7 +69,7 @@
   "filter.reason": "Grund",
   "night.reason.no_task": "Die Aufgabe, zu der die VMs gehören, war nicht festgelegt.",
   "night.reason.run_under_way": "Ein anderer Lauf des Repositorys war noch im Gang.",
-  "night.reason.not_read": "Der Hub hatte den Stand von develop nicht gelesen.",
+  "night.reason.not_read": "Der Hub hatte develop, die Listen dort oder ein weiteres nötiges Repository nicht gelesen.",
   "night.reason.lists_not_read": "Der Hub konnte die Listen des Repositorys nicht lesen.",
   "night.reason.lists_moved": "Die Listen auf develop änderten sich gerade.",
   "night.reason.start_failed": "Der Start scheiterte an einem Fehler des Hubs.",
