@@ -881,48 +881,26 @@ of GitHub (KONZEPT E-93), and only for the distinct numbers the branch names, ea
 index, so the many candidate rows of one number cost no more than one."""
 
 
-WRITTEN = (
-    "SELECT moved, sha, put, put AND (rewritten OR EXISTS (SELECT 1 FROM runner.operation c"
-    " WHERE c.task_id = %(task)s AND c.created_at <= %(at)s AND c.type = 'github.commit' AND c.state = 'succeeded'"
-    " AND c.params->>'branch' = %(branch)s AND c.result->>'commit_sha' = w.sha)) AS made FROM ("
-    "SELECT lower(CASE WHEN o.type = 'github.rebase' THEN o.params->>'repo'"
-    " ELSE COALESCE(o.result->>'fork', o.params->>'repo') END) AS moved, s.sha, s.put, s.rewritten"
-    " FROM runner.operation o, LATERAL (VALUES (o.result->>'sha', true, false), (o.params->>'commit_sha', true, false),"
-    " (o.result->>'before', false, false), (o.result->>'old_sha', false, false),"
-    " (o.result->>'new_sha', o.result->>'commits' ~ '^[1-9][0-9]*$', true)) s (sha, put, rewritten)"
-    " WHERE o.task_id = %(task)s AND o.created_at <= %(at)s AND o.type IN ('github.push', 'github.rebase')"
-    " AND o.state = 'succeeded' AND o.params->>'branch' = %(branch)s AND s.sha IS NOT NULL) w"
-)
-"""The commits the pushes and rebases of the task put on, or found at, `branch` at or before `at`, each with the
-repository it moved (`pull_of_branch`, `placed`): `put` a push's `sha` and `commit_sha` in its fork or `repo` and a
-rebase's `new_sha` where it wrote commits, else found (a push's `before`, a rebase's `old_sha`). `made`: a put commit
-the task created itself - its own `github.commit` of `branch` (also a merge commit), or a rebase that wrote commits -,
-so no other repository can have had it before; a fast-forward to a commit of another repository is put, not made
-(Review 1 of #4448). Probes of `operation_task` only."""
 _BOTH = "%(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
-_BY_ID = f"WHEN {_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0 WHEN {_BOTH} AND NOT %(kept)s THEN NULL"
-_SEEN = "EXISTS (SELECT 1 FROM written w WHERE w.sha = result->'head'->>'sha' AND w.moved {op} lower(%(head)s){made})"
-_HERE, _ELSEWHERE = _SEEN.format(op="=", made=""), _SEEN.format(op="<>", made="")
-_MADE_HERE, _MADE_ELSEWHERE = _SEEN.format(op="=", made=" AND w.made"), _SEEN.format(op="<>", made=" AND w.made")
-HEAD_RULE = {
-    "github.create_pull_request": (
-        f"CASE {_BY_ID} WHEN lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s) THEN 0 END"
-    ),
-    "github.get_pull_request": (
-        f"CASE {_BY_ID} WHEN %(own)s AND {_HERE} AND NOT {_ELSEWHERE} THEN 0"
-        f" WHEN %(own)s AND {_MADE_ELSEWHERE} AND NOT {_HERE} THEN NULL WHEN %(own)s THEN 1"
-        f" WHEN {_MADE_HERE} AND NOT {_ELSEWHERE} THEN 0 END"
-    ),
-    "github.merge_base": f"CASE {_BY_ID} WHEN %(own)s THEN 1 END",
-}
-"""The rank of a candidate row of each kind for the write's head repository (`pull_of_branch`, its table): 0 it is
-confirmed there, 1 it fits by the names alone, NULL it counts for none."""
+HEAD_RULE = (
+    f"CASE WHEN {_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0"
+    f" WHEN {_BOTH} AND NOT %(kept)s THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_BOTH} THEN 3 ELSE {{named}} END"
+)
+"""The rank of a candidate row for the write's head repository (`pull_of_branch`, its table); `fits` and `named` per
+kind (`_KINDS`). Only the repository's identity counts - never a commit."""
 _KINDS = [
-    (kind, number, head, typed, HEAD_RULE[kind])
-    for kind, number, head, typed in (
-        ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
-        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
-        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
+    (kind, number, head, typed, HEAD_RULE.format(fits=fits, named=named))
+    for kind, number, head, typed, fits, named in (
+        (
+            "github.create_pull_request",
+            "result->>'number'",
+            "params->>'head'",
+            "result->'number'",
+            "lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)",
+            1,
+        ),
+        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'", "%(own)s", 2),
+        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'", "%(own)s", 2),
     )
 ]
 _NAMED = (
@@ -959,51 +937,37 @@ async def pull_of_branch(
     name reused after its pull request was closed, or a newer read of a closed pull request of the same branch name,
     never takes the write from the open one.
 
-    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), each candidate row is judged
-    by what it tells of the repository of its pull request's head (`HEAD_RULE`, Review 2 of #4403, #4423 and #4439),
-    and the rows that tell it (`confirmed`) come before those that only fit by the names (`by name`); within each the
-    order above decides. `head_repo_id` is GitHub's immutable ID of the moved repository, a candidate's the plain
-    `result.head_repo_id` (`operations.records.DEVICE_ONLY`). With `head_repo_kept` the write's ID came from the
-    response cache without asking GitHub (`github.ops.confirmed`, Review 1 of #4448): equal to a row's it confirms (a
-    renamed fork keeps its ID), different from it it counts as unknown and the names decide - the repository may have
-    been made anew under its name since; a fresh answer or a 304 confirms and excludes. A read's head commit
-    (`head.sha`) is judged by the task's own pushes and rebases of `branch` at or before `at` (`WRITTEN`): `known` in a
-    repository where one of them put or found it there, `made` where one of them put there a commit the task created.
-    A read the hub answered (its brief state `hubpull` or its mirror `mirror.pull`) names no ID; a merge preparation
-    names no head commit.
+    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), each candidate row gets a
+    rank by the identity of its head's repository alone (`HEAD_RULE`), the lowest rank wins, and within it the order
+    above decides, as before #4403. `head_repo_id` is GitHub's immutable ID of the moved repository, a candidate's the
+    plain `result.head_repo_id` (`operations.records.DEVICE_ONLY`); `head_repo_kept`: the write's ID came from the
+    response cache (`github.ops.confirmed`) and may name a repository deleted since. A creation names the repository of
+    its head (`result.fork`, else `repo`); a read (GitHub's, or the hub's, which names no ID) and a merge preparation
+    name none.
 
-    | Candidate row (state open or unknown) | Both IDs   | Else what the row tells        | To `repo` | To a fork |
-    |---|---|---|---|---|
-    | creation `github.create_pull_request` | equal      | -                              | confirmed | confirmed |
-    | creation                              | different  | -                              | never     | never     |
-    | creation                              | -, or kept | its head repo is the moved one | confirmed | confirmed |
-    | creation                              | -, or kept | its head repo is another one   | never     | never     |
-    | read `github.get_pull_request`        | equal      | -                              | confirmed | confirmed |
-    | read                                  | different  | -                              | never     | never     |
-    | read (GitHub or the hub)              | -, or kept | made here, known nowhere else  | confirmed | confirmed |
-    | read                                  | -, or kept | found or put here only         | confirmed | never     |
-    | read                                  | -, or kept | made elsewhere, unknown here   | never     | never     |
-    | read                                  | -, or kept | any other head commit          | by name   | never     |
-    | merge preparation `github.merge_base` | equal      | -                              | confirmed | confirmed |
-    | merge preparation                     | different  | -                              | never     | never     |
-    | merge preparation                     | -, or kept | names no head commit           | by name   | never     |
-    | any row known closed at `at`          | any        | `OPEN_NOW`, with `open_only`   | never     | never     |
+    | The IDs of the write and the row | The row by the names                                       | Rank  |
+    |---|---|---|
+    | equal (the write's fresh or kept) | any                                                       | 0     |
+    | different, the write's fresh     | any                                                        | never |
+    | none on one side                 | a creation whose head repository is the moved one          | 1     |
+    | none on one side                 | a read or merge preparation, for a write to `repo` itself  | 2     |
+    | different, the write's kept      | as in one of the two rows above                            | 3     |
+    | not equal                        | a creation of another head repository                      | never |
+    | not equal                        | a read or merge preparation, for a write to a fork         | never |
+    | any; the row's pull request known closed at `at` (`OPEN_NOW`, with `open_only`) | -           | never |
 
-    `-, or kept`: no ID on one side, or different IDs where the write's is kept. A commit a write only found
-    (`before`, `old_sha`) or put without making it (a fast-forward) confirms a write to `repo` alone and excludes
-    nothing; a fork is confirmed by a read only through a commit the task made and put there alone; a commit known in
-    two repositories confirms none. So a write never names a pull request whose head is known to lie in another
-    repository or that was known closed when it was made, and a write to the repository itself keeps every other link
-    the names alone gave it.
-    Undecidable (H1): reads without an ID of two pull requests of `branch`, one with its head in `repo` and one in a
-    fork, neither decided by a commit, take a write to `repo` by the order alone - the newest, as before the IDs were
-    kept; and a write to a fork whose pull request is known only from such a read waits for a creation, an ID or a
-    read of a commit the task made there (never a link to a head that may lie upstream)."""
+    A commit decides nothing (Review 2 of #4448): the task's history cannot show that a commit lies in one repository
+    only (a fast-forward copies it), so neither a pull request's head commit nor the write's own commits place a write
+    or lift a row over another. So a write never names a pull request of a repository known to be another one, and
+    where the rank does not decide, the order of before #4403 does. Not decided by it, and left as it is: two reads
+    without an ID of two pull requests of `branch` (one in `repo`, one in a fork) for a write to `repo` - the newest,
+    as before #4403; a write to a fork whose pull request is known only from a read or merge preparation without the
+    fork's ID waits (no link is better than one to a head that may lie in `repo`)."""
     union = " UNION ALL ".join(
         _NAMED.format(number=number, type=kind, branch=head, typed=typed, rank="0" if head_repo is None else rank)
         for kind, number, head, typed, rank in _KINDS
     )
-    # `written` only where a read's head commit is judged (`HEAD_RULE`); without `head_repo` every row ranks alike
+    # without `head_repo` every row ranks alike: the statement of before #4403
     if others:
         where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
     elif timed:
@@ -1012,13 +976,10 @@ async def pull_of_branch(
     else:
         where, order = "task_id = %(task)s", "created_at DESC"
     where += " AND rank IS NOT NULL"
-    written = f"WITH written AS MATERIALIZED ({WRITTEN})," if head_repo is not None else "WITH"
-    statement = f"{written} named AS (SELECT number, task_id, created_at, rank FROM ({union}) found WHERE {where})"
-    statement += f" SELECT number FROM named ORDER BY rank, {order} LIMIT 1"
+    statement = f"SELECT number FROM ({union}) found WHERE {where} ORDER BY rank, {order} LIMIT 1"
     if open_only:
         statement = (
-            f"{written} named AS MATERIALIZED (SELECT number, task_id, created_at, rank FROM ({union}) found"
-            f" WHERE {where}),"
+            f"WITH named AS MATERIALIZED (SELECT number, task_id, created_at, rank FROM ({union}) found WHERE {where}),"
             f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {OPEN_NOW})"
             f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY rank, {order} LIMIT 1"
         )

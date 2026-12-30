@@ -360,9 +360,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
         *("head_repo_id", "head_repo_id_kept"),
     ),
-    # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`);
-    # `before`, the head it found, places a read of that head (`contexts.store.WRITTEN`)
-    "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept", "before"),
+    # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`)
+    "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept"),
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),
