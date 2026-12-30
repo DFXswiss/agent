@@ -241,7 +241,7 @@ describe('readStatuses of a repository outside the core ones', () => {
     const states = await readStatuses(w.context, target(w), [...refs, { repo: 'a/b', number: 1 }]);
     expect(states.get('x/y#1')).toMatchObject({ repo: 'X/Y', found: true, mergeable: false, head_repo: null });
     const fixable = (key: string) =>
-      canFix(displayOf(refs[0]!, { status: 'ready', state: states.get(key) as PullState }), true);
+      canFix(displayOf(refs[0]!, { status: 'ready', state: states.get(key) as PullState, at: 1 }), true);
     expect(fixable('x/y#1')).toBe(false);
     // a core repository the summary does not name keeps what the view knows of it
     expect(states.get('x/y#2')).toMatchObject({ head_repo: 'X/Y' });

@@ -412,16 +412,18 @@ describe('every open pull request on the one page', () => {
     const options = within(section).getAllByRole('option', { name: 'other-org/r149' });
     expect(options).toHaveLength(1);
     fireEvent.click(options[0]!);
-    await waitFor(() =>
-      expect(new URLSearchParams(router.state.location.search).get('orepo')).toBe('other-org/r149'),
-    );
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('orepo')).toBe('other-org/r149'));
     await waitFor(() => expect(reads(served).at(-1)!.get('repo')).toBe('other-org/r149'));
     const line = await within(section).findByTestId('pulls.every.row');
     expect(within(line).getByTestId('pulls.every.number')).toHaveTextContent('other-org/r149#5');
     expect(within(line).getByTestId('pulls.every.task.none')).toHaveTextContent('No task');
     expect(within(section).getByTestId('pulls.every.feature.total')).toHaveTextContent('1 open');
-    // a row says what happens and starts nothing
-    expect(within(line).queryAllByRole('button')).toEqual([]);
+    // a row says what happens and starts nothing: its only buttons show the exact times
+    const buttons = within(line).getAllByRole('button');
+    expect(buttons.map((button) => button.dataset.testid)).toEqual([
+      'pulls.every.opened.at.toggle',
+      'pulls.every.changed.at.toggle',
+    ]);
   });
 
   it('shows no number and still leads to the whole list where the hub keeps no figure for the filters', async () => {
