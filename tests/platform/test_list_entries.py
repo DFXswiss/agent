@@ -145,7 +145,7 @@ class Times(List):
 
     def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
         rows = times.held_in(self.file)
-        row = times.Row(name, "150.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
+        row = times.Row(name, "650.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
         times.save(self.file, list((rows | {name: row}).values()), at(minutes + 1))
 
     def ignore(self, name: str, until: str, minutes: float) -> None:
@@ -543,8 +543,8 @@ def test_an_overrun_the_list_file_repeats_keeps_its_entry_and_holds_no_newer_fai
     assert made.held()["a"] == ran(30 if not newer else 20, "fail")
 
 
-OVER = "106.2 ms: SELECT 1"
-LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+OVER = "506.2 ms: SELECT 1"
+LONG_OVER = "506.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
 
 
 @ORDERS

@@ -174,6 +174,12 @@ def overrun(why: str) -> bool:
     return found is not None and float(found.group(1)) > FORMER_BOUND_MS
 
 
+def over_maximum(why: str) -> bool:
+    """Whether such a reason names a value over `DEFAULT_MAX_MS`, as one that is given since 2026-12-30 must; one from
+    before that day may name a value above `FORMER_BOUND_MS` alone (`overrun`)."""
+    return overrun(why) and float(why.partition(" ")[0]) > DEFAULT_MAX_MS
+
+
 def _line(form: Form, mark: str, name: str, values: Values) -> Values:
     return (mark, values[form.time], *values[: form.time], *values[form.time + 1 :], name)
 

@@ -368,7 +368,7 @@ def test_each_slow_statement_of_the_hub_stands_beside_the_server_s_time(
     ]
     assert " io_full_avg10=16.2% gc=180.2ms/1 ended=" in lines[4]
     assert lines[-2] == (
-        "7 hub.statement line(s) over 100 ms; at the server 3 of them over 100 ms, 2 from 50 to 100 ms, 1 under 50 ms,"
+        "7 hub.statement line(s) over 500 ms; at the server 0 of them over 500 ms, 5 from 50 to 500 ms, 1 under 50 ms,"
         " 1 not comparable"
     )
     assert lines[-1] == "not counted: 2 statement(s) of 50 ms or more at the server beside no such line"
@@ -404,7 +404,7 @@ def test_what_the_server_log_cannot_name_is_not_compared(tmp_path: Path, capsys:
         "hub=300.0ms server=n/a",
         "hub=120.0ms server=119.0ms",
     ]
-    assert out[-2].endswith("at the server 1 of them over 100 ms, 0 from 50 to 100 ms, 0 under 50 ms, 6 not comparable")
+    assert out[-2].endswith("at the server 0 of them over 500 ms, 1 from 50 to 500 ms, 0 under 50 ms, 6 not comparable")
     assert out[-1] == "not counted: 2 statement(s) of 50 ms or more at the server beside no such line"
 
 

@@ -37,14 +37,14 @@ every route they answered with success with the slowest of its requests, never t
 `update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
 Each value over the bound goes into `volume-values.csv` beside the list, and each route measured within it leaves
 that file, so the small database of a later single measurement never replaces a slow row of the scenes
-(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
-of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
-of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
-ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
-slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`), which
-`python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the same
-row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows:
-run it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
+(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over its
+maximum, of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request,
+statement, step of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`);
+the run then ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each
+route's slowest request, with the time of its newest request in front and the mark `scene=volume` behind (`slowest`),
+which `python3 scripts/response_times.py --keep-production` enters in a checkout that keeps no file of the run as the
+same row and the same value of `volume-values.csv`, as the run's own checkout does. A scene builds millions of rows: run
+it only where the repository's rules let a run have the machine alone (CONTRIBUTING.md, the test marked `volume`).
 """
 
 from __future__ import annotations
@@ -332,7 +332,8 @@ def slowest(lines: Sequence[str]) -> list[str]:
 
 def measure_volume(scenes: Sequence[str], file: Path) -> int:
     """Run the scenes as one measuring run and enter the slowest request of every route they answered (module
-    docstring); 0, or 1 when a scene failed, which a request, a statement or a step of a job over 100 ms does there."""
+    docstring); 0, or 1 when a scene failed, which a request, a statement or a step of a job over its maximum does
+    there."""
     with server() as postgres, times.scratch("response-time-log-") as directory:
         log = Path(directory, "volume.log")
         code = run_test(scenes, postgres, log, VOLUME_OPTIONS)

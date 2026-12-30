@@ -24,7 +24,7 @@ Below the one monitoring stack of the repository (`infrastructure/*/monitoring-s
 
 - `grafana/provisioning/dashboards/json/Agent platform/agent-platform-{devices,vms,sessions,hub}.json` – new folder
   `Agent platform` (the provider uses `foldersFromFilesStructure`); `agent-platform-hub` reads the hub's textfile
-  `agent_hub.prom` (the hub's requests and statements over 100 ms, ADR-1191 section 7).
+  `agent_hub.prom` (the hub's requests and statements over their maximum, ADR-1191 section 7).
 - `grafana/provisioning/alerting/agent-platform.yaml` – the nine rules, the absence rule rendered with one zero
   fallback per runner device.
 - `grafana/provisioning/alerting/ci-queue.yaml` – the six CI queue rules of ADR-817, as they are (no device names).

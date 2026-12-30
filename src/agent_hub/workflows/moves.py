@@ -1,6 +1,6 @@
 """The tasks a change of configuration moves, after the request (ADR-906 section 1; ADR-1191, rule E-87; inventory
-V-PR2190, V-PR2190-b and V-PR2190-c; the owner's standing rule: every request stays within 100 ms, longer work leaves
-the request path and its state is answered through the Agent API).
+V-PR2190, V-PR2190-b and V-PR2190-c; the owner's standing rule: every request stays within its maximum, longer work
+leaves the request path and its state is answered through the Agent API).
 
 Two changes give tasks a status that went: the archive of a status (`PUT /v1/orgs/{org}/workflows/{workflow}`), and
 another workflow for a topic (`PUT /v1/orgs/{org}/topics/{topic}/workflow`). Each request stores where the tasks go -

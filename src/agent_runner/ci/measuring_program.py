@@ -10,7 +10,8 @@ its root:
   `$KIND` names the work, here and in every other command: `test`, `time` or `enter`, and `$HEAD` the measured commit.
 - `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
   pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
-  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above `over`.
+  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above the maximum: the
+  group of the pattern `maximum`, or `over` for a line without one and a repository that names no such pattern.
 - `enter`, per list: takes those lines from its standard input and writes the list file, `file`, whose lines are CSV
   with the name of the row first. The program reports each line the command changed, as it was and as it is.
 
@@ -89,7 +90,9 @@ def verdict(part: dict[str, Any], line: str) -> dict[str, Any] | None:
         if found is None:
             return None
         taken = float(found.group(1))
-        return {"verdict": "fail" if taken > part["over"] else "pass", "milliseconds": taken}
+        said = re.search(part["maximum"], line) if "maximum" in part else None
+        most = part["over"] if said is None else float(said.group(1))
+        return {"verdict": "fail" if taken > most else "pass", "milliseconds": taken}
     return {"verdict": "fail" if re.search(part["fail"], line) else "pass"}
 
 

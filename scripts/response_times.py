@@ -27,26 +27,27 @@ other than `Z` is turned into UTC. The person or session that operates the hub f
 
     timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py
 
-Every `hub.request` line counts, and the bound holds for every single request (ADR-1191): the slowest request of the fed
-log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time of
-the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with the duration
-of its `max_ms` (it writes one decimal) counts as `ROUNDED` more, over the maximum. An endpoint whose newest line
-is not newer than its row keeps the row, except that the slower one of two logs that end with the same
-request stays; a measured route the
-file does not hold yet is added. So feeding the same log twice, in any order of its lines, or an older one, changes
-nothing (a time in the future, from a wrong clock, counts as older). What is no route of the hub, such as `(unmatched)`
-for the requests no route serves, gets no row and is named on standard error. Lines that are no `hub.request` line are
-ignored; a `hub.request` line without a timestamp in front or with a field that does not parse is skipped and counted on
-standard error. Standard library only.
+Every `hub.request` line counts, and the maximum holds for every single request (ADR-1191): the slowest request of the
+fed log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time
+of the endpoint's newest line in the log, up to which it was judged. A line the hub flags `budget=over` with the
+duration of its `max_ms` (it writes one decimal) counts as `ROUNDED` more, over the maximum. An endpoint whose newest
+line is not newer than its row keeps the row, except that the slower one of two logs that end with the same request
+stays; a measured route the file does not hold yet is added. So feeding the same log twice, in any order of its lines,
+or an older one, changes nothing (a time in the future, from a wrong clock, counts as older). What is no route of the
+hub, such as `(unmatched)` for the requests no route serves, gets no row and is named on standard error. Lines that are
+no `hub.request` line are ignored; a `hub.request` line without a timestamp in front or with a field that does not parse
+is skipped and counted on standard error. Standard library only.
 
 Every endpoint with a request over its maximum in the fed log is named on standard error with its count, also when a
 newer row stays. `request-counts.csv` beside the file keeps, for each endpoint, how many requests its last fed log of
 more than one had, how many of them were over its maximum and the time of the newest one (columns
-`endpoint,requests,over_100_ms,measured_at`, with the blank lines of the file). A single request, such as the one line
+`endpoint,requests,over_max,measured_at`, with the blank lines of the file). A single request, such as the one line
 of a test VM, writes no count: its row says everything, and the count of the last log stays. Of two counted logs that
 end at the same time, the row and the count come from the same one, and a count of that time without a request over the
 bound goes when a single request puts the row over it. The counts have a file of their own because the readers of
-the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns.
+the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns. A file from
+before 2026-12-30 counted the requests over the former bound of 100 ms: only its counts without one are read, because
+the others say nothing about the maximum.
 
     python3 scripts/response_times.py --routes
 
@@ -87,11 +88,18 @@ Standard output names each kept row with both values. The counts stay as they ar
 A small database is no proof against a volume like production's either: `volume-values.csv` beside the file holds the
 values over their maximum that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way.
-Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and takes out
+Only a measuring run of the scenes changes that file: it puts in each route it measured over its maximum and takes out
 each one it measured within it, so only a measurement at volume, or one without this option, ends the protection. Its
 lines replace a value of the file only as a row is replaced (`replaces`): an older measurement, or a faster one of the
 same time, leaves the value. The run's standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it
 into another checkout treats the routes of those lines as the run itself does, `volume-values.csv` included.
+
+    python3 scripts/response_times.py --judge ["<endpoint>" ...]
+
+judges the kept values again after a maximum changed: a value of `production-values.csv` or `volume-values.csv` within
+the maximum of its row leaves its file, one over it stays, and no value changes. An endpoint it names stays in
+`production-values.csv` too: production answered another request of it over the maximum, which the value of one request
+does not show. The counts are written with the columns above.
 
     python3 scripts/response_times.py --resolve
 
@@ -128,7 +136,7 @@ import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType, ModuleType
@@ -138,12 +146,15 @@ ROOT = Path(__file__).resolve().parents[1]
 FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 """The response-time file of the repository."""
 PRODUCTION = "production-values.csv"
-"""The file beside it with production's values over the bound, in the same form without the last column."""
+"""The file beside it with the values of the endpoints that were over their maximum in production, in the form of
+`OLDER[1]`."""
 VOLUME_VALUES = "volume-values.csv"
-"""The file beside it with the values over the bound of the volume scenes, in the form of `PRODUCTION`."""
+"""The file beside it with the values over the maximum of the volume scenes, in the form of `PRODUCTION`."""
 COUNTS = "request-counts.csv"
 """The file beside it with the requests of each endpoint's last fed log of more than one; there once a log was fed."""
-COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
+COUNT_HEADER = ("endpoint", "requests", "over_max", "measured_at")
+FORMER_COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
+"""The columns while one bound of 100 ms held for every endpoint (`read_counts`)."""
 ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
 NEVER = "0"
@@ -367,7 +378,7 @@ def replaces(row: Row, held: Row | None) -> bool:
 def later(count: Count, row: Row | None, held: Count | None, before: Row | None) -> bool:
     """Whether `count` replaces `held`; `row` and `before` are the rows beside them. It does when it is newer. Of the
     same time, the log with the slower request counts, as it decides the row (`replaces`), then the one with more
-    requests over the bound, then the one with more requests."""
+    requests over the maximum, then the one with more requests."""
     if held is None or newer(count, held):
         return True
     if count.measured_at != held.measured_at:
@@ -532,9 +543,11 @@ def cells(text: str) -> list[list[str]]:
 
 
 def read_counts(text: str) -> dict[str, Count]:
-    """The counts of the text of `COUNTS`, by endpoint; ValueError for a file of another shape."""
+    """The counts of the text of `COUNTS`, by endpoint, of one with `FORMER_COUNT_HEADER` those without a request over
+    the former bound; ValueError for a file of another shape."""
     lines = cells(text)
-    if lines and tuple(lines[0]) != COUNT_HEADER:
+    former = bool(lines) and tuple(lines[0]) == FORMER_COUNT_HEADER
+    if lines and not former and tuple(lines[0]) != COUNT_HEADER:
         raise ValueError(f"the header of {COUNTS} is {','.join(lines[0])!r}, not {','.join(COUNT_HEADER)!r}")
     counts: dict[str, Count] = {}
     for number, fields in enumerate(lines[1:], start=2):
@@ -544,7 +557,7 @@ def read_counts(text: str) -> dict[str, Count]:
         if count is None or count.endpoint in counts:
             raise ValueError(f"line {number} of {COUNTS} is no row of its own of {','.join(COUNT_HEADER)}")
         counts[count.endpoint] = count
-    return counts
+    return {name: count for name, count in counts.items() if not (former and count.over)}
 
 
 def count_of(fields: Sequence[str]) -> Count | None:
@@ -605,7 +618,7 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
 
 
 def production_kept(held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row]) -> list[str]:
-    """The endpoints of `found` whose row holds a value of production over the bound that a test VM cannot replace: the
+    """The endpoints of `found` whose row holds a value of `PRODUCTION` that a test VM cannot replace: the
     row is still that value, or a slower one entered since, and the new one is no slower than production was."""
     kept = []
     for endpoint in sorted(found.keys() & held.keys() & production.keys()):
@@ -651,7 +664,7 @@ def counted(
 
 
 def without_singles(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
-    """The `counts` without those that name no request over the bound although the row of the same time is over it: a
+    """The `counts` without those that name no request over the maximum although the row of the same time is over it: a
     single request, which writes no count, decided that row."""
     slow = {(row.endpoint, row.measured_at) for row in rows if row.measured_at is not None and not within(row)}
     return {name: count for name, count in counts.items() if count.over or (name, count.measured_at) not in slow}
@@ -965,8 +978,32 @@ def slower(one: Mapping[str, Row], other: Mapping[str, Row]) -> dict[str, Row]:
     return both
 
 
+def judge(path: Path, over: Collection[str]) -> list[str]:
+    """Judge the values beside the response-time file `path` again by the maxima of its rows (module docstring); what
+    left. ValueError for one of `over` without a value of production."""
+    left = []
+    with alone(path):
+        rows = file_rows(path)
+        for name, stays in ((PRODUCTION, frozenset(over)), (VOLUME_VALUES, frozenset())):
+            file = path.with_name(name)
+            held = read(file.read_text(encoding="utf-8")) if file.exists() else {}
+            if missing := sorted(stays - held.keys()):
+                raise ValueError(f"{name} has no value of {', '.join(missing)}")
+            gone = {
+                one for one, row in held.items() if one not in stays and within(limited(row, rows.get(one)))
+            }
+            if gone:
+                kept = [row for one, row in held.items() if one not in gone]
+                put(file, text_of(sorted(kept, key=order), header=OLDER[1]))
+            left += [f"{name}: {one}: {held[one].duration_ms} ms is within its maximum" for one in sorted(gone)]
+        counts = path.with_name(COUNTS)
+        if counts.exists():
+            put(counts, counts_text(counts_beside(path).values()))
+    return left
+
+
 def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
-    """Put the values over the bound of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
+    """Put the values over the maximum of a measuring run of the volume scenes into `VOLUME_VALUES` beside `path`, and
     take out those it measured within it, each only when its measurement replaces the held value as it would replace a
     row (`replaces`): an older one, or a faster one of the same time, leaves the value. Unchanged values write
     nothing."""
@@ -989,7 +1026,7 @@ def update(
     """Merge the measurements of `routes` in the log `lines` (`fed`) into the file at `path` (created when missing) and
     its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
     skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
-    the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`),
+    its maximum. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`),
     and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
     are those of a measuring run of the volume scenes: only production's values stay, and `VOLUME_VALUES` takes the
     measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a line of `VOLUME_MARK`, the
@@ -1129,6 +1166,9 @@ def give(path: Path, values: Sequence[str]) -> None:
 
 def as_file(args: argparse.Namespace) -> None:
     """Do what the options about the file as a whole say (module docstring)."""
+    if args.judge is not None:
+        print("\n".join(judge(args.file, args.judge)))
+        return
     with alone(args.file):
         rows = file_rows(args.file) if args.column else held_in(args.file)
         if args.new:
@@ -1156,6 +1196,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
         "--maximum", nargs="+", metavar=("ENDPOINT", "MS"), help="give this endpoint the maximum MS, with its reason"
     )
     parts.add_argument("--table", action="store_true", help=f"write the hub's table of the maxima ({TABLE})")
+    parts.add_argument("--judge", nargs="*", metavar="ENDPOINT", help="judge the kept values by the maxima again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--keep-production", action="store_true", help="merge lines of a test VM, keep production's")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
@@ -1175,9 +1216,9 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             give(args.file, args.maximum)
         if args.maximum or args.table:
             store_table(args.file)
-        elif args.column or args.show or args.fold or args.new:
+        elif whole := args.judge is not None or args.column or args.show or args.fold or args.new:
             as_file(args)
-        if any((args.maximum, args.table, args.column, args.show, args.fold, args.new)):
+        if args.maximum or args.table or whole:
             return 0
         named = set(endpoints()) | set(work_of(args.file))
         if args.resolve:

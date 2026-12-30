@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import importlib.util
 import io
+import json
 import re
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 
 from agent_hub.http import maximum, maximum_table
 from agent_hub.pulls import list_entries
+from agent_runner.github import merge_lists
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
@@ -48,6 +50,14 @@ def test_the_default_is_500_ms_and_every_reader_takes_it_from_one_place() -> Non
         if copy.search(path.read_text(encoding="utf-8"))
     ]
     assert copies == ["scripts/list_entries.py", "src/agent_hub/pulls/list_entries.py"]  # byte for byte the same file
+
+
+def test_the_two_readers_without_the_scripts_hold_the_default_of_the_list() -> None:
+    """A runner reads the lists of any repository without this one's scripts, and the measuring run its own definition;
+    each names the number itself and is held to the one place here."""
+    assert float(merge_lists.UNSAID_MS) == list_entries.DEFAULT_MAX_MS
+    definition = json.loads((ROOT / ".agent" / "measuring.json").read_text(encoding="utf-8"))
+    assert definition["lists"]["response-times"]["over"] == list_entries.DEFAULT_MAX_MS
 
 
 def test_every_row_of_the_repository_has_a_maximum_and_one_above_the_default_its_reason() -> None:

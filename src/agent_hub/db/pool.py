@@ -184,8 +184,8 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 
 WARM_BATCH = 4
 """The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
-within 100 ms (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from the
-disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
+within its maximum (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from
+the disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
 
 
 _WARM_TABLES: LiteralString = (

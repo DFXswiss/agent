@@ -254,7 +254,7 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
 
 def budget_plugin(config: pytest.Config) -> statement_budget.Plugin | None:
     """Register the hooks of the statement budget for every test of the platform run (`-c tests/platform/pytest.ini`),
-    once: a hub statement over 100 ms in any platform test - also one that serves a hub in its process outside
+    once: a hub statement over its maximum in any platform test - also one that serves a hub in its process outside
     `tests/platform/hub` - is reported with that test, and fails it only in a measuring run of the response times
     (`statement_budget.JUDGES`, `timing_guard.measuring`; docs/a38.md, ADR-3753); the router of the timing logger
     is in place before any test file is collected. With them come the hooks that keep the collector's pauses in a test

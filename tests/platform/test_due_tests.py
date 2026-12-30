@@ -457,8 +457,8 @@ def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pyte
 
 
 TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
-UNNAMED = "without the ID of the task that repairs it or an overrun of 100 ms"
-OVER = "106.2 ms: SELECT 1, 'pulls'"
+UNNAMED = "without the ID of the task that repairs it or an overrun"
+OVER = "506.2 ms: SELECT 1, 'pulls'"
 FAR = "is not a time in the future, at most 3 days ahead"
 
 
@@ -606,7 +606,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
     repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
     repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
     repository.save()
-    for why in (f"106.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
+    for why in (f"506.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
         due.results.ignore(file, UNITS, far, NOW, why)
     base = repository.commit()
     assert call(repository, "check", "--base", base, now=NOW) == 0
@@ -626,7 +626,7 @@ def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
         ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
         ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
         ("2026-12-26T00:00:00Z", TASK, ""),
-        ("2027-01-23T12:00:00Z", "107.0 ms: COMMIT", ""),
+        ("2027-01-23T12:00:00Z", "507.0 ms: COMMIT", ""),
     ],
 )
 def test_nothing_takes_the_place_of_an_overrun_of_the_base_with_its_far_time(

@@ -131,6 +131,25 @@ def test_the_rows_of_a_list_of_response_times() -> None:
     )
 
 
+def test_a_row_names_its_maximum_and_one_from_before_none() -> None:
+    """The six columns of the owner's rule of 2026-12-30, beside the forms from before it."""
+    header = ",".join(lists.HEADERS[TIMES]) + "\n"
+    assert header == "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
+    text = header + (
+        "GET /a,12.34,2026-11-20T10:00:00Z,,500,\n"
+        'GET /b,900,2026-11-20T10:00:00Z,2026-12-01T00:00:00Z,1000,"It waits, by its nature."\n'
+        "GET /c,0,0,,fast,\nGET /d,0,0,\n"
+    )
+    assert lists.parse(TIMES, text) == (
+        Row("GET /a", RUN, AT, 12.34, maximum=500.0),
+        Row("GET /b", RUN, AT, 900.0, ignored_until=datetime(2026, 12, 1, tzinfo=UTC), maximum=1000.0),
+        Row("GET /c", NEVER),
+        Row("GET /d", NEVER),
+    )
+    with pytest.raises(ListUnreadable):
+        lists.parse(TIMES, header.replace(",max_reason", "") + "GET /a,0,0,,500\n")
+
+
 def test_a_row_that_stands_twice_is_unreadable() -> None:
     assert lists.parse(TIMES, TIME_HEADER + "GET /a,0,0,\nGET /a,1,2026-11-20T10:00:00Z,\n") == (
         Row("GET /a", UNREADABLE),

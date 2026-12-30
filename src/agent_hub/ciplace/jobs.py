@@ -4,20 +4,19 @@
 `gone` `unplaced` at once, a lost target's rows as before), so no placement is stranded.
 
 The routes only store a request and read or write their own row (`store.place`, `poll`, `cancel`, `report`); every
-decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within 100 ms):
-a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose target has
-been offline past their bound) and decides each in a transaction of its own (`store.decide`). A step locks its row
-without waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next round) and
-takes the
-placement lock - after the global audit lock - only with a try (`occupancy.tried`), so no statement of the job
-waits for another transaction. While another transaction holds the lock the step is rolled back (`AuditHeld`) and tried
-again after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round;
-a step that still finds it held is skipped - counted (`SKIPPED`, the log line `metric agent_ciplace_skipped_total`) -
-and the next round, `INTERVAL_SECONDS` later, takes it again. A skipped request is then stepped once more without
-placing (`store.decide` with `place` false, no placement lock): once it waited `store.UNPLACED_AFTER` it ends `gone`
-`unplaced` and its source runs it (E-76: the hub's bound, not the device's). The pause is no statement and holds no
-lock or connection. After each commit the devices whose orders changed are told to read their desired state
-(`reconcile`); the source reads the new state with its next poll.
+decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within its
+maximum): a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, then the placements whose
+target has been offline past their bound) and decides each in a transaction of its own (`store.decide`). A step locks
+its row without waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next
+round) and takes the placement lock - after the global audit lock - only with a try (`occupancy.tried`), so no statement
+of the job waits for another transaction. While another transaction holds the lock the step is rolled back (`AuditHeld`)
+and tried again after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the
+round; a step that still finds it held is skipped - counted (`SKIPPED`, the log line `metric
+agent_ciplace_skipped_total`) - and the next round, `INTERVAL_SECONDS` later, takes it again. A skipped request is then
+stepped once more without placing (`store.decide` with `place` false, no placement lock): once it waited
+`store.UNPLACED_AFTER` it ends `gone` `unplaced` and its source runs it (E-76: the hub's bound, not the device's). The
+pause is no statement and holds no lock or connection. After each commit the devices whose orders changed are told to
+read their desired state (`reconcile`); the source reads the new state with its next poll.
 """
 
 from __future__ import annotations

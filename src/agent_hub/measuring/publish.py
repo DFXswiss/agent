@@ -25,6 +25,7 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
+from agent_hub.http import maximum
 from agent_hub.measuring import night, rules, store, text, writer
 from agent_hub.pulls import lists
 
@@ -36,7 +37,6 @@ NO_WRITER = frozenset({"not_configured", "environment_refused"})
 """The codes of a hub without DFX Agent's App: for good outside production, where no real credential exists (point 9),
 but in production also those of a hub that has just started."""
 RUNS = 5
-BOUND_MS = 100.0
 ROUNDED_MS = 1.0
 """Less than this a repository's script may round a duration it enters."""
 _RUNS = (
@@ -96,10 +96,16 @@ def parsed(name: str, line: str) -> lists.Row | None:
     return found[0] if len(found) == 1 else None
 
 
+def _limit(row: lists.Row) -> float:
+    """The maximum in ms the row is judged by: its own, or for a row that names none the one the hub's build has for its
+    endpoint, which is the default for every other one (the hub keeps no maximum of develop's rows)."""
+    return maximum.of_ms(row.entry) if row.maximum is None else row.maximum
+
+
 def _good(row: lists.Row | None) -> bool:
     if row is None or row.state != lists.RUN:
         return False
-    return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
+    return row.result == "pass" if row.duration is None or row.result else row.duration <= _limit(row)
 
 
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
@@ -185,7 +191,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
             continue
         if was is None:
             value = develop.duration if develop is not None and name == lists.TIMES else None
-            slow = value is not None and value > BOUND_MS
+            slow = develop is not None and value is not None and value > _limit(develop)
             faster = value is not None and milliseconds is not None and milliseconds <= value
             if entered and slow and (verdict == "pass" or faster):
                 kept.append(text.Row(entry, f"production {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))

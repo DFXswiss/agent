@@ -7,7 +7,7 @@ migration `20261226200100_bounded_retention`), and the function `hub.prune_conte
 append-only guard. The row of the object (`hub.context_object_removed`: owner, size, digest, times) stays.
 
 A chunk holds up to 2 MiB, about a thousand rows of the table's TOAST, so a statement removes `CHUNKS` of them and a
-pass at most `STATEMENTS` statements, each in a transaction of its own (ADR-1191: every statement within 100 ms).
+pass at most `STATEMENTS` statements, each in a transaction of its own (ADR-1191: every statement within its maximum).
 """
 
 from __future__ import annotations

@@ -87,7 +87,7 @@ def test_green_lists_say_what_the_release_gate_says(repository: Repository, hold
     heavy, times = judged(repository, hold, 0)
     assert (heavy["state"], heavy["level"]) == (times["state"], times["level"]) == ("success", "notice")
     assert heavy["description"] == "All 5 heavy test runs passed within 72 h, 0 ignored"
-    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+    assert times["description"] == "All 2 routes measured within 72 h, 0 ignored; 0 over maximum"
 
 
 @pytest.mark.parametrize(("run", "words"), [(OLD, "1 too old"), (RED, "1 failed"), ("0,0,,", "1 never ran")])

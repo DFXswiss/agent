@@ -168,14 +168,14 @@ def test_a_duration_over_the_bound_is_named_beside_a_reason_as_well(root: Path) 
     assert out(root)["over_budget"] == {A: "900.0 ms, maximum 500 ms"}
 
 
-def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
+def test_the_requests_over_the_maximum_of_a_fed_log_are_named_and_do_not_decide(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Also of an endpoint whose row is within the bound since."""
+    """Also of an endpoint whose row is within its maximum since."""
     judged(root, *ROWS)
     capsys.readouterr()
     counts = root / "docs/platform/measurements/request-counts.csv"
-    head = "endpoint,requests,over_100_ms,measured_at\n"
+    head = "endpoint,requests,over_max,measured_at\n"
     counts.write_text(f"{head}{A},2223,859,{LIMIT}\n\n{B},9,0,{LIMIT}\n\nGET /gone,2,2,{LIMIT}\n", encoding="utf-8")
     assert judged(root, *ROWS) == 0
     assert out(root)["logs_over_budget"] == {A: {"requests": 2223, "over": 859, "measured_at": LIMIT}}
@@ -322,7 +322,7 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     judged(root, *ROWS, f"WORK x,3.0,{FRESH}")
     (root / "out.json").unlink()
     counts = root / "docs/platform/measurements/request-counts.csv"
-    counts.write_text(f"endpoint,requests,over_100_ms,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
+    counts.write_text(f"endpoint,requests,over_max,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
     counts.with_name(check.times.WORK_FILE).write_text("work,test\nx,tests/x.py::test_x\n", encoding="utf-8")
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):

@@ -5,10 +5,10 @@ repository and the base (`agent_hub.automerge.mergerules.repairing`). An admin c
 the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
-(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
-entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The
-check `heavy test rows` of the repository judges the time and the form of the reason (`unrepaired` of
-`scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
+(`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over its maximum needs no task:
+its entry names the measured value over the default maximum with its statement or call, and its time lies at most
+`OVERRUN_AHEAD` ahead. The check `heavy test rows` of the repository judges the time and the form of the reason
+(`unrepaired` of `scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
 (`with_ignores`):
 
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
@@ -254,7 +254,7 @@ def judge(
         over = list_entries.overrun(task)
         if at is None or at > now + (OVERRUN_AHEAD if over else AHEAD):
             found.append([name, TOO_FAR])
-        elif over and list_entries.TESTS.bad(values):
+        elif list_entries.over_maximum(task) and list_entries.TESTS.bad(values):
             continue
         elif over or not task:
             found.append([name, UNNAMED])

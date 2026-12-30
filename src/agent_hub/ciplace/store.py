@@ -81,13 +81,13 @@ and opened by the target only (04-crypto.md section 4.11e); it names the head an
 head's archive at GitHub, from which the target fetches the code itself. The hub stores and serves ciphertext of at most
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
-**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
-placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of indexed
-statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log rows do
-not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
-one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
-statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried
-again within the round's bound, else left to the next round.
+**Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within its maximum): no route takes
+the placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of
+indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log
+rows do not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the
+job, one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
+statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried again
+within the round's bound, else left to the next round.
 """
 
 from __future__ import annotations

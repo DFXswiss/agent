@@ -57,11 +57,12 @@ PATHS: Mapping[str, Mapping[str, str]] = MappingProxyType(
 """The repositories whose files lie elsewhere than `DEFAULT`, by their lower-case name."""
 HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
-        TESTS: ("test", "last_run", "duration_seconds", "cpu_cores", "result", "ignored_until"),
-        TIMES: ("endpoint", "duration_ms", "measured_at", "ignored_until"),
+        TESTS: list_entries.TESTS.header + list_entries.TESTS.fixed,
+        TIMES: list_entries.TIMES.header + list_entries.TIMES.fixed,
     }
 )
-"""The columns of each list; a file or a row from before the last one is read as well (ADR-2777 point 1)."""
+"""The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
+read as well (ADR-2777 point 1; `_columns`)."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
 MAX_FILES = 3000
@@ -138,6 +139,14 @@ class Row:
     result: str | None = None
     ignored_until: datetime | None = None
     ignored_unreadable: bool = False
+    maximum: float | None = None
+    """The maximum response time in ms the row of an endpoint names, None for one that names none."""
+
+
+def _columns(name: str) -> tuple[tuple[str, ...], ...]:
+    """The headers a file of the list may have, the longest first."""
+    header = FORMS[name].header
+    return tuple(dict.fromkeys((HEADERS[name], header, header[:-1])))
 
 
 def specs(full_name: str | None, branches: Sequence[str]) -> tuple[Spec, ...]:
@@ -215,23 +224,23 @@ def _ignored(text: str) -> tuple[datetime | None, bool]:
 
 
 def _row(name: str, fields: Sequence[str]) -> Row:
-    entry, header = fields[0], HEADERS[name]
-    if len(fields) not in (len(header), len(header) - 1):
+    entry, width = fields[0], len(FORMS[name].header)
+    if len(fields) not in map(len, _columns(name)):
         return Row(entry, UNREADABLE)
-    values = fields[1 : len(header) - 1]
+    values = fields[1 : width - 1]
     found = _test(entry, values) if name == TESTS else _measurement(entry, values)
-    until, wrong = _ignored(fields[len(header) - 1] if len(fields) == len(header) else "")
-    return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong)
+    until, wrong = _ignored(fields[width - 1] if len(fields) >= width else "")
+    limit = list_entries.maximum(fields[width]) if len(fields) > width else None
+    return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong, limit)
 
 
 def parse(name: str, text: str) -> tuple[Row, ...]:
     """The rows of the file `text` of the list `name`, in its order (module docstring)."""
-    header = HEADERS[name]
     found: dict[str, Row] = {}
     count = 0
     try:
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-        if tuple(next(reader, ())) not in (header, header[:-1]):
+        if tuple(next(reader, ())) not in _columns(name):
             raise ListUnreadable
         for fields in reader:
             if not fields:

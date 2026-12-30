@@ -25,9 +25,9 @@ and `tm` (the sums per task, bucket and model, from the sums the hub keeps per U
 `tok`, or all from `tok` in one pass, `tg`: `agent_hub.costs.read.grouped`), `whole` (the sum of all) and `tf` (the
 tasks with a consumption - tokens or an API value above 0 - with the task's responsible person,
 `agent_hub.costs.attribution.responsible`). An answer reads all its token figures in one statement
-(`agent_hub.costs.read.gather`), so the token rows are read and summed once (ADR-1191: 100 ms for every request and
-statement). The counted subscriptions are read once, all of them, and summed per tier here; a page of them reads no
-token row.
+(`agent_hub.costs.read.gather`), so the token rows are read and summed once (ADR-1191: every request and
+statement within its maximum). The counted subscriptions are read once, all of them, and summed per tier here; a page of
+them reads no token row.
 
 `limit` shortens the lists of the answer; `page(...)` is one page of one list alone (`agent_hub.costs.pages`).
 """

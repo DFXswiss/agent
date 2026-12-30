@@ -7,7 +7,7 @@ them), `publishing` (the hub writes the commit and the pull request) and ends `d
 A **job** is one VM. A job whose VM the platform lost - a VM that went away, a set-up that failed - with rows that have
 no result is placed once more for those; the second loss leaves it `unfinished`, and its rows without a report stay as
 they were. A VM a device refused before it existed ran nothing: its job waits for another device and has lost nothing.
-A red test run and an endpoint over 100 ms are results: they are never repeated.
+A red test run and an endpoint over its maximum are results: they are never repeated.
 """
 
 from __future__ import annotations

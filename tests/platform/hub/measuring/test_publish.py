@@ -4,6 +4,7 @@ stand-in for GitHub (`support.GitHub`), with a real PostgreSQL."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.results import BRANCH
+from agent_hub.http import maximum
 from agent_hub.measuring import publish, rules, store, writer
 from agent_hub.pulls import lists
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
@@ -39,7 +41,7 @@ def files(**results: str) -> dict[str, str]:
     """Develop's two lists, with the result of each test run and three endpoints."""
     tests = "".join(ran(name, OLD, result) + "\n" for name, result in results.items())
     times = "".join(
-        took(name, OLD, ms) + "\n" for name, ms in (("GET /a", "10.0"), ("GET /b", "20.0"), ("GET /p", "164.0"))
+        took(name, OLD, ms) + "\n" for name, ms in (("GET /a", "10.0"), ("GET /b", "20.0"), ("GET /p", "664.0"))
     )
     return {TESTS: RUNS + tests, TIMES: ENDPOINTS + times}
 
@@ -142,8 +144,8 @@ def duration(name: str, was: str, now: str, verdict: str) -> tuple[store.Report,
 
 
 KEPT = (store.Report(TIME, "GET /p", "a line", "pass", 12.0), None, None)
-SLOW = (store.Report(TIME, "GET /p", "a line", "fail", 150.0), None, None)
-SLOWER = (store.Report(TIME, "GET /p", "a line", "fail", 170.0), None, None)
+SLOW = (store.Report(TIME, "GET /p", "a line", "fail", 650.0), None, None)
+SLOWER = (store.Report(TIME, "GET /p", "a line", "fail", 670.0), None, None)
 
 
 def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
@@ -151,7 +153,7 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
         result("red", "fail", "pass"),
         result("green", "pass", "fail"),
         duration("GET /a", "10.0", "11.0", "pass"),
-        duration("GET /b", "20.0", "130.0", "fail"),
+        duration("GET /b", "20.0", "630.0", "fail"),
         KEPT,
         open_rows=["open"],
     )
@@ -160,17 +162,17 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     assert scene.github.branch().files == {
         TESTS: RUNS + "\n".join([ran("red", AT, "fail"), ran("green", AT, "pass"), ran("open", OLD, "pass"), ""]),
         TIMES: ENDPOINTS
-        + "\n".join([took("GET /a", AT, "11.0"), took("GET /b", AT, "130.0"), took("GET /p", OLD, "164.0"), ""]),
+        + "\n".join([took("GET /a", AT, "11.0"), took("GET /b", AT, "630.0"), took("GET /p", OLD, "664.0"), ""]),
     }
     assert scene.github.pulls[0]["title"] == "aaaaaaaa - Nightly measuring run of develop of 2026-12-27"
     body = scene.body()
     for line in (
         "- Test runs: 1 green, 1 red",
-        "- Endpoints and pages: 1 within 100 ms, 1 over 100 ms",
+        "- Endpoints and pages: 1 within their maximum, 1 over it",
         "**From good to bad: 2**",
-        "| `GET /b` | 130.0 ms |",
+        "| `GET /b` | 630.0 ms |",
         "**Production value kept: 1**",
-        "| `GET /p` | production 164.0 ms, test VM 12.0 ms |",
+        "| `GET /p` | production 664.0 ms, test VM 12.0 ms |",
         "**Not finished: 1**",
         "| `open` |",
     ):
@@ -178,10 +180,20 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     assert scene.publish() == 0  # it has ended
 
 
-def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
+def test_a_value_over_its_maximum_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), SLOW)
     assert scene.publish() == 1
-    assert "| `GET /p` | production 164.0 ms, test VM 150.0 ms |" in scene.body()
+    assert "| `GET /p` | production 664.0 ms, test VM 650.0 ms |" in scene.body()
+
+
+def test_a_value_is_judged_by_the_maximum_of_its_own_row() -> None:
+    """Of the row's text where it names one, else of the hub's build for its endpoint, else the default."""
+    waiting = "POST /v1/me/host/poll"
+    row = lists.Row("GET /a", lists.RUN, duration=700.0)
+    assert not publish._good(row)
+    assert publish._good(replace(row, maximum=900.0))
+    assert publish._good(replace(row, entry=waiting))
+    assert not publish._good(replace(row, entry=waiting, duration=maximum.of_ms(waiting) + 0.1))
 
 
 def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(scene: Scene) -> None:
@@ -292,7 +304,7 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
         (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 6),
-        (TIME, "y", "fail", 130.0, '"open', '"open', True, *[None] * 6),
+        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 6),
     ]
     said = publish.facts(run, rows, 0)
     assert ([*said.red, *said.slow, *said.worse], [row.entry for row in said.unfinished]) == ([], ["x", "y"])
@@ -305,15 +317,15 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
         (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("other", AT, "pass")),
         (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "pass")),
         (TEST, "x", "pass", None, ran("x", OLD, "pass"), ran("x", "0", "pass")),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "20.0"), took("x", AT, "13.0")),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "20.0"), took("x", AT, "13.0")),
         (TIME, "x", "fail", None, took("x", OLD, "20.0"), took("x", AT, "13.0")),
-        (TIME, "x", "pass", None, took("x", OLD, "20.0"), took("x", AT, "130.0")),
+        (TIME, "x", "pass", None, took("x", OLD, "20.0"), took("x", AT, "630.0")),
         (TEST, "x", "fail", None, ran("x", OLD, "pass"), ran("x", AT, "fail") + SOON),
         (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + LATER),
         (TEST, "x", "fail", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "fail")),
         (TEST, "x", "pass", None, ran("x", OLD, "fail") + SOON, ran("x", AT, "pass") + SOON),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + SOON),
-        (TIME, "x", "fail", 130.0, took("x", OLD, "120.0"), took("x", AT, "130.0") + "soon"),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "620.0"), took("x", AT, "630.0") + SOON),
+        (TIME, "x", "fail", 630.0, took("x", OLD, "620.0"), took("x", AT, "630.0") + "soon"),
     ],
 )
 def test_a_line_that_is_not_the_row_its_vm_reported_is_not_finished(scene: Scene, change: tuple[Any, ...]) -> None:
@@ -332,10 +344,10 @@ def test_a_line_that_is_not_the_row_its_vm_reported_is_not_finished(scene: Scene
     [
         (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "pass")), "pass", None),
         (store.Change(TEST, "x", ran("x", OLD, "fail") + SOON, ran("x", AT, "fail") + SOON), "fail", None),
-        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "13.0")), "pass", 13.0),
-        (store.Change(TIME, "x", took("x", OLD, "120.0") + SOON, took("x", AT, "130.0") + SOON), "fail", 130.0),
-        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "130.0")), "fail", None),
-        (store.Change(TIME, "x", took("x", OLD, "120.0"), took("x", AT, "13.0")), "pass", None),
+        (store.Change(TIME, "x", took("x", OLD, "620.0") + SOON, took("x", AT, "13.0")), "pass", 13.0),
+        (store.Change(TIME, "x", took("x", OLD, "620.0") + SOON, took("x", AT, "630.0") + SOON), "fail", 630.0),
+        (store.Change(TIME, "x", took("x", OLD, "620.0"), took("x", AT, "630.0")), "fail", None),
+        (store.Change(TIME, "x", took("x", OLD, "620.0"), took("x", AT, "13.0")), "pass", None),
     ],
 )
 def test_a_good_result_ends_the_ignore_of_its_row_and_any_other_keeps_it(
@@ -438,16 +450,16 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
         )
 
     def time(name: str, line: str, held: float) -> tuple[Any, ...]:
-        lines = took(name, OLD, line), took(name, AT, "130.0")
-        return TIME, name, "fail", 130.0, *lines, True, "run", earlier, held, None, None, False
+        lines = took(name, OLD, line), took(name, AT, "630.0")
+        return TIME, name, "fail", 630.0, *lines, True, "run", earlier, held, None, None, False
 
     rows = [
         test("passed in an entry", "fail", "pass", earlier),
         test("failed in an entry", "pass", "fail", earlier),
         test("the list has this run", "pass", "fail", NOW),
         test("the list has a newer run", "fail", "pass", later),
-        time("GET /fast", "150.0", 20.0),
-        time("GET /slow", "20.0", 150.0),
+        time("GET /fast", "650.0", 20.0),
+        time("GET /slow", "20.0", 650.0),
     ]
     worse = [row.entry for row in publish.facts(run, rows, 0).worse]
     assert worse == ["passed in an entry", "the list has this run", "GET /fast"]

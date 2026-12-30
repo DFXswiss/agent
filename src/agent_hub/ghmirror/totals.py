@@ -1,4 +1,4 @@
-"""The running totals of the mirror's figures and their check (ADR-2032 S3a; REVIEW.md "Every hub call within 100 ms").
+"""The running totals of the mirror's figures and their check (ADR-2032 S3a; ADR-1191).
 
 The figures of the mirror (`agent_hub.ghmirror.figures`: the hub's textfile and `GET /v1/platform/github-mirror`) read
 no row that grows with the data. They read `hub.gh_total`, whose rows the statements that change the counted rows move

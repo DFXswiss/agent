@@ -75,11 +75,10 @@ def test_a_shown_figure_is_left_out_of_the_prometheus_rule() -> None:
     converted = rules.convert_rule(shown)
     assert converted["expr"] == (
         "(max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))"
-        " unless on (server, method, route) agent_hub_request_open_call) > 0.1"
+        " > max by (server, method, route, kind) (max_over_time(agent_hub_request_limit_seconds[15m]))) > 0"
     )
     assert rules.shown(shown) == (
         "sum by (server, method, route, kind) (increase(agent_hub_requests_over_budget_total[15m]))"
-        " unless on (server, method, route) agent_hub_request_open_call"
     )
     assert rules.shown(rule("agent-runner-sync-fatal")) is None
 

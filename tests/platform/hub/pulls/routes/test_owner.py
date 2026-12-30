@@ -4,6 +4,7 @@ what holds a release, how absent and old data is named, and the lists behind the
 from __future__ import annotations
 
 import importlib
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum, maximum_table
 from agent_hub.pulls import lists, metrics, owner, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -269,9 +271,9 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
     entry(seed, one, "ignored too far", ignored_until=now + 30 * DAY + HOUR)
     entry(seed, one, "ignored badly", ignored_unreadable=True)
     entry(seed, one, "gone", result="fail", gone_at=now)
-    entry(seed, one, "GET /slow", lists.TIMES, duration=100.1)
-    entry(seed, one, "GET /bound", lists.TIMES, duration=100.0)
-    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=500.0, ignored_until=now + DAY)
+    entry(seed, one, "GET /slow", lists.TIMES, duration=500.1)
+    entry(seed, one, "GET /bound", lists.TIMES, duration=500.0)
+    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=900.0, ignored_until=now + DAY)
     entry(seed, one, "GET /72 hours", lists.TIMES, at=now - 72 * HOUR)  # due only once it is older, unlike a run
     entry(seed, one, "GET /older", lists.TIMES, at=now - 72 * HOUR - timedelta(seconds=1))
     held_lists = get(desk)["repos"][0]["lists"]["develop"]
@@ -325,7 +327,23 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
     assert heavy_tests.load(SCRIPTS.parent).max_age_hours * HOUR == owner.MAX_AGE
     assert response_times_check.MAX_AGE_HOURS * HOUR == owner.MAX_AGE
     assert response_times.IGNORE_DAYS * DAY == owner.IGNORE_AHEAD
-    assert response_times.BOUND_MS == owner.BOUND_MS
+    named = {f"{method} {route}": ms for (method, route), ms in maximum_table.MAXIMA.items()}
+    assert json.loads(owner.MAXIMA) == named
+
+
+def test_a_row_is_slow_over_the_maximum_of_its_endpoint(desk: Desk, seed: Seed) -> None:
+    """One the hub waits in (`POST /v1/me/host/poll`, 20500 ms) is slow only over its own, any other over the default."""
+    one = repo(seed)
+    held(seed, one, lists.TIMES)
+    waiting = "POST /v1/me/host/poll"
+    ms = maximum.of_ms(waiting)
+    assert ms > maximum.DEFAULT_MS
+    for duration, slow in ((ms, False), (ms + 0.1, True)):
+        seed.run("DELETE FROM hub.core_list_row", {})
+        entry(seed, one, waiting, lists.TIMES, duration=duration)
+        entry(seed, one, "GET /other", lists.TIMES, duration=maximum.DEFAULT_MS + 0.1)
+        rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
+        assert rows == {waiting: slow, "GET /other": True}
 
 
 @pytest.mark.parametrize(
@@ -863,7 +881,7 @@ def rows(seed: Seed) -> datetime:
     entry(seed, one, "soon", at=now - 65 * HOUR)
     entry(seed, one, "ignored", ignored_until=now + 2 * HOUR)
     entry(seed, one, "badly", ignored_unreadable=True)
-    entry(seed, two, "GET /slow", lists.TIMES, duration=140.0)
+    entry(seed, two, "GET /slow", lists.TIMES, duration=640.0)
     entry(seed, one, "staged", branch="staging")
     return now
 

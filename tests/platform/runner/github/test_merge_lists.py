@@ -32,13 +32,14 @@ TEST_ROWS = (
     "2999-01-01T00:00:00Z,5.000,2,pass,",
     f"2999-01-01T00:00:00Z,5.000,2,fail,{SOON}",
 )
+FULL = f"{TIMES},max_ms,max_reason"
 TIME_ROWS = (
     "0,0,",
     f"0,0,{SOON}",
     "12.5,2026-12-24T10:00:00.000Z,",
-    f"140.2,2026-12-24T11:00:00.000Z,{SOON}",
-    f"150.2,2026-12-25T10:00:00.125Z,{LATER}",
-    "150.2,2026-12-25T10:00:00.125Z,",
+    f"640.2,2026-12-24T11:00:00.000Z,{SOON}",
+    f"650.2,2026-12-25T10:00:00.125Z,{LATER}",
+    "650.2,2026-12-25T10:00:00.125Z,",
     "9.1,2026-12-25T10:00:00.126Z,",
 )
 """From the oldest measurement to the newest."""
@@ -106,7 +107,7 @@ def test_a_run_of_the_future_never_hides_a_real_failure() -> None:
 
 def test_an_endpoint_one_side_measured_merges_as_its_script_does() -> None:
     """Both sides measured it: a value of production goes before a newer one of a test, and no row says which one is
-    of production, so the session decides (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""
+    of production, so the session decides (`CONTRIBUTING.md`, "Priority 1 owner rules")."""
     times = script("response_times")
     names = ["POST /v1/a", "GET /v1/b"]
 
@@ -133,6 +134,35 @@ def test_an_older_value_one_side_entered_stays() -> None:
     assert merged(old, old, back) == back
     assert merged(None, old, back) is None
     assert merged(None, old, old) == old
+
+
+@pytest.mark.parametrize("row", [TIME_ROWS[2], TIME_ROWS[4]])
+def test_the_maximum_of_an_endpoint_merges_as_its_script_does(row: str) -> None:
+    """The side that changed it stays, the lower one when both did; a side from before the columns says none."""
+    times = script("response_times")
+    names = ["POST /v1/a", "GET /v1/b"]
+    kinds = (",500,", ",900,It waits.", ",2000,It waits longer.", ",50,")
+    for ours, old, theirs in itertools.product(kinds, repeat=3):
+        sides = [
+            listed(FULL, f"{names[0]},{row}{maximum}", f"{names[1]},{TIME_ROWS[2]},500,")
+            for maximum in (ours, old, theirs)
+        ]
+        want = times.text_of(times.resolved(marked(*sides), names))
+        assert merged(sides[1], sides[0], sides[2]) == want, (ours, old, theirs)
+    bare = listed(TIMES, f"{names[0]},{row}", f"{names[1]},{TIME_ROWS[2]}")
+    high = listed(FULL, f"{names[0]},{row},900,It waits.", f"{names[1]},{TIME_ROWS[2]},500,")
+    assert merged(bare, bare, high) == merged(bare, high, bare) == merged(high, bare, high) == high
+
+
+def test_a_value_is_good_by_the_maximum_of_its_own_row() -> None:
+    """700 ms take the ignored time back under a maximum of 900 ms and keep it under the default."""
+    old = f"999.0,2026-12-24T10:00:00.000Z,{SOON}"
+    new = "700.0,2026-12-25T10:00:00.000Z,"
+    for maximum, until in (("900,why", ""), ("500,", SOON)):
+        before = listed(FULL, f"GET /v1/a,{old},{maximum}")
+        after = listed(FULL, f"GET /v1/a,{new},{maximum}")
+        want = listed(FULL, f"GET /v1/a,{new}{until},{maximum}")
+        assert merged(before, after, before) == want
 
 
 def test_rows_of_one_side_stay_and_a_removed_one_goes() -> None:
@@ -168,6 +198,17 @@ def test_the_form_of_the_file_stays() -> None:
     assert merged(old, ours, listed(short, red, f"hub/m,{run}", blank=False)) == want
     answer = merged(old, ours, listed(TESTS, f"hub/m,{run},", blank=False))
     assert answer == listed(TESTS, f"hub/a,{run},", f"hub/m,{run},", blank=False)
+
+
+def test_a_row_without_a_maximum_gets_the_default_in_a_file_that_has_them() -> None:
+    row = TIME_ROWS[2]
+    old = listed(TIMES, f"GET /v1/a,{row}")
+    ours = listed(FULL, f"GET /v1/a,{row},500,")
+    theirs = listed(TIMES, f"GET /v1/a,{row}", f"GET /v1/b,{row}")
+    want = listed(FULL, f"GET /v1/a,{row},500,", f"GET /v1/b,{row},500,")
+    assert merged(old, ours, theirs) == want
+    for wrong in ("0,why", "fast,", "-5,"):
+        assert merged(ours, ours, listed(FULL, f"GET /v1/a,{row},{wrong}")) is None
 
 
 @pytest.mark.parametrize("path", ["test-results.csv", "measurements/response-times.csv"])

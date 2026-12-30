@@ -32,13 +32,13 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.platform import invites
 from agent_runner.bulkio import GrowingPool
 from tests.platform import conftest as platform_conftest
 from tests.platform.hub import statement_budget
 
-WRITTEN = 'hub.statement owner="GET /v1/x" ms=176.0 statement=23e5e1f7f52f sql="COMMIT"'
+WRITTEN = 'hub.statement owner="GET /v1/x" ms=576.0 statement=23e5e1f7f52f sql="COMMIT"'
 _HERE = re.escape("tests/platform/hub/test_statement_budget.py")
 
 
@@ -81,7 +81,7 @@ def test_the_collector_takes_every_slow_statement_and_nothing_else(
 
 def test_a_real_slow_statement_is_collected_and_named(slow_statements: statement_budget.SlowStatements) -> None:
     written = _written("SELECT pg_sleep(1)")
-    assert written.startswith('hub.statement owner="(unattributed)" ms=176.0 statement=')
+    assert written.startswith('hub.statement owner="(unattributed)" ms=576.0 statement=')
     assert written.endswith('sql="SELECT pg_sleep(?)"')
     slow_statements.take(lambda text: text == written)
 
@@ -137,7 +137,7 @@ def test_a_slow_statement_fails_the_test_with_its_statement_owner_and_duration()
     with pytest.raises(pytest.fail.Exception) as failed:
         statement_budget.fail_on(collector)
     assert str(failed.value) == (
-        '1 hub statement(s) over the 100 ms budget (priority 1, CONTRIBUTING.md "Priority 1 owner rules"):\n'
+        '1 hub statement(s) over the 500 ms budget (priority 1, CONTRIBUTING.md "Priority 1 owner rules"):\n'
         f"  {WRITTEN}"
     )
 
@@ -180,7 +180,7 @@ def _slow(sql: str) -> None:
 def _line(sql: str, owner: str = timing.UNATTRIBUTED) -> str:
     """The line `_slow(sql)` writes under `owner`."""
     shape = timing.shape_of(sql)
-    return f"hub.statement owner={json.dumps(owner)} ms=176.0 statement={shape.digest} sql={json.dumps(shape.text)}"
+    return f"hub.statement owner={json.dumps(owner)} ms=576.0 statement={shape.digest} sql={json.dumps(shape.text)}"
 
 
 def _is(sql: str) -> Callable[[str], bool]:
@@ -287,7 +287,7 @@ def test_a_slow_statement_inside_a_request_fails(slow_statements: statement_budg
     assert [record.getMessage() for record in slow_statements.records] == [
         _line("SELECT in_request", "GET /v1/tasks/{task}")
     ]
-    with pytest.raises(pytest.fail.Exception, match=r'owner="GET /v1/tasks/\{task\}" ms=176\.0'):
+    with pytest.raises(pytest.fail.Exception, match=r'owner="GET /v1/tasks/\{task\}" ms=576\.0'):
         statement_budget.fail_on(slow_statements)
     slow_statements.take(_is("SELECT in_request"))
 
@@ -508,7 +508,7 @@ def test_every_slow_statement_names_the_collections_that_stopped_its_process(
     assert statement_budget.collecting in gc.callbacks
     monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 0.0)
     before = len(statement_budget.COLLECTIONS)
-    gc.collect()  # a real one, timed by the callback, inside the 176 ms the next statement is said to have taken
+    gc.collect()  # a real one, timed by the callback, inside the 576 ms the next statement is said to have taken
     assert len(statement_budget.COLLECTIONS) > before or before == statement_budget.COLLECTIONS.maxlen
     _slow("SELECT collected")
     (record,) = slow_statements.records
@@ -526,7 +526,7 @@ def test_the_line_of_an_executemany_says_so(
 ) -> None:
     """The hub times the whole batch, the server's log names each row's statement: `scripts/slow_statements.py` must not
     compare the two."""
-    monkeypatch.setattr(timing, "BUDGET_SECONDS", -1.0)  # every statement is over it
+    monkeypatch.setattr(maximum, "DEFAULT_SECONDS", -1.0)  # every statement is over it
     cursor = object.__new__(timing.TimedCursor)
     monkeypatch.setattr(cursor, "_conn", None, raising=False)  # no connection: only the hub's own timing runs
     with (
@@ -550,9 +550,9 @@ def test_every_slow_statement_names_what_it_waited_for(
     """A statement of the hub's pool that the server kept waiting (`pg_sleep`): the line and its short form name the
     cause. The execute and the wait of a pipeline both find their connection. It decides nothing (both fail)."""
     with patch.object(timing, "TIMINGS"), hub_pool.connection() as connection:
-        connection.execute("SELECT pg_sleep(0.3)")
+        connection.execute("SELECT pg_sleep(0.6)")
         with connection.pipeline():
-            connection.execute("SELECT pg_sleep(0.3), 2")
+            connection.execute("SELECT pg_sleep(0.6), 2")
     lines = statement_budget.failing(slow_statements)
     slow_statements.take(lambda text: "pg_sleep" in text or "PIPELINE WAIT" in text, len(lines))
     assert len(lines) >= 2
@@ -996,7 +996,7 @@ def test_the_failure_lists_every_slow_statement_the_slowest_first_each_line_boun
     ]
     text = statement_budget.report(lines)
     shown = text.splitlines()[1:]
-    assert text.startswith("5 hub statement(s) over the 100 ms budget")
+    assert text.startswith("5 hub statement(s) over the 500 ms budget")
     assert [statement_budget.duration(line.strip()) for line in shown] == [247.5, 180.0, 130.0, 101.2, -1.0]
     assert all(len(line) <= statement_budget.SHOWN_CHARS + 2 for line in shown)
     assert shown[2].endswith("...")
@@ -1007,10 +1007,10 @@ def test_a_brief_line_names_duration_owner_collections_and_statement() -> None:
     assert statement_budget.brief(_timed(LEASE_SWEEP, 247.5, "live.leases")) == (
         "247.5 ms live.leases gc=12.5ms/1: DELETE FROM hub.browser_watch WHERE until <= %s"
     )
-    assert statement_budget.brief(WRITTEN) == "176.0 ms GET /v1/x: COMMIT"  # a line without its origin
+    assert statement_budget.brief(WRITTEN) == "576.0 ms GET /v1/x: COMMIT"  # a line without its origin
     other = "x" * 500
     assert statement_budget.brief(other) == "x" * (statement_budget.BRIEF_CHARS - 3) + "..."
-    assert statement_budget.duration(statement_budget.brief(WRITTEN)) == 176.0
+    assert statement_budget.duration(statement_budget.brief(WRITTEN)) == 576.0
 
 
 def test_the_run_lists_every_slow_statement_of_its_failed_tests_the_slowest_first() -> None:
@@ -1021,7 +1021,7 @@ def test_the_run_lists_every_slow_statement_of_its_failed_tests_the_slowest_firs
     for line in (_timed("SELECT 1", 101.2, "live.leases"), _timed(LEASE_SWEEP, 247.5, "live.leases")):
         collector.filter(_record(line))
     item.stash[statement_budget.COLLECTOR] = collector
-    with pytest.raises(pytest.fail.Exception, match=r"2 hub statement\(s\) over the 100 ms budget"):
+    with pytest.raises(pytest.fail.Exception, match=r"2 hub statement\(s\) over the 500 ms budget"):
         statement_budget.end(item)
     named = [value for name, value in item.user_properties if name == statement_budget.SLOW_PROPERTY]
     assert named == [
@@ -1197,7 +1197,7 @@ def test_a_slow_statement_of_a_test_outside_the_hub_tests_is_reported_and_judged
     measured = _probe_run(tmp_path / "measured", "-p", "response_times_recorder")
     assert measured.returncode == 1, measured.stdout + measured.stderr
     assert "ERROR at teardown of test_an_in_process_hub_outside_the_hub_tests" in measured.stdout, measured.stdout
-    assert "1 hub statement(s) over the 100 ms budget" in measured.stdout
+    assert "1 hub statement(s) over the 500 ms budget" in measured.stdout
     assert 'sql="SELECT probe" [hub none; test ' in measured.stdout
 
 

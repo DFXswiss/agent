@@ -189,14 +189,15 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     for route in (*measured, *others):
         (routes / f"GET{route.replace('/', '_')}.md").write_text(ROUTE.format(route=route), encoding="utf-8")
     old, new = "2026-12-20T00:00:00.000Z", "2026-12-21T00:00:00.000Z"
-    rows = [f"GET {route},5.0,{old},\n" for route in sorted((*measured[1:], *others))]
+    rows = [f"GET {route},5.0,{old},,500,\n" for route in sorted((*measured[1:], *others))]
     file = folder.with_suffix(".csv")
-    file.write_text("endpoint,duration_ms,measured_at,ignored_until\n" + "".join(rows), encoding="utf-8")
-    slow = f"00000000,{new},150.0,,GET {measured[1]}\n"
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
+    file.write_text(header + "".join(rows), encoding="utf-8")
+    slow = f"00000000,{new},650.0,,GET {measured[1]}\n"
     lines = [f"00000000,{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
     (folder / "20261221T000100Z-00000000.csv").write_text("".join([*lines, slow]), encoding="utf-8")
     (file.parent / "production-values.csv").write_text(
-        f"endpoint,duration_ms,measured_at\nGET {measured[1]},150.0,{new}\n", encoding="utf-8"
+        f"endpoint,duration_ms,measured_at\nGET {measured[1]},650.0,{new}\n", encoding="utf-8"
     )
     line = "2026-12-22T00:00:00.000Z hub.request method=GET route={} kind=plain status=200 ms=7.0 budget=ok"
     results = [{"list": "response-times", "line": line.format(route)} for route in measured]
@@ -204,9 +205,9 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     assert found["outcome"] == "done"
     assert {one["entry"] for one in found["changes"]} == {f"GET {route}" for route in (measured[0], *measured[2:])}
     changes = {one["entry"]: (one["was"], one["becomes"]) for one in found["changes"]}
-    becomes = "7.0,2026-12-22T00:00:00.000Z,"
-    assert changes[f"GET {measured[0]}"] == (f"GET {measured[0]},0,0,", f"GET {measured[0]},{becomes}")
-    assert changes[f"GET {measured[2]}"] == (f"GET {measured[2]},5.0,{old},", f"GET {measured[2]},{becomes}")
+    becomes = "7.0,2026-12-22T00:00:00.000Z,,500,"
+    assert changes[f"GET {measured[0]}"] == (f"GET {measured[0]},0,0,,500,", f"GET {measured[0]},{becomes}")
+    assert changes[f"GET {measured[2]}"] == (f"GET {measured[2]},5.0,{old},,500,", f"GET {measured[2]},{becomes}")
 
 
 def test_an_oversized_line_is_no_result() -> None:
@@ -225,7 +226,7 @@ def script(name: str) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize(("ms", "verdict"), [("99.9", "pass"), ("128.4", "fail")])
+@pytest.mark.parametrize(("ms", "verdict"), [("499.9", "pass"), ("528.4", "fail")])
 def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: Path, ms: str, verdict: str) -> None:
     log = tmp_path / "log"
     text = f"hub.request method=GET route=/v1/a kind=plain status=200 ms={ms} budget=ok statements=2 db_ms=101.0"
@@ -237,6 +238,20 @@ def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: P
         "verdict": verdict,
         "milliseconds": float(ms),
     }
+
+
+@pytest.mark.parametrize(
+    ("ms", "limit", "verdict"),
+    [("499.9", "500", "pass"), ("700.0", "20500", "pass"), ("20500.1", "20500", "fail"), ("60.0", "50", "fail")],
+)
+def test_agents_own_definition_judges_a_line_by_the_maximum_it_names(ms: str, limit: str, verdict: str) -> None:
+    """`max_ms=` of the line goes before `over`, which holds for a line without it and is the default maximum."""
+    part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
+    assert part["over"] == script("list_entries").DEFAULT_MAX_MS
+    line = "2026-12-30T00:00:00.000Z hub.request method=GET route=/v1/a kind=plain status=200 ms={} max_ms={} budget=ok"
+    found = program.result(part, line.format(ms, limit))
+    assert found is not None
+    assert (found["milliseconds"], found["verdict"]) == (float(ms), verdict)
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail"])
