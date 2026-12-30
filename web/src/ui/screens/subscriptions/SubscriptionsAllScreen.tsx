@@ -13,7 +13,8 @@
 //   and the provider (`?provider=`), the last two while there is more than one or one is chosen. The chosen ones stand
 //   with their chips and "Reset" also while the page lists nothing.
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
-//   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
+//   least free first without a choice. Its number is the hub's stored one of that set, or none. The overview's "Action
+//   needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
 //   subscription's, of either provider, opens on "Model access". One that is in no list, because nobody knows its
 //   address, is logged in by its ID the same way (`UnlistedLogin.tsx`).
@@ -50,6 +51,7 @@ import '../../../core/i18n/lazy/subscription-login';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { ListChange } from '../../calm/ListChange';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -168,6 +170,9 @@ function useListPage() {
     setFable,
     page,
     current,
+    /** How many subscriptions wait for the reader as the hub counted them, null while its newest answer is not here or
+     *  names none (an older hub). */
+    waiting: current ? (read.read.summary?.requests ?? null) : null,
     load: none ? { ...load, rows } : load,
     onLogin,
     login,
@@ -308,15 +313,20 @@ function ListBody({
           entry.account === null ? { row: entry.row, now, onLogin } : { entry, now, fable, onLogin },
         );
   const held = (page?.entries.size ?? 0) + bare.length;
-  const narrowed = query !== '' || category !== '' || provider !== '';
-  const count = (value: number) => formatNumber(value, locale);
+  const narrowed = query.trim() !== '' || category !== '' || provider !== '';
+  // under a search or a filter no number, as on every full list (`FullListPage`, KONZEPT E-101); the waiting ones are a
+  // set the hub names, whose number is the one it stored or none, never that of the rows
+  const count = narrowed ? null : !only ? all.length : unknown ? null : state.waiting;
+  const rowsStand = page !== null && held > 0 && !(unknown && noneShown);
+  const none = items.length > 0 ? null : noneShown ? 'subscriptions.waiting.none' : noMatch(bare, category, provider);
   return (
     <>
       {page === null && bare.length > 0 && (
         <UnfiguredList {...{ rows: bare, now, onLogin, only, query, provider, category }} />
       )}
       {(page !== null || state.none) && (
-        // one live region for all it can say, so a screen reader hears every change of it
+        // what is known of the list as a whole, a live region: it is empty under a search or a filter, whose result
+        // `ListChange` below says
         <div role="status">
           {unknown && !state.noneNow ? (
             // whether one waits comes first: a list that holds none does not say it while the hub may know one
@@ -328,20 +338,27 @@ function ListBody({
               {t('subscriptions.empty')}
             </p>
           ) : (
-            <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={items.length}>
-              {narrowed
-                ? t('calm.list.count.filtered', { shown: count(items.length), total: count(all.length) })
-                : all.length === 1
-                  ? t('calm.list.count.one')
-                  : t('calm.list.count', { count: count(all.length) })}
-            </p>
+            count !== null && (
+              <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={count}>
+                {count === 1 ? t('calm.list.count.one') : t('calm.list.count', { count: formatNumber(count, locale) })}
+              </p>
+            )
           )}
         </div>
       )}
-      {page !== null && held > 0 && !(unknown && noneShown) && (
+      {/* stays mounted, so a screen reader hears each search, filter and order, also one that leaves no row */}
+      <ListChange
+        view={JSON.stringify([query.trim(), only, category, provider, order])}
+        none={rowsStand ? none : null}
+        ready={page !== null}
+        testId="subscriptions.all.changed"
+      />
+      {rowsStand && (
         <WindowedList
           listId="subscriptions.all"
           items={items}
+          {...(count !== null && { total: count })}
+          uncounted={count === null}
           getKey={lineKey}
           Row={SubscriptionLine}
           same={sameLine}
@@ -354,9 +371,11 @@ function ListBody({
           // an open row menu or (i) paints beyond the box of its row (as the rows of `FullListPage`)
           rowClassName="min-w-0 px-2 py-1 sm:px-4 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
           empty={
-            <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
-              {t(noneShown ? 'subscriptions.waiting.none' : noMatch(bare, category, provider))}
-            </p>
+            none !== null && (
+              <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.all.none">
+                {t(none)}
+              </p>
+            )
           }
         />
       )}

@@ -1760,6 +1760,8 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(router.state.location.hash).toBe('#q=+RELEASE+');
     expect(router.state.location.search).toBe('?show=answer&sort=title');
     expect(shown()).toEqual(['a', 'b']);
+    // no number of the hits, to a screen reader neither (E-101)
+    expect(within(group()).getByTestId('attention.list').firstElementChild).toHaveAttribute('aria-setsize', '-1');
     expect(group()).toHaveAttribute('data-total', '5');
     fireEvent.change(sort, { target: { value: 'hub' } });
     expect(router.state.location.search).toBe('?show=answer');

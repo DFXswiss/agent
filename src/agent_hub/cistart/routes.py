@@ -25,6 +25,7 @@ import psycopg
 from fastapi import Query
 
 from agent_hub.auth.keys import Principal
+from agent_hub.cicontrol import lead
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -146,12 +147,15 @@ async def post_ci_start(context: Context, principal: CurrentPrincipal, wg: str, 
 async def get_device_ci_starts(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
 
-    return await _device_work(
+    now = context.clock()
+    answer = await _device_work(
         context,
         principal,
         lambda connection, view, _device: store.open_starts(connection, view, context.clock),
         read=True,
     )
+    await asyncio.to_thread(lead.heard, context.pool, now)  # the hub's own controller waits while a device's one asks
+    return answer
 
 
 @router.post(DEVICE + "/{start}", auth="device", right="device:wg", feature=CI_START_ACTION)

@@ -173,7 +173,7 @@ implementations check them.
     null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
     With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
     it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`).
-    `sort` asks for a page as well, by the creation, `newest` or `oldest` first; a cursor belongs to its order (`contracts/changes/LISTS-VIEWS-ACCOUNT.md`)
+    `sort` asks for a page as well, by the creation, `newest` or `oldest` first; a cursor belongs to its order, and one of `oldest` to its `state` as well (`contracts/changes/LISTS-VIEWS-ACCOUNT.md`)
 - Endpoint: `DELETE /v1/me/agents`
   - Auth / right: user
   - Request → Response: → `{revoked}`: every confirmed or active agent of the user revoked at once

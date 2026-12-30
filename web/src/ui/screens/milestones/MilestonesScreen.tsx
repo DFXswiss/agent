@@ -601,6 +601,8 @@ export function MilestonesAllScreen() {
       back={{ to: milestonePath(org), label: t('milestone.title') }}
       listId="milestones"
       items={rows}
+      // the task of the address narrows the list outside the shell
+      narrowedBy={taskValue}
       getKey={rowKey}
       Row={MilestoneRow}
       rowAttributes={rowAttributes}
@@ -608,7 +610,6 @@ export function MilestonesAllScreen() {
       searchLabel={t('milestone.all.search')}
       sorts={sorts}
       filters={filters}
-      filteredByHub
       ready={all.ready}
       hasMore={all.next !== null}
       loading={all.loading}

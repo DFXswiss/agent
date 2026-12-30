@@ -3,13 +3,14 @@
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
 // reviews or fixes are pending (ADR-1153), every approval key of the person (ADR-1821), and the "Pull requests" tab of
 // the big task (750 links).
+import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 // the landing page `/o/:org/pulls` is the organization's overview since the owner's decision of 2026-12-19
-// (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the one complete page of
-// ADR-1516 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are the
-// list pages of that page (section 12), and the page of the approval keys stands at its own address as well
+// (`open-pulls.spec.ts`); the hubs of the end-to-end suites run with every feature on, so it is the overview of ADR-1516
+// section 15 (`pulls_one_page`), where the workgroup's landing page leads with its workgroup (`?wg=`); its sub-pages are
+// the lists its figures lead to, and the page of the approval keys stands at its own address as well
 export const COVERS = [
   'route:/o/:org/w/:wg/pulls',
   'route:/o/:org/pulls/all',
@@ -32,9 +33,19 @@ test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls',
     // every pull request: without the two filters the page starts with the reader's own older than 24 hours
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`),
-    ready: (page) => page.getByTestId('pulls.item').first(),
-    primary: (page) => page.getByTestId('pulls.link.open'),
+    // the hub's figure of the workgroup's open ones, the way to their list
+    ready: (page) => page.getByTestId('pulls.summary.link.open'),
+    primary: (page) => page.getByTestId('open-pulls.title'),
   });
+  // the links of unknown state are a figure of their own, a part of it for each of the four reasons, and each figure
+  // leads to a list of exactly as many (`pr_links_unknown` of the seed)
+  const page = volume.page;
+  const unknown = String(volume.data.counts.pr_links_unknown);
+  await expect(page.getByTestId('pulls.summary.link.unknown')).toHaveAttribute('data-count', unknown);
+  await expect(page.getByTestId('pulls.one.why').getByTestId('pulls.count')).toHaveCount(4);
+  await page.getByTestId('pulls.summary.link.unknown').click();
+  await expect(page.getByTestId('pulls.all.total')).toHaveAttribute('data-total', unknown);
+  await expect(page.getByTestId('pulls.item').first()).toHaveAttribute('data-state', 'unknown');
 });
 
 test('route:/o/:org/pulls/all', async ({ volume }, info) => {

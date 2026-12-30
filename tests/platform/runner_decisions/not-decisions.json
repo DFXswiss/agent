@@ -172,6 +172,7 @@
       "ARCHIVE_KEEP_S": "bound",
       "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
+      "LEFT_KEEP_S": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",
       "UNJUDGED_KEEP_S": "transport"
@@ -185,6 +186,9 @@
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.hub_checks": {
+      "WATCH_S": "transport"
     },
     "agent_runner.ci.measuring": {
       "RETRY_S": "transport"
@@ -202,6 +206,11 @@
     },
     "agent_runner.ci.starts": {
       "OFF_S": "transport"
+    },
+    "agent_runner.contexts.involvement": {
+      "CORE_FRESH_S": "transport",
+      "CORE_PAUSE_S": "transport",
+      "CORE_WAIT_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",
@@ -635,7 +644,8 @@
       "_budget": "transport"
     },
     "agent_runner.workvm.placed_source": {
-      "RESUME_SECONDS": "transport"
+      "RESUME_SECONDS": "transport",
+      "TRAVEL_SECONDS": "transport"
     },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",

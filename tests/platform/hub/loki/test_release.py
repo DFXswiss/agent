@@ -13,7 +13,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.events import paging, tally, views
 from agent_hub.loki import release
-from tests.platform.hub.events.explained import Explained
+from tests.platform.hub.events.explained import Explained, searches
 from tests.platform.hub.loki.support import QUERY, Logs
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -172,7 +172,7 @@ def test_the_total_counts_the_queries_of_the_workgroup_alone(logs: Logs, monkeyp
     assert view(logs, limit="1")[1]["total"] == 2  # more than the bound
 
 
-def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> None:
+def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
     """LISTS-VIEWS: the order by the start, a search in the LogQL text and the stored outcome, for the rows of the
     workgroup alone."""
     task = new_id()
@@ -216,10 +216,13 @@ def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> N
     for name, value in wrong.items():
         response = logs.scene.reader.browser.get(url, params={name: value}, extensions=free)
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
-    # null is neither a cursor nor an outcome: it would begin the list again or take the filter away
+    # null is neither a cursor nor an outcome: it would begin the list again or take the filter away. It is refused
+    # before any search statement
+    made = searches(monkeypatch)
     for name, value in (*wrong.items(), ("q", " "), ("before", None), ("outcome", None)):
         response = logs.scene.reader.browser.post(f"{url}/search", json={"q": "x", name: value}, extensions=free)
-        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert (response.status_code, response.json()["detail"], made) == (400, {"pointers": [f"/{name}"]}, [])
+    assert (searched(q="no such text"), len(made)) == ([], 1)
     # the address takes no search text
     response = logs.scene.reader.browser.get(url, params={"q": "timeout"}, extensions=free)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")

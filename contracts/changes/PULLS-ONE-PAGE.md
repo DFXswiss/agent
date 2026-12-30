@@ -43,4 +43,5 @@ Since PULLS-LINK-STATES.md the person of each link and every figure per person a
 - Directly below the chart each person's open and old pull requests stand from `open_people` and `stale_people` of one row of the whole open list (`loadFigures`, `figuresKey`); they are shown and loaded only while no person is chosen (ADR-1516 section 9).
 - The workgroup pages and their sub-pages lead to the one page with their query and a fragment to the section; a sub-page names each filter its query does not carry as `all`.
 - Amended 2026-12-26 by [ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: with the pull request of this area each list of the page has at most ten entries, and the workgroup's sub-pages become its list pages again; only the workgroup's landing page then leads to the one page.
+- Amended 2026-12-29 by section 15 of the same decision record: the page shows the hub's figures alone, each leading to its list page, and no list of pull requests.
 - Off, nothing of this is sent or shown.
