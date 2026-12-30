@@ -42,13 +42,14 @@ These rules hold on, for the state of each link and for the counted link, with e
    Before, only the kept `closed` of a closed task's link without an outcome went back to `checking`; every other link stayed ended until a device reported it as open.
 4. A link that has not ended is open only while the hub holds its pull request as open, else it is `unknown` with the reason.
 5. What the hub holds of another pull request, found by the name of one of several links marked as one, says nothing of theirs.
-   A `merged` the conflict watch keeps for that link ends the link alone, for the hub may have stored it by that name; what a device reported as the link's outcome holds for all of them as before.
+   An end the conflict watch keeps for that link ends the link alone, for the hub may have stored it by that name, and the time of such a close counts for no other link; what a device reported as the link's outcome holds for all of them as before.
    Where the hub's own records tie the links to different pull requests, or without a tie their names say different ones, the links have ended only once each of these has, and they are open while one of them is.
    By a name the hub stores an end on the conflict watch only where it says the pull request the links are, and none while it is not known which one that is.
-   Two ends do not follow from this rule, and both are of the link's own records:
-   - The one of a link whose device named the pull request of its watch: the job `contexts.pr_watch_outcomes` looks at this link alone, not at the others marked as one with it, and stores the end where the hub's record ties that pull request to the link's task.
-   - The one stored by a name while nothing tied any of the links: when a tie to another pull request follows later, no job takes it back.
+   One end does not follow from this rule: the one stored by a name while nothing tied any of the links.
+   When a tie to another pull request follows later, no job takes it back.
    A member's corrected name takes back the ends the old name put on the other links, except on one tied to a pull request or named as a third one.
+   Where another writer holds the watch row of such a link at that moment, a later pass of the job takes the end back, unless that writer stored a state of its own or the hub restarted in between.
+   A corrected name never removes the pull request a device's watch named where the hub's own record ties that one to the link's task.
 
 `tests/platform/hub/contexts/test_pr_link_states_table.py` compares the combinations of these facts, both sources of the hub together, with the rules of before and these five differences.
 For one link it takes every order of the times, for two links every order of up to four times.
@@ -150,7 +151,7 @@ Every change of a field is additive, so a client of before reads every answer: h
   When a removed link stood for its pull request, one of the links left does from then on.
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
 - Every end a device reports ends the pull request in the lists and figures before the report is answered, unless another link of it goes on; the rest of an ended row (what it shows besides, its task and the task's total) follows in the pass the report wakes, which is asked for exactly these links.
-- Of the links a device reports as closed beside one that goes on, or as opened again, about 10 of a workgroup take their state before the report is answered.
+- Of the links a device reports as closed beside one that goes on, as ended while a kept watch state would end the others and the links say different pull requests, or as opened again, about 10 of a workgroup take their state before the report is answered.
   The others of the same report, which may name 50 links, keep the state of before until the pass the report wakes, which works out exactly these, usually below a second later.
 - A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.
   When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states of every link they named.

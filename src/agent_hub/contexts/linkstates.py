@@ -47,11 +47,12 @@ listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `
 **Which pull request a group is** (`_pulls`) is decided over all its links before anything is read of any of them: the
 one its links are tied to, and only where none is tied the one their names say. What the hub holds of another pull
 request, found by the name of a link beside a tied one, says nothing of the group (`_as_of`): neither its reader's row
-nor its own read, nor its opening, nor a `merged` on that link's watch row, which `pulls.linked.settle` may have stored
-by that name; such a merge ends that link alone. Where two ties, or without a tie two names, contradict each other, the
-group has ended only once each of these pull requests has, and it is open while one of them is: the hub does not know
-which one it is, and a link too many in the list is seen, a missing one is not. What a device reported of a link holds
-for the whole group in every case: the device read the pull request of the link's own body.
+nor its own read, nor its opening, nor an end on that link's watch row, which `pulls.linked.settle` may have stored by
+that name; such an end ends that link alone (`_alone`), and the time of such a close is none of the group's. Where two
+ties, or without a tie two names, contradict each other, the group has ended only once each of these pull requests has,
+and it is open while one of them is: the hub does not know which one it is, and a link too many in the list is seen, a
+missing one is not. What a device reported of a link holds for the whole group in every case: the device read the pull
+request of the link's own body.
 
 **The counted link** (`_counted`) of a pull request keeps the rule of PR-LINK-SAME: a link that has not ended before one
 that has, a watched one before another, then the newest. It alone is in a list and in a figure; an open obligation
@@ -103,6 +104,12 @@ state goes on, not at one just stored as ended, nor at one reported as open agai
 The keys are kept in the process
 until a pass of it took them; those of a failed pass of a workgroup are asked again. What a process that ends takes
 with it, the walk of the next one works out.
+
+**What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
+transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
+links out like the asked ones and keeps the ends whose rows are still held for the next pass. A row its holder wrote is
+the holder's word and stays. A process that ends loses what is left; such an end then stands as one stored by a name
+nobody corrected.
 
 **Locks.** `hold` is taken after locks of links and right before the audit lock, or as the first lock of a transaction,
 and never by a transaction that holds the audit lock: every writer of the hub queues for that one, and the holder of
@@ -159,7 +166,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import wake as wake_job
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import age
-from agent_hub.pulls.held import READER_HOLDS
+from agent_hub.pulls.held import MEMBERS, READER_HOLDS, TIE
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -279,8 +286,9 @@ class Fact:
     def closed_at(self) -> datetime | None:
         """The hub's time of the newest evidence that the link is closed: its outcome and the kept state of its watch
         each for itself, because the watch goes on checking some closed links (`watch._SETTLED`). None without any: each
-        of the two always has its time (the check `pr_link_outcome`, `pr_link_watch.checked_at`)."""
-        told = ((self.outcome, self.outcome_seen_at), (self.watch, self.watch_at))
+        of the two always has its time (the check `pr_link_outcome`, `pr_link_watch.checked_at`). The watch of a link
+        whose name says another pull request may have its close from that name, so it is none of this one."""
+        told = ((self.outcome, self.outcome_seen_at), (None if self.foreign else self.watch, self.watch_at))
         return max((at for state, at in told if state == CLOSED and at is not None), default=None)
 
     @property
@@ -445,10 +453,15 @@ def _as_of(link: Fact, pull: str | None) -> Fact:
 
 
 def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
-    """The state of the pull request of `links` and its reason (module docstring). Where the hub's records say several
-    ones, it has ended only once each of them has."""
-    found = [_state_as([_as_of(link, pull) for link in links]) for pull in _pulls(links)]
-    return min(found, key=_GOES_ON_FIRST.index)
+    """The state of the pull request of `links` and its reason (module docstring)."""
+    return _decided(links)[0]
+
+
+def _decided(links: Sequence[Fact]) -> tuple[tuple[str, str | None], str | None]:
+    """The state of the pull request of `links` with its reason, and the pull request it is of. Where the hub's records
+    say several ones, it has ended only once each of them has."""
+    found = [(_state_as([_as_of(link, pull) for link in links]), pull) for pull in _pulls(links)]
+    return min(found, key=lambda each: _GOES_ON_FIRST.index(each[0]))
 
 
 def _state_as(links: Sequence[Fact]) -> tuple[str, str | None]:
@@ -459,20 +472,27 @@ def _state_as(links: Sequence[Fact]) -> tuple[str, str | None]:
     if held is not None and held[0] != OPEN:
         return ENDED, CLOSED
     ended = all(link.reported is not None for link in links)
-    closes = [link.closed_at for link in links if not (link.foreign and link.watch == "merged")]
+    closes = [link.closed_at for link in links if not link.foreign or link.outcome == CLOSED]
     # closed for each of its links: open again only by a read of the hub after every close
     if ended and (held is None or not all(_after(held[1], at) for at in closes)):
         return ENDED, CLOSED
     return (UNKNOWN, _reason_of(links)) if held is None else (OPEN, None)
 
 
-def _own(link: Fact, links: Sequence[Fact], state: str, reason: str | None) -> tuple[str, str | None]:
-    """The state of `link` and its reason beside those of its pull request, of the links `links` (module docstring): a
-    link reported closed has ended for itself while another one goes on, and one whose watch kept a merge of another
-    pull request, by its own name, always has."""
+def _alone(link: Fact, pull: str | None) -> bool:
+    """Whether the kept state of its watch ends `link` for itself beside the links of the pull request `pull`: an end
+    its own name of another pull request may have stored there."""
+    return link.watch == "merged" or (link.watch == CLOSED and link.pull not in (None, pull))
+
+
+def _own(link: Fact, links: Sequence[Fact], pull: str | None, state: str, reason: str | None) -> tuple[str, str | None]:
+    """The state of `link` and its reason beside those of its pull request `pull`, of the links `links` (module
+    docstring): a link reported closed has ended for itself while another one goes on, and one whose watch kept the end
+    of another pull request, by its own name, always has (`_alone`)."""
     if link.watch == "merged":
         return ENDED, "merged"
-    if state != ENDED and link.reported is not None and any(other.reported is None for other in links):
+    beside = link.reported is not None and any(other.reported is None for other in links)
+    if state != ENDED and (beside or _alone(link, pull)):
         return ENDED, CLOSED
     return state, reason
 
@@ -516,12 +536,12 @@ def _missing(link: Fact) -> str:
     return "not_core" if link.tied else "not_tied"
 
 
-def _counted(links: Sequence[Fact]) -> Fact:
-    """The link that stands for its pull request (PR-LINK-SAME; module docstring), never one that has ended for itself
-    by a merge while another one goes on (`_own`)."""
+def _counted(links: Sequence[Fact], pull: str | None) -> Fact:
+    """The link that stands for its pull request `pull` (PR-LINK-SAME; module docstring), never one that has ended for
+    itself by its watch while another one goes on (`_own`)."""
 
     def place(link: Fact) -> tuple[Any, ...]:
-        goes_on = (link.reported is None, link.watch != "merged")
+        goes_on = (link.reported is None, not _alone(link, pull))
         return (*goes_on, link.worked, link.created_at, link.epoch, link.tag.encode())
 
     return max(links, key=place)
@@ -563,8 +583,8 @@ def _auto(acts: bool, view: Mapping[str, Any] | None) -> str | None:
 
 def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: datetime) -> list[Row]:
     """The rows of all links of one pull request; `shown`: what the list shows of each (`shown_of`)."""
-    state, reason = _state_of(links)
-    counted = _counted(links)
+    (state, reason), pull = _decided(links)
+    counted = _counted(links, pull)
     opened, known = _opened(links)
     found = []
     hours = age_class(opened, now)
@@ -574,7 +594,7 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
         # a link whose name says another pull request than the group is: its state is of the group's (`_REOPENED`)
         repo_id, number = read_from[link.pull if link.pull in (None, *pulls) else pulls[0]]
         seen = shown.get(link.key, {})
-        own, why = _own(link, links, state, reason)
+        own, why = _own(link, links, pull, state, reason)
         row = Row(
             link.epoch,
             link.tag,
@@ -972,22 +992,42 @@ def renew_auto(connection: Connection, wg: UUID) -> None:
         figures(connection, wg)
 
 
+_ONE_PULL = (
+    "(SELECT count(DISTINCT coalesce(t.pull, q.org_id || '/' || q.repo || '#' || q.number)) < 2 FROM "
+    + MEMBERS.format(wg=_WG, root="(m.root_epoch, m.root_tag)")
+    + " LEFT JOIN LATERAL (SELECT coalesce(y.org_id || '/' || y.full_name, x.repo_id::text) || '#' || x.number AS pull"
+    " FROM ("
+    + TIE.format().replace(
+        "{newest}", merge_requests.NEWEST_ROW.format(alias="n", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
+    )
+    + ") x(repo_id, number) LEFT JOIN hub.core_repo y ON y.id = x.repo_id LIMIT 1) t ON true"
+    " LEFT JOIN hub.pr_link_pull q ON q.wg_id = g.wg_id AND q.epoch = g.epoch AND q.tag = g.tag)"
+)
+"""Whether the links of the pull request `m` say one pull request at most, each by its tie, else by its name
+(`Fact.pull`)."""
+
+
 @functools.cache
 def _ended_sql() -> str:
     """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge, reported or
     kept by the watch of any of its links (`Fact.merged`), ends each of them, a close only where no link of it goes on
     (`_BESIDE` finds the other closed ones, whose place in the list another link takes).
-    It does not ask which pull request the names say (`_pulls`): a merge kept by a wrong name can stand until the pass.
+    Where the end rests on a kept watch state and the links say more than one pull request (`_ONE_PULL`), a name may
+    have stored that state: nothing is stored here, and the reported link is worked out by all rules like one closed
+    beside a link that goes on (`_BESIDE`). An end the outcomes alone say holds for all links in every case.
     The outcome is the link's as it stands now, so an end another report took back since is not stored. A row nobody
     worked out yet takes the link's person with it, for the figures per person. What else the rows show and hold follows
     in the pass the report wakes (`store_report`)."""
     return (
         f"WITH told AS MATERIALIZED (SELECT l.epoch, l.tag FROM {_LINKS} l WHERE l.outcome IS NOT NULL),"
-        " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, m.merged, m.reported,"
+        " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, m.merged, m.reported, m.told,"
+        " coalesce(s.same_epoch, s.epoch) AS root_epoch, coalesce(s.same_tag, s.tag) AS root_tag,"
         f" m.person_id FROM told k JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
         " CROSS JOIN LATERAL (SELECT m.epoch, m.tag,"
         " bool_or(coalesce(m.outcome = 'merged', false) OR coalesce(w.state = 'merged', false)) OVER () AS merged,"
         " bool_and(m.outcome IS NOT NULL OR coalesce(w.state IN ('merged', 'closed'), false)) OVER () AS reported,"
+        " count(*) OVER () = 1 OR bool_or(coalesce(m.outcome = 'merged', false)) OVER ()"
+        " OR bool_and(m.outcome IS NOT NULL AND w.state IS DISTINCT FROM 'merged') OVER () AS told,"
         f" {store.responsible_sql('m')} AS person_id FROM hub.pr_link m LEFT JOIN LATERAL (SELECT w.state"
         " FROM hub.pr_link_watch w WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag LIMIT 1) w ON true"
         " WHERE " + same.members("m", "s") + " OFFSET 0) m ORDER BY m.epoch, m.tag)"
@@ -997,7 +1037,8 @@ def _ended_sql() -> str:
         " obligated = EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = r.wg_id"
         " AND o.epoch = r.epoch AND o.tag = r.tag)"
         f" FROM members m WHERE r.wg_id = {_WG} AND r.epoch = m.epoch AND r.tag = m.tag"
-        " AND ((m.merged AND r.reason IS DISTINCT FROM 'merged') OR (m.reported AND r.state <> 'ended'))"
+        " AND CASE WHEN (m.merged AND r.reason IS DISTINCT FROM 'merged') OR (m.reported AND r.state <> 'ended')"
+        f" THEN m.told OR {_ONE_PULL} END"
     )
 
 
@@ -1009,8 +1050,9 @@ _BESIDE = (
     f" JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
     f" WHERE num_nonnulls(nullif(s.state, 'ended')) = 1 AND {_REPORTED}"
 )
-"""Those of the reported ends that `_ended_sql` did not store: a link closed beside one that goes on. `num_nonnulls` as
-in `_LEFT`: the links are looked up by their keys, not among all of the workgroup that go on."""
+"""Those of the reported ends that `_ended_sql` did not store: a link closed beside one that goes on, or one whose
+pull request the links do not agree on. `num_nonnulls` as in `_LEFT`: the links are looked up by their keys, not among
+all of the workgroup that go on."""
 _LEFT = (
     "WITH gone AS MATERIALIZED (SELECT s.watcher_id"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
@@ -1224,6 +1266,7 @@ class LinkStates:
             if not locked[0]:
                 return 0
             try:
+                back = self._retake(connection)
                 walked = self._ended(connection)
                 connection.execute(_GONE)
                 connection.commit()
@@ -1238,10 +1281,46 @@ class LinkStates:
                         connection.rollback()
                         ASKED.add(wg, asked.get(wg, []))
                         LOG.exception("%s workgroup %s failed", JOB, wg)
+                if back:
+                    self._taken_back(context, back, now)
             finally:
                 connection.rollback()
                 advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
         return changed
+
+    def _retake(self, connection: Connection) -> dict[UUID, list[Key]]:
+        """Take back what renames left (module docstring, "What a rename left") and ask this pass for the links; those
+        taken back, by workgroup."""
+        from agent_hub.pulls import linked  # noqa: PLC0415 - the pulls area imports this one
+
+        ends = linked.LEFT.take()
+        if not ends:
+            return {}
+        try:
+            with connection.transaction():
+                connection.execute(store.NO_JIT)
+                taken, left = linked.take_back(connection, ends)
+        except psycopg.Error:
+            LOG.exception("%s takes back the ends a rename left: failed", JOB)
+            taken, left = [], ends
+        linked.LEFT.add(left)
+        back = _by_workgroup([end.link for end in taken])
+        for wg, keys in back.items():
+            ASKED.add(wg, keys)
+        return back
+
+    def _taken_back(self, context: Any, back: Mapping[UUID, Sequence[Key]], now: datetime) -> None:
+        """The frames of the links whose end `_retake` took back, once the lists hold what they say (as those of
+        `pulls.linked.named_by_member`)."""
+        frames = Effects()
+        with transaction(context.pool) as reading:
+            orgs = dict(reading.execute("SELECT id, org_id FROM hub.wg WHERE id = ANY(%s)", (list(back),)).fetchall())
+            for wg, org in orgs.items():
+                shown = watch.untold(
+                    reading, wg, list(back[wg]), now=now, online_seconds=context.config.device_online_seconds
+                )
+                watch.link_frames(reading, frames, org, wg, back[wg], now=now, shown=shown)
+        frames.flush()
 
     def _workgroup(self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a

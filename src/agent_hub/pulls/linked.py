@@ -43,13 +43,14 @@ each unnamed link of a closed task without an outcome takes the name of the othe
 name one pull request of one organization (the first name stored gives its source and namer, so a member may name it
 otherwise as before, a device's stays). Only links of the same workgroup, only a group the hub itself holds marked, and
 never over a stored name: a link named already keeps its name, and a group whose names differ gives none, nor does one
-with a link the hub's own records tie to another pull request than the name says (`_TIED`). Whichever
+with a link the hub's own records tie to another pull request than the name says (`held.TIED`). Whichever
 comes first, the name or the mark (`pr name` before `pr same`, or a device's `pull` with `aliases`), the next pass names
 the rest, then reads and settles them with the named link, so one run of `pr name` ends the whole pull request. A name
 taken so is not audited: the name it repeats and the mark were. A member's later other name of one link of a group is
 not taken by the others (the names differ then); `pr name` names each link it opens. It takes the ends the old name put
 on the others back, though (`_TAKEN_BACK`): a link without a tie, without a name or named as the old one, whose watch
-row keeps the end the hub holds of the old pull request, is `checking` again.
+row keeps the end the hub holds of the old pull request, is `checking` again. An end on a row another transaction holds
+at that moment is taken back by the next pass of `contexts.link_states` (`LEFT`, `take_back`).
 
 **Which pull request a group is** (`_GROUPS_OWN`, the rule of `agent_hub.contexts.linkstates`): the one the hub's own
 records tie its links to, and only where none is tied the one their names say. `settle` stores the state of a named pull
@@ -63,7 +64,8 @@ nothing either. The ties are those of the statement's snapshot.
   takes the reader's state (ADR-1137) while the reader keeps that repository current (the rule of the watch's
   `_PULL_STATE`: no read error or failure, reader `ok`); it is not read here then. The reader keeps only the pull
   requests it saw open, so one of a core repository that ended before, or one whose reader is not current, is read
-  here like any other.
+  here like any other. A state of the job's own that is older than the listed row (`updated_at`) settles nothing, also
+  while the reader is not current (`_STATE`).
 - Every other one is read by this job (`read_pass`), only while it matters: its link has no outcome and belongs to a
   closed task that no open task watches (an adopted link is the watching device's, ADR-608: `watch.WATCHER`), it is
   not known merged (a stored `merged` whose newest read failed does not count, so it is read again), and the watch does
@@ -110,7 +112,7 @@ link whose cause appeared, changed or went away, `cause_frames`; the locks are l
 | `keep_installed`, failure | `failed_at` | - | a newer failure time | none |
 
 "Newer" and "equal" compare GitHub's `updated_at` of the answer with the stored `github_at`; "watch" is the link's
-watch row set back to `checking` (`_REOPENED`).
+watch row set back to `checking` (`_CHECKING`).
 
 Every write of the job's reads and of a delivery covers only the rows of the organization it belongs to (a read the
 installation's, a delivery the organizations whose installation reaches its repository, `delivery_orgs`), so another
@@ -135,13 +137,15 @@ to the link's own task; `settle` here takes every link named as the pull request
 everywhere else. The two conditions are no complements: they overlap, and the overlap is harmless.
 
 - A link both take names one pull request in both rows (the device names its watch row and its involvement row from
-  the same pull request; a member's other number clears `repo_id` and `number` of the watch row, `_REOPENED`, so it
-  leaves `reader_ended`), and both then read the same `hub.core_pull` row: the same target (`merged`, `closed`, or
-  `checking` for a stored `closed` open again), the same columns (`state`, `checked_at`, `polled_at`, the conflict
-  columns and `reason` cleared), and each skips a row whose state is the target already, so the second job writes
-  nothing (`test_both_jobs_settle_a_link_once_in_either_order`).
+  the same pull request; a member's other number clears `repo_id` and `number` of the watch row, `_CHECKING`, unless
+  the hub's record ties them to the link's task: then the tie decides and `settle` leaves the link out), and both read
+  the same `hub.core_pull` row: the same target (`merged`, `closed`, or `checking` for a stored `closed` open again),
+  the same columns (`state`, `checked_at`, `polled_at`, the conflict columns and `reason` cleared), and each skips a
+  row whose state is the target already, so the second job writes nothing
+  (`test_both_jobs_settle_a_link_once_in_either_order`).
 - Only `reader_ended`: a link an open task adopted (develop's rule of #2216, the watching device writes it as well)
   and a link no row of `hub.pr_link_pull` names.
+- Neither: a link of a group whose ties say different pull requests (`held.TIED`).
 - Only `settle`: an overview-only repository, a pull request the hub's records do not tie to the link's task, every
   repository outside the core list, and a core repository whose reader is not current (a read error or failure, a
   reader not `ok`, unlisted): there `reader_ended` takes nothing and this job reads the pull request itself, so no
@@ -166,7 +170,8 @@ The settling (`_SETTLE`), a rename's look at the other links of its group (`_TAK
 rows) and the bound's pass (`watch.untold_link`) lock only with `SKIP LOCKED` after whatever they hold, so they
 never wait for a row and close no cycle. `spread` reads its candidates, the links, their marks and their ties
 without a lock (a mark committed after that read is taken in the next pass), then takes the names lock alone for the
-insert of their naming rows by key (step 4 and 5), each only while its group still names no other pull request.
+insert of their naming rows by key (step 4 and 5), each only while its root, the name it takes, the other names of its
+group and the group's ties are still what they were read as (`_SPREAD`).
 The job holds the names lock only for one short statement group (a claim, one repository's result, a hold, one call of
 `unreadable`, the insert of `spread`), never while GitHub answers; a delivery and a device's report hold it only for
 their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
@@ -180,6 +185,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import logging
+import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -284,7 +290,8 @@ def name(
 ) -> str:
     """Keep the pull request `pull` of the tag `link` (module docstring, "Naming"): `named` when this stored or
     changed it, `unchanged` when it was named so already, `kept` when another name stays (a device's first name, or
-    any name a device would replace), `invalid` for a repository of another form."""
+    any name a device would replace), `invalid` for a repository of another form. The hub names a member's links by
+    `named_by_member` alone, which also returns the ends of an old name whose rows are held (`LEFT`)."""
     repo = repo_name(pull[0])
     if repo is None or not 1 <= pull[1] <= NUMBER_MAX:
         return "invalid"
@@ -301,7 +308,7 @@ def name(
             # another member's name of the same tag: the new one is read afresh, nothing of the old pull request stays -
             # neither its read nor the end it settled on the link's watch row, which is open again until the new pull
             # request is read (`_REOPENED`), and neither does an end it settled on another link of the group
-            connection.execute(_sql(_TAKEN_BACK), ([link[1]], [link[2]], link[0]))
+            _taken(connection, _TAKEN_BACK, ([link[1]], [link[2]], link[0]))
             connection.execute(
                 "UPDATE hub.pr_link_pull SET org_id = %s, repo = %s, number = %s, named_by = %s, named_at = %s,"
                 " state = NULL, github_at = NULL, read_at = NULL, read_error = NULL, tried_at = NULL,"
@@ -316,54 +323,53 @@ def name(
     return "unchanged" if found[:2] == (repo, pull[1]) else "kept"
 
 
-_REOPENED: LiteralString = (
-    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
-    " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL, repo_id = NULL, number = NULL,"
-    " text_codes = NULL, text_at = NULL WHERE wg_id = %s AND epoch = %s AND tag = %s"
+_BY_WATCH: LiteralString = (
+    "CASE WHEN EXISTS (SELECT 1 FROM hub.pr_link l JOIN hub.core_pull_task e ON e.task_id = l.task_id"
+    " WHERE l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND e.repo_id = w.repo_id"
+    " AND e.number = w.number) THEN "
 )
-"""The link's watch row after a member named another pull request for its tag: open again (`checking`), without
-anything of the old pull request - its conflict, reason, told session, the core pull request a report named
-(`repo_id`, `number`) and the judgement of its text; the row stays (its times and history with it). Every column it
-clears is watched by the row history (migration `20261222193000_pr_link_pull`), so the old values are kept (E-66);
-`text_mark` only times the next judgement and stays."""
-_MEMBERS: LiteralString = (
-    "(SELECT g.* FROM hub.pr_link g WHERE g.wg_id = {wg}"
-    " AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag)) = {root} OFFSET 0) g"
+_CHECKING: LiteralString = (
+    "UPDATE hub.pr_link_watch w SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
+    " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL,"
+    " repo_id = " + _BY_WATCH + "w.repo_id END, number = " + _BY_WATCH + "w.number END,"
+    " text_codes = NULL, text_at = NULL WHERE w.wg_id = %s"
 )
-"""The links `g` of the pull request with the root `{root}` (`agent_hub.contexts.same.members`): one probe of the index
-`pr_link_root`, which `OFFSET 0` keeps apart from what is joined to it."""
-_TIE: LiteralString = (
-    "({{newest}}) UNION ALL (SELECT tw.repo_id, tw.number FROM hub.pr_link_watch tw WHERE tw.wg_id = g.wg_id"
-    " AND tw.epoch = g.epoch AND tw.tag = g.tag AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
-    " WHERE e.repo_id = tw.repo_id AND e.number = tw.number AND e.task_id = g.task_id) AND NOT EXISTS ({{newest}}))"
-)
-"""The pull request `(repo_id, number)` the hub's own records tie the link `g` to, no row without a tie: its newest
-involvement row with a task link (`{newest}`, `_sql`), else the one its watch row names where `hub.core_pull_task` ties
-that to the link's task - the tie of `agent_hub.contexts.linkstates`."""
-_TIED: LiteralString = (
-    "(SELECT bool_and((tr.org_id, tr.full_name, x.number) IS NOT DISTINCT FROM ({pull})) FROM "
-    + _MEMBERS
-    + " CROSS JOIN LATERAL ("
-    + _TIE
-    + ") x(repo_id, number) LEFT JOIN hub.core_repo tr ON tr.id = x.repo_id)"
-)
-"""Whether every tie of a link of the group says the pull request `{pull}` (organization, repository, number); null
-where none of its links is tied."""
+"""The watch rows of renamed links: open again (`checking`), without anything of the old pull request - its conflict,
+reason, told session and the judgement of its text. The core pull request a report named (`repo_id`, `number`) goes
+too, except where `hub.core_pull_task` ties it to the link's task: that is the hub's own record of which pull request
+the link is (`held.TIE`), and no name replaces it. The row stays (its times and history with it). Every column it clears
+is watched by the row history (migration `20261222193000_pr_link_pull`), so the old values are kept (E-66); `text_mark`
+only times the next judgement and stays."""
+_REOPENED: LiteralString = _CHECKING + " AND w.epoch = %s AND w.tag = %s"
+"""The link's watch row after a member named another pull request for its tag (`_CHECKING`)."""
 _GROUPS_OWN: LiteralString = (
     "coalesce("
-    + _TIED
+    + held.TIED
     + ", NOT EXISTS (SELECT 1 FROM "
-    + _MEMBERS
+    + held.MEMBERS
     + " JOIN hub.pr_link_pull q ON q.wg_id = g.wg_id AND q.epoch = g.epoch AND q.tag = g.tag"
     " WHERE (q.org_id, q.repo, q.number) IS DISTINCT FROM ({pull})))"
 )
 """Whether the pull request `{pull}` is the one the links of the group are (module docstring, "Which pull request a
 group is"): the only one its links are tied to, and without a tie the only one their names say."""
+_TAKE: LiteralString = (
+    " free AS MATERIALIZED (SELECT w.wg_id, w.epoch, w.tag FROM hub.pr_link_watch w JOIN ends e ON e.wg_id = w.wg_id"
+    " AND e.epoch = w.epoch AND e.tag = w.tag WHERE w.state = e.state AND w.checked_at = e.checked_at"
+    ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" FOR UPDATE OF w SKIP LOCKED),'
+    " taken AS (UPDATE hub.pr_link_watch w SET state = 'checking', reason = NULL FROM free f"
+    " WHERE w.wg_id = f.wg_id AND w.epoch = f.epoch AND w.tag = f.tag RETURNING w.wg_id, w.epoch, w.tag)"
+    " SELECT e.wg_id, e.epoch, e.tag, e.state, e.checked_at, t.tag IS NOT NULL FROM ends e LEFT JOIN taken t"
+    " ON t.wg_id = e.wg_id AND t.epoch = e.epoch AND t.tag = e.tag"
+)
+"""The end of a statement whose `ends` are watch rows with their state and its time: each that is free and unchanged is
+`checking` again. Every one of `ends` is returned, with whether it was: one another transaction holds is not waited
+for."""
 _TAKEN_BACK: LiteralString = (
-    "WITH others AS MATERIALIZED (SELECT w.wg_id, w.epoch, w.tag FROM unnest(%s::int[], %s::text[]) k(e, t)"
+    "WITH ends AS MATERIALIZED (SELECT DISTINCT w.wg_id, w.epoch, w.tag, w.state, w.checked_at"
+    " FROM unnest(%s::int[], %s::text[]) k(e, t)"
     " JOIN hub.pr_link_pull p ON p.wg_id = %s AND p.epoch = k.e AND p.tag = k.t"
     " JOIN hub.pr_link s ON s.wg_id = p.wg_id AND s.epoch = p.epoch AND s.tag = p.tag CROSS JOIN LATERAL "
-    + _MEMBERS.format(wg="s.wg_id", root="(coalesce(s.same_epoch, s.epoch), coalesce(s.same_tag, s.tag))")
+    + held.MEMBERS.format(wg="s.wg_id", root="(coalesce(s.same_epoch, s.epoch), coalesce(s.same_tag, s.tag))")
     + " JOIN hub.pr_link_watch w ON w.wg_id = g.wg_id AND w.epoch = g.epoch AND w.tag = g.tag"
     " AND w.state IN ('merged', 'closed')"
     " LEFT JOIN hub.pr_link_pull q ON q.wg_id = g.wg_id AND q.epoch = g.epoch AND q.tag = g.tag"
@@ -371,20 +377,80 @@ _TAKEN_BACK: LiteralString = (
     " AND (q.tag IS NULL OR (q.org_id, q.repo, q.number) = (p.org_id, p.repo, p.number))"
     " AND (w.state = p.state OR EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id"
     " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND c.number = p.number AND c.state = w.state))"
-    " AND NOT EXISTS (" + _TIE.format() + ') ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" FOR UPDATE OF w SKIP LOCKED)'
-    " UPDATE hub.pr_link_watch w SET state = 'checking', reason = NULL FROM others o"
-    " WHERE w.wg_id = o.wg_id AND w.epoch = o.epoch AND w.tag = o.tag RETURNING w.epoch, w.tag"
+    " AND NOT EXISTS (" + held.TIE.format() + "))," + _TAKE
 )
 """Before links are renamed: the ends their old names put on other links of their groups are taken back (`checking`).
 Such a link has no tie and no other name than the old one, and its watch keeps the end the hub holds of the old pull
-request; an end that is true all the same is settled again. It waits for no watch row: one a device's report holds is
-that device's, and `contexts.linkstates.settle` holds every link of the group, for which the request has waited. An end
-`settle` here stores at this very moment on a link named as the old one is not seen; that name contradicts the new one
-from now on, so the end stays that link's alone."""
+request; an end that is true all the same is settled again. It waits for no watch row: one another transaction holds,
+whichever it is, is returned as not taken, and the pass `contexts.link_states` takes it back after the request's commit
+(`LEFT`, `take_back`). An end `settle` here stores at this very moment on a link named as the old one is not seen; that
+name contradicts the new one from now on, so the end stays that link's alone."""
+_RETAKEN: LiteralString = (
+    "WITH ends AS MATERIALIZED (SELECT w.wg_id, w.epoch, w.tag, w.state, w.checked_at"
+    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::timestamptz[]) k(wg, e, t, state, at)"
+    " JOIN hub.pr_link g ON g.wg_id = k.wg AND g.epoch = k.e AND g.tag = k.t"
+    " JOIN hub.pr_link_watch w ON w.wg_id = k.wg AND w.epoch = k.e AND w.tag = k.t"
+    " AND w.state = k.state AND w.checked_at = k.at WHERE NOT EXISTS (" + held.TIE.format() + "))," + _TAKE
+)
+"""The ends a rename could not take back, looked up by their keys: a link removed or tied since, and a watch row written
+since (another state or time: the end is the writer's own then), are left as they are and not returned."""
 _INSERT: LiteralString = (
     "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+
+
+@dataclass(frozen=True)
+class End:
+    """An end on a watch row that an old name put there: the link's key, the state and when it was stored."""
+
+    wg_id: UUID
+    epoch: int
+    tag: str
+    state: str
+    at: datetime
+
+    @property
+    def link(self) -> Link:
+        return self.wg_id, self.epoch, self.tag
+
+
+class Left:
+    """The ends of old names whose watch rows another transaction held when the rename was stored (`_TAKEN_BACK`), kept
+    in this process until a pass of `contexts.link_states` took them back (`take_back`)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ends: dict[Link, End] = {}
+
+    def add(self, ends: Sequence[End]) -> None:
+        with self._lock:
+            self._ends.update((end.link, end) for end in ends)
+
+    def take(self) -> list[End]:
+        """The ends left since the last call, which are the caller's from now on."""
+        with self._lock:
+            found, self._ends = self._ends, {}
+        return list(found.values())
+
+
+LEFT = Left()
+
+
+def _taken(connection: Connection, statement: LiteralString, params: Sequence[Any]) -> tuple[list[End], list[End]]:
+    """`_TAKEN_BACK` or `_RETAKEN`: the ends taken back, and those left because their rows are held."""
+    taken: list[End] = []
+    left: list[End] = []
+    for row in connection.execute(_sql(statement), params).fetchall():
+        (taken if row[5] else left).append(End(row[0], int(row[1]), str(row[2]), str(row[3]), row[4]))
+    return taken, left
+
+
+def take_back(connection: Connection, ends: Sequence[End]) -> tuple[list[End], list[End]]:
+    """Take back the ends a rename left (`_RETAKEN`) in the caller's transaction, which waits for no row: those taken
+    back, and those still held."""
+    columns = [[getattr(end, name) for end in ends] for name in ("wg_id", "epoch", "tag", "state", "at")]
+    return _taken(connection, _RETAKEN, columns)
 
 
 def _named(connection: Connection, link: tuple[UUID | str, int, str], *, lock: bool = False) -> tuple[Any, ...] | None:
@@ -442,12 +508,7 @@ _RENAMED_ALL: LiteralString = (
     " WHERE p.wg_id = %s AND p.epoch = k.e AND p.tag = k.t"
 )
 """Another member's name of the same tags (`name`, the same columns): the new one is read afresh."""
-_REOPENED_ALL: LiteralString = (
-    "UPDATE hub.pr_link_watch SET state = 'checking', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
-    " reason = NULL, told_key = NULL, told_at = NULL, told_session_id = NULL, repo_id = NULL, number = NULL,"
-    " text_codes = NULL, text_at = NULL"
-    " WHERE wg_id = %s AND (epoch, tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
-)
+_REOPENED_ALL: LiteralString = _CHECKING + " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
 """`_REOPENED` for all renamed links of a member's request at once."""
 
 
@@ -467,6 +528,8 @@ class _Plan:
     renamed: list[tuple[int, str]] = field(default_factory=list)
     taken_back: list[tuple[int, str]] = field(default_factory=list)
     """The other links `write` took an end of an old name back from (`_TAKEN_BACK`)."""
+    left: list[End] = field(default_factory=list)
+    """Such ends whose watch rows another transaction holds."""
 
     @classmethod
     def of(cls, connection: Connection, wg_id: UUID, items: Sequence[Naming]) -> _Plan:
@@ -503,7 +566,8 @@ class _Plan:
             connection.execute(_INSERT_ALL, (wg_id, org_id, user, now, *columns(new)))
         if changed:  # the ends of the old names first, while the naming rows still say them
             old = ([key[0] for key in changed], [key[1] for key in changed], wg_id)
-            self.taken_back = [(row[0], row[1]) for row in connection.execute(_sql(_TAKEN_BACK), old).fetchall()]
+            taken, self.left = _taken(connection, _TAKEN_BACK, old)
+            self.taken_back = [(end.epoch, end.tag) for end in taken]
             connection.execute(_RENAMED_ALL, (org_id, user, now, *columns(changed), wg_id))
         if self.renamed:
             reopened = ([key[0] for key in self.renamed], [key[1] for key in self.renamed])
@@ -520,6 +584,7 @@ def named_by_member(
     effects: Effects | None = None,
     online_seconds: int = 0,
     named: list[tuple[int, str]] | None = None,
+    left: list[End] | None = None,
 ) -> dict[str, int]:
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
     counts `{named, unchanged, kept, no_link}` of the items. Its locks in the one order (module docstring, "Locks"):
@@ -533,7 +598,8 @@ def named_by_member(
     A rename sets the link's watch row `checking` again and clears the old pull request's cause, and it takes the ends
     the old name put on other links of the group back (`_TAKEN_BACK`): the `pr_watch` frame of each of these links,
     with the link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into
-    `effects`, sent after the commit."""
+    `effects`, sent after the commit. Those whose rows another transaction holds go into `left`: the caller hands them
+    to `LEFT` after the commit, never before, because until then the old name would settle its end again."""
     found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
@@ -576,6 +642,8 @@ def named_by_member(
                 )
             )
     plan.write(connection, wg_id, org_id, user, now)
+    if left is not None:
+        left.extend(plan.left)
     if audits:
         append_audits(connection, audits)
     if effects is not None and plan.renamed:
@@ -611,7 +679,7 @@ _SPREAD_FOUND: LiteralString = (
     " GROUP BY u.wg_id, u.epoch, u.tag, u.root_epoch, u.root_tag"
     " HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1 OFFSET 0) f WHERE "
     # no name for a group with a link the hub's own records tie to another pull request than that name says
-    + _TIED.format(wg="f.wg_id", root="(f.root_epoch, f.root_tag)", pull="f.org::uuid, f.repo, f.number")
+    + held.TIED.format(wg="f.wg_id", root="(f.root_epoch, f.root_tag)", pull="f.org::uuid, f.repo, f.number")
     + ' IS NOT FALSE ORDER BY f.wg_id, f.epoch, f.tag COLLATE "C" LIMIT %(max)s'
 )
 """The candidates of `spread`, read without a lock: each unnamed link with its group's root and the group's one name."""
@@ -629,19 +697,30 @@ _SPREAD: LiteralString = (
     " AND p.tag = m.tag WHERE m.wg_id = k.wg_id AND m.same_epoch = k.root_epoch AND m.same_tag = k.root_tag"
     " AND m.same_tag IS NOT NULL"
     " AND (p.org_id, p.repo, p.number) IS DISTINCT FROM (k.org_id, k.repo, k.number))"
-    ' ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
+    # and what else the candidates were read by: the link's root, the name it takes and the ties of its group
+    " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    " AND l.outcome IS NULL"
+    " AND (coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag)) = (k.root_epoch, k.root_tag))"
+    " AND EXISTS (SELECT 1 FROM "
+    + held.MEMBERS.format(wg="k.wg_id", root="(k.root_epoch, k.root_tag)")
+    + " JOIN hub.pr_link_pull p ON p.wg_id = g.wg_id AND p.epoch = g.epoch AND p.tag = g.tag"
+    " WHERE (p.org_id, p.repo, p.number, p.source) = (k.org_id, k.repo, k.number, k.source)"
+    " AND p.named_by IS NOT DISTINCT FROM k.named_by) AND "
+    + held.TIED.format(wg="k.wg_id", root="(k.root_epoch, k.root_tag)", pull="k.org_id, k.repo, k.number")
+    + ' IS NOT FALSE ORDER BY k.wg_id, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
     " RETURNING wg_id, epoch, tag"
 )
-"""The names of `spread`'s candidates, under the names lock: by key, each only while its group still names no other
-pull request, never over a stored name."""
+"""The names of `spread`'s candidates, under the names lock: by key, each only while the link still has the root it was
+read with, a link of that group still has the name, none another one and no tie says another pull request; never over a
+stored name. A tie committed after this statement began is not seen: it takes no names lock."""
 
 
 def spread(connection: Connection, now: datetime) -> int:
     """Give every unnamed link of a closed task, without an outcome, the name of the other links of its group marked
     same (`agent_hub.contexts.same`) where those all name one pull request and none is tied to another one (module
     docstring, "A group marked same"): the candidates (`_SPREAD_FOUND`, at most `SETTLE_MAX` a pass) are read without
-    a lock, then the names lock is taken for their insert alone (`_SPREAD`, by key, the group's names checked again);
-    the number of links named."""
+    a lock, then the names lock is taken for their insert alone (`_SPREAD`, by key, the link's root and the names and
+    ties of its group checked again); the number of links named."""
     connection.execute(NO_JIT)
     found = connection.execute(_sql(_SPREAD_FOUND), {"max": SETTLE_MAX}).fetchall()
     if not found:
@@ -649,7 +728,7 @@ def spread(connection: Connection, now: datetime) -> int:
     columns = [list(column) for column in zip(*found, strict=True)]
     keys = ("wgs", "epochs", "tags", "root_epochs", "root_tags", "orgs", "repos", "numbers", "sources", "namers")
     lock_names(connection)
-    return len(connection.execute(_SPREAD, {"now": now, **dict(zip(keys, columns, strict=True))}).fetchall())
+    return len(connection.execute(_sql(_SPREAD), {"now": now, **dict(zip(keys, columns, strict=True))}).fetchall())
 
 
 # --- the state from a delivery ------------------------------------------------------------------------------------
@@ -807,7 +886,7 @@ def _sql(template: str) -> LiteralString:
     """`_DUE`, `_UNREACHED` or `_SETTLE` with the watch's own rule of an adopted link: the open task a closed task's
     link is watched for (`watch.WATCHER`, `i`, joined as `{watcher}`) and the condition that no open task watches it
     (`NOT watch.WATCHED_OPEN` as `{unwatched}`), so the job never reads, records or settles a link a device watches
-    (ADR-608), by the same SQL the watch and the open list use; `_SETTLE`, `_SPREAD_FOUND` and `_TAKEN_BACK` with the
+    (ADR-608), by the same SQL the watch and the open list use; each statement with a tie (`held.TIE`) with the
     pull request of the link `g` by its involvement rows (`merging.requests.NEWEST_ROW` as `{newest}`). Imported at the
     first call: the contexts area imports the pulls area."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area
@@ -982,22 +1061,25 @@ def store_reads(
 # --- settling --------------------------------------------------------------------------------------------------------
 
 _PULL: LiteralString = (
-    " LEFT JOIN LATERAL (SELECT r.id, r.read_error, r.read_failure, r.reader FROM hub.core_repo r"
-    " WHERE r.org_id = {p}.org_id AND r.full_name = {p}.repo AND r.unlisted_at IS NULL AND r.read_error IS NULL"
-    " AND r.read_failure IS NULL AND r.reader = 'ok' LIMIT 1) {cr} ON true"
+    " LEFT JOIN LATERAL (SELECT r.id, r.read_error IS NULL AND r.read_failure IS NULL AND r.reader = 'ok' AS keeps"
+    " FROM hub.core_repo r WHERE r.org_id = {p}.org_id AND r.full_name = {p}.repo AND r.unlisted_at IS NULL"
+    " LIMIT 1) {cr} ON true"
     " LEFT JOIN hub.core_pull {cp} ON {cp}.repo_id = {cr}.id AND {cp}.number = {p}.number"
     " LEFT JOIN hub.pr_link_watch {w} ON {w}.wg_id = {p}.wg_id AND {w}.epoch = {p}.epoch AND {w}.tag = {p}.tag"
 )
-"""The joins that give the state of the named pull request `p` (the reader's row `cp`, only of a listed repository
-`cr` whose reader keeps it current: `ok`, no read error or failure) and the link's watch row `w`."""
+"""The joins that give the state of the named pull request `p` (the reader's row `cp` of a listed repository `cr`, and
+whether its reader keeps it current: `ok`, no read error or failure) and the link's watch row `w`."""
 _STATE: LiteralString = (
-    "CASE WHEN {cp}.repo_id IS NOT NULL THEN {cp}.state"
+    "CASE WHEN {cr}.keeps AND {cp}.repo_id IS NOT NULL THEN {cp}.state"
+    " WHEN {p}.state <> 'merged' AND {p}.github_at < {cp}.updated_at THEN NULL"
     " WHEN {p}.read_error IS NULL OR {p}.state = 'open' THEN {p}.state END"
 )
 """The state of the named pull request: the reader's while it holds the pull request current (`_PULL`), else the
 hub's own read while its newest read did not fail (a stored state is no state once a read after it failed or was held:
 the pull request may have been reopened meanwhile) - so a core repository's pull request the reader does not hold (it
-ended before the reader kept it) or does not keep current is the hub's own read, like any other (`_DUE_ROW`). A stored
+ended before the reader kept it) or does not keep current is the hub's own read, like any other (`_DUE_ROW`). An own
+state GitHub changed since, by the row the reader left, is none either (a late delivery brings one; a merge is final
+all the same), as for the stored states (`contexts.linkstates.Fact.outdated`). A stored
 `open` counts also after a failed read: it only opens a settled link again (`checking`), never ends one, so a failure
 never hides that newer answer."""
 _CHANGES: LiteralString = (

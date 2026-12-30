@@ -723,6 +723,35 @@ def test_a_reported_close_of_a_link_the_watch_kept_as_merged_stores_the_merge(
         link_pass(checkpoints)
 
 
+@pytest.mark.parametrize("kept", ["merged", "closed"])
+@pytest.mark.parametrize("same_pull", [False, True], ids=["another pull request", "the same"])
+def test_a_reported_close_beside_an_end_kept_by_another_name_ends_its_own_link_as_the_pass_does(
+    checkpoints: Checkpoints, kept: str, same_pull: bool
+) -> None:
+    """The other link's name says another pull request, so the end on its watch says nothing of the reported one: what
+    the report stores is what the pass works out."""
+    session, desk = two_reported_links(checkpoints), checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
+    if same_pull:
+        desk.execute("UPDATE hub.pr_link_pull SET number = 1")
+    tied(checkpoints, TAG)
+    desk.execute(
+        "UPDATE hub.pr_link_pull p SET repo = r.full_name, number = 1 FROM hub.core_repo r WHERE %s OR p.tag = %s",
+        same_pull,
+        TAG,
+    )
+    watched(checkpoints, OTHER, kept)
+    desk.execute("UPDATE hub.pr_link_watch SET checked_at = checked_at - interval '1 hour'")
+    link_pass(checkpoints)
+    assert report(checkpoints, item(session, "closed"))[0] == 200
+    # `counted` as the lists and figures read it: of an ended link the pass brings it up to date
+    query = "SELECT tag, state, reason, counted AND state <> 'ended' FROM hub.pr_link_state ORDER BY tag"
+    at_once = desk.rows(query)
+    assert state_of(checkpoints, TAG) == ("ended", kept if same_pull else "closed")
+    link_pass(checkpoints)
+    assert desk.rows(query) == at_once
+
+
 def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

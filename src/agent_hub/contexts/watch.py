@@ -79,7 +79,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   is listed, coordinated and read without an error by a reader that is `ok` (the repository conditions of
   `_PULL_STATE`), and whose stored state is not `merged` and differs from the reader's: it stores the reader's
   `merged` or `closed`, or `checking` when the stored state is `closed` and the reader keeps the pull request open
-  again (reopened), and clears the conflict columns and the reason. A stored `merged` is final. Any other link of a
+  again (reopened), and clears the conflict columns and the reason. Where the hub's records tie the links marked as one
+  with it to different pull requests it stores nothing. A stored `merged` is final. Any other link of a
   closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
@@ -219,6 +220,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import PR_OUTCOMES_BOOK, ROUNDS_FROM_HUB, Switches
+from agent_hub.merging import requests as merge_requests
 from agent_hub.models.limits import RUNNER_REFUSED_TIME
 from agent_hub.pulls import held as reader_rule
 from agent_hub.pulls.device_pull import FRESH_S
@@ -1937,6 +1939,12 @@ READER_ENDED_MAX = 200
 _READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
 """The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
 reader keeps open again - reopened after a pass stored `closed` - so the link is open again."""
+_ONE_PULL = reader_rule.TIED.format(
+    wg="l.wg_id",
+    root="(coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag))",
+    pull="cr.org_id, cr.full_name, w.number",
+).replace("{newest}", merge_requests.NEWEST_ROW.format(alias="n", wg="g.wg_id", epoch="g.epoch", tag="g.tag"))
+"""Whether every tie of the links marked as one with `l` says the pull request its watch row names."""
 _READER_ENDED = (
     "WITH ended AS (SELECT w.ctid AS row_id, c.state, c.org_id FROM hub.pr_link_watch w"
     f" CROSS JOIN LATERAL (SELECT {_READER_TARGET} AS state, t.org_id FROM hub.pr_link l"
@@ -1945,9 +1953,10 @@ _READER_ENDED = (
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
     " JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
     " WHERE l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.outcome IS NULL AND t.state = 'closed'"
-    " AND ((cp.state IN ('merged', 'closed') AND w.state <> cp.state) OR (cp.state = 'open' AND w.state = 'closed'))"
-    " AND EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
-    " AND x.task_id = l.task_id) OFFSET 0) c"
+    " AND CASE WHEN (cp.state IN ('merged', 'closed') AND w.state <> cp.state)"
+    " OR (cp.state = 'open' AND w.state = 'closed') THEN"
+    " EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
+    f" AND x.task_id = l.task_id) AND {_ONE_PULL} END OFFSET 0) c"
     " WHERE w.repo_id IS NOT NULL AND w.state <> 'merged'"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
     " UPDATE hub.pr_link_watch w SET state = e.state, conflict_key = NULL, conflict_since = NULL,"
@@ -1959,7 +1968,9 @@ _READER_ENDED = (
 watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the link's own task
 (`hub.core_pull_task`) in a repository the reader keeps current (the repository conditions of `_PULL_STATE`; the hub's
 state, never a device's word), and whose kept state is not `merged` and differs from the reader's: ended (`merged`,
-`closed`), or open again after a stored `closed` (reopened). It sets `state`, `checked_at` and
+`closed`), or open again after a stored `closed` (reopened). Where a tie of a link marked as one with it, or its own
+newest one, says another pull request, it is not known which one the links are, and nothing is stored (`_ONE_PULL`,
+looked up only for a link that would change). It sets `state`, `checked_at` and
 `polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
 (`SKIP LOCKED`). The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
 watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
