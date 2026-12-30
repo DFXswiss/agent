@@ -168,10 +168,8 @@ def rank(case: Case, repository: Repository, row: Row) -> int | None:
         return 0
     if both and case.write_id != "kept":
         return None
-    if row.kind == "creation":
-        fits = repository.named.lower() == case.write.moved.lower()
-    else:
-        fits = case.write.moved == REPO
+    by_name = repository.named.lower() == case.write.moved.lower()
+    fits = by_name if row.kind == "creation" else case.write.moved == REPO
     if not fits:
         return None
     return 3 if both else 1 if row.kind == "creation" else 2
@@ -199,9 +197,9 @@ def judged(case: Case, answers: list[str | None]) -> list[str]:
     if answer == "WRONG" and case.wrong is not None and known_other(case, case.wrong_repository, case.wrong):
         broken.append("a repository known to be another one")
     right = case.right
-    if newest(case) == "RIGHT" and right is not None and identifies(case, right) and not stale(case):
-        if answer != "RIGHT":
-            broken.append("worse than before #4403")
+    named = right is not None and identifies(case, right) and not stale(case)
+    if newest(case) == "RIGHT" and named and answer != "RIGHT":
+        broken.append("worse than before #4403")
     if answer != expected(case):
         broken.append("not the table's answer")
     return broken
