@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a finding of a review record may name its words, and task.todo_list returns the text of every to-do"}

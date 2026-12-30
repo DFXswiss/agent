@@ -33,7 +33,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
 ## Run a review
 
 - Each run is a subagent of its own, never the author, with `profile` `review`.
-- Review 1 always runs on the implementer's agent program: name no `model_id`, and it follows the task's newest push.
+- Review 1 always runs on the implementer's agent program: name its `pull_request` and no `model_id`.
 - Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: name a `model_id`.
 - Order no review of a head without a changed file; the hub refuses its record, Ready and merge with `no_change_yet`.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.
@@ -46,13 +46,13 @@ branch brought over; answer a platform job that asks for one earlier with the st
 - Check every to-do the pull request claims as done; one that is not done is a finding.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->
-  In the record it is a `task_todo` with that ID in `reopens`; the platform enters each `task_todo` as a to-do.
+  In the record it is a `task_todo` with that ID in `reopens`, which keeps its words; each other one shows its `text`.
 <!-- switch end -->
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
 - A refused record stores nothing, and its reason names what to correct and the next step.
 - A verdict at an unknown head waits about 200 s; after `head_not_seen` read again as `message` says and repeat it.
-- `models` of the record holds the model number each lane really ran with.
+- `models` of the record holds the model number each lane really ran with; `get_context` names yours.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->
 <!-- switch: !finding_classes -->

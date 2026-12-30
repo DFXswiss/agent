@@ -376,7 +376,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every measuring run, the newest first, with search and the filters repository and state (§5.5b, ADR-2852)
   - Right: org:member (stop: org:admin)
 - Route: `/o/:org/repos/measuring/nights/all`
-  - Screen: every night without a measuring run of a measured repository, the newest first, with search and the filters repository and reason (§5.5b, ADR-2852)
+  - Screen: every night without a measuring run of a measured repository, the newest or the oldest first, with search and the filters repository and reason (§5.5b, ADR-2852)
   - Right: org:member
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
@@ -3937,6 +3937,8 @@ It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is vi
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A reason without a sentence of its own says so and shows its code on demand.
+The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.
+The dialog sends the task and only the numbers the admin changed since it opened, so a number somebody else changed meanwhile stays; the page then shows the setting the hub answers.
 The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
 It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
 On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
@@ -3945,7 +3947,9 @@ An administrator of the organization starts a run of one repository or of all, s
 The dialog of a start says that its VMs are billed to the task of the setting, and what a start gave is said until the newest runs show the end of that run.
 Until the setting names a task no run can start, at night or by hand, and the page says so.
 Beside the repositories, on the phone below them, stand the three newest nights in which a measured repository got no run, each with its repository, its date and the reason in a sentence; without such a night the page has no such card.
-"Show all nights without a run" leads to their list page `/o/:org/repos/measuring/nights/all`, with the search and the filters repository and reason over the nights read so far and the orders newest first and repository; the order by repository reads the whole list.
+"Show all nights without a run" leads to their list page `/o/:org/repos/measuring/nights/all`, with the search and the filters repository and reason over the nights read so far.
+Its orders are the newest first and the oldest first, both the hub's over every night, and each brings its own further pages (`nights_sort`, 03-api.md §4.22); a hub from before the second one offers none to choose.
+The page states no number of the nights, because the hub names none ([E-101](../KONZEPT.md#e-101)).
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 

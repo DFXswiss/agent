@@ -36,7 +36,8 @@ work when it accepted the registration (`register.milestone_fields` wrote its cl
 hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
 
 `task.todo_list`, `task.todo_add`, `task.todo_done` (pull-request-records.md, switch `task_todos` of the hub): the same
-way (`register.todo_fields`). `task.todo_drop` always fails `rights_denied`: only a person drops a to-do. A
+way (`register.todo_fields`); the list's to-dos come with their words, which this device fetches and opens itself
+(`agent_runner.queries.todos`). `task.todo_drop` always fails `rights_denied`: only a person drops a to-do. A
 `task.complete` towards a hub of `limits.api` 10 fails with the hub's refusal while a to-do of the task is open (the
 second condition of a finished task), naming their count.
 """
@@ -51,7 +52,7 @@ from agent_runner.operations import ci_rerun, pull_note
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
 from agent_runner.profiles import check as profile_check
-from agent_runner.queries import notes
+from agent_runner.queries import notes, todos
 from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.outbox import event_draft
 
@@ -178,8 +179,8 @@ async def milestone_answer(ctx: OperationContext) -> dict[str, Any]:
 
 
 TODO_MESSAGES = {
-    "pull": "The pull request is not one of this task as the hub knows it: a to-do is done only by a pull request of"
-    " its own task.",
+    "pull": "The hub knows the pull request neither as one of this task nor as a merged one of the repository the"
+    " to-do came from: a to-do is done by a pull request of its own task, or by a merged one of another task there.",
     "head": "The head is not the pull request's head the hub knows: name its current head, or ask again once the hub"
     " has read the push.",
     "first_refused": "The hub refused this operation's work when it was first registered, and the facts it was refused"
@@ -193,9 +194,9 @@ TODO_MESSAGES = {
 
 
 async def todo_answer(ctx: OperationContext) -> dict[str, Any]:
-    """`task.todo_list`, `task.todo_add`, `task.todo_done` (pull-request-records.md): the hub did the work when it
-    accepted the registration; the result is its answer as it came, or the operation fails with the answer's error.
-    The executor decides nothing (E-76)."""
+    """`task.todo_add`, `task.todo_done` (pull-request-records.md): the hub did the work when it accepted the
+    registration; the result is its answer as it came, or the operation fails with the answer's error. The executor
+    decides nothing (E-76)."""
     found = (ctx.operation.checked or {}).get(TODO_ANSWER)
     if not isinstance(found, dict):
         raise OperationFailed("upstream_error", message="The hub sent no answer for this to-do operation.")
@@ -204,6 +205,21 @@ async def todo_answer(ctx: OperationContext) -> dict[str, Any]:
         reason = found.get("reason")
         raise OperationFailed(error, message=TODO_MESSAGES.get(str(reason)) if reason is not None else None)
     return found
+
+
+async def todos_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`task.todo_list` (pull-request-records.md): the page the hub answered, each to-do with its words
+    (`agent_runner.queries.todos`); a hub that does not answer fails the operation, never a to-do without its text. A
+    session whose profile reads only its own task gets the words that stand in that task alone, as in
+    `notes_answer`."""
+    found, op, session = await todo_answer(ctx), ctx.operation, ctx.session
+    reach = await profile_check.reach(ctx.context.pool, session.id, session.parent_id)
+    try:
+        return await todos.answer(
+            ctx.context, wg_id=op.wg_id, org_id=op.org_id, task_id=op.task_id, own=reach == "task", found=found
+        )
+    except ReadRefused as refused:
+        raise OperationFailed("hub_unreachable", message=refused.message, retryable=True) from None
 
 
 async def drop_todo(ctx: OperationContext) -> dict[str, Any]:
@@ -227,7 +243,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "milestone.show": milestone_answer,
     "milestone.link_pr": milestone_answer,
     "milestone.link_task": milestone_answer,
-    "task.todo_list": todo_answer,
+    "task.todo_list": todos_answer,
     "task.todo_add": todo_answer,
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,

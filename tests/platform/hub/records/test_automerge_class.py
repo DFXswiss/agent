@@ -138,7 +138,9 @@ def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, state:
     switches, first, listed = FIRST_READ[state]
     given = params() if cls is None else params(automerge_class=cls)
     facts = review_records.RecordFacts.model_validate(sent(given, CLASS_HUB))
+    lane = (True, "model-a", "model-a")  # the reviewing session ran the model the record names
     rows = {first: listed, review_records.PULL_HELD: (HEAD, True, False), store.REVIEW_RECORDED: None}
+    rows[review_records.RAN] = lane
     answers, connection = connected(rows)
     decision = review_records.decide(
         connection,
@@ -156,7 +158,7 @@ def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, state:
     assert decision.record is not None
     assert (decision.reason, decision.record.automerge_class) == (None, cls)
     store.check(decision.record)
-    assert answers.statements() == [first, review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert answers.statements() == [first, review_records.PULL_HELD, store.REVIEW_RECORDED, review_records.RAN]
     written = store._record_params(decision.record, RECORD_ID, {"merge_blocker": 0, "task_todo": 0, "hint": 1})
     assert written[review_record.CLASS] == cls
 

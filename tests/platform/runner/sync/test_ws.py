@@ -215,7 +215,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "github.release_review,github.person_act,wait.self_pull,mac.refusal,loki.pending,"
                 "subscriptions.addresses,program.sessions,start.confirmed,"
                 "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
-                "subscriptions.own_words,child.refusal,"
+                "subscriptions.own_words,child.refusal,ci.central_build,ci.placed_check,ci.measuring,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
                 "central.revocation"
             ]

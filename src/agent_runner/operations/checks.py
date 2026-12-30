@@ -233,6 +233,17 @@ _TOOL_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
 _RUN_ID_RE = re.compile(r"tr-[0-9a-f]{12}")
 
 
+def _pull_request(value: object) -> bool:
+    """`subagent.request` `pull_request`: the pull request a Review 1 is for (ADR-4487). It names a fact for the hub and
+    lets nobody read or write the repository, so the workgroup's list (step 3) does not judge it."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"repo", "number"}
+        and REPO(value["repo"])
+        and _number(value["number"])
+    )
+
+
 def _evidence(value: object) -> bool:
     """`review.verdict` `evidence`: at most 50 `{kind, ref}` (one message, ADR-094 section 4)."""
     return (
@@ -259,6 +270,8 @@ def _findings(value: object) -> bool:
 
 FINDING_CLASSES = frozenset({"merge_blocker", "task_todo", "hint"})
 FINDING_HARMS = frozenset({"build", "regression", "security", "data", "money", "rule", "false_rule"})
+FINDING_TEXT: Rule = _text(1, 300)
+"""The words of a finding, those of the to-do it becomes; they stay sealed in the parameters (`review_record.field`)."""
 RECORD_FINDINGS = 100
 """`contracts/ops/objects.json#/$defs/review_record` (pull request records): the form of the findings; the hub refuses
 more than 50 with its own reason (`findings_limit`), as every other rule of a record (check H3f)."""
@@ -274,11 +287,12 @@ def _finding(item: object) -> bool:
     return (
         isinstance(item, dict)
         and "class" in item
-        and set(item) <= {"class", "harm", "reopens"}
+        and set(item) <= {"class", "harm", "reopens", "text"}
         and isinstance(item["class"], str)
         and item["class"] in FINDING_CLASSES
         and ("harm" not in item or (isinstance(item["harm"], str) and item["harm"] in FINDING_HARMS))
         and ("reopens" not in item or _id(item["reopens"]))
+        and ("text" not in item or FINDING_TEXT(item["text"]))
     )
 
 
@@ -743,6 +757,7 @@ TYPES: Mapping[str, TypeRules] = {
             "model_id": MODEL,
             "github_identity": UUID,
             "profile": PROFILE,
+            "pull_request": _pull_request,
         },
         ("purpose", "prompt"),
     ),

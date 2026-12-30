@@ -928,6 +928,7 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     monkeypatch.setattr(measure, "server", no_server)
     monkeypatch.setattr(measure, "run_test", run_test)
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b", "GET /c"})
+    monkeypatch.setattr(measure.times, "lasts", lambda row, now: True)  # the value of production is young
     assert measure.main(["--volume", "--file", str(file)]) == code
     assert ran == [([str(measure.VOLUME)], measure.VOLUME_OPTIONS)]
     assert file.read_text("utf-8") == f"{HEADER}GET /a,120.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,300.0,{OLD},\n"
@@ -1013,7 +1014,8 @@ def test_the_lines_of_the_volume_scenes_fed_again_give_the_rows_the_run_entered(
     assert volume == f"{values}GET /a,250.0,{NEW}\n"
     assert again.with_name(measure.times.VOLUME_VALUES).read_text("utf-8") == volume
     small = io.StringIO(request("2026-12-24T13:00:00.000Z", "/a", "3.0"))
-    assert measure.times.main(["--keep-production", "--file", str(again)], small) == 0
+    night = datetime(2026, 12, 24, 13, tzinfo=UTC)
+    assert measure.times.main(["--keep-production", "--file", str(again)], small, night) == 0
     assert again.read_text("utf-8") == entered
     assert "volume value kept: GET /a: 250.0 ms, test VM 3.0 ms" in capsys.readouterr().out
 

@@ -1559,14 +1559,19 @@ agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges
 
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
+Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
+The cores in all are at least 16, those of the largest VM a run may need.
+While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
+agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
+agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
@@ -1757,8 +1762,11 @@ one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
 `task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
 a done or dropped one again.
-`done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
-`head`); the list is for members of the task's organization.
+`done` takes a pull request of the task, or a merged one of another task in the repository the to-do came from, at the
+head the hub knows (else `hub_refused` with `reason` `pull` or `head`); the list is for members of the task's
+organization.
+Every to-do comes with its `text`: `text_state` `available` its own words, `review_summary` the whole summary of the
+review it came from (`finding_position` counts its finding there), else a sentence that says why there are none.
 
 ```sh
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>

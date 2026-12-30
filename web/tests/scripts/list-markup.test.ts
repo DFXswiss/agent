@@ -794,10 +794,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
   'src/ui/screens/repos/MeasuringScreen.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful) and what the ' +
-      'last start gave for each of them (ADR-2852)',
+      'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful), what the ' +
+      'last start gave for each of them, and the fields of the four bounds of the setting (BOUND_NAMES, ADR-2852)',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

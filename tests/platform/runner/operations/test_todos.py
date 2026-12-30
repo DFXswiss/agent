@@ -6,15 +6,22 @@ that takes it and fails while the hub answers open to-dos."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_runner.operations import register
 from agent_runner.operations.executors import EXECUTORS, TODO_MESSAGES
+from agent_runner.orgs.db import session as store_session
+from agent_runner.queries import todo_words, todos
+from agent_runner.queries.device_api import HUB_INVALID, HUB_UNAVAILABLE
+from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..reconcile.rig import Rig
-from .kit import run, setup
+from ..reconcile.rig import DEVICE, Rig, pid, seal
+from .kit import ORG, TASK, WG, run, setup
 
 TODO = "01930000-0000-7000-8000-0000000000dd"
 HEAD = "a" * 40
@@ -61,6 +68,217 @@ def test_the_clear_field_of_each_type_and_the_hubs_answer(
         assert (op.state, op.result) == ("succeeded", answer)
 
     run(rig, body)
+
+
+VERDICT = "01930000-0000-7000-8000-0000000000d1"
+ELSEWHERE = "01930000-0000-7000-8000-0000000000d2"
+RECORD = "01930000-0000-7000-8000-0000000000d3"
+ORDERED = "01930000-0000-7000-8000-0000000000d4"
+OTHER = "01930000-0000-7000-8000-0000000000d5"
+FOREIGN = "01930000-0000-7000-8000-0000000000d6"
+
+
+def _todo(position: int, origin: str, **fields: Any) -> dict[str, Any]:
+    return {**SHOWN, "id": f"01930000-0000-7000-8000-{position:012d}", "position": position, "origin": origin, **fields}
+
+
+def _review(position: int, finding: int, record: str) -> dict[str, Any]:
+    pull = {"repo": "example-org/example-repo", "number": 42}
+    return _todo(position, "review", record_id=record, finding_position=finding, pull=pull)
+
+
+def _sealed(
+    env: Any, seq: int, ref: str, kind: str, body: dict[str, Any], *, author: str = DEVICE, **seals: Any
+) -> str:
+    """An event of the session's task, published at the hub; its ID."""
+    event = seal(env.world.orgs[ORG], author, kind, label=f"{ref}/{seq}", body=body, ref=ref, task=TASK, **seals)
+    env.world.add_event(WG, seq, event)
+    return str(event["header"]["id"])
+
+
+def _params(env: Any, seq: int, ref: str, op_type: str, params: dict[str, Any]) -> str:
+    return _sealed(env, seq, ref, "operation.params", {"operation_id": ref, "type": op_type, "params": params})
+
+
+def _texts(op: Any) -> list[tuple[str, str]]:
+    return [(todo["text"], todo["text_state"]) for todo in op.result["todos"]]
+
+
+def test_a_list_carries_the_text_of_every_todo_and_never_null(rig: Rig) -> None:
+    """Each origin: a session's, a person's and an order's to-do, a review's with the words of its finding and with
+    none (the verdict's summary), one whose verdict stands in another workgroup, one the hub names no verdict for, and
+    one without an event. The hub is asked with `texts`, and `review_texts` does not reach the session."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        kit_.pipeline.env.desired = {"limits": {"api": register.TODO_TEXTS_API}}
+        session, person, gone = _todo(1, "session"), _todo(2, "person"), _todo(8, "session")
+        ordered = _todo(3, "order")
+        _params(env, 101, session["id"], "task.todo_add", {"text": "A session's."})
+        _sealed(env, 102, person["id"], "task.todo", {"text": "A person's."}, author="alice")
+        named = _sealed(env, 103, ordered["id"], "task.todo", {"text": "The order's."}, author="alice")
+        _sealed(env, 104, ordered["id"], "task.todo", {"text": "Later."}, author="alice")
+        ordered |= {"text_event_id": named, "created_by": pid("alice")}
+        findings = [{"class": "task_todo", "text": "The empty list has no test."}, {"class": "task_todo"}]
+        verdict = {"number": 42, "summary": "Two to-dos.", "record": {"findings": findings}}
+        _params(env, 105, VERDICT, "review.verdict", verdict)
+        reviews = [_review(4, 1, RECORD), _review(5, 2, RECORD), _review(6, 1, OTHER), _review(7, 1, ORDERED)]
+        place = {"operation_id": VERDICT, "wg_id": WG, "task_id": TASK}
+        texts = {RECORD: place, OTHER: {**place, "operation_id": ELSEWHERE, "wg_id": FOREIGN}}
+        listed = [session, person, ordered, *reviews, gone]
+        answer = {"todos": listed, "next_after": 8, "open_todos": 8, "review_texts": texts}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert kit_.hub.requests[0]["task_todo"] == {"texts": True}
+        assert op.state == "succeeded", op
+        assert _texts(op) == [
+            ("A session's.", "available"),
+            ("A person's.", "available"),
+            ("The order's.", "available"),
+            ("The empty list has no test.", "available"),
+            ("Two to-dos.", "review_summary"),
+            (todo_words.SENTENCES["unreadable"], "unreadable"),
+            (todo_words.SENTENCES["none"], "none"),
+            (todo_words.SENTENCES["none"], "none"),
+        ]
+        assert op.result is not None
+        assert (set(op.result), op.result["next_after"]) == ({"todos", "next_after", "open_todos"}, 8)
+
+    run(rig, body)
+
+
+def test_the_newest_event_counts_also_on_a_later_page(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The events of one to-do fill more than one page: each page is read, and the newest words are shown."""
+    monkeypatch.setattr(todos, "EVENTS", 2)
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        todo = _todo(1, "person")
+        for seq, text in enumerate(("One.", "Two.", "Three.", "Four.", "Five."), start=101):
+            _sealed(env, seq, todo["id"], "task.todo", {"text": text}, author="alice")
+        kit_.hub.decisions.append({"state": "accepted", "todo": {"todos": [todo], "next_after": None, "open_todos": 1}})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert op.state == "succeeded", op
+        assert _texts(op) == [("Five.", "available")]
+
+    run(rig, body)
+
+
+def test_a_session_that_reads_only_its_task_gets_no_words_of_another_one(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sid = await kit_.session()
+        profile = {"name": "own", "operations": ["task.todo_list"], "reads": "task"}
+        async with store_session(env.pool) as conn:
+            await conn.execute(
+                "INSERT INTO runner.profile_state (id, section, received_at) VALUES (1, %s, now())"
+                " ON CONFLICT (id) DO UPDATE SET section = EXCLUDED.section",
+                (Jsonb({"api": 1, "sessions": {sid: profile}, "workgroups": {WG: {}}}),),
+            )
+        own = _todo(1, "session")
+        _params(env, 101, own["id"], "task.todo_add", {"text": "Its own."})
+        texts = {RECORD: {"operation_id": VERDICT, "wg_id": WG, "task_id": FOREIGN}}
+        answer = {"todos": [own, _review(2, 1, RECORD)], "next_after": None, "open_todos": 2, "review_texts": texts}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(sid, "task.todo_list", {})
+        assert op.state == "succeeded", op
+        assert _texts(op) == [("Its own.", "available"), (todo_words.SENTENCES["unreadable"], "unreadable")]
+
+    run(rig, body)
+
+
+def test_a_text_that_does_not_open_is_locked(rig: Rig) -> None:
+    """An event sealed with a key this device does not hold: the to-do says so, the rest of the list is as always."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sealed, own = _todo(1, "person"), _todo(2, "person")
+        _sealed(env, 101, sealed["id"], "task.todo", {"text": "Hidden."}, author="alice", key=b"k" * 32)
+        _sealed(env, 102, own["id"], "task.todo", {"text": "Readable."}, author="alice")
+        answer = {"todos": [sealed, own], "next_after": None, "open_todos": 2}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert op.state == "succeeded", op
+        assert _texts(op) == [(todo_words.SENTENCES["locked"], "locked"), ("Readable.", "available")]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("served", "message"),
+    [
+        (HubRefusal(503, "unavailable"), HUB_UNAVAILABLE.message),
+        (HubTransportError("connect"), HUB_UNAVAILABLE.message),
+        ({"unknown": 1}, HUB_INVALID.message),
+        ({"events": [], "more": True}, HUB_INVALID.message),
+        (None, HUB_UNAVAILABLE.message),
+    ],
+    ids=["refused", "unreachable", "invalid", "more-without-an-event", "no-link"],
+)
+def test_a_failed_fetch_fails_the_list_and_never_reads_as_a_missing_text(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, served: Any, message: str
+) -> None:
+    """The hub refuses the event, cannot be reached, answers out of contract, or the device has no link (None): the
+    operation fails `hub_unreachable` and may be asked again."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        original = env.hub.route
+
+        def route(method: str, target: str, payload: Any) -> Any:
+            if not target.startswith("/v1/device/pull"):
+                return original(method, target, payload)
+            if isinstance(served, Exception):
+                raise served
+            return 200, served
+
+        env.hub.route = route
+        if served is None:
+            monkeypatch.setattr(todos, "runtime", lambda _context: None)
+        answer = {"todos": [_todo(1, "person")], "next_after": None, "open_todos": 1}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert (op.state, op.error_code) == ("failed", "hub_unreachable")
+        assert (op.answer or {}).get("error", {}).get("message") == message
+
+    run(rig, body)
+
+
+def test_an_older_guest_gets_the_list_without_the_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guest before `TODO_TEXTS` checks its answers against contracts without `text` and `text_state` and would refuse
+    the whole list: `answer_for` leaves both out for it, and every other answer stays as it is."""
+    changes = {"vm-old": [], "vm-new": [guest_features.TODO_TEXTS.name]}
+
+    async def current_guest(_db: Any, vm_id: str, version: Any = guest_features.CURRENT) -> bool:
+        return version != guest_features.TODO_TEXTS or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    result = {"todos": [{**SHOWN, "text": "Words.", "text_state": "available"}], "next_after": None, "open_todos": 1}
+    answer = {"operation_id": TODO, "status": "succeeded", "result": result}
+    nothing: Any = None
+    older = asyncio.run(guest_features.answer_for(nothing, "vm-old", answer, "task.todo_list"))
+    assert older == {**answer, "result": {**result, "todos": [SHOWN]}}
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", answer, "task.todo_list")) == answer
+    for other in ({"status": "pending"}, {"status": "succeeded", "result": {"todo": SHOWN, "open_todos": 1}}):
+        assert guest_features.without_todo_texts(other) == other
+
+
+def test_an_older_hub_is_not_asked_for_the_verdicts() -> None:
+    older = {"limits": {"api": register.TODO_TEXTS_API - 1}}
+    assert not register.hub_names_texts(older)
+    assert register.hub_names_texts({"limits": {"api": register.TODO_TEXTS_API}})
+    assert register.todo_fields("task.todo_list", {"after": 5}, complete=True) == {"task_todo": {"after": 5}}
+    assert register.todo_fields("task.todo_add", {"text": "x"}, complete=True, texts=True) == {"task_todo": {}}
+
+
+def test_a_long_page_ends_at_its_last_whole_todo_and_the_next_one_goes_on_there() -> None:
+    long = [_todo(position, "review") | {"text": "x" * 4000} for position in range(1, 51)]
+    first, following = todos.page(long, None)
+    assert 1 < len(first) < 50
+    assert following == first[-1]["position"]
+    assert todos.page(long[:3], 3) == (long[:3], 3)
+    huge = [_todo(1, "review") | {"text": "x" * todos.PAGE_BYTES}, _todo(2, "review")]
+    assert todos.page(huge, None) == (huge[:1], 1)
 
 
 @pytest.mark.parametrize(

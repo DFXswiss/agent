@@ -12,7 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { OLDER, OLDEST, RUN, runPage, runRow, TASK } from '../core/measuring/answers';
+import { OLDER, OLDEST, RUN, runPage, runRow, SETTING, TASK } from '../core/measuring/answers';
 import { type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { entry } from './ticketing-kit';
@@ -110,6 +110,9 @@ describe('the page of the measuring runs', () => {
       'https://github.com/dfxswiss/front-api/pull/141',
     );
     expect(screen.getByTestId('measuring.setting')).toHaveTextContent('30% of the VM memory');
+    expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
+      'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 16).',
+    );
     expect(within(screen.getByTestId('measuring.setting')).getByRole('link')).toHaveAttribute(
       'href',
       `/o/${t.org}/t/${TASK}`,
@@ -254,7 +257,7 @@ describe('the page of the measuring runs', () => {
 
   it('starts nothing before the setting names a task, and an administrator names it', async () => {
     const { t, answer } = await open(runPage([], { setting: null }));
-    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => body);
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => ({ ...SETTING, ...(body as object) }));
     expect(await screen.findByTestId('measuring.setting.none')).toBeInTheDocument();
     for (const button of [screen.getByTestId('measuring.start.all'), ...screen.getAllByTestId('measuring.start')])
       expect(button).toBeDisabled();
@@ -270,12 +273,65 @@ describe('the page of the measuring runs', () => {
       expect(confirm).toBeDisabled();
     }
     type('free', '40');
+    // a first setting begins with the bounds the hub has by itself, and no bound opens a whole device
+    for (const [bound, first, under, over] of [
+      ['device_vms', '2', '0', '5'],
+      ['device_cores', '4', '0', '7'],
+      ['total_vms', '8', '0', '33'],
+      ['total_cores', '24', '15', '65'],
+    ] as const) {
+      expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
+      for (const value of [over, under, '']) {
+        type(bound, value);
+        expect(confirm).toBeDisabled();
+      }
+      type(bound, first);
+      expect(confirm).toBeEnabled();
+    }
+    expect(screen.getByLabelText('Cores of the test VMs in all (16 to 64)')).toHaveValue('24');
+    type('total_vms', '3');
     // what it costs stands in the dialog, not behind a symbol
     expect(screen.getByTestId('measuring.setting.dialog')).toHaveTextContent('are billed to this task');
     answer.now = runPage([]);
     fireEvent.click(confirm);
     expect(await screen.findByTestId('measuring.setting')).toBeInTheDocument();
-    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK, free_percent: 40 }]]);
+    expect(writes(t)).toEqual([
+      ['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK, free_percent: 40, total_vms: 3 }],
+    ]);
+  });
+
+  it('sends no number of a dialog nobody changed, also one that was changed back', async () => {
+    const { t } = await open(runPage([]));
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, () => SETTING);
+    fireEvent.click(await screen.findByTestId('measuring.setting.edit'));
+    const cores = screen.getByTestId('measuring.setting.dialog.total_cores');
+    for (const value of ['32', '16']) fireEvent.change(cores, { target: { value } });
+    fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('measuring.setting.dialog')).toBeNull());
+    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK }]]);
+  });
+
+  it('sends only the changed number and shows the setting the hub answers', async () => {
+    const { t, answer } = await open(runPage([]));
+    fireEvent.click(await screen.findByTestId('measuring.setting.edit'));
+    // meanwhile somebody else changes two other numbers, and the page reads them below the open dialog
+    const theirs = { ...SETTING, free_percent: 50, device_vms: 3 };
+    answer.now = runPage([], { setting: theirs });
+    again();
+    await waitFor(() => expect(screen.getByTestId('measuring.setting')).toHaveTextContent('50% of the VM memory'));
+    // and a third one, which only the answer of the hub names: the read after the change fails
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => {
+      answer.now = null;
+      return { ...theirs, total_cores: 32, ...(body as object) };
+    });
+    fireEvent.change(screen.getByTestId('measuring.setting.dialog.total_vms'), { target: { value: '4' } });
+    fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
+    expect(await screen.findByTestId('measuring.failed')).toBeInTheDocument();
+    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK, total_vms: 4 }]]);
+    expect(screen.getByTestId('measuring.setting')).toHaveTextContent('50% of the VM memory');
+    expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
+      'Test VMs at the same time, at most: 3 per device (cores: 2), 4 in all (cores: 32).',
+    );
   });
 
   it('says that the organization has no such task, and names another refusal as the error catalog does', async () => {

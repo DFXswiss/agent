@@ -500,6 +500,23 @@
         "profile": {
           "$ref": "../common.json#/$defs/agent_profile_name",
           "description": "the rights profile the child is started with (ADR-094 section 1): within the requesting session's rights, else rights_denied; default: the child has the requesting session's rights"
+        },
+        "pull_request": {
+          "type": "object",
+          "description": "for a Review 1 (profile review, no model_id): the pull request it reviews (ADR-4487); the child runs on the agent program of the session that pushed to it last; default: the task's session that pushed last",
+          "properties": {
+            "repo": {
+              "$ref": "#/$defs/repo"
+            },
+            "number": {
+              "$ref": "#/$defs/number"
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -3635,7 +3652,7 @@
     },
     "task_todo": {
       "type": "object",
-      "description": "A to-do of a task (pull-request-records.md, Shapes): its text stays sealed (task.todo or the operation.params of its task.todo_add, ref = id); pull is the pull request a review to-do came from, done the pull request and head that did it with the session or person that marked it (null unless done), dropped_by the person that dropped it",
+      "description": "A to-do of a task (pull-request-records.md, Shapes): its text stays sealed for the hub (task.todo or the operation.params of its task.todo_add, ref = id; for a review to-do the operation.params of the review.verdict the hub names in review_texts); pull is the pull request a review to-do came from, done the pull request and head that did it with the session or person that marked it (null unless done), dropped_by the person that dropped it",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -3819,6 +3836,23 @@
               "type": "null"
             }
           ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "The words of the to-do, or a sentence that says why they cannot be shown, by text_state. Only the runner writes it, into the result of task.todo_list; the hub never answers it"
+        },
+        "text_state": {
+          "type": "string",
+          "enum": [
+            "available",
+            "review_summary",
+            "locked",
+            "unreadable",
+            "none"
+          ],
+          "description": "What text holds: the to-do's own words (available), the whole summary of the review whose finding names no words of its own (review_summary), or the sentence why there are none - the device holds no key or the event does not open (locked), the event belongs to a workgroup or task the session does not read (unreadable), there is no readable event with the words (none). With text only"
         }
       },
       "required": [
@@ -3868,7 +3902,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names the session's task and that head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names that head; the pull request is one of the session's task, or a merged one of another task in the repository of the to-do's pull request of origin (any of these repositories for a to-do without one)",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -3904,9 +3938,37 @@
       ],
       "additionalProperties": false
     },
+    "todo_review_texts": {
+      "type": "object",
+      "description": "Where the words of the review to-dos of a page stand, by the ID of their review record (record_id): the review.verdict that gave the record, whose sealed operation.params (ref = operation_id) hold them, with its workgroup and task. No entry for a record whose verdict the hub does not find",
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "task_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "operation_id",
+          "wg_id",
+          "task_id"
+        ],
+        "additionalProperties": false
+      },
+      "maxProperties": 50
+    },
     "result_task_todo_list": {
       "type": "object",
-      "description": "a page of the task's to-dos by position (at most 50), the cursor of the next page (null at the end) and the task's count of open to-dos",
+      "description": "a page of the task's to-dos by position (at most 50, fewer when their texts are long), each with its text and text_state from a runner that opens them, the cursor of the next page (null at the end) and the task's count of open to-dos",
       "properties": {
         "todos": {
           "type": "array",
@@ -5708,6 +5770,12 @@
               },
               "reopens": {
                 "$ref": "../common.json#/$defs/uuid"
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "the words of the finding, for a task_todo those of the to-do it becomes; they stay sealed in the parameters, the registration never names them"
               }
             },
             "required": [
