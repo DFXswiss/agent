@@ -137,6 +137,18 @@ class WorldGitHub(LinkingGitHub):
         return pulls
 
 
+@dataclass
+class Waiting:
+    """The task of an execution that waits for its VM (`Area._run`)."""
+
+    found: Check
+    world: World
+
+    def cancel(self) -> None:
+        self.found.end("cancelled", reason=self.found.cancel)
+        self.found.ended_at = self.world.now
+
+
 class World:
     """One course: the pull request, the hub, the runner, GitHub and the controller, and what the rule says of them."""
 
@@ -156,6 +168,8 @@ class World:
         self.count = 0
         self.fetched = 0
         self.faults: list[str] = []
+        self.course = ""
+        """The events so far, which a red course names."""
         self.spent: set[tuple[str, str]] = set()
         self.page: set[str] = set()
         self.noted: set[str] = set()
@@ -223,7 +237,8 @@ class World:
         self.page = set()
 
     def launch(self, found: Check) -> None:
-        """The area begins an execution (`Area._start`)."""
+        """The area begins an execution (`Area._start`), whose task waits for a VM: a cancel ends it."""
+        found.task = Waiting(found, self)  # type: ignore[assignment]
         self.link.launched.append(found.key)
         sha, name, wg = found.key.split("@")[1].split("/")[0], found.spec.name, found.owner.wg_id
         hub = self.link.hub
@@ -253,12 +268,13 @@ class World:
         return row.get("by_admin") is True and row.get("outside") is False
 
     def check(self) -> None:
-        assert self.faults == []
-        assert len(self.github.linked) == self.fetched
+        assert self.faults == [], self.course
+        assert len(self.github.linked) == self.fetched, self.course
 
     # -- events ------------------------------------------------------------------------------------------------------
 
     def step(self, name: str, share: float) -> None:
+        self.course += f"{name} {share:.2f}, "
         getattr(self, f"do_{name}")(share)
         self.github.open = [] if self.pull is None else [self.as_pull(self.pull)]
         with contextlib.suppress(Crash):
@@ -436,12 +452,12 @@ class World:
             self.check()
         hub = self.link.hub
         assert isinstance(hub, Rows)
-        assert [ident for ident in self.revoked if ident not in hub.ended and not hub.expired(ident)] == []
+        assert [ident for ident in self.revoked if ident not in hub.ended and not hub.expired(ident)] == [], self.course
         before = sum(f"/{HEAVY}" in key for key in self.link.launched)
         self.step("past", 0.52)
         self.step("tick", 0.2)
         self.check()
-        assert sum(f"/{HEAVY}" in key for key in self.link.launched) == before + 1
+        assert sum(f"/{HEAVY}" in key for key in self.link.launched) == before + 1, self.course
 
 
 @dataclass(frozen=True)
@@ -510,6 +526,7 @@ def test_no_course_of_events_runs_a_check_nobody_released(
             facts = Counter({call: n for call, n in world.counted.reads.items() if call not in TRANSFERS})
             reads[admitted].append(facts)
             if admitted:
-                assert facts - reads[False][place] == Counter()  # no fact the same course does not read without them
+                # no fact the same course does not read without them
+                assert facts - reads[False][place] == Counter(), world.course
         if admitted:
             world.settle()

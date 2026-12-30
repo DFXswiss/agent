@@ -441,23 +441,30 @@ def test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordina
     """KONZEPT E-93, Reviews of #4463: the same polls read the same facts at GitHub with the start and without it, and
     on a followed head the code of the check is fetched exactly as often as for an ordinary start. At `4fd86805` the
     start of an unlabelled draft read the definition; at `c7e3b180` the poll fetched the code of every head ahead. A
-    draft nobody follows stays so, and the hub is told what the start waits for."""
+    draft nobody follows stays so, and the hub is told what the start waits for. A restart ends an admin's start past
+    the review rule in every case."""
     past = kind == "past review"
+    revoked = past and "restart" in case
     with_it, link = _reads(tmp_path / "with", ADMITTED[kind], case, definition, past=past)
     twin = {**ADMITTED[kind], "head_sha": "f" * 40}  # of a head the pull request does not have: it starts nothing
     without, other = _reads(tmp_path / "without", twin, case, definition, past=past)
-    assert (_facts(with_it), other.ops("start_end")) == (_facts(without), [])
+    assert _facts(with_it) == _facts(without)
+    assert [body["reason"] for body in other.ops("start_end")] == ([PULL_LEFT] if revoked else [])
     if "draft" in case:
-        assert (with_it, _started(link), link.hub.ended) == (without, [], {})
+        assert (with_it, _started(link)) == (without, [])
+        assert {ident: end[:2] for ident, end in link.hub.ended.items()} == (
+            {OTHER: ("refused", PULL_LEFT)} if revoked else {}
+        )
         assert set(link.hub.waiting) == {(OTHER, "head_not_synced")}
-        assert len(link.hub.waiting) == (2 if "restart" in case else 1)  # said once by each controller
+        # said once by each controller that waits for it
+        assert len(link.hub.waiting) == (2 if "restart" in case and not past else 1)
         return
     ordinary, usual = _reads(tmp_path / "ordinary", ORDINARY[kind], case, definition, past=False, added=False)
     assert _transfers(with_it) == _transfers(ordinary)
     assert link.hub.ended[OTHER][:2] == usual.hub.ended[START][:2]
     if kind == "outside, a rerun":
         assert link.hub.ended[OTHER][:2] == ("refused", "unknown_check")  # no heavy check for the first time
-    elif past and "restart" in case:
+    elif revoked:
         assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])  # the restart ended what waited for room
     else:
         assert link.hub.ended[OTHER][0] == "taken"
