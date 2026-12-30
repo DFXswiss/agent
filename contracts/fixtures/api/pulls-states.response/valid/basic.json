@@ -1,0 +1,31 @@
+{
+  "pulls": [
+    {
+      "id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "repo": "example-org/site",
+      "number": 7,
+      "title": "Fix the footer",
+      "author": "someone",
+      "state": "open",
+      "draft": false,
+      "base": "main",
+      "head": "fix-footer",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mergeable": "clean",
+      "mergeable_current": true,
+      "ci": "success",
+      "review1": { "result": "no_defect", "on_head": true },
+      "review2": { "result": null, "on_head": false },
+      "read_at": "2026-12-30T12:00:00.000Z",
+      "task": null,
+      "task_hidden": false,
+      "display_only": true
+    }
+  ],
+  "repos": [
+    { "repo": "example-org/app", "reader": "ok", "read_error": null, "read_at": "2026-12-30T12:00:00.000Z" },
+    { "repo": "example-org/site", "reader": "ok", "read_error": null, "read_at": "2026-12-30T12:00:00.000Z" }
+  ],
+  "next": "01890a5d-ac96-774b-bcce-b302099a8057",
+  "more": true
+}

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-states.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/states response",
+  "description": "One page of at most 100 open pull requests the hub keeps of the organization, those of the core repositories and those of every other repository of a GitHub owner with an active webhook into the hub, each as the hub stored it: GitHub's state, the merge state (mergeable null: not computed yet; mergeable_current false: not of the present head and base), the CI of the head and the result of both reviews. A page is in the order of repository and number, more says a further page exists and next is the ID to pass as after for it. display_only is true for a pull request the platform only shows and starts no action on, because its repository is no core repository. task is the responsible task, only one in a workgroup the caller reads (task_hidden: a responsible task of another workgroup). repos stands on the first page alone and is empty on every later one: each repository with the state of the hub's reader, the read error and the time of the last read; a repository outside the core repositories that the hub cannot read is named to an admin of the organization only.",
+  "type": "object",
+  "properties": {
+    "pulls": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "$ref": "../common.json#/$defs/uuid" },
+          "repo": { "$ref": "#/$defs/repo" },
+          "number": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "author": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+          "state": { "type": "string", "const": "open" },
+          "draft": { "type": "boolean" },
+          "base": { "type": "string" },
+          "head": { "type": "string" },
+          "head_sha": { "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
+          "mergeable": { "enum": ["clean", "conflict", null] },
+          "mergeable_current": { "type": "boolean" },
+          "ci": { "enum": ["success", "failure", "pending", "none"] },
+          "review1": { "$ref": "#/$defs/review" },
+          "review2": { "$ref": "#/$defs/review" },
+          "read_at": { "$ref": "#/$defs/time" },
+          "task": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "$ref": "../common.json#/$defs/uuid" },
+                  "number": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] }
+                },
+                "required": ["id", "number"],
+                "additionalProperties": false
+              },
+              { "type": "null" }
+            ]
+          },
+          "task_hidden": { "type": "boolean" },
+          "display_only": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "title",
+          "author",
+          "state",
+          "draft",
+          "base",
+          "head",
+          "head_sha",
+          "mergeable",
+          "mergeable_current",
+          "ci",
+          "review1",
+          "review2",
+          "read_at",
+          "task",
+          "task_hidden",
+          "display_only"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "repos": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": { "$ref": "#/$defs/repo" },
+          "reader": { "enum": ["ok", "throttled", "not_configured"] },
+          "read_error": { "enum": ["not_installed", "forbidden", "alias_unmapped", null] },
+          "read_at": { "$ref": "#/$defs/time" }
+        },
+        "required": ["repo", "reader", "read_error", "read_at"],
+        "additionalProperties": false
+      }
+    },
+    "next": { "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }] },
+    "more": { "type": "boolean" }
+  },
+  "required": ["pulls", "repos", "next", "more"],
+  "additionalProperties": false,
+  "$defs": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "time": { "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }] },
+    "review": {
+      "type": "object",
+      "properties": {
+        "result": { "enum": ["no_defect", "defects", null] },
+        "on_head": { "type": "boolean" }
+      },
+      "required": ["result", "on_head"],
+      "additionalProperties": false
+    }
+  }
+}
