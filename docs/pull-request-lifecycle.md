@@ -117,6 +117,7 @@ The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-aut
 In DFXswiss/agent that Ready follows the light checks, since it also needs their green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9); elsewhere the light checks can start with it.
 While the hub merges by itself, an admin's draft needs no class for that, and no other draft leaves draft by the hub's own decision ([The hub merges by itself](#the-hub-merges-by-itself)).
 Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
+Where Review 2 follows the merge (ADR-1153), a clean Review 1 alone is enough for each of these Ready steps.
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
@@ -300,6 +301,7 @@ The review follows item 4:
    The author does not mark Ready when the guard performs either leave-draft.
 5. Then the guard's leave-draft step (`isDraft=false`): the ordinary case when lifecycle reconciliation and `auto_ready` are both enabled, or the write-collaborator restore above when lifecycle reconciliation is enabled.
    Otherwise - and in every repository whose guard does not run, DFXswiss/agent included, also where `auto_ready` is set - the authoring session takes the step itself with `github.update_pull_request` and `draft` false once both reviews name exactly the head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); no person has to click Ready.
+   Where Review 2 follows the merge (ADR-1153), a clean Review 1 of exactly the head is enough for that step.
 
 `agent allow --action pr-ready` only checks task state when spine is attached; it is not itself the leave-draft verdict.
 Leaving draft is **Ready for review**, not pull-request completion.
