@@ -132,14 +132,15 @@ WHERE p.org_id = %(org)s AND (p.repo_id <> %(repo)s) = %(others)s
 """Two review records of three findings and two review comments per head: `HEADS` heads of every pull request of the
 other repositories (`others` true), `BUSY_HEADS` of the measured one (`others` false)."""
 LANES = """
-INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at, ended_at,
-  first_working_at, model_id)
-SELECT {v7}, s.task_id, s.org_id, s.wg_id, s.owner_id, p.id, 1, CASE WHEN c %% 2 = 0 THEN 'failed' ELSE 'stopped' END,
-  %(now)s, %(now)s, CASE WHEN c %% 2 = 1 THEN %(now)s::timestamptz END, CASE WHEN c %% 2 = 1 THEN 'model-b' END
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, agent_path, state,
+  created_at, active_at, ended_at, first_working_at, model_id)
+SELECT {v7}, p.task, s.org_id, s.wg_id, s.owner_id, p.id, 1, c::text,
+  CASE WHEN c %% 2 = 0 THEN 'failed' ELSE 'stopped' END, %(now)s, %(now)s, %(now)s,
+  CASE WHEN c %% 2 = 1 THEN %(now)s::timestamptz END, CASE WHEN c %% 2 = 1 THEN 'model-b' END
 FROM hub.session s CROSS JOIN ({parents}) p CROSS JOIN generate_series(1, %(children)s) c
 WHERE s.id = %(session)s
 """
-"""Direct children of `parents`, copies of the measured session's owner and task."""
+"""Direct children of `parents`, in the task of each, with the owner of the measured session."""
 SEEDED = (
     "hub.session",
     "hub.core_repo",
@@ -223,13 +224,16 @@ def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
     return repo
 
 
-def _lanes(owner: psycopg.Connection[Any], ops: Ops, session: str, children: int) -> None:
-    """The sessions (module docstring); the measured session itself reported `model-a`."""
+def _lanes(owner: psycopg.Connection[Any], database: HubDatabase, ops: Ops, session: str, children: int) -> None:
+    """The sessions (module docstring); the measured session itself reported `model-a`. The superuser writes the
+    children as rows alone, because the triggers of a session's insertion take minutes for so many."""
     params = {"now": ops.hub.clock(), "session": session}
-    strangers = LANES.format(v7=V7, parents=f"SELECT {V7} AS id FROM generate_series(1, {PARENTS})")
-    owner.execute(strangers, {**params, "children": CHILDREN})
-    own = LANES.format(v7=V7, parents="SELECT %(session)s::uuid AS id")
-    owner.execute(own, {**params, "children": children})
+    strangers = LANES.format(v7=V7, parents=f"SELECT {V7} AS id, {V7} AS task FROM generate_series(1, {PARENTS})")
+    own = LANES.format(v7=V7, parents="SELECT id, task_id AS task FROM hub.session WHERE id = %(session)s")
+    with database.admin(autocommit=False) as admin:
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(strangers, {**params, "children": CHILDREN})
+        admin.execute(own, {**params, "children": children})
     owner.execute(
         "UPDATE hub.session SET model_id = 'model-a', first_working_at = %(now)s WHERE id = %(session)s", params
     )
@@ -257,7 +261,7 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     monkeypatch.setattr(flow, "chains", lambda entries=None: {REPO: Chain.of(["develop", "staging", "main"])})
     task, session = ops.session()
     repo = _seed(owner, ops, task)
-    _lanes(owner, ops, session, children)
+    _lanes(owner, migrated_db, ops, session, children)
     linked(ops, task, session, repo, ENDED)  # the record decides the review of #7 (`reviews.recorded`)
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured: one accepted record on a head of its own, and one clean Review 1 on a clean head of
