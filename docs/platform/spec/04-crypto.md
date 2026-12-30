@@ -2378,6 +2378,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 section 13, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person; never a title or a text
   - Purpose: the lists, figures and chart of that page, which reads the stored values
+- Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests (ADR-4518, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
+  per repository its name, GitHub ID, visibility, default branch, why it cannot be read and the times of its reads, and per organization the last delivery taken over;
+  per pull request its number, title, author, labels, state, branches, head commit, merge state, the result of its checks and reviews, the times, the ID of its responsible task, and what the page shows of it as in the row above; never the text of a comment or a review, and no code
+  - Purpose: the same lists, figures and chart for every repository of these owners; every member of the organization reads the names and titles, as those of the core repositories
 - Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
   per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
