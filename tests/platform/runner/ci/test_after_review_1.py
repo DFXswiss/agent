@@ -1,9 +1,9 @@
-"""No CI before Review 1 in the CI controller (ADR-902): no check of `.agent/ci.json` - light
-ones included - starts on a pull request before the defect-free Review 1 comment of its current head exists; the label
-`ci` does not lift that hold, a draft additionally needs `ci`, a new head needs its own Review 1 comment, and only the
-head of a release rule's pull request is not held (its commits were each reviewed in their own pull request). The
-Review 1 comment is the one the controller already detects for the heavy checks (ADR-655): the runner's record of this
-device (`review`), else the A38 guard's own count at GitHub (`AppGitHub.first_review`)."""
+"""No CI before Review 1 in the CI controller (ADR-902): no check of `.agent/ci.json` starts on a pull request before
+the defect-free Review 1 comment of its current head exists; the label `ci` does not lift that hold, a draft
+additionally needs `ci`, a new head needs its own Review 1 comment, and only the head of a release rule's pull request
+is not held (its commits were each reviewed in their own pull request). The controller finds the Review 1 comment
+(ADR-655) in the runner's record of this device (`review`), else in the A38 guard's own count at GitHub
+(`AppGitHub.first_review`)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci.controller import HELD, Controller, Head, Metrics, Run
-from agent_runner.ci.definition import HEAVY, LIGHT, Check
+from agent_runner.ci.definition import LIGHT, Check
 from agent_runner.ci.github import Commands, Order, Pull
 
 from .kit import SHA, config, config_data
@@ -82,11 +82,10 @@ def test_the_controller_reads_a_compact_and_a_spaced_review_block_alike() -> Non
     assert not _block_ok(body, NEW)
 
 
-@pytest.mark.parametrize("kind", [LIGHT, HEAVY])
-def test_the_room_wait_of_every_check_starts_at_the_review_1_finding(kind: str) -> None:
-    """`agent_ci_oldest_room_wait_seconds` (ADR-817) counts from the later of the queueing and the Review 1 finding for
-    a light check as for a heavy one: before the finding a check waits for the review, not for room."""
-    check = Check("lint", "make lint", 4, 600, kind=kind)
+def test_the_room_wait_of_a_check_starts_at_the_review_1_finding() -> None:
+    """`agent_ci_oldest_room_wait_seconds` (ADR-817) counts from the later of the queueing and the Review 1 finding:
+    before the finding a check waits for the review, not for room."""
+    check = Check("lint", "make lint", 4, 600, kind=LIGHT)
     repository = config_data_repository()
     head = Head(repository, 7, SHA, None, [Run(check, 0.0)], reviewed=True, reviewed_at=3600.0)
     assert "agent_ci_oldest_room_wait_seconds 60" in Metrics().render([head], 3660.0)

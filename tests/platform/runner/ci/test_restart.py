@@ -125,8 +125,8 @@ def _bounded(world: World) -> None:
 
 @pytest.mark.parametrize("bound", [False, True])
 def test_a_running_check_goes_on_in_its_vm(world: World, spool: Path, bound: bool) -> None:
-    """The heavy checks of 2026-12-30: 40 minutes of `agent/coverage` went with a restart. The job goes on without a
-    runner, the next one answers for the same `check_id`, joins its key and takes the result; the command ran once."""
+    """The restarts of 2026-12-30 threw away up to 40 minutes of a check. The job goes on without a runner, the next one
+    answers for the same `check_id`, joins its key and takes the result; the command ran once."""
     if bound:
         _bounded(world)
 
@@ -355,7 +355,7 @@ def test_a_check_that_waits_for_the_first_look_can_be_cancelled_and_left_again(
 @pytest.mark.parametrize("gone", ["vm", "job", "head", "claim"])
 def test_a_check_that_did_not_outlive_the_restart_ends_runner_restarted(world: World, spool: Path, gone: str) -> None:
     """The device rebooted, the VM lost the job, or a check of which nothing ran cannot start any more: the hub's
-    schedule runs `runner_restarted` again, also for a heavy check (`vm_lost` it does not)."""
+    schedule runs `runner_restarted` again without counting the run (`vm_lost` it counts)."""
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         old = _runner(world, vms.deps.db, spool)
