@@ -685,7 +685,9 @@ def insert_release(
     pull request, the release's facts and the freeze. With `act` the person's own act on GitHub, which needs no grant
     (ADR-3726). A live request of the pull request refuses (`duplicate`) - with `act` but one a cancel stopped while
     it waits for the hub's facts, which ends `cancelled` with the reason `superseded` instead (`_end_stopped`), and
-    the person's own one GitHub refused that only waits for those facts, which ends `refused` (`_end_refused`)."""
+    the person's own one GitHub refused that only waits for those facts, which ends `refused` (`_end_refused`). Where
+    those facts already prove the waiting request's merge, it ends `merged` first and no second request is inserted:
+    the rollout of that merge gets that record, an order is refused `not_open` (`_end_proven`)."""
     return _insert(
         connection,
         org=org,
@@ -1241,7 +1243,9 @@ def cancel(
     request holds its pull request: a new request for it is refused `duplicate`, but the merge a person's own account
     writes ends it `cancelled` with the reason `superseded` and takes its place (`_end_stopped`). That person's request
     carries the uncertainty on (`unconfirmed_at`): a cancel before its write only marks it as well, and
-    `agent_hub.personacts.settle` ends it `merged` by the facts or `cancelled` after the same wait (`_WRITTEN`).
+    `agent_hub.personacts.settle` ends it `merged` by the facts or `cancelled` after the same wait (`_WRITTEN`). A
+    queued request an earlier write of which may have merged - an attempt before, such as a lease taken back after its
+    worker stopped - is stopped the same way and waits from the cancel (`_tried`, `_STOP_TRIED`).
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that

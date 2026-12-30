@@ -15,7 +15,23 @@ request, an ordinary request of the same base whose holder crashed with its leas
 drives the person's own merge ordered in place of `S` (`P`, `P+c`, `Pw` of the table) through a cancel, GitHub's
 refusal of the write, the facts, the person's next own merge and the waits. Red without the repairs of #4445's Review 2
 (findings 2, 3 and 4): a base whose ordinary request crashed held `S` for ever without a writer; a cancel of `P` before
-its write ended it at once without the proof that came later; the person's next own merge was refused."""
+its write ended it at once without the proof that came later; the person's next own merge was refused.
+
+Review 2 of #4452 added the dimensions the table had left out, each with one invariant:
+
+- the order "proof before settlement": the facts of the merge reach the hub and the person approves again - an order or
+  the rollout of that merge - before any settlement ran (Part B, no settlement right after `proof`; the rollout orders
+  of `ROLLOUT_ORDERS`). Invariant: exactly one record per proven merge, for exactly the pinned head;
+- the approval's own state next to the request (`hub.release_request`: `ordered`, `void` once an approval after the
+  merge found the pull request no longer open), compared after every event of Part B;
+- a worker that crashed between GitHub's merge and its record (Part C): the lease taken back without a writer, a cancel,
+  the facts and the end of the wait. Invariant: the uncertainty ends only by the proof, the deadline or the person's next
+  order, never at once by a cancel.
+
+Where the proof comes from and for which head (the reader's row, the mirror, GitHub's answer) and that no approval works
+twice in any encoding are each driven on the real entry points by a test of their own (`test_uncertain_proofs.py`).
+The model takes every deadline, reason and state from the table, written here as literals, never from the code under
+test (finding 6)."""
 
 from __future__ import annotations
 
@@ -27,10 +43,19 @@ from uuid import uuid4
 
 import pytest
 
-from agent_hub.merging import executor, requests
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
-from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, later, merge_sha, run, state, waiting
+from tests.platform.hub.merging.test_executor_workflows import (
+    DUE_AGAIN,
+    Counted,
+    crashed,
+    later,
+    merge_sha,
+    queued,
+    run,
+    state,
+    waiting,
+)
 from tests.platform.hub.personacts.support import right
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
 from tests.platform.hub.release.support import HEAD, NUMBER, facts, overview_row, pull_facts
@@ -44,8 +69,15 @@ def orders(events: tuple[str, ...], longest: int = 3) -> list[tuple[str, ...]]:
 # --- A: the executor's request that waits for the hub's facts ---------------------------------------------------------
 
 EXECUTOR_EVENTS = ("cancel", "proof", "writer_off", "freeze", "hub_crash", "base_crash", "window")
-CONFIRM = timedelta(seconds=executor.CONFIRM_SECONDS)
-LEASE = timedelta(seconds=executor.LEASE_SECONDS)
+CONFIRM_SECONDS = 600
+"""The longest wait for the facts of a merge (the table: 10 minutes)."""
+CONFIRM = timedelta(seconds=CONFIRM_SECONDS)
+LEASE = timedelta(seconds=120)
+"""A lease of the executor (the table: 2 minutes)."""
+UNCONFIRMED = "merge_unconfirmed"
+"""The reason of a request that waits for the facts of a merge (the table)."""
+SUPERSEDED = "superseded"
+"""The reason of a request ended for the person's own merge in its place (the table)."""
 
 
 @dataclass
@@ -76,10 +108,10 @@ class Waits:
         if self.proof:
             self.end = ("merged", None)
         elif now - self.began >= CONFIRM:
-            self.end = ("cancelled", "cancelled") if self.cancel else ("failed", executor.MERGE_UNCONFIRMED)
+            self.end = ("cancelled", "cancelled") if self.cancel else ("failed", UNCONFIRMED)
 
     def row(self) -> tuple[Any, ...]:
-        found = ("queued", executor.MERGE_UNCONFIRMED) if self.end is None else self.end
+        found = ("queued", UNCONFIRMED) if self.end is None else self.end
         return (*found, 0)
 
 
@@ -139,7 +171,7 @@ class Executed:
             )
             model.base_until = until
         elif event == "window":
-            later(self.checkpoints, executor.CONFIRM_SECONDS)
+            later(self.checkpoints, CONFIRM_SECONDS)
 
     def step(self, model: Waits) -> None:
         later(self.checkpoints, DUE_AGAIN)
@@ -177,7 +209,7 @@ def test_every_order_of_events_ends_a_waiting_request_as_the_table_says(checkpoi
             hub.apply(event, model)
             hub.step(model)
             hub.compare(model, order[: done + 1])
-        later(checkpoints, executor.CONFIRM_SECONDS)  # the longest wait of the table, the writer and freeze as they are
+        later(checkpoints, CONFIRM_SECONDS)  # the longest wait of the table, the writer and freeze as they are
         for _ in range(2):
             hub.step(model)
             hub.compare(model, order)
@@ -204,7 +236,85 @@ def test_the_model_of_the_executor_part_is_the_table() -> None:
     assert (before, held.end) == (None, ("merged", None))
     plain = Waits(began)
     plain.passes(began + CONFIRM)
-    assert plain.end == ("failed", executor.MERGE_UNCONFIRMED)
+    assert plain.end == ("failed", "merge_unconfirmed")
+
+
+# --- C: an ordinary request whose worker crashed between GitHub's merge and its record --------------------------------
+
+CRASHED_EVENTS = ("cancel", "proof", "window")
+
+
+@dataclass
+class Taken:
+    """The model of the table for a request whose lease was taken back without a writer (`lease_expired`, one attempt):
+    a write of it may have merged. A cancel stops it (`S`): from then it waits for the facts up to `CONFIRM`, ends
+    `merged` with them and `cancelled` without them; it never ends at once. Without a writer and without a cancel it
+    waits for a writer, as every ordinary request does."""
+
+    stopped: datetime | None = None
+    proof: bool = False
+    end: tuple[str, str | None] | None = None
+
+    def passes(self, now: datetime) -> None:
+        if self.end is not None or self.stopped is None:
+            return
+        if self.proof:
+            self.end = ("merged", None)
+        elif now - self.stopped >= CONFIRM:
+            self.end = ("cancelled", "cancelled")
+
+    def row(self) -> tuple[Any, ...]:
+        if self.end is not None:
+            return (*self.end, 1)
+        return ("queued", "lease_expired" if self.stopped is None else UNCONFIRMED, 1)
+
+
+@pytest.mark.parametrize("first", CRASHED_EVENTS)
+def test_a_request_whose_worker_crashed_after_the_merge_ends_only_by_proof_or_deadline(
+    checkpoints: Checkpoints, first: str
+) -> None:
+    """Part C (Review 2 of #4452, finding 3): the worker crashed after GitHub merged and before it recorded that, and no
+    writer is available. The pass takes the lease back (`lease_expired`, one attempt); a cancel then only stops the
+    request, which waits for the facts like `S`. Red before: the cancel ended it `cancelled` at once, although GitHub
+    may have merged it."""
+    found = [order for order in orders(CRASHED_EVENTS) if order[0] == first]
+    assert len(found) == 1 + 2 + 2
+    off = Counted(on=False)
+    for index, order in enumerate(found):
+        hub = Executed(checkpoints, 3000 + 2 * index, writer=off)
+        hub.subject = queued(checkpoints, hub.number, hub.engine)
+        crashed(checkpoints, hub.subject)  # GitHub merged, the worker stopped before its record
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, hub.engine, off)
+        model = Taken()
+        assert state(checkpoints, hub.subject) == model.row(), order
+        for done, event in enumerate(order):
+            if event == "cancel":
+                cancel = f"{requests_path(checkpoints)}/{hub.subject}/cancel"
+                status, body = error(checkpoints.scene.writer.browser.post(cancel, json={}))
+                answer = (status, body["state"], body["reason"], body["cancel_requested"])
+                assert answer == (200, "queued", UNCONFIRMED, True), order
+                model.stopped = hub.now()
+            elif event == "proof":
+                merged_in_facts(checkpoints, hub.number, commit="e" * 40)
+                model.proof = True
+            else:
+                later(checkpoints, CONFIRM_SECONDS)
+            later(checkpoints, DUE_AGAIN)
+            run(checkpoints, hub.engine, off)
+            model.passes(hub.now())
+            assert state(checkpoints, hub.subject) == model.row(), order[: done + 1]
+        later(checkpoints, CONFIRM_SECONDS)
+        for _ in range(2):
+            later(checkpoints, DUE_AGAIN)
+            run(checkpoints, hub.engine, off)
+            model.passes(hub.now())
+            assert state(checkpoints, hub.subject) == model.row(), order
+        # the uncertainty ends only by the proof or the deadline after a cancel, never at once
+        assert (model.end is not None) == ("cancel" in order), order
+        assert merge_sha(checkpoints, hub.subject) == ("e" * 40 if model.end == ("merged", None) else None), order
+        assert (off.reads, off.calls) == ([], []), order
+        hub.clean()
 
 
 # --- B: the person's own merge in place of a stopped request ----------------------------------------------------------
@@ -296,6 +406,10 @@ class Person:
     proof: bool = False
     proven_live: bool = False
     """The facts proved the merge while a request of the person was still live."""
+    void: bool = False
+    """An approval after the merge found the pull request no longer open: the release request is `void`."""
+    recorded: bool = False
+    """The rollout of the merge recorded it on a request of its own: none before it was live at the proof."""
 
     def now(self) -> datetime:
         return cast(datetime, self.release.hub.clock())
@@ -341,26 +455,69 @@ class Person:
             release.merged_on_github()
             self.proof = True
             self.proven_live = self.proven_live or act.end is None
-        elif event == "again" and act.end is None and not self.proof:
-            self.settle()  # the page reads what the jobs worked out first, at the same time
-            act = self.acts[-1][2]
-            if act.end is not None:
-                return
-            if act.gives_way():
-                refused = act.outcome == "act_refused"
-                act.end = ("refused", act.outcome, None) if refused else ("cancelled", requests.SUPERSEDED, None)
-                self.order(act.began)  # carries the mark of the request it replaced on
-            else:
-                before = _rows(release)
-                status, _body = release.approve(
-                    *release.own(fresh=False)["conditions"],
-                    sealed=release.sealed(),
-                    signature=release.key.approve(release.text),
-                )
-                assert status != 200
-                assert _rows(release) == before
+        elif event == "again" and act.end is None:
+            self.again()
+        elif event == "rollout" and self.proof:
+            self.rollout()
         elif event == "window":
             release.hub.clock.advance(WINDOW.total_seconds())
+
+    def refused(self) -> None:
+        """An approval of the person that orders nothing: refused, and no merge request changes."""
+        release = self.release
+        before = _rows(release)
+        status, _body = release.approve(
+            *release.own(fresh=False)["conditions"],
+            sealed=release.sealed(),
+            signature=release.key.approve(release.text),
+        )
+        assert status != 200
+        assert _rows(release) == before
+
+    def again(self) -> None:
+        """The person's next own order. After the facts proved the merge and before any settlement, it finds the pull
+        request no longer open: the release request turns `void` and the waiting request ends `merged` by the facts.
+        Else the page reads what the jobs worked out first, at the same time: a request that gives way ends and the
+        new one takes its place with the mark on, any other refuses the order."""
+        if self.proof:
+            self.refused()
+            self.void = True
+            return
+        self.settle()
+        act = self.acts[-1][2]
+        if act.end is not None:
+            return
+        if not act.gives_way():
+            self.refused()
+            return
+        refused = act.outcome == "act_refused"
+        act.end = ("refused", act.outcome, None) if refused else ("cancelled", SUPERSEDED, None)
+        self.order(act.began)  # carries the mark of the request it replaced on
+
+    def rollout(self) -> None:
+        """The person's approval of the rollout of the merge the facts prove, with a new gesture, before any settlement
+        after the proof. By the table: the request that only waits for the facts (it gives way) ends `merged` and is
+        the rollout's record; one that ended without a merge leaves the record to a new request; a live one that may
+        still be written, a merged one and a void release request refuse it, writing nothing."""
+        release = self.release
+        mine, _device, act = self.acts[-1]
+        before = _rows(release)
+        status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+        after = _rows(release)
+        if self.void or (act.end is None and not act.gives_way()) or (act.end is not None and act.end[0] == "merged"):
+            assert status != 200, body
+            assert after == before
+            return
+        assert (status, body["merge_request"]["state"], body["merge_request"]["merge_sha"]) == (200, "merged", MERGED)
+        if act.end is None:  # the waiting request is the record of the merge: no second one
+            assert body["merge_request"]["id"] == mine
+            assert set(after) == set(before)
+            act.end = ("merged", None, MERGED)
+            return
+        [new] = set(after) - set(before)
+        now = self.now()
+        self.acts.append((new, "", Act(now, now, end=("merged", None, MERGED))))
+        self.recorded = True
 
     def settle(self) -> None:
         self.release.settle()
@@ -369,18 +526,21 @@ class Person:
 
     def compare(self, after: tuple[str, ...]) -> None:
         found = _rows(self.release)
-        assert found.pop(self.stopped) == ("cancelled", requests.SUPERSEDED, False, None), after
+        assert found.pop(self.stopped) == ("cancelled", SUPERSEDED, False, None), after
         assert found == {mine: act.row() for mine, _device, act in self.acts}, after
         began = self.acts[0][2].began
-        marks = self.release.desk.rows("SELECT unconfirmed_at FROM hub.merge_request WHERE person_act IS NOT NULL")
+        placed = [mine for mine, device, _act in self.acts if device]  # the rollout's own record carries no mark
+        marked = "SELECT unconfirmed_at FROM hub.merge_request WHERE id = ANY(%s::uuid[])"
+        marks = self.release.desk.rows(marked, placed)
         assert {row[0] for row in marks} == {began}, after  # every request in its place carries the first mark on
+        [(approval,)] = self.release.desk.rows("SELECT state FROM hub.release_request")
+        assert approval == ("void" if self.void else "ordered"), after  # the approval's own state next to the request
 
 
-@pytest.mark.parametrize("order", orders(PERSON_EVENTS), ids="-".join)
-def test_every_order_of_events_ends_the_persons_merge_in_place_of_a_stopped_one_as_the_table_says(
-    checkpoints: Checkpoints, order: tuple[str, ...]
-) -> None:
-    """Part B (ADR-1660 section 4, "The states of a request that may hide a merge", rows of `P`, `P+c` and `Pw`)."""
+def drive(checkpoints: Checkpoints, order: tuple[str, ...]) -> None:
+    """One order of Part B: no settlement runs right after the facts of the merge arrive (`proof`), so the event after
+    them meets the request before its settlement, as a job that runs later would (the order "proof before
+    settlement")."""
     person = Person(Release(checkpoints))
     person.stopped = _stopped(person.release)
     person.order(None)
@@ -388,7 +548,8 @@ def test_every_order_of_events_ends_the_persons_merge_in_place_of_a_stopped_one_
     person.compare(())
     for done, event in enumerate(order):
         person.apply(event)
-        person.settle()
+        if event != "proof":
+            person.settle()
         person.compare(order[: done + 1])
     person.release.hub.clock.advance((ANSWER_WITHIN + 2 * UNCLEAR).total_seconds())  # the longest wait of the table
     person.settle()
@@ -396,7 +557,36 @@ def test_every_order_of_events_ends_the_persons_merge_in_place_of_a_stopped_one_
     ended = [act.end for _mine, _device, act in person.acts]
     assert None not in ended, order  # nothing waits for ever
     merged = [end for end in ended if end is not None and end[0] == "merged"]
-    assert len(merged) == (1 if person.proven_live else 0), order  # the proven merge on one request, else on none
+    # exactly one record per proven merge, at the pinned head with its commit (`compare`), else none
+    assert len(merged) == (1 if person.proven_live or person.recorded else 0), order
+
+
+@pytest.mark.parametrize("order", orders(PERSON_EVENTS), ids="-".join)
+def test_every_order_of_events_ends_the_persons_merge_in_place_of_a_stopped_one_as_the_table_says(
+    checkpoints: Checkpoints, order: tuple[str, ...]
+) -> None:
+    """Part B (ADR-1660 section 4, "The states of a request that may hide a merge", rows of `P`, `P+c` and `Pw`)."""
+    drive(checkpoints, order)
+
+
+ROLLOUT_ORDERS = [
+    order
+    for order in orders((*PERSON_EVENTS, "rollout"))
+    if "rollout" in order and "proof" in order and order.index("proof") < order.index("rollout")
+]
+"""The orders of Part B with the rollout of the merge after its facts arrived (a rollout before them is refused like
+any approval of a merge GitHub has not made)."""
+
+
+@pytest.mark.parametrize("order", ROLLOUT_ORDERS, ids="-".join)
+def test_a_rollout_after_the_proof_records_the_merge_exactly_once(
+    checkpoints: Checkpoints, order: tuple[str, ...]
+) -> None:
+    """Part B with the rollout (Review 2 of #4452, finding 2): the facts prove the merge before the request that waits
+    for them is settled, and the person approves the rollout of that merge. Red before: the rollout inserted a `merged`
+    request of its own and the waiting one ended `merged` as well, two records of one merge."""
+    assert len(ROLLOUT_ORDERS) == 1 + 4 * 3
+    drive(checkpoints, order)
 
 
 def test_the_model_of_the_person_part_is_the_table() -> None:
