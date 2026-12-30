@@ -1066,7 +1066,7 @@ What left the entries of a pull request, a review and a merge before stands in s
 | `github.create_branch` | the fork is found, created and brought up to date | deleted | `src/agent_runner/github/fork.py`; the answer names it |
 | `github.create_issue` | the answer names number and URL | deleted | discoverable: the answer |
 | `github.merge` | where Review 1 alone decides, Review 2 follows the merge and its findings are repaired in one later pull request | topic `merge` | in the block `hub_self_merge` |
-| `github.merge` | a merge blocker Review 2 recorded holds Ready and the merge | topic `merge` | "a blocking defect of any review at the head holds both" |
+| `github.merge` | a merge blocker Review 2 recorded holds Ready and the merge | topic `merge` | "a blocker of any review at the head holds both" |
 | `github.merge_base` | the form of the markers, `up_to_date` | deleted | discoverable: the files and the answer |
 | `github.merge_base` | the kinds of a conflict without markers | deleted | the answer names the kind |
 | `github.merge_base` | `conflict_markers`, `conflicts_unresolved`, `merge_pending` | deleted | `src/agent_runner/github/merge_commit.py`, `commit.py` |
