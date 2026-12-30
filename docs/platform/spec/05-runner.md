@@ -13,6 +13,8 @@ Measured basis: Spike A (VM start), Spike B (sandbox), Spike C (model access).
 Where a spike prototype and this
 document differ, this document wins; §4.6 lists the spike defects that MUST NOT be carried over.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Host daemon `agent-runner`
 
 **Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes** ([KONZEPT E-96](../KONZEPT.md#e-96), 2026-12-22): this section describes the runner as it runs on the macOS of a runner device today.

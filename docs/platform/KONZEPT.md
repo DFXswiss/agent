@@ -5209,8 +5209,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
-    [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes
-  - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only
+    [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
+    `AGENTS.md` does not name the rule yet
+  - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt

@@ -19,6 +19,8 @@ deletes, purges, prunes or replaces a row, the answers of the API change as desc
 unreadable by any API (`02-data-model.md` principle 6 and §2.10; each such place below says what is kept); the exempt
 places and their reasons are listed there.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Conventions
 
 - Topic: Base path

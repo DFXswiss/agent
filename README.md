@@ -242,6 +242,8 @@ agent supervise --session ID [--repo OWNER/REPO --number N] [--once|--follow]
 # agent knock (daemon, no --once) polls configured usage sources, pending, pr.merged, github pending, mail pending, errors, and error-fix every 60s; each window-usage and rpc-usage account no more often than its configured poll_seconds; token keep-alive (at most every 5 minutes, when `token_keepalive` is set)
 ```
 
+That `agent knock` learns of pending requests of the hub, merged pull requests, mail and errors only by its 60-second poll is a defect under the [hard rule](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based), not the intended design; the session inbox itself wakes it by a database notification.
+
 The token keep-alive and `agent account-login` are described in [docs/ai-accounts.md](docs/ai-accounts.md#token-keep-alive).
 
 `agent supervise` posts a short status line to Telegram when both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are set in the environment. The follow CLI does not ask closed questions. Working vs not working for paging is whether the interactive driver's tmux session exists: it posts `not working` only when that session is gone, not when the prompt is idle between turns. The pane working probe (the driver's `interactive.pane.working` and `queued` markers in `drivers.json`) is for the follow loop, not for Telegram. A send failure is printed to stderr and does not stop the loop. Credentials stay out of git.
