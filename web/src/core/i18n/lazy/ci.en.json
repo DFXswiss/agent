@@ -96,6 +96,10 @@
   "start.reason.review1_missing": "This head has no clean Review 1, neither one of its own nor one kept from an earlier head.",
   "start.reason.duplicate": "A start of this head waits for the CI controller already.",
   "start.reason.unknown_check": "A name is no check of the base's .agent/ci.json.",
+  "start.reason.not_coordinated": "The hub reads this repository for its overview only, so the platform runs no checks of it; start its own GitHub workflows at GitHub.",
+  "start.reason.no_task": "No task is linked to the pull request, so no workgroup bears its checks; a session of a task takes it over first.",
+  "start.reason.other_workgroup": "Another workgroup bears the checks of this pull request; start them there.",
+  "start.reason.not_from_session": "No session of the platform created the pull request, so nobody bears its checks; start the repository's own GitHub workflows at GitHub.",
   "start.reason.expired": "No CI controller took the start in time.",
   "start.reason.forbidden": "You have no write rights in the workgroup.",
   "start.reason.mode_needs_instruction": "An agent acting as a session starts no checks here."

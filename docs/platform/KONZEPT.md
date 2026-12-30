@@ -4715,6 +4715,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
   The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.
   Review records at the true head and the record of an admin's task are [ADR-4405](adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md), pull request #4405.
+  An admin's start of the platform's checks, and the checks of a pull request outside the core repositories, are [ADR-4463](adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md), pull request #4463.
 
 <a id="e-103"></a>
 

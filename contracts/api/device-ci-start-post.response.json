@@ -8,9 +8,11 @@
     "state": {
       "type": "string",
       "enum": [
+        "open",
         "taken",
         "refused"
-      ]
+      ],
+      "description": "open only as the answer to repository_not_served, which ends nothing (ADR-4463)"
     },
     "automatic": {
       "type": "boolean"

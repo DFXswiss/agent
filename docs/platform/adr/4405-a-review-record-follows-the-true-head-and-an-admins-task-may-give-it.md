@@ -4,6 +4,7 @@ Status: Accepted (2026-12-29), under rule [E-102](../KONZEPT.md#e-102): the plat
 It amends [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) ("Ready, checks and comparable actions") for who gives a review record, and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) for how often a read is registered.
 It amends [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) for when a head outside the core repositories is compared with an earlier review.
 It also amends the rules of [pull-request-records.md](../pull-request-records.md) on the head and the task a review record is checked against.
+[ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) carries out the third refusal of its context, the start of the platform's checks.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-76](../KONZEPT.md#e-76), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -21,7 +22,7 @@ Three refusals held it, while GitHub would have let an administrator act:
 | --- | --- | --- |
 | `not_core` for a review from a second task | `src/agent_hub/operations/review_records.py`, `_outside_refused` | an intended rule with a false text and no way past it: repaired here |
 | `stale_head` for the head GitHub showed | the same function; `src/agent_hub/records/outside.py`, `note` | a defect, only a registration moved the kept head: repaired here |
-| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: not repaired here, planned as a second pull request of the same task |
+| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: repaired by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) |
 
 The hub's reader read the pull request again and again, but it never took the head it read into the row the records are checked against.
 The text of the first refusal said that the hub keeps no row, although it kept one of another task.
@@ -203,7 +204,7 @@ What can still be refused, and the step that works:
   While `pull_records_outside_hub` is off there is none, so such a head needs reviews of its own; before this decision the row never took it.
 - Every read of a pull request outside the core repositories writes one opaque row at the hub, also when it shows nothing new.
 - A stored record makes the row of its pull request due for the hub's scheduled read, as every record did before this decision (`records/store.py`, `OUTSIDE_COUNTS`).
-- The start of the platform's checks of such a pull request is not part of this decision.
+- The start of the platform's checks of such a pull request is not part of this decision; [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) decides it.
 
 ## Alternatives
 

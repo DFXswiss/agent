@@ -1,0 +1,7 @@
+{
+  "event": "requested",
+  "state": "open",
+  "reason": null,
+  "checks": 0,
+  "passed_over": "not_the_head"
+}

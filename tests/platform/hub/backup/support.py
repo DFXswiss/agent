@@ -1195,6 +1195,14 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (
+                # an admin's start past the review rule that a controller does not serve
+                # (20261230054312_ci_start_past_review)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
+                " created_at, past_review, unserved_by) VALUES (%s, %s, %s, 'example-org/outside', 7, %s,"
+                " ARRAY['e2e'], %s, 'open', %s, true, %s)",
+                (new_id(), org, wg, "b" * 40, writer.id, now, new_id()),
+            ),
+            (
                 # an unsettled re-run of a workflow, every column filled (migration 20261226100904_workflow_run_request)
                 "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, number, head_sha,"
                 " heavy, run_id, run_attempt, failed_only, actor_id, agent_id, idempotency_key, state, reason,"

@@ -922,6 +922,10 @@ Every switch stays off until the one activation turns them on together; no step 
   Within one run of the controller it starts a check that already has a run on the head only when that run ended `error` or `cancelled` or, as a heavy check, `failure`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
   After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error` or `cancelled`.
   On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
+  Only an admin's explicit start (`past_review`) passes over a missing Review 1, for exactly the checks it orders of exactly that head and audited as such ([ADR-4463](adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
+  An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
+  An admin of the organization starts checks in every workgroup of it that is not archived.
+  The action serves a pull request outside the core repositories from its row as well, in the workgroup whose session created it, else in that of the row's task (`other_workgroup` in another one).
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
   The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
   On a draft without `ci` it starts none, and there the action still starts the checks it names.

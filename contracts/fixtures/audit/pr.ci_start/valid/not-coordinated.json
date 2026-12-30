@@ -1,0 +1,7 @@
+{
+  "event": "refused",
+  "state": "refused",
+  "reason": "not_coordinated",
+  "checks": 1,
+  "by_admin": true
+}

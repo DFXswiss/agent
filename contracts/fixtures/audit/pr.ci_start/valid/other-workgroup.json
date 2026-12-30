@@ -1,0 +1,6 @@
+{
+  "event": "refused",
+  "state": "refused",
+  "reason": "other_workgroup",
+  "checks": 0
+}

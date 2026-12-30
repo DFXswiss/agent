@@ -59,5 +59,27 @@
       "created_at": "2026-12-29T18:00:00.000Z"
     }
   ],
+  "past_review": [
+    {
+      "id": "0193002d-0000-7000-8000-00000000002e",
+      "wg_id": "0193002d-0000-7000-8000-000000000005",
+      "repo": "dfxswiss/other",
+      "number": 10,
+      "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+      "checks": [],
+      "created_at": "2026-12-29T18:00:00.000Z"
+    }
+  ],
+  "outside": [
+    {
+      "id": "0193002d-0000-7000-8000-00000000002f",
+      "wg_id": "0193002d-0000-7000-8000-000000000005",
+      "repo": "dfxswiss/other",
+      "number": 11,
+      "head_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "checks": [],
+      "created_at": "2026-12-29T18:00:00.000Z"
+    }
+  ],
   "cut": false
 }

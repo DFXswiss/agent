@@ -96,6 +96,10 @@
   "start.reason.review1_missing": "Dieser Head hat keinen mängelfreien Review 1, weder einen eigenen noch einen von einem früheren Head übernommenen.",
   "start.reason.duplicate": "Ein Start dieses Heads wartet schon auf den CI-Controller.",
   "start.reason.unknown_check": "Ein Name ist keine Prüfung der .agent/ci.json der Basis.",
+  "start.reason.not_coordinated": "Der Hub liest dieses Repository nur für die Übersicht, darum führt die Plattform keine Prüfungen aus; starte seine eigenen GitHub-Workflows auf GitHub.",
+  "start.reason.no_task": "Mit dem Pull Request ist keine Aufgabe verbunden, darum trägt keine Arbeitsgruppe seine Prüfungen; zuerst übernimmt ihn die Sitzung einer Aufgabe.",
+  "start.reason.other_workgroup": "Eine andere Arbeitsgruppe trägt die Prüfungen dieses Pull Requests; starte sie dort.",
+  "start.reason.not_from_session": "Keine Sitzung der Plattform hat den Pull Request erstellt, darum trägt niemand seine Prüfungen; starte die eigenen GitHub-Workflows des Repositorys auf GitHub.",
   "start.reason.expired": "Kein CI-Controller hat den Start rechtzeitig übernommen.",
   "start.reason.forbidden": "Du hast keine Schreibrechte in der Arbeitsgruppe.",
   "start.reason.mode_needs_instruction": "Ein Agent, der als Sitzung handelt, startet hier keine Prüfungen."

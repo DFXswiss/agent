@@ -33,6 +33,14 @@
       "type": "boolean",
       "description": "true: the start runs the named checks again on the same head; absent from a hub of before it"
     },
+    "past_review": {
+      "type": "boolean",
+      "description": "true: the Review 1 of the head was missing and an admin passed over it; absent from a hub of before it"
+    },
+    "unserved": {
+      "type": "boolean",
+      "description": "true: a CI controller of the workgroup reported that it does not serve the repository; the start stays open for another one (ADR-4463); absent from a hub of before it"
+    },
     "actor_id": {
       "$ref": "../common.json#/$defs/uuid"
     },
@@ -52,7 +60,9 @@
         {
           "type": "string",
           "enum": [
-            "unknown_check"
+            "unknown_check",
+            "other_workgroup",
+            "not_from_session"
           ]
         },
         {

@@ -2278,6 +2278,16 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    which the merge gate counts (step 7).
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
+   A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
+   A release starts one check under one key, once, and never moves; `controller.Exemption` states the rule and its three places.
+   The ledger keeps the release (`controller.Controller.past_review`) with its head, its workgroup, the version of the definition it was given for, the checks whose order still waits, and per check the one run it belongs to.
+   Before the start of that run goes to the runner the ledger, its file and its directory on the disk, says that the release is spent on its key (`Controller._spend`); while the ledger cannot be written the check waits (`ledger`) and nothing starts.
+   While the runner's answer is missing the same key is asked again, also after a restart, and the answer ends the release.
+   Every new key of the check has none: the hub's own retry, a rerun and any later start need Review 1 or a new start of an admin; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
+   A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (`outside`) - waits while no workgroup bears the run yet.
+   One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
+   The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
+   A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
    A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment, or a Review 1 record the hub carried over to it (`docs/a38.md`, section "Review records"); a release rule's head is not held;
@@ -2289,7 +2299,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    It starts on the first tick on which `capacity` answers `fits`.
    A check that may start but does not is never a silent "queued": its status and the aggregate `agent/ci` name why and since when (`Controller._wait`), for example `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`.
-   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind` and `heavy`.
+   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind`, `heavy` and `ledger`.
    `room` names what `capacity` named against the VM (§17.4).
    `runner` names `runner did not answer capacity in time`, `runner not reachable` or `runner refused capacity (<code>)`, and for the start itself `runner did not answer check in time` or `runner not reachable`.
    `github` names a head without its archive, with `waiting for GitHub (quota)` for GitHub's rate limit.
