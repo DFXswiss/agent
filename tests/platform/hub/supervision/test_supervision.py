@@ -995,6 +995,16 @@ def test_a_turn_ended_for_credit_is_no_normal_turn_end(ops: Ops) -> None:
     assert _rows(ops, scene.task) == []
 
 
+def test_a_turn_the_model_provider_refused_is_a_turn_end_the_supervision_wakes_after(ops: Ops) -> None:
+    """ADR-4581: the runner now names the class of a refused turn as the reason of its `idle`. Before, such a turn
+    ended without a reason and the supervision woke the task; it still does, under the record `blocked/model_refused`."""
+    scene = _incident(ops, end_reason="model_billing_error")
+    assert _record(ops, scene.task) == ("blocked", "model_refused")
+    assert _sweep(ops) == 0  # within the grace after the turn end: nothing yet
+    _woken(ops, scene)
+    assert _rows(ops, scene.task) == [("woken", None, scene.session, 2)]
+
+
 def test_links_the_task_only_read_or_commented_are_no_work(ops: Ops) -> None:
     task, session = ops.session()
     ops.desk.transition(session, "idle")

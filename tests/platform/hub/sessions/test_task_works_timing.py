@@ -158,8 +158,8 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
         ):
             assert not [scan for scan in SCANNED if scan in plan], plan
         # what the statements find: the measured task rests with the stop of its subagent, the other one works
-        assert tuple(_works(connection, measured)) == (False, "model_rate_limit")
-        assert tuple(_works(connection, other)) == (True, None)
+        assert tuple(_works(connection, measured))[:2] == (False, "model_rate_limit")
+        assert tuple(_works(connection, other)) == (True, None, None)
         assert {row[0]: row[-1] for row in _settle(connection, [measured, other])} == {measured: False, other: True}
         # the stop is the newest transition of a resting session: a subagent that worked on after it holds none
         assert STEPS % 2 == 0

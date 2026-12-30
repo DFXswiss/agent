@@ -115,14 +115,15 @@ def works_sql(task: str) -> str:
 
 
 def model_stop_sql(task: str) -> str:
-    """SQL, a text or NULL: the reason of the newest stop by the model provider that still holds a live session of the
-    task whose ID is the SQL expression `task` (module docstring). A session's stop holds while the newest of its
+    """SQL, a subquery of at most one row `(reason, received_at)`: the newest stop by the model provider that still
+    holds a live session of the task whose ID is the SQL expression `task`, with the time the hub received it (module
+    docstring). A session's stop holds while the newest of its
     transitions that is `working` or an `idle` with a reason of `MODEL_STOP_REASONS` is such an `idle`: a pause or a
     resume after the stop does not end it, the next turn does. Only the task's sessions that rest are looked at, each by
     the newest entries of its own transitions (`session_transition_pkey`), in the caller's statement."""
     stops = _quoted(MODEL_STOP_REASONS)
     return (
-        "(SELECT x.reason FROM hub.session q CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at"
+        "(SELECT x.reason, x.received_at FROM hub.session q CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at"
         f" FROM hub.session_transition n WHERE n.session_id = q.id AND (n.state = '{WORKING}'"
         f" OR (n.state = '{IDLE}' AND n.reason IN ({stops}))) ORDER BY n.seq DESC LIMIT 1) x"
         f" WHERE q.task_id = {task} AND q.state IN ('{IDLE}', '{SUSPENDED}') AND x.state = '{IDLE}'"

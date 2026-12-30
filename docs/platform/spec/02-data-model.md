@@ -956,7 +956,9 @@ Task state is derived: any session `working` ⇒ task `working`; main session `i
 ⇒ `idle`; main session before `working` ⇒ `starting` (`scheduling` while no device chosen); `failed` if the
 main session failed and no retry is pending; `closed` only by user action.
 A task works also while something of it runs whose end wakes it (ADR-4581, `agent_hub.sessions.derive.works_sql`): a subagent that starts or resumes, or an operation in `accepted` or `executing` of a session that has not ended (a test run, a review, a wait for checks).
-So `idle` means that no session of the task works and nothing pending wakes it.
+So `idle` without a reason means that no session of the task works and nothing pending wakes it.
+The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
+The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.
 An `idle` task whose newest turn the model provider refused carries the stop as `state_reason` (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`; `contracts/common.json#/$defs/model_stop_reason`) and its time as `state_at`.
 The runner reports the class as the reason of the session's `idle` transition, so the session row carries the same reason while it is `idle`, and the hub reads it from the session's transitions for the task: the newest of a `working` transition and such an `idle` one of each resting session decides, so the next turn that works clears it.

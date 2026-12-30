@@ -6,7 +6,7 @@ session transitions, the registration of an operation, its reported steps and th
 
 from __future__ import annotations
 
-from agent_hub.attention.derive import agent_state
+from agent_hub.attention.derive import STOP_REPORT_WAIT, agent_state
 from agent_hub.operations import jobs as operation_jobs
 from tests.platform.hub.attention.support import Situation
 
@@ -80,25 +80,29 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     assert situation.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [
         ("idle", "model_rate_limit")
     ]
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.ref_kind, record.ref_id, record.since) == (
-        ("blocked", "model_refused"),
-        "session",
-        session,
-        stopped,
-    )
-    assert _word(situation, task) == "failed"
+    # the runner reports its continuation in a later item: until that report is due the turn counts as continued
+    waiting = situation.record(task)
+    assert waiting is not None
+    assert (waiting.kind, _word(situation, task)) == (("working", "model_retry"), "paused")
+    assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
+        (stopped + STOP_REPORT_WAIT,)
+    ]
     assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(stopped,)]
-    # a pause and a resume without a turn do not end the stop: the task keeps its reason and the time of the stop
+    # no continuation was reported: a pause and a resume without a turn do not end the stop, and the task keeps its
+    # reason and the time of the stop
     situation.hub.clock.advance(600)
     situation.step(session, "suspended")
     assert _state(situation, task) == ("idle", "model_rate_limit")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.ref_kind, record.ref_id) == (("blocked", "model_refused"), "session", session)
+    assert _word(situation, task) == "failed"
     situation.step(session, "resuming", "platform_wake")
     assert _state(situation, task) == ("starting", None)
     situation.step(session, "idle")
     assert _state(situation, task) == ("idle", "model_rate_limit")
     assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(stopped,)]
     # the next turn ends it, and a turn that ends normally leaves a plain idle task
     situation.step(session, "working")
     assert _state(situation, task) == ("working", None)
@@ -116,8 +120,9 @@ def test_a_stop_of_a_subagent_is_the_reason_of_its_idle_task(situation: Situatio
     situation.ops.finish(operation)
     situation.step(child, "working")
     situation.step(session, "idle")
-    situation.step(child, "idle", "model_overloaded")
-    assert _state(situation, task) == ("idle", "model_overloaded")
+    # a billing refusal is never continued: the record names the stop at once
+    situation.step(child, "idle", "model_billing_error")
+    assert _state(situation, task) == ("idle", "model_billing_error")
     assert situation.kind(task) == ("blocked", "model_refused")
     situation.step(child, "stopped")  # an ended session holds no stop
     assert _state(situation, task) == ("idle", None)

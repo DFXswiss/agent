@@ -13,6 +13,7 @@ All changes are additive (ADR-027 section 3).
 ## Attention
 - New reason `model_refused` of the category `blocked` (`contracts/enums/attention.json`): the model provider refused the request of the task's newest turn, and the platform continues nothing by itself.
 - While the platform continues the turn at a known time, the record stays `working/model_retry` with `wait_until`, as before.
+- For 60 seconds after a rate limit, an overload or a server error the record is `working/model_retry` with the end of that time as `wait_until`, until the runner's report of its continuation arrives or the time passes.
 - A client that does not know the reason shows the generic text of its category, as for every added reason.
 
 ## Device

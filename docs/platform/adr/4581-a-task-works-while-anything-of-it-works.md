@@ -33,6 +33,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The runner continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes.
 - After a rate limit it then keeps probing for about eight days; after an overload or a server error it gives up after the third attempt, and nothing continues the turn.
 - It never continues a turn ended by a refused sign-in, a billing refusal or another class.
+- Apart from the runner, the hub's supervision (ADR-1490) wakes a task whose turn ended so once after 120 seconds, and at most twice under one input of a person, but only while a pull request the task changed lacks a clean review of its head.
 - A session that got no model access at its start fails with `model_access_unavailable`; the hub continues its task only when the owner stores an access, never by time.
 
 ## Decision
@@ -41,7 +42,9 @@ What the platform does after a refusal (unchanged by this decision):
 
 - A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
 - An operation of an ended session wakes nobody and does not count.
-- The stored `hub.task.state` is `working` then, whatever the main session's state; `idle` therefore means that nothing works and nothing pending wakes the task.
+- The stored `hub.task.state` is `working` then, whatever the main session's state; `idle` without a reason therefore means that nothing works and nothing pending wakes the task.
+- The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner, which the attention record and the CLI's `stop.continues` say (section 2).
+- It stays `idle` and not `working`, because a continuation after a rate limit can be due for days while nothing runs.
 - The states `scheduling`, `starting`, `failed` and `closed` stay the main session's, as before.
 - The hub writes the state where it can change: at every session transition, as before, and now also where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`, `settle_all`).
 - `settle` locks the task row and reads whether the task works in one statement, and derives the task again only when the stored state disagrees.
@@ -53,7 +56,10 @@ What the platform does after a refusal (unchanged by this decision):
 - The runner reports the class of the refusal as the reason of the session's `idle` transition: `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` (`agent_runner.sessions.journal.MODEL_STOPS`).
 - The session row carries the reason while it is `idle`, and the transition keeps it with its time.
 - For the task the hub reads the transitions, not the session row: of each resting session the newest of a `working` transition and such an `idle` one decides, so a suspension keeps the stop and the next turn that works clears it (`model_stop_sql`).
-- An `idle` task carries the newest such stop of its sessions as `state_reason`, and `state_at` is the time of the stop.
+- An `idle` task carries the newest such stop of its sessions as `state_reason`, and `state_at` is the time the hub received the stop, also when the task comes back to it after a pause and a resume without a turn.
+- The runner reports the `idle` transition before the wait of its continuation, maybe in a later push.
+  For 60 seconds after a rate limit, an overload or a server error the hub therefore expects that report: the record is `working/model_retry` with the end of that time as `wait_until`, and the job of the timed records derives it again then.
+  A refused sign-in and a billing refusal are never continued and are `blocked/model_refused` at once.
 - The attention record is `working/model_retry` (state word `paused`, `wait_until`) while a continuation of the runner is due, as before, and `blocked/model_refused` (state word `failed`) once nothing continues the turn.
 - `blocked/model_refused` is a notification occasion like every record of `blocked`, and the task page shows it with its time.
 - A session without model access stays as it was: the task is `failed` with `model_access_unavailable` and the record `blocked/model_access_missing`.
@@ -77,6 +83,7 @@ What the platform does after a refusal (unchanged by this decision):
 - `agent_hub/contexts/watch.py` `_refresh_tasks`: unchanged; it derives the records of `idle` tasks again, and a task that works for an operation is derived when the operation ends.
 - `agent_hub/attention/derive.py` rule 5: a task that works only for a subagent on its way is `working/subagents`, one that works for an operation of a resting session `working/operation`.
 - `agent_hub/attention/derive.py` rule 6: the records of a resting task (`done/idle`, `done/pull_…`, `needs_decision/merge`) appear when the last operation ended, no longer while one runs.
+- `agent_hub/supervision/facts.py` and `rules.py` (ADR-1490): the supervision takes an `idle` with a stop by the model provider for a turn end, as it took the same `idle` without a reason before, and supervises under `blocked/model_refused`; so a task with unfinished pull requests whose refused turn nothing continues is still woken after the grace, at most twice.
 - `agent_hub/attention/jobs.py`: unchanged; a `working/model_retry` record whose time passed is derived again and then becomes `blocked/model_refused` when no new continuation was reported.
 - The hub's own merge (auto-merge) and the coordinator read the attention record and the pull request's facts, not `task.state`; a task with a running operation was already no candidate through rule 6 only after its end, and stays so.
 - The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.

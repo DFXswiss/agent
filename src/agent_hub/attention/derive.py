@@ -117,7 +117,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID
@@ -768,6 +768,26 @@ def _by_state(inputs: Inputs) -> Attention:
     if inputs.task_state == WORKING:
         return _working(inputs)
     return _idle(inputs)
+
+
+CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
+"""The stops by the model provider the runner continues by itself (`agent_runner.model.retry`); it never continues a
+refused sign-in or a billing refusal."""
+STOP_REPORT_WAIT = timedelta(seconds=60)
+"""How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
+the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
+continuation follows 10 seconds after the stop. Until then the record is `working/model_retry` with this time as
+`wait_until`, never `blocked/model_refused` for a turn that goes on; the job of the timed records derives it again
+when the time has passed."""
+
+
+def continuation_expected(state: str, reason: str | None, stopped_at: datetime, now: datetime) -> datetime | None:
+    """Until when the report of a continuation is expected for an `idle` task with the stop `reason` since
+    `stopped_at` (`STOP_REPORT_WAIT`), None for every other task and once that time has passed."""
+    if state != "idle" or reason not in CONTINUED_STOPS:
+        return None
+    until = stopped_at + STOP_REPORT_WAIT
+    return until if until > now else None
 
 
 def _timed(inputs: Inputs) -> Attention | None:

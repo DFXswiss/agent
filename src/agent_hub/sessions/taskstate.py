@@ -280,8 +280,9 @@ def _write_state(
     *,
     actor: Actor,
     effects: Effects,
+    since: datetime | None = None,
 ) -> TaskRow:
-    return _write_states(connection, [task], state, reason, now, actor=actor, effects=effects)[0]
+    return _write_states(connection, [task], state, reason, now, actor=actor, effects=effects, since=since)[0]
 
 
 def _write_states(
@@ -294,11 +295,13 @@ def _write_states(
     actor: Actor,
     effects: Effects,
     activity: bool = False,
+    since: datetime | None = None,
 ) -> list[TaskRow]:
     """Write one state of several locked tasks (each once) with their transitions, in one statement each (ADR-1191),
     and record the signal `task.state` of each in their order. `activity` also sets their `last_activity_at` to `now` in
     the same statement (`close_tasks`): a second update of the same rows would run the triggers of `hub.task` (its row
-    history) once more for every task."""
+    history) once more for every task. `since` is the `state_at` of a state that began before this write (the stop by
+    the model provider of an `idle` task, ADR-4581); the transition keeps `now`."""
     closed = state == CLOSED
     ids = [task.id for task in tasks]
     touched = ", last_activity_at = %s" if activity else ""
@@ -308,7 +311,7 @@ def _write_states(
         (
             state,
             reason,
-            now,
+            now if since is None else min(since, now),
             now if closed else None,
             completed_by(actor) if closed else None,
             *((now,) if activity else ()),
@@ -392,7 +395,9 @@ def refresh_task(
         model_stop=None if works is None else works[1],
     )
     if (state, state_reason) != (task.state, task.state_reason):
-        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects)
+        # a stop by the model provider began when the hub received it, also when the task comes back to it later
+        since = works[2] if works is not None and state == IDLE and state_reason is not None else None
+        task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects, since=since)
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
     )
@@ -406,9 +411,12 @@ def refresh_task(
     return task
 
 
-_WORKS = f"SELECT {works_sql('%(task)s')}, {model_stop_sql('%(task)s')}"
-"""Whether a task works and the stop by the model provider that holds it (`agent_hub.sessions.derive`), in one
-statement however many sessions the task has."""
+_WORKS = (
+    f"SELECT w.works, s.reason, s.received_at FROM (SELECT {works_sql('%(task)s')} AS works) w"
+    f" LEFT JOIN LATERAL {model_stop_sql('%(task)s')} s ON true"
+)
+"""Whether a task works, and the stop by the model provider that holds it with the time the hub received it
+(`agent_hub.sessions.derive`), in one statement however many sessions the task has."""
 _SETTLE = (
     f"SELECT {_COLUMNS}, {works_sql('hub.task.id')} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
 )
