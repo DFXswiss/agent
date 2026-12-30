@@ -64,8 +64,8 @@ INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login
   SELECT 50000000 + n, %(github)s, CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n / 3), 40, '0') END,
   'many-' || n, 'success', 'hub[bot]', 1, %(now)s, %(now)s, 'delivery', %(owner)s FROM generate_series(1, 60000) n
 """
-"""The check runs and statuses of the repository's commits, and of the head far more than any commit has; written only
-once the reads of an ordinary head are timed, for with them the head is `too_many`."""
+"""The check runs and statuses of the repository's commits, and of the head far more than any commit has. No test beside
+them loads the head, for with them it is `too_many`."""
 FLOWS, FLOWS_SMALL = 600_000, 12_000
 FLOW_ROWS = f"""
 INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
@@ -113,6 +113,12 @@ open ones as are looked through (`mirrored.gapless`); the checks of a commit amo
 pull requests (`unchanged.renew`)."""
 
 
+def _named(admin: Any, scene: Scene) -> dict[str, Any]:
+    """The values `HEAD_ROWS` and `FLOW_ROWS` are written with for the repository and the head of the scene."""
+    [[github]] = admin.execute(b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)).fetchall()
+    return {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER}
+
+
 def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -121,11 +127,7 @@ def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
     scene = Scene(stored, monkeypatch, State())  # type: ignore[arg-type]
     values = {"repo": scene.stored.repo, "number": NUMBER}
     with migrated_db.admin() as admin:
-        [[github]] = admin.execute(
-            b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)
-        ).fetchall()
-        named = {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER, "flows": FLOWS_SMALL}
-        admin.execute(FLOW_ROWS.encode(), named)
+        admin.execute(FLOW_ROWS.encode(), {**_named(admin, scene), "flows": FLOWS_SMALL})
         admin.execute(b"ANALYZE hub.gh_workflow_run")
     with scene.stored.desk.hub.pool.connection() as connection:
         connection.execute("SET enable_seqscan = off")
@@ -208,17 +210,21 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
         assert timing.shape_of(statement).digest in timed, statement
     assert len(timed) >= len(mirrored.STATEMENTS) + 3
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []
-    _oldest_of_many(scene, migrated_db, monkeypatch, github)
 
 
-def _oldest_of_many(scene: Scene, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, github: int) -> None:
-    """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind."""
-    with database.admin() as admin:
-        named = {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER}
+@pytest.mark.timing
+def test_the_oldest_time_of_a_large_head_stays_below_100_ms(
+    stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind. In
+    a database of its own, so its rows never lie on the disk beside the texts of the test above."""
+    scene = Scene(stored, monkeypatch, State())  # type: ignore[arg-type]
+    with migrated_db.admin() as admin:
+        named = _named(admin, scene)
         for statement in HEAD_ROWS.split(";\n"):
             admin.execute(statement.encode(), named)
         admin.execute(FLOW_ROWS.encode(), {**named, "flows": FLOWS})
-    quiet(database, "hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run")
+    quiet(migrated_db, "hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run")
     for index in range(WARM + CALLS):
         if index in {0, WARM}:
             figures_now = timing.Timings()
