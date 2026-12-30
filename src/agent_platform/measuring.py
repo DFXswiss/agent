@@ -5,8 +5,8 @@
 - `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest]`: the newest runs with
   their state and the counts of their VMs and rows, and the repositories a run can be started for; `next_before` is the
   `--before` of the next page. `nights` are the nights in which a measured repository got no run, the newest first or in
-  the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the `--nights-before` of their next page
-  in the same order. `note` says that no run starts while the
+  the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the `--nights-before` of their next
+  page, which needs the same `--nights-sort` as the page before. `note` says that no run starts while the
   organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
@@ -136,7 +136,9 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--before", help="the next_before of the page before")
-    sub.add_argument("--nights-before", help="the next_nights_before of the page before")
+    sub.add_argument(
+        "--nights-before", help="the next_nights_before of the page before, with the same --nights-sort as that page"
+    )
     sub.add_argument("--nights-sort", choices=("newest", "oldest"), help="which nights come first (default newest)")
     sub = tree.command(
         group,

@@ -29,7 +29,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, store, unlinked
+from agent_hub.automerge import heads, hubdecide, hubfacts, store, unlinked
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
@@ -1385,6 +1385,7 @@ def sweeps_until(monkeypatch: pytest.MonkeyPatch, reads: _Reads, before: Any) ->
 
     monkeypatch.setattr("agent_hub.db.pool.transaction", transaction)
     monkeypatch.setattr(policy, "hands_over", lambda: True)  # the module `hubdecide` imports as `merging_policy`
+    monkeypatch.setattr(heads, "expire", lambda *_args: None)  # the pass's own sign of age reads no `_Reads`
     monkeypatch.setattr(hubdecide, "_scan", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(hubdecide, "_asked_live", lambda *_args: None)
     monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([], []))

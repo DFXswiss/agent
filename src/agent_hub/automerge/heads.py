@@ -67,8 +67,10 @@ no new question, only an unbroken chain of confirmed tips:
 The signs: a delivery (`doubted`) of a push to the default branch that is not a plain forward push (forced, deleted,
 created, without a head before) and of any push whose repository names another GitHub ID than the hub keeps (a plain
 forward push only adds ancestors, so it is none); a read that broke the chain; the old hub's row in doubt during the
-rollout (trigger `core_default_head_doubt`); the reader's pass once the newest kept read began more than `MAX_AGE_S`
-seconds ago (`expire`), so reads that fail in a row hold the proofs after a bounded time; and a push the hub never
+rollout (trigger `core_default_head_doubt`); the reader's pass and every pass of the hub's decision once the newest kept
+read began more than `MAX_AGE_S` seconds ago (`expire`), so reads that fail in a row or a reader that stands still hold
+the proofs after a bounded time, and the executor asks the same age itself right before it writes (`owners.holds`);
+and a push the hub never
 stored (`hub.gh_delivery_gap`) of the repository's GitHub ID or of none, live by `listed_at`, the hub's time its ledger
 found it, from `STALE_S` seconds before the newest kept read on. A gap of an ID no repository of the hub has counts for
 none: anybody who can push to any repository of any installation could make one. GitHub's time of a delivery decides
@@ -83,15 +85,18 @@ the lower ones waits until a lower one is merged or closed. The bounds only dela
 The window that remains: from the moment GitHub applies a step back (a forced push, a deletion, another default
 branch, a repository created again) until the hub commits its first sign of it (the hand-off of a delivery it can
 recognise, the ledger's gap, the old hub's row in doubt) or a read that began `STALE_S` seconds after the step back
-answers, at the longest `STALE_S` + `MAX_AGE_S` seconds and one pass of the reader (ADR-695 addendum of 2026-12-30).
-A proof measured against a head the step back took away may count in that window; the merge is written for exactly
-the decided head, and the executor asks the authority again right before it writes (`owners.holds`).
+answers, at the longest `STALE_S` + `MAX_AGE_S` = 660 seconds by the clock of the process that decides (ADR-695
+addendum of 2026-12-30): the newest kept read began less than `STALE_S` seconds after the step back (a later one
+answers it), and the hub's decision and the executor each see its age themselves, whether the reader runs or not
+(Review 2 of #4457, point 5). A proof measured against a head the step back took away may count in that window; the
+merge is written for exactly the decided head, and the executor asks the authority again right before it writes.
 
 Assumptions: GitHub's answer reflects every ref update committed more than `STALE_S` seconds before the read began;
 a push GitHub delivers with `forced` false and a head before moved the branch forward; the clocks of the hub's
-processes do not go apart by more than `STALE_S` seconds; the reader's pass runs while the hub decides. Only the hub's
-clock is compared with the hub's clock: the times are the hub's (the jobs' clock), not PostgreSQL's, so the tests can
-order the events in time.
+processes do not go apart by more than `STALE_S` seconds, and each second the reader's clock is ahead of the deciding
+one's lengthens the window by one, so it is at most `2 x STALE_S` + `MAX_AGE_S` = 720 seconds. Only the hub's clock
+is compared with the hub's clock: the times are the hub's (the jobs' clock), not PostgreSQL's, so the tests can order
+the events in time.
 
 The rows of `hub.core_default_head` (the line of migrations `20261229160000_core_default_head` and
 `20261229214500_core_default_head_confirmed`) count for nothing any more, whenever they were written. While the hub of
@@ -138,27 +143,30 @@ STALE_S = 60
 docstring): longer than any stale answer of GitHub. `hub.core_default_since` names the same minute (hub migration
 `20261230100000_core_default_ancestry`)."""
 MAX_AGE_S = 600
-"""The age of the newest kept read after which the reader's pass sets a sign (`expire`): reads that confirm nothing,
-fail or do not run hold the proofs from then on, until a read confirms the chain; two reads of the slowest period of
-the reconciliation (300 seconds)."""
+"""The age of the newest kept read after which the reader's pass and the hub's decision set a sign (`expire`) and the
+executor holds no exemption (`owners.holds`): reads that confirm nothing, fail or do not run hold the proofs from then
+on, until a read confirms the chain; two reads of the slowest period of the reconciliation (300 seconds)."""
 BASES_PER_READ = 16
 """The most bases a read asks GitHub about besides the tip (`wanted`): a valid answer is never asked again, so a read
 asks only what has none; 16 compare fields keep the first page of a reconciliation, whose cost at GitHub is not
 measured with them, close to the page without them, and a proof of 200 heads with 200 bases has all its answers after
-13 reads."""
+13 reads; where GitHub takes no commit as `headRef` only the `REST_MAX` REST compares answer, so after at least 50."""
 PULLS_PER_READ = 5
 """The open pull requests a read walks the way back of (`wanted`, after `hub.core_repo.ancestry_cursor`, then from the
 start): every open pull request is walked again after at most ceil(open / 5) reads, a round (`cycle`); a base of a push
-of the owner's task is asked at the next read without a walk (`published`)."""
+of the owner's task is asked without a walk (`published`), behind the bases an open pull request needs (`_OPEN`)."""
 DEPTH = 200
 """The most rows of the way back of one open pull request `hub.core_head_chain` proves (a way of more rows proves
-nothing); the walk takes `DEPTH` + 1 probes of each one, a probe that finds no row included, so no base a proof could
-need is left out (a way with a head no row names proves nothing)."""
+nothing); the walk takes `DEPTH` + 1 rows of each one, the row of a probe that finds none included, so no base a proof
+could need is left out (a way with a head no row names proves nothing)."""
 ANSWERS_MAX = 4000
-"""The most answers `hub.core_default_answer` keeps per repository, after every read and every push (`_TRIM`): 20 times
-the bases of the longest proof; beyond it the rows of the highest pull request numbers go first (module docstring)."""
+"""The most answers `hub.core_default_answer` keeps per repository after every trim (`_TRIM`, every read and every
+push): 20 times the bases of the longest proof; beyond it the rows of the highest pull request numbers go first (module
+docstring). A trim sees no row of a transaction that has not committed, and no lock orders a push beside a read (Review
+2 of #4457, point 6), so at a commit there are at most `ANSWERS_MAX` + `FOUND_MAX` (one read; two reads of a repository
+wait for each other, `_LOCKED`) + one row per push transaction open beside it; the next trim removes them."""
 FOUND_MAX = PULLS_PER_READ * (DEPTH + 1)
-"""The most bases one walk names (`wanted`): every probe of the slice, so the walk leaves none out."""
+"""The most bases one walk names (`wanted`): every row of the slice, so the walk leaves none out."""
 REST_MAX = 4
 """The most REST comparisons a read makes (`agent_hub.pulls.reader`): of what the first page left unanswered, the kept
 tip when the tip moved first, then the bases."""
@@ -173,14 +181,19 @@ _SLICE = (
     " AND p.head_sha IS NOT NULL AND p.number > %(after)s AND p.number <= %(until)s ORDER BY p.number LIMIT %(n)s"
 )
 """The next open pull requests by number (`core_pull_open_class`'s sibling `(repo_id, number) WHERE open`)."""
-_OPEN = (
+_DUE = (
     "SELECT a.base, a.number, a.due_at FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s"
     " AND (a.contained_at IS NULL OR a.contained_at <= COALESCE(%(void)s::timestamptz, '-infinity'))"
-    " AND (a.due_at IS NULL OR a.due_at <= COALESCE(%(now)s::timestamptz, now()))"
-    " ORDER BY a.number NULLS FIRST, a.due_at NULLS FIRST, a.base LIMIT %(n)s"
+    " AND (a.due_at IS NULL OR a.due_at <= COALESCE(%(now)s::timestamptz, now())) AND a.number IS"
 )
-"""The bases without a valid answer whose time has come, a push's first (no pull request yet), then by the lowest pull
-request, never asked and asked longest ago first (`core_default_answer_due`)."""
+_OPEN = (
+    f"({_DUE} NOT NULL ORDER BY a.number, a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
+    f" UNION ALL ({_DUE} NULL ORDER BY a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
+)
+"""The bases without a valid answer whose time has come, those an open pull request needs first, by the lowest one,
+then those only a push named (no pull request yet), never asked and asked longest ago first within each: two ranges of
+`core_default_answer_due` (Review 2 of #4457, point 4: however many bases of pushes alone wait, they never come before
+one an open pull request's proof needs)."""
 _KNOWN = "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
 """Which of the bases a walk found have a row, by the primary key."""
 _WRITE = (
@@ -209,8 +222,12 @@ _WALK = (
 a pull request of the slice that needs it (`wanted`): from each head of the slice over the newest owner's row of each
 head and, recursively, of each of its boundaries; every probe gives one row, also one that finds none, `UNION` keeps
 each row once, so a cycle ends, and each head's way stops after `DEPTH` + 1 rows. So the walk takes at most
-`PULLS_PER_READ` x (`DEPTH` + 1) probes of `core_head_write_head`, however many pull requests are open, however long
-their ways are and however many boundaries each row names."""
+`PULLS_PER_READ` x (`DEPTH` + 1) rows, however many pull requests are open and however long their ways are. The true
+cost is more (Review 2 of #4457, point 7): `UNION` drops a row it found before only after its probe, so where rows share
+boundaries each row probes each of its at most four boundaries, up to 4 x (`DEPTH` + 1) probes a head, about 4,000
+a slice; and a probe of `core_head_write_head` reads every row of its head (the index has no `at`), as many as the head
+was written. `test_merge_owners_timing.py` measures both: 1,000 writes of one head and a slice whose heads share three
+boundaries each."""
 _LOCKED = (
     "SELECT github_id, default_branch, ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip"
     " FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE"
@@ -360,9 +377,9 @@ class Ask:
 
 def wanted(connection: Connection, repo: UUID, *, now: datetime | None = None) -> Ask:
     """What the reader asks GitHub about the default branch (module docstring), before it asks: the kept tip and the
-    bases without a valid answer whose time has come at `now` (PostgreSQL's time when None), a push's first, then by
-    the lowest pull request (`_OPEN`, and the ones the walk of the next `PULLS_PER_READ` open pull requests found that
-    have no row yet). Read only."""
+    bases without a valid answer whose time has come at `now` (PostgreSQL's time when None), by the lowest pull request
+    that needs it, a push's alone last (`_OPEN`, and the ones the walk of the next `PULLS_PER_READ` open pull requests
+    found that have no row yet). Read only."""
     kept = connection.execute(_KEPT, (repo,)).fetchone()
     if kept is None:
         return Ask(None)
@@ -391,7 +408,7 @@ def wanted(connection: Connection, repo: UUID, *, now: datetime | None = None) -
 
     def rank(item: tuple[str, int | None, datetime | None]) -> tuple[bool, int, bool, float, str]:
         base, pull, due = item
-        return (pull is not None, pull or 0, due is not None, 0.0 if due is None else due.timestamp(), base)
+        return (pull is None, pull or 0, due is not None, 0.0 if due is None else due.timestamp(), base)
 
     bases: list[str] = []
     for base, _pull, _due in sorted(waiting, key=rank):
@@ -474,8 +491,9 @@ def doubted(
 
 
 def expire(connection: Connection, now: datetime) -> None:
-    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads): a
-    sign on every repository whose newest kept read began more than `MAX_AGE_S` seconds before `now` (`_EXPIRE`)."""
+    """The reader's pass (`agent_hub.pulls.reader`, every second, also while GitHub or the guard holds the reads) and
+    every pass of the hub's decision (`hubdecide.decide_finished`, before it reads), each at its own clock: a sign on
+    every repository whose newest kept read began more than `MAX_AGE_S` seconds before `now` (`_EXPIRE`)."""
     connection.execute(_EXPIRE, {"now": now, "stale": STALE_S, "age": MAX_AGE_S})
 
 
