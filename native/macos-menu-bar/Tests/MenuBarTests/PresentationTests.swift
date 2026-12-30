@@ -51,6 +51,14 @@ final class PresentationTests: XCTestCase {
         }
     }
 
+    func testAPassedTimeIsNoLongerNamedAsTheOneWhenLowRunsAgain() async {
+        let store = sample(.low)
+        XCTAssertNotNil(OverviewModel(store: store, now: Date()).runsAgain)
+        let later = OverviewModel(store: store, now: Date().addingTimeInterval(76 * 3600))
+        XCTAssertNil(later.runsAgain)
+        XCTAssertEqual(later.status, "Paused by urgency: Low", "the hub alone says when a pause ends")
+    }
+
     func testOverviewShowsAtMostTenProvidersAndAnUnknownOneByItsID() async {
         struct Many: AgentReading {
             func fetchSummary() -> Summary {

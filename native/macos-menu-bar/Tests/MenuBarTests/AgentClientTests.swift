@@ -29,7 +29,7 @@ final class AgentClientTests: XCTestCase {
         started.assertForOverFulfill = true
         let running = Counter()
         let client = AgentClient(run: { _ in
-            if await running.enter() <= 3 { started.fulfill() }
+            if await running.enter() { started.fulfill() }
             await gate.wait()
             await running.leave()
             return TaskFixture.json(["title": "Title"])
@@ -200,11 +200,14 @@ final class AgentClientTests: XCTestCase {
 
 private actor Counter {
     private var now = 0
+    private var all = 0
     private(set) var most = 0
-    func enter() -> Int {
+    /// Whether this is one of the first three commands.
+    func enter() -> Bool {
         now += 1
+        all += 1
         most = max(most, now)
-        return now
+        return all <= 3
     }
     func leave() { now -= 1 }
 }

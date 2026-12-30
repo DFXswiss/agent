@@ -183,7 +183,10 @@ final class MenuBarStore: ObservableObject {
     }
 
     /// The overview or the window opened.
-    func opened() { Task { await refreshAll() } }
+    func opened() {
+        checkAvailability()
+        Task { await refreshAll() }
+    }
 
     /// The Mac woke up.
     func woke() {
