@@ -114,7 +114,7 @@ def stored(facts: Facts, **kept_facts: Any) -> dict[str, Any]:
         **dataclasses.asdict(facts),
         "head_at": format_time(NOW),
         "merge_methods": ["squash"],
-        "heavy_rows": "success",
+        "heavy_rows_v2": "success",
     }
     data.update(kept_facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):

@@ -40,11 +40,14 @@ one frame of every other lane, however much waits there. A lane holds at most `L
 for the phases of a run, `CALL_ENDS_PER_SOCKET` of their own for the phase `calls`, of them at most `CALL_ENDS_OF_ROLE`
 in one role, and at most `CALLS_PER_HUB` streams of calls in the whole hub process. A further end is refused `busy`.
 A refusal waits in a lane of the socket's own; a device that leaves too many of them unread
-(`agent_hub.stream.ws.REFUSAL_BUFFER`) loses its socket, so no refusal is dropped silently.
+(`agent_hub.stream.ws.REFUSAL_BUFFER`) loses its socket, so no refusal is dropped silently. A session's device holds one
+place as the source of every VM in use its sessions have on any device, also of the test VM of a `test.run`: with twelve
+places in that role more than half of the test runs of one workgroup found none on 2026-12-30 between 16:00 and 18:52
+UTC and ended without a VM, so a role has 48 since #4569.
 
 **Memory, at worst.** A lane holds 16 fragments of 54.8 KB (40 KiB in base64url) and 18 small frames, 0.88 MB. A socket
-holds 4 + 16 lanes, 17.6 MB; the streams of calls of the process 2 x 128 lanes, 225 MB; the runs at most 3.5 MB for each
-connected device, as before there were calls.
+holds 4 + 64 lanes, 60 MB; the streams of calls of the process 2 x 128 lanes, 225 MB, however many of them one socket
+holds; the runs at most 3.5 MB for each connected device, as before there were calls.
 
 The same frames serve every placement, also one whose target is the session's own device: one socket then holds both
 roles, and the frames go back on it with the other role (rule E-92: one device or two makes no difference).
@@ -106,10 +109,12 @@ through the hub at a time (16 x 40 KiB)."""
 ENDS_PER_SOCKET = 4
 """The most ends of placed runs (`workspace`, `result`) one device socket holds at a time (both roles of a placement on
 the session's own device count as two): a further end is refused `busy` and opened again later."""
-CALL_ENDS_PER_SOCKET = 16
+CALL_ENDS_PER_SOCKET = 64
 """The most ends of the phase `calls` one device socket holds beside those of its runs: a stream of calls stays open as
-long as a screencast or an SSH agent relay runs, so it never takes the place of a run."""
-CALL_ENDS_OF_ROLE = 12
+long as a screencast or an SSH agent relay runs, so it never takes the place of a run. Every work and test VM in use
+that the hub placed holds one at its session's device and one at its own, so the number stands above the VMs in use at
+one device (module docstring, "Places"); the memory of the process is bounded by `CALLS_PER_HUB` alone."""
+CALL_ENDS_OF_ROLE = 48
 """The most of them in one role: a device whose own sources all wait for their targets still joins as a target, so two
 devices never wait for each other's places."""
 CALLS_PER_HUB = 128
