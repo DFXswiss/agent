@@ -100,6 +100,10 @@ The owner's words, verbatim: "diese merge verweigerung darf nicht nochmals passi
 - No code changes: the hub refuses only sessions on these routes (`modes.choice.session_agent`), and the agent tool has the commands (`merge manager-set`, `merge grant-set`, `merge manager-end`).
   The hub does not tell a person from their local agent there, so the limit to a base that is no release base binds the agent by this text and not by a check.
 
+Since the amendment of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) of 2026-12-29 no manager has to be appointed first: every admin sets a grant by the role.
+An admin's own request, also through their local agent or hosted orchestrator, needs none into a base that is no release branch.
+The `github.merge` of a session still needs a grant of its task owner, also of an admin.
+
 ## Amendment of 2026-12-28 (ADR-3765)
 
 [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) moves the rules of a repository out of the workgroup.

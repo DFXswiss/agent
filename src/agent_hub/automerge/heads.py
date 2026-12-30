@@ -9,14 +9,19 @@ succeeded push to its repository, branch, head and the head's boundary commits w
 transition (`written`, `agent_runner.contexts.involvement.written`), and the hub keeps it here in the same transaction
 as the operation's end (`published`):
 
-- `{repo, branch, head_sha, before_sha, boundaries}` of a push for a listed core repository of the operation's
-  organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from the head
-  down to the default branch as GitHub has it, the device passes over the task's own commits, `results.own_commits`,
-  and names every commit where that stops, at most four);
+- `{repo, branch, head_sha, before_sha, boundaries, base_sha}` of a push for a listed core repository of the
+  operation's organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from
+  the head down to the default branch as GitHub has it, the device passes over the task's own commits,
+  `results.own_commits`, and names every commit where that stops, at most four);
 - the same without `boundaries` (a device that cannot name them, a rebase, a creation of a branch): a row without
   proof;
 - `{}` (the write named no listed core repository, or a rebase found the branch up to date), or no `written` at all (a
-  runner from before this change): no row.
+  runner from before this change): no row. A write into a fork names the fork, never the repository it belongs to (a
+  rebase always rewrites a fork), so a branch of a fork that bears a branch's name of a core repository is no write
+  there.
+
+The branch counts characters in the model and in the table alike (`bodies.WrittenHead`), so every name the model takes
+is kept and the row never fails the operation's end; the device cuts a longer name to 255 characters.
 
 `hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself proven, and answers
 the tasks of all those rows. A commit of anybody else therefore stops the proof wherever it sits: pushed on top of the
@@ -28,6 +33,14 @@ proof only until the owner's task pushes again: its own commits are passed over 
 boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees.
 A row is decided at once: after the commit the hub has auto-merge decide the pull requests of its repository again
 (`decide_again`, `hubdecide.again`), without a person or a device.
+
+The boundaries are measured against the default branch as it was at the push, so the device also names the head of
+the default branch its walk passed over (`base_sha`). The hub keeps the line of the default branch from GitHub's push
+deliveries (`default_pushed`, table `hub.core_default_head`): a forced push, a deleted branch, a lost or late delivery
+and the first push after the default branch changed begin a new line. `hub.core_head_chain` counts a row only while
+its `base_sha` lies on the current line, so a rewind or a new default branch ends every proof measured against the old
+one, also one whose report arrives after the rewrite (the row's time decides nothing), and the owner's task's next
+push proves the head anew. A row without `base_sha` proves nothing.
 
 A member's modified runner can name any branch or boundaries in `written`: the row stays under that member's task,
 so naming the owner's branch only adds a write of somebody else there, which fails closed.
@@ -60,8 +73,25 @@ _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND u
 (`tests/platform/hub/pulls/test_coordinated_reads.py`, `READER`)."""
 _HEAD = (
     "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,"
-    " boundaries, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING"
+    " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (operation_id) DO NOTHING"
 )
+_DEFAULT_HEAD = (
+    "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
+    " SELECT n.id, r.org_id, r.id, %(branch)s, %(after)s,"
+    " CASE WHEN %(plain)s AND c.sha = %(before)s AND c.branch = %(branch)s THEN c.line ELSE n.id END, %(now)s"
+    " FROM hub.core_repo r LEFT JOIN LATERAL (SELECT d.branch, d.sha, d.line FROM hub.core_default_head d"
+    " WHERE d.repo_id = r.id ORDER BY d.id DESC LIMIT 1) c ON true"
+    " CROSS JOIN LATERAL (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
+    " WHERE r.id = %(repo)s AND r.default_branch = %(branch)s"
+    " AND (NOT %(plain)s OR c.branch IS DISTINCT FROM %(branch)s OR c.sha IS DISTINCT FROM %(after)s)"
+)
+"""One row per delivered push to the repository's default branch (`default_pushed`, hub migration
+`20261229160000_core_default_head`): the head it left and its `line`, the ID of the row that began the run of pushes
+that were not forced and each started where the one before ended (as `hub.core_branch.linear_since` keeps it by
+time). Any other push - forced, a deleted branch, one after a lost delivery or out of order, the first one, the first
+one after GitHub's default branch changed - begins a new line with its own ID. The order is the IDs, never a clock. A
+second hook's copy of the newest push adds nothing; an ID the sequence gave a row that is not written is only a gap."""
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -90,9 +120,30 @@ def published(
         return None
     head_before, created = before(written)
     bounds = getattr(written, "boundaries", None) if kind == "github.push" else None
-    values = (operation, org, task, found[0], written.branch, written.head_sha, head_before, created, bounds, at)
+    base = getattr(written, "base_sha", None) if bounds is not None else None
+    branch, head = written.branch, written.head_sha
+    values = (operation, org, task, found[0], branch, head, head_before, created, bounds, base, at)
     stored = connection.execute(_HEAD, values)
     return found[0] if stored.rowcount > 0 else None
+
+
+def default_pushed(
+    connection: Connection,
+    repo: UUID,
+    branch: str,
+    *,
+    before: str | None,
+    after: str | None,
+    forced: object,
+    now: datetime,
+) -> None:
+    """Keep a delivered push to a branch of the listed core repository `repo` when it is the repository's default
+    branch (`_DEFAULT_HEAD`; `agent_hub.pulls.handoff`, in the delivery's transaction): the line of default branch
+    heads a proof's `base_sha` must lie on (`hub.core_head_chain`). `plain` as `hub.core_branch.linear_since`: `forced`
+    exactly false and a head left."""
+    plain = forced is False and after is not None
+    values = {"repo": repo, "branch": branch, "before": before, "after": after, "plain": plain, "now": now}
+    connection.execute(_DEFAULT_HEAD, values)
 
 
 def decide_again(repo: UUID) -> None:

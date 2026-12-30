@@ -10,7 +10,8 @@ Additive change (ADR-027 section 3).
 - The hub reads `free` in the background build of the stored answer, never in a request; `part=summary` and `limit` carry it as well.
 - The optional `summary.usable` counts the devices usable by their state alone: `online`, or `restricted` by `capacity_low` alone, which is a warning (`agent_hub.platform.fleet_state.usable`).
   A device whose starts keep failing still counts, since failed starts are no reason of a state.
-  It is the count of the newest build, never one made in a request (KONZEPT E-101): after an operator paused, retired or changed a device it is absent until the next build, which that read asks for.
+  The newest build counts it, and the hub counts it again when an operator pauses, retires or changes a device; no request that reads the answer does (KONZEPT E-101).
+  A hub before the form 5 of the stored answer leaves it out between such a change and its next build.
 - `devices[].load_use` gains the optional `free_pct`, 100 less `pct`.
 - `devices[]` gains the optional `free_shares` with the free parts 0 to 1 of `cpu`, `memory` and `disk`, each 1 less the share of the use the row carries.
 - `api/platform-fleet-series.response.json`: every point gains the optional `free_pct`, 100 less `load_pct`.

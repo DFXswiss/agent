@@ -25,8 +25,17 @@ Additive change (ADR-027 section 3).
   `Retry-After: 1` and has asked for the first build.
 - The first read after a pause in reading gets the answer stored last, `outdated` with its old `built_at`, and asks for
   a build at once: a read about a second later gets the current answer.
-- What a platform operator changes through the hub - the pause of a device, its class and its retirement - is read
-  with each request, with the right, and laid over the answer: whoever made the change sees it in the very next answer.
+- What a platform operator changes through the hub - the pause of a device, its class and its retirement - the hub lays
+  over the stored answer before it answers the change, with every number it moves (`moved`, migration
+  `20261229201500_fleet_answer_moved`): whoever made the change sees it in the very next answer, and no request counts
+  it (KONZEPT E-101).
+  The pause and the reopening of a release and a certification or decertification in the platform log are laid over it in
+  the same way after their commit.
+- A change that is not laid over the answer (the hub failed after it was stored, or a device got its class with its
+  first hardware name) stays successful, and no read shows the values from before it: a read compares the listed devices
+  with the answer in its one statement, and what shows such a device or a number it moves answers `503 unavailable` with
+  `Retry-After: 1` until the next build, which the read asked for, has the change.
+  Every other part answers on: `part=orgs` and `part=vms` are held back only for a device that was removed.
 - An answer older than 5 seconds says so (`outdated`) and the hub logs it once; a build that fails is logged with its
   cause and the answer stored before stays, its age visible.
 - An older hub sends neither field, and the clients then show neither.

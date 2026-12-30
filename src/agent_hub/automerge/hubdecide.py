@@ -35,10 +35,11 @@ Now the hub also decides a link whose pull request may be finished by its own re
   session once, `store._handed_tell`; an order on new facts may follow it in the same decision), but only the outcome
   of an attempt the state locked for the decision shows handed over before (`_handed_before`). A decision whose order
   never reached the executor (the hub's queue refused it, `_unhanded_order`) is rolled back whatever else it took, so
-  the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its
-  facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`; a refusal for the missing permission
-  `workflows` counts nothing and waits for a newer verification instead, `automerge.granted`), so the same head is
-  never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7).
+  the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its facts and `MAX_REFUSALS`
+  of one head stop the link (`store._against_head`; a refusal for the missing permission `workflows` counts nothing
+  and, where the hub watches the grant, waits for a newer verification instead, `automerge.granted`), so the same
+  head is never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695
+  section 7).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
   alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
@@ -76,7 +77,9 @@ Now the hub also decides a link whose pull request may be finished by its own re
   tries at most `HAND_OVERS_PER_PASS` hand-overs, those the queue refused included (the hub's own bound in place of a
   report's `store.HAND_OVERS_PER_REPORT`). `WAITING` holds at most `WAITING_MAX` entries. Each link's transaction holds
   the audit lock only for its own decision, and takes it without waiting: while another transaction holds it the pass
-  ends and the next one goes on (`AuditHeld`).
+  ends and the next one goes on (`AuditHeld`) - but a lock at the first place of a sweep, the newest build, sets that
+  pull request aside and the pass goes on with the longest due, which also has at least one of its hand-overs (Review 2
+  of #4320, `decide_finished`).
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
 - **Without a link** (the owner's decision of 2026-12-28, `agent_hub.automerge.unlinked`): after the links, each pass
   also takes the finished pull requests of a person whose pull requests the hub merges at once that no link auto-merge
@@ -94,7 +97,8 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
@@ -125,7 +129,8 @@ DECIDE_PER_PASS = 20
 """The most links one pass decides (one transaction each)."""
 HAND_OVERS_PER_PASS = 10
 """The most hand-overs to the merge executor one pass tries, in place of a report's `store.HAND_OVERS_PER_REPORT`: a try
-counts whether the executor's queue takes or refuses it (`store.decide`)."""
+counts whether the executor's queue takes or refuses it (`store.decide`). The first place of a sweep, the newest build
+(`_taken`), tries at most one less while anything else was taken, so one try is always left for the longest due."""
 TRIED_SECONDS = 60.0
 """How long a finished pull request whose links a pass decided without an order waits on the same build of its facts
 before it is due again (`Waiting.until`): what held it may pass without a new build; the writes of the hub that let it
@@ -138,7 +143,50 @@ Pull = tuple[UUID, int]
 
 
 class Waiting(NamedTuple):
-    """The entry of a finished pull request of the hub in the waiting list (`WAITING`)."""
+    """The entry of a finished pull request of the hub in the waiting list (`WAITING`).
+
+    State rules of an entry (Review 2 of #4320): who may write what, by which mark. Passes overlap - the sweep, the
+    pass of each build (`hubfacts.build_due`, `hubfacts.build_told`) - and each settles what it read in its snapshot
+    after it decided (`_settle`), so an older read may settle after a newer one.
+
+    1. A mark (`_mark`) is a turn a pass takes before its snapshot begins, after every commit it must see: a build's
+       own pass takes it after the build's commit. A pass that hands an attempt over takes a turn after the hand-over's
+       commit for it. So what an entry's mark stands for was committed before the snapshot of every pass whose mark is
+       higher.
+    2. `settled` is the highest mark of a pass that settled the entry (or of a build's own pass, rule 7), `seen` the
+       highest mark of a read that found it finished. A pass with the mark m writes the entry - settles it or caches
+       skipped links - only while `settled` is at most m and the entry's build is not newer than the one the pass read;
+       it then writes m. It removes the entry, read no longer finished, only while `seen` is at most m. Otherwise the
+       entry holds a newer read, and the pass leaves it as it is. Every pass that read it finished raises `seen` to its
+       mark.
+    3. What a pass wrote to the database itself it writes whatever the entry holds: one it handed an attempt of is
+       asked in turn (`live`) on the newer of both builds, with the turn `_settle` takes after the hand-over's commit;
+       one of which it took an attempt's outcome and ordered nothing is, only where rule 2 leaves the entry to a newer
+       read, due now on the newer build when it was not due, its mark kept (elsewhere rule 2 settles it).
+    4. A pass that reached no link of a due entry leaves it as it was - its place, due now or due again, its mark -
+       unless it read a newer build or it is a build's own pass, whose build may carry facts under the same build time
+       (`hubfacts._carry`): that pass takes its build as `_enter` takes a newer one and writes its mark.
+    5. Skipped links (`decided`) are written only under rule 2, with the build and generation that pass read; rule 3
+       writes none. A newer build, another generation or a build's own pass (rule 7) voids them.
+    6. The other writers: `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a waiting or
+       due again entry then is due now, a due one keeps its place without skipped links) and never touches a live one
+       but for `seen`; `again` makes waiting entries due now and
+       raises the generation, so a pass that read before it lets nothing wait; `_asked_live` makes a live entry due now
+       when its snapshot shows no live attempt (one handed over after that snapshot is read live again by the next
+       pass); `_bounded` drops the entries that would be taken last, whose marks stay (rule 8).
+    7. The carry revision: a build's own pass voids the skipped links of its entries and writes its mark into
+       `settled` and `seen` when it takes the mark (`_mark`), before its snapshot begins. Its build may carry facts
+       under the same build time (`hubfacts._carry` after the hub's Ready), so links decided before it are decided
+       again: by rule 2 no pass with a lower mark writes them back, and every pass with a higher mark reads none,
+       whether the build's pass settles before or after it.
+    8. A pull request without an entry keeps its marks (`_GONE`): the mark of a carry (rule 7), of the pass that
+       removed its entry (rule 2) and the marks of an entry `_bounded` dropped. Whoever enters it next - `_enter` or
+       `_settle`, the only two that make an entry - starts it with those marks, so rules 2 and 7 hold for it as for an
+       entry, whatever order the passes take: a pass with a lower mark enters it due now, without skipped links, and
+       its next pass decides it again; a pass with a mark not below them settles it as one without an entry, with its
+       own mark, so no older pass lets one it did not reach wait. At most `WAITING_MAX` pull requests keep marks of
+       their own; past that the oldest are forgotten into one floor for all (`_GONE_FLOOR`), so a pass below it
+       decides again and never skips."""
 
     built: datetime
     """The build of its facts it was found or decided on."""
@@ -159,19 +207,21 @@ class Waiting(NamedTuple):
     """The links of it the last pass decided on `built` in `generation` while it did not go through it in full (it split
     the pull request at `DECIDE_PER_PASS`, a lock or `HAND_OVERS_PER_PASS` ended it): the next sweep skips them while
     the build and the generation are the same (`_candidates`), so no link is decided twice on the same state (Review 1
-    of #4209 at 0d8224c9). A build's own pass (`decide_finished` with `pulls`) skips nothing and starts them anew with
-    what it decided: a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready,
-    which calls no `again`; Review 1 of #4209 at 229a75d0)."""
+    of #4209 at 0d8224c9). A build's own pass (`decide_finished` with `pulls`) voids them with its mark (rule 7),
+    skips nothing and starts them anew with what it decided: a build may carry new facts under the same build time
+    (`hubfacts._carry` after the hub's Ready, which calls no `again`; Review 1 of #4209 at 229a75d0)."""
     generation: int = -1
     """The generation (`_GENERATION`) of the pass that decided `decided`."""
     settled: int = 0
-    """The mark (`_mark`) of the pass that last settled it (`_settle`): the turn at which that pass's snapshot began,
-    not the one at which it settled (Review 1 of #4320 at 3eb9e02f) - but for one that pass handed an attempt of, the
-    turn after the hand-over's commit, so no pass whose snapshot began before that commit and saw no live attempt
-    overwrites it (Review 1 of #4320 at 2fed9df8); 0: no pass did. A pass whose snapshot began before it leaves it as it
-    is unless that pass ordered or took the outcome of an attempt of it itself: what a newer pass settled - a live
-    attempt, a split it did not finish after a carried Ready, a newer build it read - is never overwritten with a
-    decision of an older state (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
+    """The highest mark written into it (rules 1, 2 and 7): the mark of the pass that last settled it, a turn that pass
+    took before its snapshot began - not the turn at which it settled (Review 1 of #4320 at 3eb9e02f) -, or, for one
+    that pass handed an attempt of, the turn `_settle` takes after the hand-over's commit (rule 3, Review 1 of #4320 at
+    2fed9df8), or the mark of a build's own pass that has not settled yet (rule 7); 0: no pass did. A pass with a lower
+    mark leaves it as it is but for rule 3 (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
+    seen: int = 0
+    """The highest mark of a read that found it finished (rule 2): a pass that read it, whether it reached it or not,
+    and the windows that found it (`_enter`); never below `settled`. A pass with a lower mark that reads it no longer
+    finished leaves it in the list, so no older read removes what a newer one found (Review 1 of #4320, finding 6)."""
 
 
 WAITING: dict[Pull, Waiting] = {}
@@ -191,6 +241,11 @@ more). One the windows find while every entry is due is found again and gets a p
 one leaves, the newest build first; until then it is not decided, as the list keeps no memory of what it left out -
 which takes more finished pull requests of the hub than `WAITING_MAX` (`test_hubdecide_progress.py` keeps the list
 smaller than its finished pull requests)."""
+_GONE: dict[Pull, int] = {}
+"""The highest mark of each pull request without an entry in `WAITING` (`Waiting` rule 8), the one written last at the
+end; it leaves when an entry is made for the pull request. Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`."""
+_GONE_FLOOR = [0]
+"""The highest mark `_GONE` forgot past `WAITING_MAX` pull requests: the mark of every pull request without an entry."""
 _TURNS = itertools.count(1)
 """The turns of `Waiting.turn`, taken under `_WAITING_LOCK`."""
 _WAITING_LOCK = threading.Lock()
@@ -294,8 +349,8 @@ FINISHED_START = (UUID(int=0), 0)
 """The cursor before every key: a window from the start."""
 WINDOWS_PER_SWEEP = 5
 """The most windows each statement reads in one sweep (`_scan`), each a call of its own within 100 ms
-(`test_hubdecide_timing.py`): 500 keys per sweep, so a round over the 12,500 finished pull requests of that test takes
-25 sweeps."""
+(`test_hubdecide_timing.py`): 500 keys per sweep, and a round over the 12,500 finished pull requests of that test, with
+the empty window that ends it, takes 26 sweeps (`_FINISHED_AFTER`)."""
 _FINISHED_AFTER: dict[str, tuple[UUID, int]] = {}
 """The cursor of each statement of the link path in this process, as `_UNLINKED_AFTER` for the pass over the pull
 requests without a link: the key after which its next window begins. It only finds: after every window it moves past
@@ -304,12 +359,17 @@ round, and the next one begins at the start (`FINISHED_START`). What it finds of
 (`_enter`), which alone says what is decided next. Memory only, read and changed under `_WAITING_LOCK`; a restart begins
 at the start.
 
-Progress (Review 2 of #4209 at 75dffb98 and at ac436270). A round of the windows takes ceil(N / 500) sweeps for N
-finished keys of a statement's index (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`): 12,500 take 25. A pass ends
+Progress (Review 2 of #4209 at 75dffb98 and at ac436270). A round of the windows is floor(N / 100) + 1 windows for N
+finished keys of a statement's index (`FINISHED_WINDOW_LIMIT`): it ends at its first short window, which is empty
+when N is a multiple of 100. So a key is found again after at most ceil((floor(N / 100) + 1) / 5) sweeps
+(`WINDOWS_PER_SWEEP`): 450 keys in every sweep, 500 keys after 2 (key 500 of the second round comes in sweep three),
+12,500 after 26 (Review 2 of #4320, `test_a_round_takes_the_sweeps_the_text_names`). A pass ends
 after `DECIDE_PER_PASS` decided links or `HAND_OVERS_PER_PASS` tried hand-overs, those the executor's queue refused
-included (`store.decide` counts a try before the queue answers), or at another transaction's lock (`AuditHeld`); one
+included (`store.decide` counts a try before the queue answers), or at another transaction's lock (`AuditHeld`) but
+at the first place, which it sets aside; one
 it split is due now with its turn (`_settle`), and the next sweep skips the links it decided of it while build and
-generation are the same (`Waiting.decided`); one it took and did not reach stays as it was. Each pass takes the
+generation are the same (`Waiting.decided`); one it took and did not reach stays as it was, unless it read a newer
+build of it or it is a build's own pass (`Waiting` rule 4). Each pass takes the
 newest build and then the longest due (`_taken`), so a pull request that turns ready with the newest build comes in
 the first sweeps whatever else is due, and the rest keeps the order in which it became due. The simulations prove
 these bounds, and no others are claimed: in the scenes of `test_hubdecide_order.py` - a freeze ended, a restart, a
@@ -413,7 +473,7 @@ of the hub's requests `merge_request_key_hub`, one probe per link): its outcome 
 without waiting for a device's report and orders again at once where the outcome lets it - a refusal of a head that was
 pushed over meanwhile (`stale_head`) and a new finished head. A refusal of the same facts orders nothing again
 (`store._facts`), and `MAX_REFUSALS` of one head stop the link (`store._against_head`), a refusal for `workflows`
-aside (`store.Outcome.lacking`)."""
+aside (`store.Outcome.workflows`)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, min(d.turn) AS turn,"
     " (array_agg(d.repo ORDER BY d.turn))[1] AS repo, (array_agg(d.number ORDER BY d.turn))[1] AS number"
@@ -567,11 +627,48 @@ def _generation() -> int:
         return _GENERATION[0]
 
 
-def _mark() -> int:
-    """A turn taken by a pass before its snapshot (`_TURNS`): an entry settled at a later turn (`Waiting.settled`) was
-    settled by a pass that may have seen more than this one."""
+def _mark(carried: Collection[Pull] = ()) -> int:
+    """A turn taken by a pass before its snapshot begins (`_TURNS`, `Waiting` rule 1): an entry with a higher mark
+    (`Waiting.settled`) was settled by a read that may have seen more than this one. A build's own pass names its pull
+    requests (`carried`): with the same turn their skipped links are void and the turn is their mark (`Waiting` rule 7),
+    so no pass with a lower mark restores links decided before the build and no pass with a higher one skips them."""
     with _WAITING_LOCK:
-        return next(_TURNS)
+        mark = next(_TURNS)
+        for pull in carried:
+            entry = WAITING.get(pull)
+            if entry is None:
+                _keep_marks(pull, mark)  # rule 8: whoever enters it later starts it with this mark
+                continue
+            settled, seen = max(entry.settled, mark), max(entry.seen, mark)
+            WAITING[pull] = entry._replace(decided=frozenset(), settled=settled, seen=seen)
+        return mark
+
+
+def _keep_marks(pull: Pull, mark: int) -> None:
+    """Keep the mark of a pull request without an entry (`Waiting` rule 8); the caller holds `_WAITING_LOCK`. Past
+    `WAITING_MAX` pull requests the oldest is forgotten into `_GONE_FLOOR`."""
+    if mark <= _GONE_FLOOR[0]:
+        return
+    _GONE[pull] = max(_GONE.pop(pull, 0), mark)  # written last, so forgotten last
+    while len(_GONE) > WAITING_MAX:
+        oldest = next(iter(_GONE))
+        _GONE_FLOOR[0] = max(_GONE_FLOOR[0], _GONE.pop(oldest))
+
+
+def _marks_of(pull: Pull) -> int:
+    """The marks an entry made now for `pull` starts with (`Waiting` rule 8), which leave `_GONE` with it; the caller
+    holds `_WAITING_LOCK` and makes the entry."""
+    return max(_GONE.pop(pull, 0), _GONE_FLOOR[0])
+
+
+def _entry_of(pull: Pull, built: datetime, stamp: int) -> Waiting | None:
+    """The entry a pass with the mark `stamp` settles (`_settle`); the caller holds `_WAITING_LOCK` and writes one.
+    A pull request without an entry whose kept marks are above `stamp` is entered due now with them, which rule 2
+    then keeps; marks not above it leave it to `_settle` without an entry, settled with `stamp` (`Waiting` rule 8)."""
+    entry = WAITING.get(pull)
+    if entry is None and (kept := _marks_of(pull)) > stamp:
+        return Waiting(built, next(_TURNS), settled=kept, seen=kept)
+    return entry
 
 
 def _due(entry: Waiting, now: datetime) -> bool:
@@ -610,25 +707,32 @@ def _bounded(now: datetime) -> None:
     excess = len(WAITING) - WAITING_MAX
     if excess > 0:
         ranked = sorted(WAITING.items(), key=lambda item: _last(item[1], now))
-        for pull, _entry in ranked[-excess:]:
+        for pull, entry in ranked[-excess:]:
             del WAITING[pull]
+            _keep_marks(pull, entry.seen)  # rule 8; `seen` is never below `settled`
 
 
-def _enter(found: dict[Pull, datetime], now: datetime) -> None:
+def _enter(found: dict[Pull, datetime], now: datetime, mark: int = 0) -> None:
     """Put what the windows found into the waiting list, the newest build first: a pull request it does not hold is due
-    now, and so is one it holds of an older build that waits or is due again (new facts are decided at once); one with a
-    live attempt keeps it, and a due one keeps its place."""
+    now, with the marks it kept (`Waiting` rule 8), and so is one it holds of an older build that waits or is due again
+    (new facts are decided at once); one with a live attempt keeps it, and a due one keeps its place. `mark`: the mark
+    of the pass whose snapshot the windows read (`Waiting.seen`, rule 6)."""
     newest = sorted(found.items(), key=lambda item: (-item[1].timestamp(), str(item[0][0]), item[0][1]))
     with _WAITING_LOCK:
         for pull, built in newest:
             entry = WAITING.get(pull)
             if entry is None:
-                WAITING[pull] = Waiting(built, next(_TURNS))
-            elif built > entry.built and not entry.live:
+                gone = _marks_of(pull)  # rule 8
+                WAITING[pull] = Waiting(built, next(_TURNS), settled=gone, seen=max(gone, mark))
+                continue
+            seen = max(entry.seen, mark)
+            if built > entry.built and not entry.live:
                 if entry.again or entry.until is not None:
-                    WAITING[pull] = Waiting(built, next(_TURNS), wgs=entry.wgs)
+                    WAITING[pull] = Waiting(built, next(_TURNS), wgs=entry.wgs, settled=entry.settled, seen=seen)
                 else:  # due: the links a pass decided of it were decided on the older build (Review 1 of #4209)
-                    WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=-1)
+                    WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=-1, seen=seen)
+            elif seen > entry.seen:
+                WAITING[pull] = entry._replace(seen=seen)
         _bounded(now)
 
 
@@ -691,7 +795,8 @@ def _taken(now: datetime) -> list[Pull]:
     with the newest build - is decided in the first sweeps whatever else is due; the rest goes to the longest due, so
     nothing starves and everything else keeps the order of #4209: one a write wakes stands behind those due now and
     ahead of every one due again, whatever its build (Review 2 of #4209 at ac436270, Review 1 of #4320 at
-    3eb9e02f)."""
+    3eb9e02f). A lock or the share of its hand-overs at the first place never ends the pass for the longest due
+    (`decide_finished`, Review 2 of #4320)."""
     with _WAITING_LOCK:
         due = [(pull, entry) for pull, entry in WAITING.items() if _due(entry, now)]
     if not due:
@@ -745,7 +850,9 @@ def _statements() -> tuple[str, ...]:
     return ("pulls", "drafts", "reviewed") if selfmerge.on() else ("pulls",)
 
 
-def _scan(connection: Connection, now: datetime, windows: int = WINDOWS_PER_SWEEP) -> dict[Pull, datetime]:
+def _scan(
+    connection: Connection, now: datetime, windows: int = WINDOWS_PER_SWEEP, *, mark: int = 0
+) -> dict[Pull, datetime]:
     """Find (module docstring, "Finding and order are two things"): each statement reads up to `windows` windows after
     its cursor, and what they find of the hub's goes into the waiting list (`_enter`). A window that ends the round
     begins the next one at the start in the same sweep, so a pull request that qualified behind the cursor is found in
@@ -760,7 +867,7 @@ def _scan(connection: Connection, now: datetime, windows: int = WINDOWS_PER_SWEE
                 began = began or name not in _FINISHED_AFTER
             if _window(connection, name, params, found) < FINISHED_WINDOW_LIMIT and began:
                 break
-    _enter(found, now)
+    _enter(found, now, mark)
     return found
 
 
@@ -781,6 +888,9 @@ class Read:
     before: dict[Pull, set[Key]] = field(default_factory=dict)
     """The links `_LINKS_OF` read that a pass decided before on the same build and generation (`Waiting.decided`): left
     out of `found`, and counted as decided when the pass settles (`_settle`). Always empty in a build's own pass."""
+    named: bool = False
+    """A build's own pass read them (`decide_finished` with `pulls`): its build may carry facts under the same build
+    time (`hubfacts._carry`), so it marks what it read also where it reached nothing (`_settle`, rule 4)."""
 
 
 def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] | None) -> Read:
@@ -789,7 +899,7 @@ def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] |
     first due pull request is gone through first. In the caller's transaction (`SNAPSHOT`, `NO_JIT`). `_LINKS_OF` read
     every link of a pull request while it stopped short of its limit, else of those before the pull request of its last
     link; of those `_LIVE_OF` names the ones with a live attempt in the same snapshot."""
-    read = Read(taken=list(pulls) if pulls is not None else _taken(now))
+    read = Read(taken=list(pulls) if pulls is not None else _taken(now), named=pulls is not None)
     if not read.taken:
         return read
     params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S)}
@@ -967,21 +1077,19 @@ def _settle(
     ended: Collection[Pull] = (),
 ) -> None:
     """Where each pull request the pass read goes in the waiting list (module docstring, "Finding and order are two
-    things"). One no longer finished or not the hub's leaves it (the windows find it again when it is). One the pass
-    handed an attempt of, or went through in full (every link of it to decide decided, or none) with a live attempt, is
-    asked in turn whether the attempt ended (`_asked_live`). One it went through in full otherwise waits `TRIED_SECONDS`
-    on this build, with the workgroups of its links (`again`) - but not when a write overtook the pass (`_GENERATION`):
-    what it decided on the state before the write is decided again in the next sweep. One due already that the pass
-    split keeps its turn and is due now, also one that was due again (Review 2 of #4209 at ac436270), with the links
-    the pass decided of it (`Waiting.decided`); one due already that the pass took but never reached stays as it was
-    (Review 1 of #4320 at 3eb9e02f), unless the pass read a newer build of it, which it takes as `_enter` does; one that
-    waited, or that a build named, is due now with a new turn. `mark` (`_mark`, taken before the pass's snapshot): an
-    entry settled by a pass whose snapshot began after it (`Waiting.settled`; for a hand-over after its commit) is left
-    as it is unless this pass ordered (`ordered`) or took the outcome of an attempt of it (`ended`) itself, which makes
-    it due now on the newer build - so a pass with an older snapshot never lets a live attempt or a split after a
-    carried Ready wait, never writes an older build back, and one that saw the attempt end leaves it to no further round
-    of `_asked_live` (Review 1 of #4209 at 0d8224c9 and at ac436270, Review 1 of #4320 at 2fed9df8); every order of two
-    overlapping passes is `test_two_overlapping_passes_keep_every_invariant` of `test_hubdecide_again.py`."""
+    things"), by the state rules of an entry (`Waiting`, rules 2 to 5). `mark`: the pass's mark (`_mark`, rule 1); none
+    in a test of one pass alone, which then counts as the newest read.
+
+    A pass whose read is not older than the entry (rule 2) settles it: one no longer finished or not the hub's leaves
+    the list (the windows find it again when it is); one it went through in full (every link of it to decide decided,
+    or none) with a live attempt is asked in turn whether the attempt ended (`_asked_live`); one it went through in full
+    otherwise waits `TRIED_SECONDS` on this build, with the workgroups of its links (`again`) - but not when a write
+    overtook the pass (`_GENERATION`): what it decided on the state before the write is decided again in the next sweep;
+    one that waited, or that a build named, is due now with a new turn; one due already is `_unfinished`. A pass whose
+    read is older leaves the entry as it is, but for what it wrote to the database itself (rule 3): one it handed an
+    attempt of (`ordered`) is asked in turn, one of which it took an attempt's outcome (`ended`) is due now. Every order
+    of two overlapping passes and the sweep after them is `test_two_overlapping_passes_keep_every_invariant` of
+    `test_hubdecide_again.py`."""
     wgs: dict[Pull, set[str]] = {}
     through: dict[Pull, set[Key]] = {pull: set(keys) for pull, keys in read.before.items()}
     for key, _built, pull in read.found:
@@ -990,76 +1098,62 @@ def _settle(
             through.setdefault(pull, set()).add(key)
     with _WAITING_LOCK:
         overtaken = generation != _GENERATION[0]
-        # the turn at which this pass's snapshot began (`_mark`): a later settling of an older snapshot is never newer
         stamp = mark if mark is not None else next(_TURNS)
         for pull in read.taken:
-            if pull not in read.pulled:
-                WAITING.pop(pull, None)
-        for pull, built in read.pulled.items():
             entry = WAITING.get(pull)
-            newer = mark is not None and entry is not None and entry.settled > mark and pull not in ordered
-            if newer and pull not in ended:
-                continue  # another pass settled it after this pass's snapshot began: its state is not older
+            if pull not in read.pulled and entry is not None and entry.seen <= stamp:
+                del WAITING[pull]  # rule 2: never one a newer read found finished, a live attempt included
+                _keep_marks(pull, stamp)  # rule 8: no older pass enters it again as if it were the newest read
+        for pull, built in read.pulled.items():
+            entry = _entry_of(pull, built, stamp)
             keys = read.examined.get(pull)
             gone = frozenset(through.get(pull, ()))
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})
-            if newer and entry is not None:
-                WAITING[pull] = _ended_after(entry, built, now, of=of, gone=gone, generation=generation)
-                continue
             done = keys is not None and keys <= gone
+            new: Waiting
             if pull in ordered:
-                # handed over: the turn after the hand-over's commit, not the mark, so no pass whose snapshot began
-                # before that commit - which saw no live attempt - overwrites it (Review 1 of #4320 at 2fed9df8)
+                # rule 3: handed over, the turn after the hand-over's commit, whatever the entry holds
                 turn = next(_TURNS)
-                WAITING[pull] = Waiting(built, turn, live=True, wgs=of, settled=turn)
+                newest = built if entry is None else max(built, entry.built)
+                new = Waiting(newest, turn, live=True, wgs=of, settled=turn)
+            elif entry is not None and (entry.settled > stamp or entry.built > built):
+                # rule 2: a newer read settled it, or the windows found a newer build since this pass read; but rule 3:
+                # the outcome this pass took ended what the entry waits for, with nothing skipped (rule 5)
+                new = entry
+                if pull in ended and not _due(entry, now):
+                    new = Waiting(max(built, entry.built), next(_TURNS), wgs=of, settled=entry.settled)
             elif done and pull in read.live:
-                WAITING[pull] = Waiting(built, next(_TURNS), live=True, wgs=of, settled=stamp)
+                new = Waiting(built, next(_TURNS), live=True, wgs=of, settled=stamp)
             elif done and not overtaken:
                 until = now + timedelta(seconds=TRIED_SECONDS)
-                WAITING[pull] = Waiting(built, next(_TURNS), again=True, until=until, wgs=of, settled=stamp)
+                new = Waiting(built, next(_TURNS), again=True, until=until, wgs=of, settled=stamp)
             elif entry is None or not _due(entry, now):
-                WAITING[pull] = Waiting(built, next(_TURNS), wgs=of, decided=gone, generation=generation, settled=stamp)
+                new = Waiting(built, next(_TURNS), wgs=of, decided=gone, generation=generation, settled=stamp)
             else:
-                WAITING[pull] = _unfinished(entry, built, gone, generation, stamp)
+                new = _unfinished(entry, built, gone, generation, stamp, named=read.named)
+            seen = max(stamp, new.settled, new.seen, 0 if entry is None else entry.seen)
+            WAITING[pull] = new._replace(seen=seen)  # rule 2: this read found it finished
         _bounded(now)
 
 
-def _ended_after(
-    entry: Waiting, built: datetime, now: datetime, *, of: frozenset[str], gone: frozenset[Key], generation: int
+def _unfinished(
+    entry: Waiting, built: datetime, gone: frozenset[Key], generation: int, stamp: int, *, named: bool
 ) -> Waiting:
-    """A pull request a newer pass settled (`Waiting.settled`) and of which this older pass took an attempt's outcome
-    (`_settle` with `ended`): due now, so the next pass reads whether another attempt is live, and nothing waits on this
-    pass's older snapshot - on the newer pass's build and mark, never an older build written back (Review 1 of #4320 at
-    2fed9df8), with the links this pass decided only on that same build. A due one stays as it is."""
-    if _due(entry, now):
-        return entry
-    same = entry.built <= built
-    return Waiting(
-        max(built, entry.built),
-        next(_TURNS),
-        wgs=of,
-        decided=gone if same else frozenset(),
-        generation=generation,
-        settled=entry.settled,
-    )
-
-
-def _unfinished(entry: Waiting, built: datetime, gone: frozenset[Key], generation: int, stamp: int) -> Waiting:
-    """A due pull request the pass did not go through in full (`_settle`). Split by this pass: due now with its turn and
-    the links it decided, also one that was due again (Review 2 of #4209 at ac436270); overtaken, the generation no
-    longer matches, so nothing is skipped. Taken but not reached (a lock, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`): it
-    stays as it was, so it never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f) - unless the
-    pass (a build's own) read a newer build of it, which it takes as `_enter` does (due now when it was due again, its
-    place kept when it was due now) and settles, so no older pass writes the older build back to wait (Review 1 of
-    #4320 at 2fed9df8). One of a newer build than the pass read stays as it is."""
-    if entry.built > built:
-        return entry
+    """A due pull request the pass did not go through in full (`_settle`), of the build the pass read or an older one.
+    Split by this pass: due now with its turn and the links it decided, also one that was due again (Review 2 of #4209
+    at ac436270); overtaken, the generation no longer matches, so nothing is skipped. Taken but not reached (a lock,
+    `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`, rule 4): it stays as it was, so it never stands ahead of one a write wakes
+    later (Review 1 of #4320 at 3eb9e02f) - unless the pass read a newer build of it, or it is a build's own pass
+    (`named`), whose build may carry facts under the same build time: it takes that build as `_enter` takes a newer one
+    (due now when it was due again, its place kept when it was due now, no links skipped) and writes its mark, so no
+    older pass lets it wait on the facts before the build (Review 2 of #4320)."""
     if gone:
         return entry._replace(built=built, again=False, until=None, decided=gone, generation=generation, settled=stamp)
-    if entry.built < built and (entry.again or entry.until is not None):
-        return Waiting(built, next(_TURNS), wgs=entry.wgs, settled=stamp)
-    settled = stamp if entry.built < built else entry.settled
-    return entry._replace(built=built, decided=frozenset(), generation=generation, settled=settled)
+    if entry.built < built or named:
+        if entry.until is not None:
+            return Waiting(built, next(_TURNS), wgs=entry.wgs, settled=stamp)
+        return entry._replace(built=built, decided=frozenset(), generation=generation, settled=stamp)
+    return entry
 
 
 def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = None, patient: bool = False) -> int:
@@ -1075,52 +1169,105 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
 
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
-    mark = _mark()  # before the snapshot: what another pass settles after it is kept (`_settle`)
+    # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
+    mark = _mark(() if pulls is None else pulls)
+    read = _read_pass(transaction, pool, now, mark, pulls)
+    went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
+    _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)
+    handed = went.handed + _decide_unlinked(transaction, pool, now, pulls)
+    if handed:
+        wake(EXECUTE_JOB)
+        LOG.info("automerge.hub_decide handed=%d", handed)
+    return handed
+
+
+Opener = Callable[[Any], AbstractContextManager[Connection]]
+"""The hub's pool helper `agent_hub.db.pool.transaction`, which `decide_finished` imports and hands to its helpers."""
+
+
+@dataclass
+class _Went:
+    """What the links of one pass came to (`_decide_links`), for `_settle` and the count of `decide_finished`."""
+
+    tried: list[bool] = field(default_factory=list)
+    """The hand-overs the pass tried, shared by its links (`_decide_one`)."""
+    handed: int = 0
+    """The attempts handed to the merge executor."""
+    decided: set[Key] = field(default_factory=set)
+    """Every link the pass went through, whatever it decided."""
+    ordered: set[Pull] = field(default_factory=set)
+    """The pull requests of which the pass handed an attempt over."""
+    ended: set[Pull] = field(default_factory=set)
+    """The pull requests of which the pass took an attempt's outcome."""
+
+
+def _read_pass(transaction: Opener, pool: Any, now: datetime, mark: int, pulls: Collection[Pull] | None) -> Read:
+    """The reads of a pass in one snapshot (`decide_finished`, `transaction` its pool helper): the windows and the live
+    attempts in a sweep, then the candidates."""
     with transaction(pool) as connection:
         connection.execute(SNAPSHOT)
         connection.execute(NO_JIT)
         if pulls is None:
-            _scan(connection, now)
+            _scan(connection, now, mark=mark)
             _asked_live(connection)
-        read = _candidates(connection, now, pulls)
-    tried: list[bool] = []
-    handed = 0
-    decided: set[Key] = set()  # every link the pass went through, whatever it decided
-    ordered: set[Pull] = set()
-    ended: set[Pull] = set()
+        return _candidates(connection, now, pulls)
+
+
+def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pull] | None, patient: bool) -> _Went:
+    """Decide the links the pass read, in their order (`decide_finished`), until a bound or a lock ends the pass."""
+    went = _Went()
+    # the first place of a sweep (`_taken`): the newest build, set aside at a lock or its share of hand-overs
+    first = read.taken[0] if pulls is None and len(read.taken) > 1 else None
+    aside: set[Pull] = set()
     for key, _built, pull in read.found:
-        if len(tried) >= HAND_OVERS_PER_PASS:
+        if pull in aside:
+            continue
+        share = HAND_OVERS_PER_PASS - 1 if pull == first else HAND_OVERS_PER_PASS
+        if len(went.tried) >= share:
+            if pull == first:  # its share used: one try is always left for the longest due
+                aside.add(pull)
+                continue
             break
         try:
-            events = _decided(pool, key, now, tried, patient=patient)
+            events = _decided(pool, key, now, went.tried, patient=patient)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             # another transaction holds the audit lock or the link's row: this link's transaction is rolled back; the
-            # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place
+            # next pass (`SWEEP_SECONDS`) decides it and the rest of this one, which stay due at their place. A lock
+            # at the first place sets that pull request aside, so the longest due behind it is tried all the same
+            if pull == first:
+                aside.add(pull)
+                continue
             break
-        decided.add(key)
-        if events is REMOVED or events is None:
-            continue
-        for event in events:
-            metrics.count(event)
-        if OUTCOMES.intersection(events):
-            ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
-        if "ordered" not in events:
-            # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
-            # nothing on these facts
-            if store.READIED in events:
-                wake(READY_JOB)
-            continue
-        ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
-        handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
-    _settle(read, decided, ordered, now, generation, mark=mark, ended=ended)
+        went.decided.add(key)
+        if events is not REMOVED and events is not None:
+            _count(went, pull, events)
+    return went
+
+
+def _count(went: _Went, pull: Pull, events: list[str]) -> None:
+    """Note what one kept decision of the pass did (`_decide_links`)."""
+    for event in events:
+        metrics.count(event)
+    if OUTCOMES.intersection(events):
+        went.ended.add(pull)  # this pass took the outcome of an attempt of it: settled here whoever settled it before
+    if "ordered" not in events:
+        # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
+        # nothing on these facts
+        if store.READIED in events:
+            wake(READY_JOB)
+        return
+    went.ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
+    went.handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
+
+
+def _decide_unlinked(transaction: Opener, pool: Any, now: datetime, pulls: Collection[Pull] | None) -> int:
+    """After the links (`decide_finished`, `transaction` its pool helper): the pull requests without a link
+    (`agent_hub.automerge.unlinked`); the attempts handed over."""
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []
-    handed += unlinked.decide(pool, now, owned, seen)
+    handed = unlinked.decide(pool, now, owned, seen)
     _advance(windows, seen)
-    if handed:
-        wake(EXECUTE_JOB)
-        LOG.info("automerge.hub_decide handed=%d", handed)
     return handed
 
 

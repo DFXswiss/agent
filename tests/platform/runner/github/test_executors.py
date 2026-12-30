@@ -83,7 +83,9 @@ def with_env(dsn: str, github: GitHub, body: Callable[[Env], Awaitable[None]], *
 
 
 def result_ok(op_type: str, result: dict[str, Any]) -> None:
-    assert SCHEMAS.errors(f"ops/{op_type}.result.json", result) == []
+    """The executor's result as the session gets it: without its device-only keys (`records.DEVICE_ONLY`, which
+    `pipeline._finish` keeps in the plain column alone), of the contract's shape."""
+    assert SCHEMAS.errors(f"ops/{op_type}.result.json", records.stripped(result)) == []
 
 
 async def execute(env: Env, op_type: str, params: dict[str, Any], **kw: Any) -> dict[str, Any]:

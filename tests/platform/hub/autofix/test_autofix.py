@@ -1224,13 +1224,12 @@ def test_an_admin_opts_a_pull_request_out_before_any_task_is_linked(
 ) -> None:
     """Defect of Review 2 at 4b84b70 (section 7): the opt-out is stored before the first order exists - a pull request
     the central state holds and no task is linked to is set by an admin of the organization, refused to a member who
-    is not one (also with `wg:write` on the workgroup), and audited without a workgroup; once a task is linked the
-    workgroup's write right applies as before, and no order is made while it stays `off`."""
+    is not one (also with `wg:write` on the workgroup), and audited without a workgroup; once a task is linked a
+    writer of the workgroup sets it as well (an admin: the test below), and no order is made while it stays `off`."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
     pull = pulls.new(scene_.org, desk.wg, wg_id=None)
     assert setting(checkpoints, pull, "off", scene_.writer.browser)[0] == 403
     assert setting(checkpoints, pull, "off", scene_.reader.browser)[0] == 403
-    assert setting(checkpoints, pull, "off", scene_.stranger.browser)[0] == 403
     assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
     status, body = setting(checkpoints, pull, "off", scene_.admin.browser)
     assert status == 200, body
@@ -1250,6 +1249,54 @@ def test_an_admin_opts_a_pull_request_out_before_any_task_is_linked(
     assert rows(checkpoints) == []
     assert setting(checkpoints, linked_pull, "on", scene_.reader.browser)[0] == 403
     assert setting(checkpoints, linked_pull, "on", scene_.writer.browser)[1]["effective"] is True
+
+
+def test_the_setting_never_tells_an_outsider_whether_a_pull_request_exists(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    """Defect of Review 2 of #4430: a person of another organization, and one removed from this one, got `403` for a
+    pull request the hub holds and `404` for one it does not. Both answers are the same `404` now, with a linked task
+    and without one."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    held, _task, _session = linked(checkpoints, pulls)
+    unlinked = pulls.new(scene_.org, desk.wg, wg_id=None)
+    absent = dataclasses.replace(held, number=999)
+    desk.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        scene_.org,
+        scene_.reader.id,
+    )
+    for outsider in (scene_.stranger.browser, scene_.reader.browser):
+        for pull in (held, unlinked, absent):
+            assert setting(checkpoints, pull, "off", outsider) == (404, {"error": "not_found"}), pull
+    assert desk.rows("SELECT count(*) FROM hub.pr_fix_setting") == [(0,)]
+    assert setting(checkpoints, held, "off", scene_.writer.browser)[0] == 200
+
+
+@pytest.mark.parametrize("level", ["read", None])
+def test_an_admin_sets_a_linked_pull_request_without_write_access_until_the_workgroup_is_archived(
+    checkpoints: Checkpoints, pulls: PullsDouble, level: str | None
+) -> None:
+    """ADR-1660, amendment of 2026-12-29: two admins do not differ by the workgroups each was added to; a member who
+    only reads is refused as before."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    pull, _task, _session = linked(checkpoints, pulls)
+    key = (desk.wg, scene_.admin.id)
+    if level is None:
+        desk.execute(
+            "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %s AND user_id = %s",
+            *key,
+        )
+    else:
+        desk.execute("UPDATE hub.wg_access SET access = %s WHERE wg_id = %s AND user_id = %s", level, *key)
+    status, body = setting(checkpoints, pull, "off", scene_.admin.browser)
+    assert (status, body["setting"], body["effective"]) == (200, "off", False)
+    stored = "SELECT setting, set_by::text FROM hub.pr_fix_setting WHERE pull_id = %s"
+    assert desk.rows(stored, pull.id) == [("off", scene_.admin.id)]
+    assert setting(checkpoints, pull, "on", scene_.reader.browser)[0] == 403
+    desk.execute("UPDATE hub.wg SET is_default = false, archived_seq = created_seq + 1 WHERE id = %s", desk.wg)
+    assert setting(checkpoints, pull, "on", scene_.admin.browser) == (403, {"error": "forbidden"})
+    assert desk.rows(stored, pull.id) == [("off", scene_.admin.id)]
 
 
 def test_off_and_on_again_orders_the_open_conflict_of_the_same_head_and_base(

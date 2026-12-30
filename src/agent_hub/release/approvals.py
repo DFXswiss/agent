@@ -534,11 +534,15 @@ def _admitted(
     return given, None
 
 
-def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | None) -> bool:
+def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | None, *, own: bool) -> bool:
     """The approval orders again after a refused merge (`review.renews`); the rollout of a merge made on GitHub
-    follows every order that ended without a merge."""
+    follows every order that ended without a merge. The person's own act (`own`) also orders again while the merge
+    GitHub refused only waits for the hub's facts of the merge it replaced (`requests.gives_way`): its insert ends that
+    request first, so the platform never holds the person's next merge back where GitHub lets it through."""
     if row is None or row[7] is None:
         return False
+    if own and requests.gives_way(connection, row[7]):
+        return True
     return review.renews(connection, row[7]) or (merged is not None and personal.ended(connection, row[7]))
 
 
@@ -598,7 +602,7 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
-    renews = _renews(connection, row, merged)
+    renews = _renews(connection, row, merged, own=body.act is not None)
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
     if row is None:
         row = _insert_request(connection, org=org, wg=wg, body=body, release=release, user=user, now=now)

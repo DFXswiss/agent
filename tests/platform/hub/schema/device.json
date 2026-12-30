@@ -39,6 +39,11 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
+    ["device_list_totals_active", "A", ["row", "update"], "list_total_mark"],
+    ["device_list_totals_gone", "A", ["row", "delete"], "list_total_mark"],
+    ["device_list_totals_new", "A", ["row", "insert"], "list_total_mark"],
+    ["device_list_totals_offered", "A", ["row", "update"], "list_total_mark"],
+    ["device_list_totals_sorted", "A", ["row", "update"], "list_total_mark"],
     ["device_retired_final", "A", ["row", "before", "update"], "device_retired_final"]
   ],
   "notes": {
@@ -57,7 +62,8 @@
     ],
     "triggers": [
       "and the retirement of a device that stays final before every update, enabled always (ADR-1006, migration",
-      "20261212091414_device_retirement)"
+      "20261212091414_device_retirement)",
+      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)"
     ]
   }
 }

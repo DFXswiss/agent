@@ -16,7 +16,7 @@ import pytest
 from agent_hub.credentials import records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_RECORDS, OWN_WORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits, quotas
 from agent_hub.models.own_quotas import own_quotas
 from agent_hub.requests.store import expire_due
@@ -230,6 +230,59 @@ def test_a_device_is_told_about_subscriptions_for_its_organizations(desk: Desk, 
     assert pooled not in {row["subscription_id"] for row in told}
     # a device that cannot open the owner's key is not told
     assert _shared(desk, desk.stranger_device()) == []
+
+
+@both_programs
+def test_any_number_of_a_persons_records_serves_the_own_sessions(desk: Desk, kind: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use": the owner's own ID in the use, for several records at once, the
+    first one too. A write that carries the use along says no `own`; the mark of the first record ends with its choice,
+    and another member sees nothing of it."""
+    writer, reader, device, org = desk.scene.writer, desk.scene.reader, desk.scene.device, desk.scene.org
+    first = desk.record(writer, kind)
+    first_id = str(first["header"]["id"])
+    assert desk.put(writer, first, 0).status_code == 200
+    alone = _put(desk, writer, kind, pool=False, orgs=[writer.id], own=True)
+    both = _put(desk, writer, kind, pool=False, orgs=[org, writer.id], own=True)
+    seen(desk.hub)  # the list names a record only with an outcome
+    assert _row(writer, first_id)["primary"] is True  # it goes on serving the own sessions by its mark
+    _put(desk, writer, kind, version=2, record_id=first_id, pool=False, orgs=[writer.id], own=True)
+    assert _row(writer, first_id)["primary"] is False
+    _put(desk, writer, kind, version=2, record_id=alone, pool=False, orgs=[writer.id])
+    assert _mirror(desk, alone) == [(False, [writer.id])]
+    seen(desk.hub)
+    assert [row["id"] for row in reader.browser.get("/v1/me/subscriptions").json()["shared"]] == [both]
+    # a device is told only once its runner knows the use
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        *(PROGRAM_PERSONAL, device.id),
+    )
+    assert {row["subscription_id"]: row["orgs"] for row in _shared(desk, device)} == {both: [org]}
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        *(OWN_RECORDS, device.id),
+    )
+    told = {row["subscription_id"]: (row["orgs"], row["kind"]) for row in _shared(desk, device)}
+    own = ([writer.id], kind)
+    assert told == {first_id: own, alone: own, both: (sorted([org, writer.id]), kind)}
+    assert _shared(desk, desk.stranger_device()) == []
+
+
+@both_programs
+def test_the_own_sessions_are_refused_without_their_person(desk: Any, kind: str) -> None:
+    """`use.own` says that this write names the person: neither a use without it nor a record of an organization can."""
+    studio = second_program._studio(desk)
+    admin, pointer = studio.scene.admin, "/use/own"
+    record_id = _created(studio, kind)
+
+    def put(record: Json, version: int, orgs: list[str]) -> Any:
+        body = {"record": record, "expected_version": version, "use": {"pool": False, "orgs": orgs, "own": True}}
+        return admin.browser.put(f"/v1/subscriptions/{record_id}", json=body)
+
+    second_program._refused(put(_own(studio, kind, record_id, 2), 1, [studio.org]), 400, "request_invalid", pointer)
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, {"pool": False, "orgs": [studio.org]})
+    refused = put(_orgs(studio, kind, record_id, 3), 2, [studio.org, admin.id])
+    second_program._refused(refused, 400, "request_invalid", pointer)
+    assert _moved_mirror(studio, record_id) == [(studio.org, False, [studio.org])]
 
 
 # --- the use of a moved or newly logged-in record -----------------------------------------------------------------
@@ -529,6 +582,61 @@ def test_the_windows_count_the_same_after_their_record_moved(desk: Any, subscrip
     assert shown() == after
     read(admin.id, 20, whole=True, five_hour=5)
     assert shown() == ({"five_hour": 5}, True)
+
+
+@each_kind()
+@pytest.mark.parametrize("way", ["released", "moved"])
+def test_a_record_that_leaves_its_owner_brings_back_no_ended_window(
+    desk: Any, subscription_kind: str, way: str
+) -> None:
+    """A record holds a used-up week of one model and becomes the primary one of a person. The hub before the time of a
+    complete reading keeps a refusal and then a reading without that week, and names no time for either. When the
+    record is no primary one any more, whether its owner releases it or it moves, it shows that reading alone: what the
+    record still held from before is over."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now, kind = studio.scene.admin, str(uuid7()), studio.hub.clock(), subscription_kind
+    use: Json = {"pool": False, "orgs": [studio.org]}
+    before, refused, after = (now - timedelta(minutes=minutes) for minutes in (50, 40, 30))
+    ended: Json = {"five_hour": 10, "weekly:Fable": 100}
+    present: Json = {"five_hour": 5, "seven_day": 21}
+
+    def older_hub() -> None:
+        studio.execute("UPDATE hub.quota_snapshot SET whole_at = NULL, mark = NULL WHERE owner_id = %s", admin.id)
+        studio.execute(
+            "UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL, mark = NULL"
+            " WHERE credential_id = %s",
+            record_id,
+        )
+
+    def shown() -> Json:
+        with storing(studio.hub.pool) as connection:
+            found = records.load_identity(connection, UUID(record_id), kind)
+            assert found is not None
+            reading = store.reading_of(connection, found.id, found.owner.id, by_owner(kind, found.primary))
+        assert reading is not None
+        return {item["window"]: item["used_percent"] for item in reading["windows"]}
+
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, use)
+    _read(studio, kind, record_id, studio.org, before, worked=True, windows=ended)
+    older_hub()
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, {"pool": False, "orgs": []})
+    assert shown() == ended
+    _read(studio, kind, record_id, admin.id, refused)
+    _read(studio, kind, record_id, admin.id, after, worked=True, windows=present)
+    older_hub()
+    assert shown() == present
+    if way == "released":
+        named = [org_address(studio.org)]
+        released = second_program._put(
+            admin, _own(studio, kind, record_id, 4), 3, use=use, addresses=named, same_login=True
+        )
+        assert (released.status_code, released.json()) == (200, {"version": 4}), released.text
+    else:
+        _move(studio, "to_org", _orgs(studio, kind, record_id, 4), 4, use)
+    assert shown() == present
 
 
 _REPORTED = (

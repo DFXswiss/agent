@@ -11,8 +11,9 @@ when the hub's own records (ADR-1137, no GitHub read) show:
   task of this workgroup - otherwise `404 not_found`, never a hint that it exists elsewhere;
 - the pull request is open, into `base`, at `head_sha` - else `409 conflict` with the reason `not_open`,
   `base_mismatch` or `stale_head`;
-- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`), and the organization is not frozen
-  (`409 conflict`, reason `frozen`).
+- a grant covers person, repository and base (`403 forbidden`, reason `no_grant`) - an active admin of the organization
+  needs none into a base that is no release branch, and the request then names no grant (`grants.admin_merges`,
+  ADR-1660, amendment of 2026-12-29) -, and the organization is not frozen (`409 conflict`, reason `frozen`).
 
 `idempotency_key` makes a repetition safe: the same actor with the same key and the same pinned fields answers the
 first request unchanged; the same key with other fields is `409 conflict` `idempotency_mismatch`. At most one live
@@ -29,7 +30,7 @@ acts for (KONZEPT E-72), and admits only what an authorized integration-branch m
   alone (`OWN`) -, never another task's of the workgroup (`not_found`);
 - its base is no release base (`release_pull`); a release stays the person's route of ADR-1821;
 - the person's explicit authorization holds: the person's own merge grant of exactly the repository and base (a grant
-  a merge manager set for that person, never a role or a membership), and the person's write rights (H2 of the
+  set for that person, never a role or a membership, also for an admin), and the person's write rights (H2 of the
   registration); the session's rights profile allows `github.merge` (H2b);
 - the person's opt-outs hold: no link of the pull request is set `off` (`opt_out`, `hub.pr_link_auto_merge`: the link
   the registration names by its tag, and every link of every session and task the hub keeps for the pull request,
@@ -49,6 +50,7 @@ A merge into `main` of `dfxswiss/agent` is never asked here (ADR-1821 section 5)
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
@@ -67,6 +69,7 @@ from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
+from agent_hub.personacts.outcomes import WROTE_NOTHING
 from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
@@ -95,7 +98,7 @@ BLOCKERS_MAX = 20
 """The most codes `blockers` holds (migration `20261219171500_merge_request_blockers`)."""
 REASON_TEXTS: dict[str, str] = {
     "no_grant": "No merge grant covers you, this repository and this base.",
-    "rights_lost": "The person who asked no longer has write rights in the workgroup.",
+    "rights_lost": "The person who asked no longer has the rights the merge needs.",
     "grant_revoked": "The merge grant that covered the request was revoked or ended.",
     "switch_off": "The workgroup's auto-merge switch is off.",
     "order_ended": "The merge order of the request ended.",
@@ -141,7 +144,20 @@ REASON_TEXTS: dict[str, str] = {
     "workflows_permission_missing": (
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
     ),
+    "merge_unconfirmed": (
+        "GitHub refused a merge that may have gone through; the hub waited up to 10 minutes for its own facts to show"
+        " the merge and leaves this request unconfirmed, never refused, and auto-merge may ask again with a new"
+        " request."
+    ),
+    "merge_unconfirmed_workflows": (
+        "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"
+        " for its own facts to show it."
+    ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
+    "superseded": (
+        "A cancel stopped this merge while it waited for the hub's facts; the merge of a person's own account took its"
+        " place."
+    ),
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",
     "act_no_access": "GitHub gives the person's account no right to merge here.",
@@ -336,11 +352,14 @@ def audit(
     now: datetime,
     actor: UUID | None,
     result: str = "ok",
+    said: Mapping[str, int | str] | None = None,
 ) -> None:
-    """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt. No
-    repository or branch name (02-data-model.md section 2.9): the request's record names them. Kept for one append of
-    all of a pr-watch report's rows inside `audit.chain.held` (`agent_hub.contexts.watch.report`, whose hand-overs and
-    stops come here), appended at once everywhere else (`audit.chain.hold`)."""
+    """One `pr.merge_request` row: the request, its origin, its state after `event`, the reason and the attempt, and
+    after a refusal of GitHub its HTTP status and the class of its reason (`said`: `github_status`, `github_cause`,
+    `merging.executor.said`), never its text. No repository or branch name (02-data-model.md section 2.9): the request's
+    record names them. Kept for one append of all of a pr-watch report's rows inside `audit.chain.held`
+    (`agent_hub.contexts.watch.report`, whose hand-overs and stops come here), appended at once everywhere else
+    (`audit.chain.hold`)."""
     found = view(row)
     hold(
         connection,
@@ -360,6 +379,7 @@ def audit(
                 "state": found["state"],
                 "reason": found["reason"],
                 "attempts": found["attempts"],
+                **(said or {}),
             },
         ),
     )
@@ -442,39 +462,125 @@ def _insert(
 ) -> tuple[Any, ...]:
     merged = None if act is None else act.merged
     release_text.refuse_unapproved(repo, base, origin)  # ADR-1821: every path into main of dfxswiss/agent but one
-    row = connection.execute(
-        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
-        " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at, person_act, merge_sha,"
-        " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        f" ON CONFLICT DO NOTHING RETURNING {COLUMNS}",
-        (
-            UUID(uuid7(int(now.timestamp() * 1000))),
-            org,
-            wg,
-            repo,
-            number,
-            base,
-            head,
-            "hub" if actor is None else "user",
-            actor,
-            origin,
-            grant,
-            order,
-            # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
-            policy.current().version(connection, repo, base) or merge_engine.VERSION,
-            key,
-            "queued" if merged is None else "merged",
-            now,
-            now,
-            None if act is None else act.id,
-            merged,
-            None if merged is None else now,
-        ),
-    ).fetchone()
+    values = (
+        UUID(uuid7(int(now.timestamp() * 1000))),
+        org,
+        wg,
+        repo,
+        number,
+        base,
+        head,
+        "hub" if actor is None else "user",
+        actor,
+        origin,
+        grant,
+        order,
+        # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
+        policy.current().version(connection, repo, base) or merge_engine.VERSION,
+        key,
+        "queued" if merged is None else "merged",
+        now,
+        now,
+        None if act is None else act.id,
+        merged,
+        None if merged is None else now,
+    )
+    # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
+    hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)
+    row = connection.execute(_INSERT, values).fetchone()
+    if row is None and act is not None and _end_stopped(connection, org, repo, number, now=now, actor=actor):
+        hides = now
+        row = connection.execute(_INSERT, values).fetchone()  # the person's own merge takes the freed place
     if row is None:  # a live request of the organization holds the pull request (`merge_request_live`)
         raise HubError("conflict", detail={"reason": "duplicate"})
+    if hides is not None and row[14] == "queued":  # it may hide the merge of the request it replaced
+        row = cast(tuple[Any, ...], connection.execute(_HIDES, (hides, row[0])).fetchone())
     audit(connection, row, str(row[14]), now=now, actor=actor)
     return cast(tuple[Any, ...], row)
+
+
+_INSERT = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, order_id, policy_version, idempotency_key, state, created_at, updated_at, person_act, merge_sha,"
+    " ended_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    f" ON CONFLICT DO NOTHING RETURNING {COLUMNS}"
+)
+SUPERSEDED = "superseded"
+"""The reason of a request a cancel stopped while it waited for the hub's facts, ended for the merge of a person's own
+account (`_end_stopped`)."""
+_STOPPED_END = (
+    f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', updated_at = %s, ended_at = %s"
+    " WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND cancel_requested"
+    " AND enqueued_at IS NULL AND reason IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
+    f" RETURNING {COLUMNS}"
+)
+"""End the live request of a pull request that a cancel stopped while it waits for the hub's facts (`executor.STOPPED`,
+`UNCONFIRMED_WAITING`): the unique key `merge_request_live`, at most one row. A running one (the executor settles it
+right now) and every other live request stay."""
+_WROTE_NOTHING = ", ".join(f"'{outcome}'" for outcome in sorted(WROTE_NOTHING))
+_REFUSED_WAITING = (
+    "SELECT m.id, a.outcome, m.unconfirmed_at FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act"
+    " WHERE m.org_id = %s AND m.repo = %s AND m.number = %s AND m.state = 'queued' AND m.unconfirmed_at IS NOT NULL"
+    f" AND a.outcome IN ({_WROTE_NOTHING}) FOR UPDATE OF m"
+)
+"""The person's request of a pull request that may hide the merge of the request it replaced (`unconfirmed_at`) and
+that GitHub refused, so it only waits for the hub's facts (`agent_hub.personacts.settle`): the unique key
+`merge_request_live` and the primary key of the act, at most one row."""
+_GIVES_WAY = (
+    "SELECT 1 FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act WHERE m.id = %s"
+    f" AND m.state = 'queued' AND m.unconfirmed_at IS NOT NULL AND a.outcome IN ({_WROTE_NOTHING})"
+)
+"""`_REFUSED_WAITING` of one request by its primary key (`gives_way`)."""
+_REFUSED_NOW = (
+    "UPDATE hub.merge_request SET state = 'refused', reason = %s, blockers = ARRAY[%s::text], updated_at = %s,"
+    f" ended_at = %s WHERE id = %s RETURNING {COLUMNS}"
+)
+_HIDES = f"UPDATE hub.merge_request SET unconfirmed_at = %s WHERE id = %s RETURNING {COLUMNS}"
+"""Mark the person's new request as one that may hide the merge of the request it replaced: its refusal waits for the
+hub's facts first (`agent_hub.personacts.settle.refusal`); the primary key."""
+
+
+def _end_stopped(
+    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID | None
+) -> bool:
+    """Make room for the merge the person's own account writes (`Act`, ADR-3726) where a request a cancel
+    stopped while it waits for the hub's facts holds the pull request: GitHub lets the person merge, so the
+    platform is never stricter (Review 1 of #4445 at ef785eed). The stopped request ends `cancelled` with the
+    reason `superseded` in the same transaction, audited with the person; GitHub judges the person's write. The
+    person's request is marked (`_HIDES`): a merge the stopped request made whose facts arrive later shows the
+    pull request merged, so GitHub refuses the person's write, and that refusal waits up to
+    `agent_hub.personacts.settle.UNCLEAR` after GitHub's answer for the hub's facts: the request ends `merged` with
+    that commit where they show it, else `refused` with GitHub's reason (Review 1 of #4445 at 3807646f). Whether
+    it freed the place."""
+    done = connection.execute(_STOPPED_END, (now, now, org, repo, number)).fetchone()
+    if done is None:
+        return False
+    audit(connection, cast(tuple[Any, ...], done), "cancelled", now=now, actor=actor, result="denied")
+    return True
+
+
+def _end_refused(
+    connection: Connection, org: UUID, repo: str, number: int, *, now: datetime, actor: UUID | None
+) -> datetime | None:
+    """End the person's request that only waits for the hub's facts after GitHub refused it (`_REFUSED_WAITING`)
+    before the person's next own merge of the pull request: `refused` with GitHub's reason now, audited with the
+    person, so the platform never holds that merge back where GitHub lets it through. The new request carries the
+    mark on (`unconfirmed_at`, returned), so its own refusal waits for the same facts and a late merge still ends
+    a request `merged`; None where no such request holds the pull request."""
+    found = connection.execute(_REFUSED_WAITING, (org, repo, number)).fetchone()
+    if found is None:
+        return None
+    ident, outcome, hides = found
+    done = connection.execute(_REFUSED_NOW, (outcome, outcome, now, now, ident)).fetchone()
+    audit(connection, cast(tuple[Any, ...], done), "refused", now=now, actor=actor, result="denied")
+    return cast(datetime, hides)
+
+
+def gives_way(connection: Connection, merge_request: UUID) -> bool:
+    """The merge request only waits for the hub's facts after GitHub refused the person's merge (`_REFUSED_WAITING`):
+    the person's next own act on the release may order again (`agent_hub.release.approvals`), and its insert ends this
+    request first (`_end_refused`)."""
+    return connection.execute(_GIVES_WAY, (merge_request,)).fetchone() is not None
 
 
 def _lock(connection: Connection, org: UUID, repo: str, number: int) -> None:
@@ -507,7 +613,9 @@ def insert_release(
     """The one merge request the release approval orders (ADR-1821 section 5, origin `release`): the approving
     person under their release grant, pinned like a person's request; the caller holds `lock_pull` and checked the
     pull request, the release's facts and the freeze. With `act` the person's own act on GitHub, which needs no grant
-    (ADR-3726). A live request of the pull request refuses (`duplicate`)."""
+    (ADR-3726). A live request of the pull request refuses (`duplicate`) - with `act` but one a cancel stopped while
+    it waits for the hub's facts, which ends `cancelled` with the reason `superseded` instead (`_end_stopped`), and
+    the person's own one GitHub refused that only waits for those facts, which ends `refused` (`_end_refused`)."""
     return _insert(
         connection,
         org=org,
@@ -539,10 +647,11 @@ def create(
     now: datetime,
     session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when the
-    person's local agent or hosted orchestrator sends it; an agent acting as a session asks through `github.merge`
-    instead (`for_task`) and is refused here (`mode_needs_instruction`)."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write` or an active admin of the organization, `grants.may_ask`;
+    module docstring): the person's request, also when the person's local agent or hosted orchestrator sends it; an
+    agent acting as a session asks through `github.merge` instead (`for_task`) and is refused here
+    (`mode_needs_instruction`)."""
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
@@ -828,6 +937,7 @@ def _for_task(
                 head_sha=target.head_sha,
                 key=key,
                 now=now,
+                granted=True,
             )
     except HubError as refused:
         return _task_refusal(refused)
@@ -878,9 +988,10 @@ def _request(
     head_sha: str,
     key: str,
     now: datetime,
+    granted: bool = False,
 ) -> dict[str, Any]:
     """A person's request of `create` and `for_task` (module docstring), after the caller checked the person's write
-    rights."""
+    rights. `granted`: only a grant covers it, also for an admin (a session's request)."""
     org = cast(UUID, rights.wg_org(connection, wg))
     name = repo.lower()  # its form the route's model has checked (`models.MergeRequestBody`, `Repo`)
     release_text.refuse_unapproved(name, base, "api")  # ADR-1821, before the grant: whatever grant the person holds
@@ -895,9 +1006,11 @@ def _request(
             raise HubError("conflict", detail={"reason": "idempotency_mismatch"})
         unchanged()
         return view(again)
-    grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
-    if grant is None:
-        raise HubError("forbidden", detail={"reason": "no_grant"})
+    grant = None
+    if granted or not grants.admin_merges(connection, org, user, base):
+        grant = grants.covering(connection, wg, person=user, repo=name, base=base, now=now)
+        if grant is None:
+            raise HubError("forbidden", detail={"reason": "no_grant"})
     _checked_pull(connection, org=org, wg=wg, repo=name, number=number, base=base, head=head_sha)
     if freeze.frozen(connection, org):
         raise HubError("conflict", detail={"reason": "frozen"})
@@ -1005,26 +1118,44 @@ _WRITTEN = (
 what the hub sees at GitHub ends it (`agent_hub.personacts.settle`)."""
 
 
+UNCONFIRMED_WAITING = frozenset({"merge_unconfirmed", "merge_unconfirmed_workflows"})
+"""The reasons of a request that waits after a refusal that may hide a merge (`executor.UNCONFIRMED_WAITING`, which
+asserts it is the same set): a cancel only marks it, so the hub's facts decide first, 10 minutes at most (`cancel`)."""
+assert all(f"'{reason}'" in _STOPPED_END for reason in UNCONFIRMED_WAITING)  # the same reasons (`_end_stopped`)
+
+
+def _marks_only(row: tuple[Any, ...]) -> bool:
+    """A cancel of the request `row` only marks it `cancel_requested`: it runs, waits in its base's merge queue
+    (`enqueued_at`), or waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`)."""
+    return row[14] == "running" or row[24] is not None or row[15] in UNCONFIRMED_WAITING
+
+
 def _settled(row: tuple[Any, ...]) -> bool:
-    """A cancel changes nothing of the request `row`: it ended, or it runs or waits in its base's merge queue
-    (`enqueued_at`) and is marked `cancel_requested` already."""
-    state, marked, enqueued = row[14], bool(row[16]), row[24] is not None
-    return state not in ("queued", "running") or (marked and (state == "running" or enqueued))
+    """A cancel changes nothing of the request `row`: it ended, or it is marked `cancel_requested` already where a mark
+    is all a cancel writes (`_marks_only`)."""
+    return row[14] not in ("queued", "running") or (bool(row[16]) and _marks_only(row))
 
 
 def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
-    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
-    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
-    it out of the merge queue first; an ended one stays as it is.
+    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write` or an active admin of the
+    organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends
+    `cancelled` at once; a running one, and a queued one that waits in its base's merge queue (`enqueued_at`), is marked
+    `cancel_requested`, which the executor honours before its write or by taking it out of the merge queue first; an
+    ended one stays as it is. A queued one that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`) is
+    marked as well and answered `queued` with the mark: it keeps waiting for the hub's facts, ends `merged` where they
+    show the merge and `cancelled` instead of `failed` at the latest after 10 minutes (`executor.CONFIRM_SECONDS`,
+    `executor._unsettled_end`), also while the organization is frozen or no writer is available (`executor.STOPPED`),
+    so a merge whose facts arrive within that limit is never recorded `cancelled` (follow-up of #4428). Until then the
+    request holds its pull request: a new request for it is refused `duplicate`, but the merge a person's own account
+    writes ends it `cancelled` with the reason `superseded` and takes its place (`_end_stopped`).
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
     changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
     was marked between the two reads stays as it is."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     row = connection.execute(_ONE, (request, wg)).fetchone()
@@ -1040,7 +1171,7 @@ def cancel(
         unchanged()  # ended or marked between the read and the lock
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
-    if row[14] == "queued" and row[24] is None and not written:
+    if not _marks_only(row) and not written:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",

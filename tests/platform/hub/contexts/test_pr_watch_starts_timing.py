@@ -137,7 +137,7 @@ def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worke
             "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (probe_task,)
         ).fetchall()
         task_row = TaskRow(*probe_row)
-        assert recovery._applies(connection, task_row, UUID(probe), model_kinds.REASONS[0])
+        assert recovery._applies(connection, task_row, UUID(probe), model_kinds.REASONS[0], desk.hub.clock())
         assert recovery.attempt_number(connection, task_row.id) == recovery.MAX_ATTEMPTS + 1
     # the reports never count HOT-51's attempts statement by statement: the count is part of their one read
     counted: list[UUID] = []

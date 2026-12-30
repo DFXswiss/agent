@@ -28,7 +28,8 @@
     ["looked_at", "timestamp with time zone"],
     ["blockers", "ARRAY"],
     ["person_act", "uuid"],
-    ["owner_exempt", "boolean"]
+    ["owner_exempt", "boolean"],
+    ["unconfirmed_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(org_id, repo, number, created_at DESC, id DESC)",
@@ -44,7 +45,8 @@
     "columns": [
       "hub migration 20261219171500_merge_request_blockers (ADR-1822)",
       "20261228123000_person_acts (ADR-3726): the act of a person whose own account merges",
-      "20261229120000_owner_head_writes (ADR-695): whether the last assessment lifted a merge owner's exemption"
+      "20261229120000_owner_head_writes (ADR-695): whether the last assessment lifted a merge owner's exemption",
+      "20261229183000_merge_request_unconfirmed_at (ADR-1660 section 4): when the wait after a refusal that may hide a merge began"
     ],
     "indexes": [
       "the newest request of a pull request (migration 20261224120100_merge_tree_indexes)",
@@ -53,7 +55,8 @@
       "the hub's refusals for the missing permission workflows (migration 20261228225500_auto_merge_state_refused)"
     ],
     "writer": [
-      "ended, never deleted (E-66, migration 20261218170000_merge_requests)"
+      "ended, never deleted (E-66, migration 20261218170000_merge_requests);",
+      "a request of an admin names no grant (check of migration 20261229150000_admin_merge_request)"
     ]
   }
 }

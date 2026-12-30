@@ -513,6 +513,67 @@ def test_what_a_run_used_is_booked_to_its_session_once(scene: Moves) -> None:
     assert (twice[0][0][:4], twice[1], twice[2:]) == ((4, 2400, 680, 7800), [(MODEL, 4, 7800)], once[2:])
 
 
+def subscription(scene: Moves, owner: str, kind: str, *, primary: bool = False, orgs: list[str] | None = None) -> str:
+    """A subscription record of `owner`, whose use names `orgs`."""
+    record = new_id()
+    scene.desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+        record,
+        owner,
+        kind,
+        secrets.token_bytes(32),
+        secrets.token_bytes(64),
+        scene.now(),
+        scene.now(),
+        primary,
+    )
+    if orgs is not None:
+        scene.desk.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            record,
+            owner,
+            Jsonb(orgs),
+            scene.now(),
+        )
+    return record
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_what_a_run_used_counts_for_the_subscription_that_served_it(scene: Moves, kind: str) -> None:
+    """Review 2 of #3329: once per item, under the run's session and its owner, and only for a record that may serve
+    that session - the rule of the item `usage`."""
+    central = executor(scene)
+    session, answer = accepted(scene)
+    report(scene, answer, "alive", run_key=KEY)
+    scene.desk.online(central, ROOMY)
+    post(scene, central, grant(answer))
+    [(owner, org)] = scene.desk.rows("SELECT owner_id::text, org_id::text FROM hub.session WHERE id = %s", session)
+    own = subscription(scene, owner, kind, primary=True)
+    shared = subscription(scene, owner, kind, orgs=[org])
+    elsewhere = subscription(scene, owner, kind, orgs=[new_id()])
+
+    def counted() -> set[tuple[Any, ...]]:
+        return set(
+            scene.desk.rows(
+                "SELECT credential_id::text, user_id::text, requests, input_tokens, output_tokens, cache_write_tokens"
+                " FROM hub.subscription_usage WHERE session_id = %s",
+                session,
+            )
+        )
+
+    items = [used(answer, scene, subscription_id=record) for record in (own, shared, elsewhere, new_id())]
+    last = used(answer, scene)  # an older executor names none
+    for seq, body in enumerate([*items, last], 1):
+        assert push(scene, central, seq, body) == ("ok", None)
+    once = {(record, owner, 2, 1200, 340, 800) for record in (own, shared)}
+    assert counted() == once
+    assert push(scene, central, 5, last) == ("replayed", None)
+    assert counted() == once
+    assert scene.desk.rows("SELECT count(*) FROM hub.token_usage WHERE session_id = %s", session) == [(0,)]
+
+
 def test_a_cancelled_run_tells_the_executor_of_its_grant(scene: Moves, published: Any) -> None:
     central = executor(scene)
     _, answer = accepted(scene)

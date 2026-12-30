@@ -231,7 +231,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 10001,
-      "description": "the devices of the list under the request's `retired` (only with `before`/`limit`; absent from an older hub); 10001 means more than 10000; it does not depend on the cursor, but may change between two requests"
+      "description": "the devices of the list under the request's `retired` (only with `before`/`limit`; absent from an older hub and, without `device`, for the moment between a change and its count: a client then shows no number); 10001 means more than 10000; it does not depend on the cursor, but may change between two requests"
     }
   },
   "required": [

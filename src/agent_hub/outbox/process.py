@@ -113,6 +113,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import TransitionRefused
 
 if TYPE_CHECKING:
+    from agent_hub.clock import Clock
     from agent_hub.http.readlog import ReadLog
 
 LOG = logging.getLogger("agent_hub.outbox")
@@ -907,6 +908,7 @@ def process(
     limit: int | None = None,
     refused: Collection[int] = (),
     before: Outcome | None = None,
+    clock: Clock | None = None,
 ) -> Outcome:
     """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
     behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
@@ -915,7 +917,7 @@ def process(
     items. It may raise `RowsRefused` (rule 5) and, without `apart`, `EventsFirst`: the caller rolls the part back and
     runs it again shorter. With `apart` no event shares its part with another item. `limit` is the most new items the
     part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the database
-    refused the rows it left when it was the only new item of the part."""
+    refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -935,6 +937,7 @@ def process(
         read_log=read_log,
         admin=admin,
         reads=set() if before is None else set(before.reads),
+        clock=clock,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
     size = part_of(

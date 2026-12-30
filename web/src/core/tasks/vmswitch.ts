@@ -7,8 +7,9 @@
 //   be saved on this VM; its `checkpoint_at` is the save it would continue from after a switch by hand (null: fresh).
 //   The hub derives the rest (KONZEPT E-58, `agent_hub.vmswitch.service.shown`), this client computes none of it:
 //   `status` - `switching`, `moves` (waiting without holds: it moves at the next pass) or `held` (an unknown value
-//   reads as `held`, so a VM never reads as "moves by itself") - and `without_state`, the sessions a switch by hand
-//   continues without the state of the old VM with the save each continues from.
+//   reads as `held`, so a VM never reads as "moves by itself") -, `without_state`, the sessions a switch by hand
+//   continues without the state of the old VM with the save each continues from, and the numbers of all holds and
+//   sessions (`holds_total`, `sessions_total`, `without_state_total`).
 // - `outdatedVms`: the VMs of the workgroup's devices that report an upgrade, in device and VM order.
 // - `requestVmSwitch`: `POST /v1/workgroups/{wg}/vms/{vm}/switch` with `{}` (members with administration rights; the
 //   hub answers `403 forbidden` otherwise): the preview as stored and whether the switch is requested.
@@ -53,10 +54,11 @@ export interface VmUpgrade {
   readonly sessions: readonly string[];
   readonly status: SwitchStatus;
   readonly without_state: readonly WithoutState[];
-  /** The number of all of each list: more than its rows in an answer that names the first ones (`outdated`). */
-  readonly holds_total: number;
-  readonly sessions_total: number;
-  readonly without_state_total: number;
+  /** The hub's number of all of each list, more than its rows in an answer that names the first ones (`outdated`); null
+   *  without one: this client counts nothing (KONZEPT E-101). */
+  readonly holds_total: number | null;
+  readonly sessions_total: number | null;
+  readonly without_state_total: number | null;
 }
 
 const KNOWN: ReadonlySet<string> = new Set(HOLD_REASONS);
@@ -81,8 +83,7 @@ const holdOf = (value: unknown): VmUpgradeHold | null => {
   };
 };
 
-const totalOf = (value: unknown, rows: readonly unknown[]): number =>
-  Number.isSafeInteger(value) ? (value as number) : rows.length;
+const totalOf = (value: unknown): number | null => (Number.isSafeInteger(value) ? (value as number) : null);
 
 /** The switch status of a VM (module comment), null when absent or malformed. */
 export function upgradeOf(value: unknown): VmUpgrade | null {
@@ -103,9 +104,9 @@ export function upgradeOf(value: unknown): VmUpgrade | null {
     sessions,
     status: statusOf(value.status),
     without_state: without,
-    holds_total: totalOf(value.holds_total, holds),
-    sessions_total: totalOf(value.sessions_total, sessions),
-    without_state_total: totalOf(value.without_state_total, without),
+    holds_total: totalOf(value.holds_total),
+    sessions_total: totalOf(value.sessions_total),
+    without_state_total: totalOf(value.without_state_total),
   };
 }
 

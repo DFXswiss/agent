@@ -166,7 +166,7 @@ def _subscription(name: str, state: str, **fields: Any) -> Json:
     return found
 
 
-def _grant_operator_subscriptions(keys: Keys, *operators: str) -> None:
+def _grant_operator_subscriptions(keys: Keys, *operators: str) -> PlatformLog:
     """The platform log grants the organization the operator's pool, and `operators` hold the platform role `operator`
     (what they release for the pool serves the organization, ADR-788)."""
     log = PlatformLog()
@@ -175,6 +175,7 @@ def _grant_operator_subscriptions(keys: Keys, *operators: str) -> None:
     for operator in operators:
         log.add("role_grant", subject=operator, role="operator")
     insert_platform_entries(keys.hub.pool, log.entries, keys.hub.clock())
+    return log
 
 
 STORED = (

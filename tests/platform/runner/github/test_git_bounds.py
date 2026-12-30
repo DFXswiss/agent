@@ -130,12 +130,13 @@ BEFORE = {
     "github.checkout": 2,
     "github.merge_base": 19,
     "github.commit": 5,
-    "github.push": 2,
+    "github.push": 3,
     "github.create_branch": 2,
     "github.bundle": 2,
     "github.rebase": 26,
 }
-"""How many it costs without it."""
+"""How many it costs without it. The push's third is the boundary walk of the merge owner's head proof (ADR-695
+addendum of 2026-12-29): without the Git protocol it compares the default branch with the head (`push._compare`)."""
 
 
 @pytest.mark.parametrize("work", [usual_costs, rebase_costs])

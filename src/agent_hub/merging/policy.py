@@ -115,6 +115,10 @@ class Written:
     outcome: str
     merge_sha: str | None = None
     code: str | None = None
+    status: int | None = None
+    """GitHub's HTTP status of a refusal of the merge or the enqueue (`github_writer.refusal_cause`), None otherwise."""
+    cause: str | None = None
+    """The class of that refusal (`github_writer.CAUSES`): kept in the audit row only, no decision reads it."""
 
 
 class Assessor(Protocol):
@@ -228,6 +232,23 @@ class _HandOver:
 
     on = False
     writable: Callable[[], frozenset[str]] | None = None
+    watched = False
+
+
+def grant_watched() -> bool:
+    """Whether this hub watches the grant of the permission `workflows` for the executor's writes, from memory: the
+    writer's token source is the shared provider of DFX Agent's one App (`merging.jobs.SHARED`), whose job
+    `dfx_app.verify` decides auto-merge's refusals for that permission again once a verification shows the grant
+    (`agent_hub.automerge.granted`). Only then does auto-merge keep such a refusal waiting for a new head or the grant
+    (`agent_hub.automerge.store.LACKING_FACTS`); with the organization's own installation as the writer nothing would
+    ever clear that wait, so the refusal keeps its facts and new facts order again (Review 2 of #4187 at 515e2272)."""
+    return _HandOver.watched
+
+
+def set_grant_watched(on: bool) -> None:
+    """Set `grant_watched` at the hub's start (`agent_hub.app`, by `merging.jobs.source_of`) and back at its stop and
+    in tests."""
+    _HandOver.watched = on
 
 
 def hands_over() -> bool:

@@ -433,7 +433,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (edit: wg:write, the organization's: admin)
 - Route: `/o/:org/w/:wg/settings/merge-grants`
   - Screen: the full list of the merge grants of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
-  - Right: wg:read (revoke: merge manager)
+  - Right: wg:read (revoke: admin or merge manager)
 - Route: `/o/:org/w/:wg/settings/merge-managers`
   - Screen: the full list of the merge managers of the organization, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: org:member (end a right: admin)
@@ -4001,7 +4001,7 @@ Until the setting names a task no run can start, and the page says so.
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
-  Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
+  Writers of the workgroup, and admins of the organization while the workgroup is not archived, get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
   off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent).
@@ -4025,7 +4025,7 @@ Until the setting names a task no run can start, and the page says so.
   not in effect, instruction ordered, handed to the session, taken by the session, or blocked) and when it last fired.
   Behind "Details" (C6) a blocked state shows its reason and the step that unblocks it in the user's language, with the
   hub's install link of the platform's GitHub App on the fork's owner as a link only when it is `https:`.
-  Writers of the workgroup get the switch on/off in "Details" of an open link whose pull request the hub answered for;
+  Writers of the workgroup, and admins of the organization while the workgroup is not archived, get the switch on/off in "Details" of an open link whose pull request the hub answered for;
   it sends `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` and the row shows the hub's answer, a
   refusal in words.
   The browser computes neither `effective` nor the state (E-58); the agent tool's `pr auto-fix` and `pr show` set and
@@ -4051,7 +4051,9 @@ Until the setting names a task no run can start, and the page says so.
   Each names, whatever its tasks, who may answer for the pull request (`made=1`, contracts/changes/LISTS-TOOK-PART-MADE.md).
   More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total.
   Past that the lookup and the deep link of a pull request read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
+  They bring ten tasks in all: each request after the first asks only for what is missing to ten, at last for none (`limit=0`, contracts/changes/LISTS-TOOK-PART-SORT.md).
   An opened row reads them one request after the other, the newest epochs first, each asked only for what is missing to ten tasks (`readFirstPart`).
+  Of a task several answers name, the row of the newest epochs counts; its sessions stand in the hub's order, then those an older answer alone names.
   They name a total only where every task of each answer is known, and otherwise say that some may be missing and lead to the list without a number.
   A list page then leaves the oldest epochs out, says so, names no total and never says that there is no task, because the answers of several requests have no common order.
   The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
@@ -4059,7 +4061,8 @@ Until the setting names a task no run can start, and the page says so.
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
   then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
   (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
-  while scrolling; then who worked on it in this workgroup, the first ten of their own list.
+  while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over
+  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4343,7 +4346,8 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
-  That no GitHub account of the person is connected is said once for all organizations that know nothing else of the pull request, in one line with the link to the connection (`acts.connect`), and never once per organization.
+  That no GitHub account of the person is connected, with the link to the connection (`acts.connect`), stands on the card of each organization that knows the pull request, so two of them both say it.
+  Where none of them knows it, one line says it for all of them.
   While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
   Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).
@@ -4668,6 +4672,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
+While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -4848,7 +4853,7 @@ all still shown, in these places:
   **The free capacity** opens the card of the tiles, before every tile (contracts/changes/FLEET-FREE-CAPACITY.md): the hub's `free.pct` as "38.1% free" / "38,1 % frei" with a short bar whose fill is the free part.
   It always shows its one decimal place ("38.0% free"); with nothing free the bar is empty and the figure is red.
   It has the look of the head figure of "Model availability" (`ui/calm/FreeShare.tsx`, one component for both), and it is no tile (C14).
-  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; an older hub without `usable` leaves it out, and so does the hub after an operator's change until its next build.
+  Beside it stands "10 of 14 devices usable" / "10 von 14 Geräten nutzbar", the hub's `summary.usable` of `summary.devices`; without `usable`, as an older hub answers, it is left out.
   On a phone the figure and the count stand on one line with the bar below them in the full width, and the tiles stand 8 px apart, so the page keeps within the calm-page height (C2; ADR-3035 names the measured heights).
   The i symbol of the card's heading says what the figure means: for each device the resource it has least of left counts, weighted by its CPU cores; below it stand the time of the step and the number of measured devices.
   It also says what counts as usable, which the state alone decides: a device that is online or restricted by low capacity alone, even if starts on it keep failing.
@@ -4871,7 +4876,9 @@ all still shown, in these places:
   An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status says that the page is updating and names the hub's `built_at` as the page shows times ("Data as of 3 min. ago" / "Stand vor 3 Min.").
   Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
   The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
-  While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  While the hub has no answer stored (before its first one, or when the stored one is gone), or the stored one misses a change of a device it would show, it refuses with `503 unavailable` and `Retry-After`.
+  That is no failure: the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  The list pages of the VMs and of the organizations of one device wait in the same way (`useBuiltRead`) and are read again every 15 s.
   An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
   A shown answer with a `built_at` no longer reads as live from the first failed read on, a `503` with `Retry-After` included and also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back.
   When the page is shown again after a pause, the shown answer with a `built_at` no longer reads as live at once, before the read that follows, and stays so while that read is slow or fails, until a current answer brings the live line back.
@@ -5267,7 +5274,7 @@ The same holds while the list is read again after a change: its rows stay, and t
 All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
-detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
+detail that opens below the line on request) and its use in one word (own sessions, own sessions and shared, shared with sessions, only
 measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
@@ -5321,12 +5328,11 @@ After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before, each failed write in a line of its own.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
-Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen and saves nothing before a choice is made.
-It says that the own sessions use the subscription now, and afterwards only where the chosen use releases it; a release needs at least one place, the pool or an organization, else only "Only measure" can be saved.
-It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same, and why it cannot be saved stays visible.
-After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
-Of a subscription whose use names the person itself (ADR-1882, "Built: the clients name the own sessions in a use") the form shows "Your own sessions" as a chosen place, never the person as an organization, and only the person's own choice there ends it.
-The card and the filter name a use of the person alone "own sessions"; one that also names an organization or the pool is "shared with sessions" there, as without the person.
+Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with the place "Your own sessions" chosen and saves nothing before another place or "Only measure" is chosen.
+It says that the own sessions use the subscription now only while the record on the screen does and no other save of the use may have changed it since; why it cannot be saved stays visible all the same.
+A place that is added there leaves the own sessions as they are, and after that save it is a subscription like any other; its form stays open too when the record cannot be read or opened again.
+"Your own sessions" is a place of every own subscription, beside the pool and the organizations, and any number of them can have it (ADR-1882, "Built: the own sessions as a use"); the form never shows the person as an organization, and only the person's own choice there ends it.
+The card and the lists name such a use "own sessions", and with other places "own sessions and shared".
 Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.

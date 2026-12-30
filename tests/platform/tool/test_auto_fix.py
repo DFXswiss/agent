@@ -21,7 +21,7 @@ from .conftest import Tool
 from .fakes.pulls import NO_FIX, core_pull, device_link, index, keep_core, keep_pull
 from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
-from .seeding import assign_device, default_wg, new_task
+from .seeding import assign_device, default_wg, new_task, reader
 
 BRIEF = """Platform instruction "fix merge conflicts" (v3, priority 1) for pull request Octo/Repo#5:
 0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until \
@@ -413,6 +413,18 @@ def test_pr_auto_fix_shows_and_sets_the_pull_request(tool: Tool, hub: HubFake, a
     # the answer's step is shown as the hub sends it
     pull["auto_fix"] = BLOCKED
     assert tool.run("pr", "auto-fix", "Octo/Repo#5", "on")[1]["pulls"][0]["auto_fix_step"] == STEP
+
+
+def test_pr_auto_fix_works_for_an_admin_who_only_reads(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-1660, amendment of 2026-12-29: as for auto-merge; a member who only reads is refused."""
+    switch(hub, True)
+    other, bob, org, wg = reader(tool, hub, tmp_path)
+    link = device_link(hub, account, new_task(tool, wg), "Octo/Repo", 5)
+    keep_pull(hub, link, "Octo/Repo", 5)
+    assert other.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["hub_error"] == "forbidden"
+    assert tool.run("member", "role", "--org", org, "--user", bob.id, "--role", "admin")[1]["ok"] is True
+    code, off = other.run("pr", "auto-fix", "Octo/Repo#5", "off")
+    assert (code, off["pulls"][0]["auto_fix"]["setting"]) == (0, "off")
 
 
 def test_pr_auto_fix_asks_each_organization_once(

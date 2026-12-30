@@ -205,7 +205,7 @@ async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | 
             if passes_on(error):
                 raise
             raise Unreachable(named, error) from None
-        fork = answer.data
+        fork = ops.confirmed(answer) if isinstance(answer.data, dict) else answer.data  # its `id` marked if kept
         if not isinstance(fork, dict) or not isinstance(fork.get("full_name"), str):
             raise LookupFailed(f"GET /repos/{named}", ops.invalid())
         return fork
@@ -253,7 +253,11 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
             message = read_only(client, repo, "fork_read_only", login=account, rights=granted, fork=fork)
             raise CheckFailed("repo_read_only", message=message)
         html = ops.text(found.get("html_url"), ops.URL_RE)
-        return {"repo": fork, "owner": account, "create": False, "html_url": html, "rights": granted}
+        routed = {"repo": fork, "owner": account, "create": False, "html_url": html, "rights": granted}
+        # `id`: GitHub's ID of the fork, where the search answered it (`ensure_identified`), `id_kept` from the cache
+        if (named := ops.repo_id(found)) is None:
+            return routed
+        return {**routed, "id": named, **({ops.KEPT_ID: True} if ops.kept_id(found) else {})}
     if answer.get("allow_forking") is False:
         raise CheckFailed("repo_read_only", message=read_only(client, repo, "no_forks", login=account, rights=granted))
     return {"repo": None, "owner": account, "create": True, "html_url": None, "rights": granted}
@@ -297,8 +301,16 @@ async def _ready(client: GitHubClient, fork: str, branch: str) -> bool:
 
 async def ensure(client: GitHubClient, repo: str, routed: Mapping[str, Any]) -> tuple[str, str]:
     """The fork's full name and web URL, created first when the pre-check found none (module docstring)."""
+    fork, html, _id = await ensure_identified(client, repo, routed)
+    return fork, html
+
+
+async def ensure_identified(client: GitHubClient, repo: str, routed: Mapping[str, Any]) -> tuple[str, str, int | None]:
+    """`ensure` with GitHub's ID of the fork, as the pre-check's search or the creation answered it; None where neither
+    named one (a pre-check of a runner before it)."""
     if not routed.get("create"):
-        return ops.text(routed.get("repo"), ops.REPO_RE), ops.text(routed.get("html_url"), ops.URL_RE)
+        named = ops.text(routed.get("repo"), ops.REPO_RE), ops.text(routed.get("html_url"), ops.URL_RE)
+        return *named, ops.repo_id(routed)
     try:
         answer = await client.request("POST", f"/repos/{repo}/forks", body={"default_branch_only": False})
     except GitHubError as error:
@@ -311,7 +323,7 @@ async def ensure(client: GitHubClient, repo: str, routed: Mapping[str, Any]) -> 
     default = found.get("default_branch")
     if isinstance(default, str) and not await _ready(client, fork, default):
         raise OperationFailed("upstream_error", retryable=True, message=NOT_READY)
-    return fork, html
+    return fork, html, ops.repo_id(found)
 
 
 async def sync(client: GitHubClient, fork: str, branch: str) -> None:

@@ -8,7 +8,11 @@
   subscription, ADR-052) are charged with the factor of that name, `own` is free. An older runner omits it: then the
   session's `model_access = platform` (or an unknown access with the provider cost basis, as
   `agent_hub.usage.outbox.platform_work`) counts as `platform`, anything else as `own` - operator subscriptions are
-  charged once the runner is updated. The model is the item's `model`, else the session's.
+  charged once the runner is updated. The model is the item's `model`, else the session's. An item that names a
+  record of the session's owner used for that person's own sessions (`subscriptions.shared.own_times`) is free whatever
+  origin it reports: a runner holds such a record like an organization's, and only the record says whose it is. Its use
+  at the request time counts, not the one it has when the item arrives, and for each request on its own when the item
+  adds up several (`parts`): the free ones leave the charge, which has the time of its last request.
 - Tokens are charged only for items of a **platform device** (ADR-062 section 1: the hub decides, an org device can
   neither cause nor avoid a charge).
 - `run_usage` (ADR-2970, an extension after the usage area's base handler): what a placed test run used through its own
@@ -48,7 +52,7 @@ booked.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -59,11 +63,13 @@ from agent_hub.agents.store import acting_user
 from agent_hub.billing import credit, fx, prices
 from agent_hub.billing import mac as booked_mac
 from agent_hub.central import runs
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.outbox import runtime
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_facts
 from agent_hub.outbox.bodies import RuntimeBody, RunUsageBody, UsageBody, UsageDelta
+from agent_hub.subscriptions.shared import own_times
 from agent_hub.usage.budget import utc_day
 from agent_hub.usage.outbox import platform_work
 
@@ -203,8 +209,24 @@ def book_tokens(item: ItemContext, body: UsageBody) -> None:
     if origin == "own":
         return
     at = max(measured(item, body.at), facts.created_at)  # a request is never older than its session
+    delta = body.delta
+    if body.subscription_id:
+        ran = [(max(measured(item, part.at), facts.created_at), part.delta) for part in body.parts or ()]
+        ran = ran or [(at, delta)]
+        own = own_times(item.connection, body.subscription_id, facts.owner_id, [when for when, _ in ran])
+        paid = [(when, used) for when, used in ran if when not in own]
+        if not paid:
+            return  # the owner's own subscription then: free, whatever else its use names (module docstring)
+        if len(paid) < len(ran):
+            at, delta = max(when for when, _ in paid), _summed([used for _, used in paid])
     model = body.model or facts.model_id
-    _charge_tokens(item, ids, origin=origin, at=at, model=model, delta=body.delta, triggered_by=body.triggered_by)
+    _charge_tokens(item, ids, origin=origin, at=at, model=model, delta=delta, triggered_by=body.triggered_by)
+
+
+def _summed(deltas: Sequence[UsageDelta]) -> UsageDelta:
+    """The counters of `deltas` added up, capped as the runner caps them."""
+    names = UsageDelta.model_fields
+    return UsageDelta(**{name: min(sum(getattr(one, name) for one in deltas), MAX_SAFE_INTEGER) for name in names})
 
 
 def _charge_tokens(

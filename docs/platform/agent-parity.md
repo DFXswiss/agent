@@ -348,7 +348,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-use
   - Screen: settings/subscription-logins (use per subscription: only measured, organizations, the operator's pool; ADR-090 §3)
-  - Command: `subscriptions use --id --measure --pool --org`
+  - Command: `subscriptions use --id --measure --own --no-own --pool --org`
   - State: done
 - Action: subscriptions-remove
   - Screen: settings/subscription-logins (remove a subscription and its readings)
@@ -1054,7 +1054,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
 - Action: pr-auto-fix
-  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access, its switch on or off, ADR-1088 sections 7 and 10)
+  - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access or an admin of the organization while the workgroup is not archived, its switch on or off, ADR-1088 sections 7 and 10)
   - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
   - State: done
 - Action: pr-assignee
@@ -1118,7 +1118,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `merge freeze --org --on|--off`
   - State: done
 - Action: merge-managers
-  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze, a dedicated right; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decision of 2026-12-18 amending ADR-1660)
+  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze beside its admins; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decisions of 2026-12-18 and 2026-12-29 amending ADR-1660)
   - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
   - State: done
 - Action: whiteboard-list

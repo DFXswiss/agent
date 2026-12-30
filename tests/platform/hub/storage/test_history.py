@@ -986,10 +986,10 @@ def test_a_repeated_vm_state_keeps_the_time_the_vm_entered_its_state(writer: Con
     writer.execute(upsert, (device, "stopped", FIXED_NOW, LATEST))  # stopped at T2
     assert [values for _op, _key, values, _kind, _sel in _history(writer, "vm")] == [
         {"state_at": "2026-11-21T12:00:00.123+00:00"},  # T0
-        {"upgrade": None},
+        {"upgrade": None, "upgrade_shown": None},
         {"state": "running", "state_at": "2026-11-21T12:00:15.123+00:00"},  # T1
     ]
-    assert all(not kept.bumped for kept in HISTORY["vm"])
+    assert all("state_at" not in kept.bumped for kept in HISTORY["vm"])
 
 
 def _bump_dfx_issuer(connection: Connection) -> tuple[str, dict[str, Any]]:
@@ -1156,6 +1156,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # the claim on the passes of a user's orchestrators: a renewal moves its end alone
         # (20261226100731_orchestrator_claim_and_leads)
         "orchestrator_claim",
+        # KONZEPT E-101: what the hub derives from a VM's reported switch status, first filled for the rows stored
+        # before (20261229181000_vm_upgrade_shown)
+        "vm",
     }
 
 

@@ -40,7 +40,7 @@ from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubEvent, LaneStats
 from agent_runner.sync.push import Pusher
 from agent_runner.sync.seal import Sealer, StoreSealer
-from agent_runner.sync.ws import Connector, WsClient, websocket_connect
+from agent_runner.sync.ws import RENEWAL_FEATURES, RENEWAL_HEADER, Connector, WsClient, websocket_connect
 
 ATTRIBUTE = "sync_runtime"
 REBUILT_ALERT = "hub_client_rebuilt"
@@ -137,6 +137,7 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
         on_event=functools.partial(report_event, context, key),
         **dict(options.client_settings),
     )
+    client.unsigned_headers[RENEWAL_HEADER] = ",".join(RENEWAL_FEATURES)
     sealer = options.sealer or StoreSealer(
         storage_key=key, device_id=identity.device.device_id, signing_key=signing_key
     )

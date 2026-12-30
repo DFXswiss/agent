@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["list", "text"],
+    ["scope_id", "uuid"]
+  ],
+  "indexes": ["(list, scope_id)"],
+  "closed": [
+    ["list", ["outdated_vms", "device_candidates", "org_devices"]]
+  ],
+  "writer": ["SELECT", "DELETE"],
+  "notes": {
+    "writer": [
+      "only the owner's trigger functions insert a mark, and the job workgroups.list_totals removes it with its count",
+      "(KONZEPT E-101, migration 20261229204500_list_totals)"
+    ]
+  }
+}

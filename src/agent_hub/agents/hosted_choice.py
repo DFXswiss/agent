@@ -18,11 +18,12 @@ task, the same for both:
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
-While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
-the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program.
-Beside an own subscription they logged out of, of either program, it goes on to an own API key, of either program
-(`choice.Asked.hosted`), but to DFX access only with the owner's crossing, which the walk judges at every decision
-(`access.Reader.ended`).
+The owner's own subscriptions, the marked ones and those used for the own sessions (ADR-1882), take no part while an
+organization serves the orchestrator. While no organization has one, it walks its owner's own accesses like every
+session, so those decide by the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it
+gets the first program. Beside an own subscription they logged out of, of either program, it goes on to an own API key,
+of either program (`choice.Asked.hosted`), but to DFX access only with the owner's crossing, which the walk judges at
+every decision (`access.Reader.ended`).
 While every subscription the organizations have is one its owner logged out of, only the own subscriptions decide, and
 without any it waits for a login of either program: never on an own API key or DFX access. Beside such a one of the
 second program the first one is pinned (`Combination.gated`), because its walk takes no session onto that record.

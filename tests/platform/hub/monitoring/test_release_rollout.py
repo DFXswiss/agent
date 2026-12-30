@@ -23,13 +23,14 @@ from agent_hub import cli as hub_cli
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.platform import fleet_store
 from agent_hub.release import cli, rollout
 from agent_hub.scheduler import load
 from agent_hub.stream import presence
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close, open_again
-from tests.platform.hub.monitoring.test_fleet import admin, read
+from tests.platform.hub.monitoring.test_fleet import admin, read, settled
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
 
@@ -127,6 +128,25 @@ def test_a_release_closes_a_device_and_opens_it_again(watch: Watch, operator: Op
     assert shown(watch, device)["pause"] is None
     assert audit_rows(watch.desk, "device.resume") == [("hub", None, device, {"since": at, **detail})]
     assert len(audit_rows(watch.desk, "device.pause")) == 1
+
+
+def test_the_overview_shows_the_pause_of_a_release_at_once(
+    watch: Watch, operator: Operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4444: the command lays its pause and its reopening over the stored answer, so the next read has them
+    without a build and none is refused."""
+    device = watch.desk.scene.device.id
+    reader = admin(watch)
+    paused = read(reader)["summary"]["paused"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+    for command, more in (("pause", 1), ("reopen", 0)):
+        assert operator(command, device, COMMIT, REQUEST)[0] == 0
+        response = reader.browser.get("/v1/platform/fleet")
+        assert response.status_code == 200, response.text
+        found = response.json()
+        [row] = [item for item in found["devices"] if item["device_id"] == device]
+        assert (row["pause"] is not None, found["summary"]["paused"]) == (more == 1, paused + more)
 
 
 def test_a_device_a_person_closed_before_stays_closed(watch: Watch, operator: Operator) -> None:

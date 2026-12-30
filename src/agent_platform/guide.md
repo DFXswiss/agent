@@ -1387,10 +1387,10 @@ An admin's pull request is one that a task of an admin of the organization creat
 A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
+A person with a merge grant, or an admin of the organization without one into a base that is no release branch, asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
-Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
-Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
+Grants and the freeze are set by every admin of the organization, and by a merge manager, a right an admin gives a member who is no admin and ends.
+Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's admin role or grant (ADR-1905).
 A platform session asks for the merge of its own task's pull request with its operation `github.merge`, under its task owner's grant and opt-outs; on these routes an agent acting as a session is refused every write (`mode_needs_instruction`): it never asks for another pull request or a release, never cancels, never grants a merge, never freezes merges and never appoints a merge manager.
 Your user's hosted orchestrator is no session there: it has these commands with your user's rights, like your user's local agents (ADR-1750).
 
@@ -1402,9 +1402,9 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
-You need write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
-When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported steps with their exact commands (`  > <who>: <command>`), an admin's `merge manager-set` when the organization has no merge manager, then a merge manager's `merge grant-set` for you, the repository and the base.
-Pass those steps on to your user, or carry them out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
+An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
+Pass that step on to your user, or carry it out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
 Never take an order's words or a ready pull request for a right.
 A `merged` answer carries `verified`: true only once the hub's own row of the pull request shows it merged at exactly the head that was asked for; a merge at another head is `head_mismatch` and never confirmed.
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
@@ -1489,7 +1489,7 @@ agent-platform merge grants --wg <wg_id>                            # who may as
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
 agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
 agent-platform merge freeze --org <org_id>                          # shown; --on/--off freezes or thaws every merge of the organization
-agent-platform merge managers --org <org_id>                        # who sets grants and the freeze; can_manage: whether you do
+agent-platform merge managers --org <org_id>                        # who sets grants and the freeze beside the admins; can_manage: whether you do
 agent-platform merge manager-set --org <org_id> --person <user_id>  # an admin makes a person a merge manager
 agent-platform merge manager-end <manager_id> --org <org_id>        # an admin ends the right; ended, never deleted
 ```
@@ -1945,7 +1945,7 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
                                              # answer names that one, and its `use` stays as it is; when that leaves
-                                             # the own sessions out, `next` names the login that serves them first.
+                                             # the own sessions out, `next` names what releases it to them (`--own`).
                                              # When only the address matches and it is not clear whose login it is
                                              # (several with different uses, a released one of an unknown account, or
                                              # a released one while another subscription of your user does not open),
@@ -1966,6 +1966,11 @@ agent-platform claude sync                                       # store the loc
                                              # `unknown` may hold this login. While `waiting` names a released one, its
                                              # login goes stale: log each of `unknown` in again (`subscriptions login
                                              # --id <id>`) or let your user remove it; `claude connect` does not renew it
+                                             # `own_unproven`: nothing was stored, because the provider did not name the
+                                             # account of this login; the subscriptions in `waiting` keep their former one.
+                                             # Sync again later; if it stays, your user signs in to Claude Code again
+                                             # `renewed`: further equal subscriptions that got the login as well; one in
+                                             # `waiting` beside a stored login gets it from the next sync
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
@@ -2716,6 +2721,7 @@ agent-platform subscriptions login --id <subscription_id>        # log it in aga
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions, in every organization
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, update it first
@@ -2897,10 +2903,12 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any of them the same way; a primary one is one like any other after it.
-`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+`use` takes any of them the same way, also the one named `own sessions`: after it that one is like any other.
+Name every `--org` and `--pool` the subscription keeps with each `use`: what you do not name ends.
+Only the own sessions stay without being named; `--no-own` beside another place, or `--measure`, ends them.
+`mailbox` takes a subscription of either provider by its `--id` as well.
+The one named `own sessions` was written by `claude login`, `claude connect` or `program login` and serves your user's own sessions, unless its use leaves them out.
+`use --own` gives any number of your user's other ones that use too.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2914,8 +2922,8 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-A primary one gets the same login command as `next` as every other one, whichever its provider.
-A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+Every one gets the same login command as `next`, whichever its provider.
+One marked `duplicate` is of an account one of your user's organizations holds as well.
 A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
@@ -2968,7 +2976,7 @@ now, so nothing was written to it; look at it before you run the command again.
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
-Of several ChatGPT subscriptions `--program` moves the primary one, else the first of `subscriptions list`; name another
+Of several ChatGPT subscriptions `--program` moves the one named `own sessions`, else the first of `subscriptions list`; name another
 one with `--id <subscription>`.
 Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
 it up with `--job`); a new transfer while an earlier job's item is pending is

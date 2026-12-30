@@ -65,7 +65,10 @@
                 "session_id": "01930003-0000-7000-8000-000000000002",
                 "checkpoint_at": null
               }
-            ]
+            ],
+            "holds_total": 3,
+            "sessions_total": 1,
+            "without_state_total": 2
           }
         }
       ]

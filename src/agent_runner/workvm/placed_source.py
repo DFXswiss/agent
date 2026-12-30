@@ -11,7 +11,10 @@ that the placement ended.
   call key, sealed with the storage key (`crypto.storage` purpose `work_call_key`). The ticket is polled on until the
   hub says the placement runs; only then the VM is `running` and a call reaches it, so no command runs before the start
   or twice. A placement refused or lost before its start is the hub's to place again: its next answer names another
-  one, which replaces the first in the record under a key of its own.
+  one, which replaces the first in the record under a key of its own. The start names its scope with every poll while
+  the hub takes it, and before each poll and before it takes a placement whose VM does not run yet it is held to the
+  hub's cap of that scope again (`WorkVms._central_start`): a cap that came meanwhile ends the start, its ticket and its
+  unstarted placement (`abandon`).
 - **Calls** (`shell`): one `PlacedShell` per VM, with the target's keys from this runner's own verified logs. A target
   whose runner restarted takes no call of the placement any more (`placed_target`), so no call runs there twice; a call
   that lost its stream asks the hub meanwhile, ends once the placement did, and ends its VM here (`lost`). The tool says
@@ -65,7 +68,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import calls, jobs, records, remote
+from agent_runner.workvm import calls, jobs, records, remote, work_cap
 from agent_runner.workvm.jobs import Lost, ShellResult, WorkVmError
 from agent_runner.workvm.manager import ASK_AGAIN_S, OWNED_SCOPES, QUEUE_POLL, Waiter, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -343,6 +346,11 @@ class PlacedSource:
     over: dict[str, str] = field(default_factory=dict)
     """How the hub said that a placement ended, by its ID, as a call of its VM (`lost`) or the pass (`_over`) heard it;
     `settle` drops the ones held no more."""
+    names_scope: Callable[[], bool] = lambda: False
+    """Whether the hub takes the scope of a work start (`work_cap.names_scope`): the poll of a placement's ticket names
+    it then (`_standing`), as the polls of its start did, so the test VM of a `test.run` is asked about as one. A hub
+    that refuses the field is asked that poll once more without it by the route itself
+    (`service.HubLink.start_request`), so a rollback never turns the hub's word on a placement into none."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -414,10 +422,14 @@ class PlacedSource:
 
     # -- the start ---------------------------------------------------------------------------------------------
 
-    async def take(self, vms: WorkVms, waiter: Waiter, answer: Mapping[str, Any]) -> WorkVm | None:
+    async def take(
+        self, vms: WorkVms, waiter: Waiter, answer: Mapping[str, Any], held: Callable[[], None] = lambda: None
+    ) -> WorkVm | None:
         """The hub's answer `placed` to a poll of the start (module docstring, "Start"): the VM once it runs, None
         while its target starts it. A placement that ended, an answer in another form and a start whose VM was given up
-        meanwhile end the start, retryable."""
+        meanwhile end the start, retryable. `held` checks a placement whose VM does not run yet after it is recorded,
+        so a refusal there ends exactly that placement (`WorkVms._abandon_placed`), also when its VM starts
+        meanwhile."""
         placement, target, state = (answer.get(name) for name in ("placement_id", "device_id", "placement_state"))
         if state not in UNSTARTED and state != RUNNING:
             raise _ended()
@@ -434,6 +446,7 @@ class PlacedSource:
         if waiter.placement != placement:
             await self._record(vms, waiter, str(placement), str(target))
         if state in UNSTARTED:
+            held()
             current = await records.get(self.db, str(waiter.workvm_id))
             if current is None or current.state != "starting":
                 raise _ended()  # its session or task ended meanwhile
@@ -784,6 +797,7 @@ class PlacedSource:
             "cpus": vm.cpus,
             "kind": "work",
             "action": "poll",
+            **work_cap.start_scope(vm.scope, self.names_scope()),
         }
         try:
             answer = await send(poll)
