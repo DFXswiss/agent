@@ -900,6 +900,9 @@ def _report(
     changed = _record(connection, device, ordered, now, stored, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
+        before = stored[(scope[1], item.epoch, item.tag)]
+        if item.outcome == before[0] == "merged" and before[1] != item.at:  # the hub had booked it at its own time
+            obligations.confirmed(obligations.Link(*scope, item.epoch, item.tag), item.reviews, now, kept)
         if _oblige(connection, item, scope, now, kept=kept):
             moved.add(scope[2])
     # the obligations, steps and facts of every item in one statement each, and a fix pull request that merged closes
