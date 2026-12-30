@@ -502,9 +502,9 @@ each_further_kind = pytest.mark.parametrize(
     ],
     indirect=["account"],
 )
-"""`each_kind` for a test of a further record, at each hub that can hold one of the kind: a hub before the one list knows
-those of `KIND` alone. A case that skipped itself instead would leave its whole run without a result in the list of test
-runs (`scripts/last_test_results.py`)."""
+"""`each_kind` for a test of a further record, at each hub that can hold one of the kind: a hub before the one list
+knows those of `KIND` alone. A case that skipped itself instead would leave its whole run without a result in the list
+of test runs (`scripts/last_test_results.py`)."""
 
 
 def _own_ids(account: Account) -> set[str]:
