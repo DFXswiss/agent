@@ -8,9 +8,11 @@
 -- answer, a read of GitHub that failed - may hide a merge GitHub made before the worker recorded it. Every pass of the
 -- executor ends such a request `merged` where the hub's own facts prove that merge at its pinned head, also while no
 -- writer is available (`agent_hub.merging.executor._settle_tried`; follow-up of #4452, point 2): before, it waited
--- for a writer for ever. Its statement (`_TRIED_PROVEN`) carries the predicate of this index word for word
--- (`executor.TRIED`), so it reads these few requests alone, never the ordinary backlog of the queue, which
--- `merge_request_queued` and `merge_request_next` hold.
+-- for a writer for ever. Its window (`_TRIED_AFTER`) carries the predicate of this index word for word
+-- (`executor.TRIED`) and reads it in the index's order (`created_at`, `id`) from where the last pass stopped, at most
+-- `TRIED_WINDOW` rows, so a pass reads a bounded number of these requests however many wait without proof, and never
+-- the ordinary backlog of the queue, which `merge_request_queued` and `merge_request_next` hold (follow-up of #4452,
+-- point 5 of the second analysis).
 --
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of a table while it reads it and cannot run in a transaction
 -- block: `agent-hub migrate` runs this file after the transaction of the other pending files, one statement at a time
@@ -19,5 +21,5 @@
 -- Additive: the previous hub code neither reads nor needs it.
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.merge_request_tried;
-CREATE INDEX CONCURRENTLY merge_request_tried ON hub.merge_request (org_id, repo, base, created_at, id)
+CREATE INDEX CONCURRENTLY merge_request_tried ON hub.merge_request (created_at, id)
   WHERE state = 'queued' AND attempts > 0 AND enqueued_at IS NULL AND person_act IS NULL;

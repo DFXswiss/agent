@@ -27,14 +27,25 @@ The follow-up of #4452 added one test per point of a further analysis, each red 
    encoding counted again.
 
 Two more tests of points 1 and 2: the settlement while the rollout holds the waiting request (it skips it and waits for
-nothing), and a cancel while the read of a retry runs (red at eadee6f5: it went back `read_failed` with its mark)."""
+nothing), and a cancel while the read of a retry runs (red at eadee6f5: it went back `read_failed` with its mark).
+
+A second analysis of the follow-up added one test per point, each red at 39aeacad (point 1 and the approval's side of
+point 3 are driven through every live state in Part E of `test_uncertain_table.py`):
+
+2. The rollout held the global audit lock from its first audit row and then waited for the row of the waiting request,
+   which a settlement held while it waited for the audit lock: a deadlock.
+3. The page named `request_ordered` for ever once a text rolled a merge out, also after that text expired.
+4. A cancel during a retry whose writer answered `scope_unknown`: the request went back and never ended."""
 
 from __future__ import annotations
 
 import ast
 import base64
 import struct
+import threading
+import time
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -42,19 +53,20 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+from agent_hub.audit import chain
 from agent_hub.crypto.keys import P256_ORDER
 from agent_hub.db.pool import transaction
 from agent_hub.deploy import sshsig
 from agent_hub.merging import executor, requests
-from agent_hub.merging.github_writer import WriterError
+from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.personacts import settle
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
 from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, crashed, later, queued, run, state
-from tests.platform.hub.merging.test_uncertain_table import CONFIRM_SECONDS, UNCONFIRMED, _rows, _stopped
-from tests.platform.hub.personacts.support import mirrored, reason, settled_meanwhile
+from tests.platform.hub.merging.test_uncertain_table import CONFIRM_SECONDS, UNCONFIRMED, Taken, _rows, _stopped
+from tests.platform.hub.personacts.support import mirrored, reason, right, settled_meanwhile
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, OTHER, Release
 from tests.platform.hub.release.support import HEAD, NUMBER, release_pull, release_text
 
@@ -467,6 +479,132 @@ def test_an_approval_the_previous_hub_writes_keeps_its_gesture(checkpoints: Chec
     answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=encoded(fresh, "wrap"))
     assert reason(answer) == (409, "conflict", "key_used")
     assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
+
+
+def _waits_for_a_lock(release: Release, backend: int) -> bool:
+    found = release.desk.rows("SELECT wait_event_type FROM pg_catalog.pg_stat_activity WHERE pid = %s", backend)
+    return found == [("Lock",)]
+
+
+def test_a_settlement_that_holds_the_request_while_the_rollout_audits_closes_no_circle(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point 2 of the second analysis, the interval between the two locks: GitHub refused the person's write, the facts
+    prove the merge, and the person approves its rollout. Between the rollout's first audit row and its lock of the
+    waiting request, a settlement in a transaction of its own locks that request's row and then waits for the global
+    audit lock, as every settlement does (`personacts.settle`, `executor._settle_tried`). The rollout keeps its audit
+    rows back until its row locks are taken, so the settlement gets the audit lock, commits, and the rollout ends the
+    request `merged` and is answered with it. Red at 39aeacad: the rollout held the audit lock from its first row and
+    waited for the row, the settlement held the row and waited for the audit lock - a deadlock."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    locked: list[int] = []
+    failed: list[Exception] = []
+    backend: list[int] = []
+    workers: list[threading.Thread] = []
+    original = requests.insert_release
+
+    def settlement() -> None:
+        try:
+            with transaction(release.hub.pool) as other:
+                backend.append(other.info.backend_pid)
+                row = "SELECT id FROM hub.merge_request WHERE id = %s FOR UPDATE SKIP LOCKED"
+                locked.append(len(other.execute(row, (mine,)).fetchall()))
+                chain.wait_audit_lock(other)  # what its audit row takes next
+        except Exception as failure:  # reported to the test's own thread
+            failed.append(failure)
+
+    def insert_release(connection: Connection, **named: Any) -> tuple[Any, ...]:
+        worker = threading.Thread(target=settlement)
+        workers.append(worker)
+        worker.start()
+        until = time.monotonic() + 5
+        while worker.is_alive() and time.monotonic() < until:  # it ended, or it waits for a lock this one holds
+            if backend and _waits_for_a_lock(release, backend[0]):
+                break
+            time.sleep(0.02)
+        return original(connection, **named)
+
+    monkeypatch.setattr(requests, "insert_release", insert_release)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    for worker in workers:
+        worker.join(10)
+    assert (locked, failed) == ([1], [])  # the settlement held the request's row, and no wait closed a circle
+    assert (status, body["merge_request"]["id"], body["merge_request"]["state"]) == (200, mine, "merged"), body
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+def test_the_page_offers_the_rollout_again_once_the_text_that_ordered_it_expired(checkpoints: Checkpoints) -> None:
+    """Point 3 of the second analysis on the page and the approval: text A rolled out the merge, but A expired before
+    the rollout ended (the device refuses an update under an expired approval). Once A expired the page offers the
+    rollout again, and a valid text B is ordered and refers to A's record: one `merged` record. Red at 39aeacad: the
+    page named `request_ordered` for ever and the approval refused B with it."""
+    release = Release(checkpoints)
+    release.text = release_text(release.hub.clock(), hours=1)
+    release.seq, release.signed = release.target.propose(release.text)
+    release.merged_on_github()
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    mine = body["merge_request"]["id"]
+    assert release.own()["refusal"] == "request_ordered"  # while A is valid
+    release.hub.clock.advance(timedelta(hours=2).total_seconds())
+    release.desk.execute("UPDATE hub.browser_session SET expires_at = %s", release.hub.clock() + timedelta(days=1))
+    right(checkpoints, "admin", name=AGENT)
+    assert release.own()["refusal"] is None
+    release.text = release_text(release.hub.clock())
+    release.seq, release.signed = release.target.propose(release.text)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    owners = "SELECT merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id"
+    assert release.desk.rows(owners) == [(mine, True), (mine, False)]
+    assert release.own()["refusal"] == "request_ordered"  # while B is valid
+
+
+@pytest.mark.parametrize("ending", ["proof", "window"])
+def test_a_cancel_during_a_retry_whose_scope_is_unknown_ends_by_proof_or_deadline(
+    checkpoints: Checkpoints, ending: str
+) -> None:
+    """Point 4 of the second analysis: the request was tried once (an unclear answer), the next claim reads GitHub, the
+    cancel comes while that read runs, and the writer answers that the scope is not known yet (`scope_unknown`). The
+    request waits for the hub's facts from then like `S` (Part D of the table, `Taken`): `merged` with the proof,
+    `cancelled` after the wait without it. Red at 39aeacad: `_back` put it back without an attempt before it looked at
+    the cancel, and it never ended."""
+    engine, first = Engine(), Counted(answer="unclear")
+    ident = queued(checkpoints, 3110 if ending == "proof" else 3112, engine)
+    run(checkpoints, engine, first)
+    assert state(checkpoints, ident)[::2] == ("queued", 1)
+    desk = checkpoints.outbox.desk
+
+    @dataclass
+    class CancelledWhileUnknown(Unread):
+        """A read of GitHub whose scope is not known yet, during which the person cancels the request."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            self.reads.append(request.id)
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            raise WriterError(SCOPE_UNKNOWN)
+
+    reading, model = CancelledWhileUnknown(), Taken()
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    model.cancels(checkpoints.outbox.hub.clock())
+    run(checkpoints, engine, reading)
+    model.passes(checkpoints.outbox.hub.clock())
+    assert (state(checkpoints, ident)[:2], len(reading.reads)) == (model.row()[:2], 1)
+    off = Counted(on=False)
+    if ending == "proof":
+        merged_in_facts(checkpoints, 3110, commit="e" * 40)
+        model.proof = True
+        later(checkpoints, DUE_AGAIN)
+    else:
+        later(checkpoints, CONFIRM_SECONDS + 1)
+    run(checkpoints, engine, off)
+    model.passes(checkpoints.outbox.hub.clock())
+    assert model.end is not None
+    assert state(checkpoints, ident)[:2] == model.end
+    assert (len(first.calls), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
 def test_the_model_of_the_table_takes_nothing_from_the_code() -> None:

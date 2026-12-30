@@ -92,7 +92,7 @@ import psycopg.errors
 
 from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.config import LIMITS
@@ -865,7 +865,9 @@ def create_request(
             )
     except psycopg.errors.UniqueViolation:
         raise HubError("id_conflict") from None
-    append_audit(
+    # kept back inside a caller's `held` block (the release approval, whose order locks merge requests after this),
+    # appended at once everywhere else
+    hold(
         connection,
         AuditRow(
             at=now,

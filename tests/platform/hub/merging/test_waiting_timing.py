@@ -94,6 +94,8 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
     [(tried,)] = owner.execute(
         "SELECT id FROM hub.merge_request WHERE repo = 'dfxswiss/tried' AND number = 2"
     ).fetchall()
+    window = [row[0] for row in owner.execute("SELECT id FROM hub.merge_request WHERE repo = 'dfxswiss/tried'")]
+    start = {"at": executor._TRIED_START[0], "id": executor._TRIED_START[1], "window": executor.TRIED_WINDOW}
     settled: dict[str, tuple[str, Any]] = {
         "executor._WAITING_BASES": (executor._WAITING_BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck}),
         "executor._OLDEST_WAITING (base of 200,000 queued)": (
@@ -134,15 +136,16 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
         "requests._REFUSED_WAITING": (requests._REFUSED_WAITING, (ORG, "dfxswiss/backlog", 500002)),
         "requests._PROVEN_NOW": (requests._PROVEN_NOW, ("c" * 40, NOW, NOW, waiting)),
         "requests._STOP_TRIED": (requests._STOP_TRIED, (NOW, NOW, waiting)),
-        # follow-up of #4452: the requests with an attempt whose merge the facts prove, read by `merge_request_tried`
-        # (`executor._settle_tried`, point 2), the claim of one of them, and the lock and record a person's own act
-        # takes before it decides (`requests._LIVE_LOCK`, `requests._MERGED_AT`, point 1)
-        "executor._TRIED_PROVEN": (executor._TRIED_PROVEN, {"limit": executor.BASES_PER_PASS}),
+        # follow-up of #4452: the window of requests with an attempt, read by `merge_request_tried`, and those of it
+        # whose merge the facts prove (`executor._settle_tried`, point 2), the claim of one of them, and the lock and
+        # record a person's own act takes before it decides (`requests._LIVE_LOCK`, `requests._MERGED_AT`, point 1)
+        "executor._TRIED_AFTER": (executor._TRIED_AFTER, start),
+        "executor._TRIED_PROVEN": (executor._TRIED_PROVEN, {"ids": window, "limit": executor.BASES_PER_PASS}),
         "executor._TRIED_ONE": (executor._TRIED_ONE, (tried,)),
         "requests._LIVE_LOCK": (requests._LIVE_LOCK, (ORG, "dfxswiss/backlog", 500002)),
         "requests._MERGED_AT": (requests._MERGED_AT, (ORG, "dfxswiss/ended", 7, "a" * 40)),
     }
-    for name in ("executor._TRIED_PROVEN", "executor._TRIED_ONE"):
+    for name in ("executor._TRIED_AFTER", "executor._TRIED_PROVEN", "executor._TRIED_ONE"):
         nodes = _plan(writer, *statements[name])
         scans = [node for node in nodes if node["Node Type"] == "Seq Scan"]
         assert [node for node in scans if node.get("Relation Name") == "merge_request"] == [], (name, nodes)

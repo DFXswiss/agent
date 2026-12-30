@@ -36,6 +36,14 @@ The follow-up of #4452 added the interleavings the table had left out:
   Invariant: it ends `merged` by the facts, else `cancelled` after the wait, with or without a writer; the facts also
   end a request whose lease was taken back without a cancel.
 
+The second analysis of the follow-up added:
+
+- a second valid release text B of the same head in every live state of the request text A ordered, with A valid or
+  expired before the rollout (Part E). Invariant: never a second `merged` record; while A can still be carried out B
+  is refused and writes nothing, once A expired B is ordered and refers to A's record;
+- a cancel during a retry whose writer cannot read GitHub (`scope_unknown`), Part D in the model of Part C (`Taken`),
+  driven on the executor by `test_uncertain_proofs.py`. Invariant: as a cancel while the worker ran.
+
 Where the proof comes from and for which head (the reader's row, the mirror, GitHub's answer) and that no approval works
 twice in any encoding are each driven on the real entry points by a test of their own (`test_uncertain_proofs.py`).
 The model takes every deadline, reason and state from the table, written here as literals, never from the code under
@@ -66,7 +74,7 @@ from tests.platform.hub.merging.test_executor_workflows import (
 )
 from tests.platform.hub.personacts.support import right, settled_meanwhile
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
-from tests.platform.hub.release.support import HEAD, NUMBER, facts, overview_row, pull_facts
+from tests.platform.hub.release.support import HEAD, NUMBER, facts, overview_row, pull_facts, release_text
 
 
 def orders(events: tuple[str, ...], longest: int = 3) -> list[tuple[str, ...]]:
@@ -658,6 +666,118 @@ def test_a_rollout_that_a_settlement_overtakes_records_the_merge_exactly_once(
     drive(checkpoints, order)
 
 
+# --- E: a second release text while the merge the first one ordered is live -------------------------------------------
+
+LIVE_STATES = ("lease_expired", "running", "waiting", "stopped", "queued", "person")
+"""The live states of the table the request text A ordered may be in when the hub's facts prove its merge: `L` (its
+lease taken back after a crash, one attempt), still running under a live lease, `W`, `S`, an ordinary queued request
+and the person's own `P` whose act may still be written."""
+_STATE = {
+    "lease_expired": "attempts = 1, reason = 'lease_expired'",
+    "running": (
+        "state = 'running', attempts = 1, claim_id = gen_random_uuid(), lease_until = now() + interval '1 hour'"
+    ),
+    "waiting": "attempts = 1, reason = 'merge_unconfirmed', unconfirmed_at = now()",
+    "stopped": "attempts = 1, reason = 'merge_unconfirmed', unconfirmed_at = now(), cancel_requested = true",
+    "queued": "attempts = 0",
+}
+"""The executor's states as rows; such a request carries no act of the person, so it names a grant (a UUIDv7, as the
+contract of the answer wants)."""
+
+
+@dataclass(frozen=True)
+class SecondText:
+    """The model of the table for a rollout under another valid text B of the same pull request and head, after the
+    facts proved the merge text A ordered and before any settlement (follow-up of #4452, points 1 and 3 of the second
+    analysis): the merge has exactly one record, never a second one. A running request is its worker's to end, so the
+    rollout is refused for the moment (`duplicate`) and works once it ended. Every queued request the facts prove ends
+    `merged` and is the record. While A can still be carried out (its text is valid) A owns that record and B is
+    refused (`request_ordered`), writing nothing; once A expired, B is ordered and refers to A's record without owning
+    it, so a valid text can always roll the merge out."""
+
+    live: str
+    first_valid: bool
+
+    def outcome(self) -> tuple[int, str | None]:
+        """The answer's status and refusal; a refusal changes no row."""
+        if self.live == "running":
+            return 409, "duplicate"
+        if self.first_valid:
+            return 409, "request_ordered"
+        return 200, None
+
+
+def _first_order(release: Release, live: str) -> str:
+    """Text A orders the merge with the person's own act, which is not answered; the request is then put in the live
+    state `live` of the table."""
+    before = set(_rows(release))
+    status, body = release.approve(
+        *release.own()["conditions"], sealed=release.sealed(), signature=release.key.approve(release.text)
+    )
+    assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+    [mine] = set(_rows(release)) - before
+    if live != "person":
+        release.desk.execute(
+            "UPDATE hub.merge_request SET person_act = NULL,"
+            " grant_id = overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid,"
+            f" {_STATE[live]} WHERE id = %s",
+            mine,
+        )
+    return mine
+
+
+def _release_rows(release: Release) -> list[tuple[Any, ...]]:
+    return release.desk.rows("SELECT id, state, merge_request_id FROM hub.release_request ORDER BY created_at, id")
+
+
+@pytest.mark.parametrize("first_valid", [True, False], ids=["valid", "expired"])
+@pytest.mark.parametrize("live", LIVE_STATES)
+def test_a_second_text_records_the_merge_once_in_every_live_state(
+    checkpoints: Checkpoints, live: str, first_valid: bool
+) -> None:
+    """Part E: text A orders the merge, the request is in the live state `live`, GitHub merged and the hub's facts
+    prove it; A is still valid or expired; the person approves the rollout under another valid text B before any
+    settlement. Red at 39aeacad: in `L`, running, `W`, an ordinary queued request and `P` the rollout inserted a second
+    `merged` record beside the live request; once A expired, every B was refused `request_ordered` for ever."""
+    release = Release(checkpoints)
+    release.text = release_text(release.hub.clock(), hours=12 if first_valid else 1)
+    release.seq, release.signed = release.target.propose(release.text)
+    first = release.text
+    mine = _first_order(release, live)
+    release.merged_on_github()
+    if not first_valid:
+        release.hub.clock.advance(timedelta(hours=2).total_seconds())  # A expired; the person's right read again
+        right(checkpoints, "admin", name=AGENT)
+    release.text = release_text(release.hub.clock())  # the device proposes text B of the same head
+    release.seq, release.signed = release.target.propose(release.text)
+    before = (_rows(release), _release_rows(release))
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    wanted, refusal = SecondText(live, first_valid).outcome()
+    assert status == wanted, body
+    merged = "SELECT id::text, head_sha, merge_sha FROM hub.merge_request WHERE state = 'merged'"
+    if refusal is not None:
+        assert body["detail"]["reason"] == refusal, body
+        assert (_rows(release), _release_rows(release)) == before  # nothing written
+        assert release.desk.rows(merged) == []
+        return
+    assert (body["state"], body["merge_request"]["id"], body["merge_request"]["state"]) == ("ordered", mine, "merged")
+    assert release.desk.rows(merged) == [(mine, HEAD, MERGED)]  # one record: the request A ordered
+    owners = release.desk.rows(
+        "SELECT text = %s, state, merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id",
+        first,
+    )
+    assert owners == [(True, "ordered", mine, True), (False, "ordered", mine, False)]  # A owns it, B refers to it
+
+
+def test_the_model_of_the_second_text_is_the_table() -> None:
+    """The model of Part E against cells of the table written out by hand."""
+    assert SecondText("lease_expired", first_valid=True).outcome() == (409, "request_ordered")
+    assert SecondText("lease_expired", first_valid=False).outcome() == (200, None)
+    assert SecondText("running", first_valid=False).outcome() == (409, "duplicate")
+    assert SecondText("person", first_valid=True).outcome() == (409, "request_ordered")
+    assert len(LIVE_STATES) == 6
+
+
 def test_the_model_of_the_crashed_part_is_the_table() -> None:
     """The model of Part C against cells of the table written out by hand."""
     began = datetime(2026, 12, 30)
@@ -676,6 +796,13 @@ def test_the_model_of_the_crashed_part_is_the_table() -> None:
     proven.proof = True
     proven.passes(began + timedelta(seconds=1))
     assert proven.end == ("merged", None)  # the facts end it without a writer and without a cancel
+    # Part D: a cancel during a retry whose writer cannot read GitHub (`scope_unknown`) stops it like one while it ran
+    unknown = Taken()
+    unknown.cancels(began)
+    unknown.passes(began + timedelta(seconds=1))
+    assert unknown.row() == ("queued", UNCONFIRMED, 1)
+    unknown.passes(began + timedelta(seconds=1) + CONFIRM)
+    assert unknown.end == ("cancelled", "cancelled")
 
 
 def test_the_model_of_the_person_part_is_the_table() -> None:

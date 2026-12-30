@@ -58,7 +58,7 @@ def _request(repo: str = "DFXswiss/agent", org: str = TENANT) -> Pinned:
     return Pinned("req-1", repo, 7, "develop", HEAD, "v1", 0, org=org)
 
 
-WITHOUT_WRITER = [executor._EXPIRED, executor._WAITING_BASES, executor._TRIED_PROVEN]
+WITHOUT_WRITER = [executor._EXPIRED, executor._WAITING_BASES, executor._TRIED_AFTER]
 """The statements of a pass without a writer, in their order."""
 
 
@@ -78,9 +78,9 @@ class _Transaction:
 class _Connection:
     """Answers only the three statements that run without a writer, with no rows: `_EXPIRED` (leases that ran out go
     back to the queue), `_WAITING_BASES` (requests waiting for the hub's facts, which no write reaches; ADR-1660
-    section 4) and `_TRIED_PROVEN` (tried requests whose merge the hub's facts prove, settled without a writer; the
-    follow-up of #4452, point 2). Every other statement - the bases of the ordinary queue (`_BASES`), a claim, an
-    assessment, an audit row - fails the test."""
+    section 4) and `_TRIED_AFTER` (the window of tried requests whose merge the hub's facts may prove, settled without
+    a writer; the follow-up of #4452, point 2; empty here, so `_TRIED_PROVEN` does not run). Every other statement -
+    the bases of the ordinary queue (`_BASES`), a claim, an assessment, an audit row - fails the test."""
 
     def __init__(self, seen: list[str]) -> None:
         self.seen = seen

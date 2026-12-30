@@ -127,6 +127,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 ### 5. The approval is the single merge order
 
 - The valid approval creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
+- One merge has one record, owned by one request; the rollout under a later valid text of the same pull request and head, once every text that ordered that merge expired, refers to the record without owning it (`merge_owner` false, hub migration `20261230120000_release_request_refers`, ADR-1660 note 14), so a recorded merge can always be rolled out under a valid approval.
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
 - The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an active, allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.

@@ -114,7 +114,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -318,6 +318,16 @@ back after its worker stopped (`lease_expired`), an unclear answer, a read that 
 the partial index `merge_request_tried` (migration `20261230093000_merge_request_tried`)."""
 _TRIED_REST = f"coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})"
 """Not one that waits for the hub's facts already (`WAITING`, `_settle_waiting`)."""
+TRIED_WINDOW = 200
+"""The most requests with an attempt one pass looks at for the proof of their merge (`_TRIED_AFTER`): the window moves
+on from pass to pass (`_tried_window`), so the work of a pass is bounded and every such request is looked at in turn,
+however many wait without proof."""
+_TRIED_AFTER = (
+    f"SELECT q.id, q.created_at FROM hub.merge_request q WHERE {TRIED}"
+    " AND (q.created_at, q.id) > (%(at)s, %(id)s) ORDER BY q.created_at, q.id LIMIT %(window)s"
+)
+"""The next `TRIED_WINDOW` requests with an attempt after the place the last pass reached: the partial index
+`merge_request_tried` in its order (`created_at`, `id`), so the read stops after the window."""
 _TRIED_PROVEN = (
     "SELECT q.id, q.org_id, q.repo, q.base, g.merge_sha FROM hub.merge_request q"
     " JOIN hub.core_repo r ON r.org_id = q.org_id AND r.full_name = q.repo AND r.unlisted_at IS NULL AND r.coordinated"
@@ -325,11 +335,36 @@ _TRIED_PROVEN = (
     " AND p.head_sha = q.head_sha"
     " JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = q.number AND g.merged"
     " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = q.head_sha AND g.merge_sha IS NOT NULL"
-    f" WHERE {TRIED} AND {_TRIED_REST}{_NOT_RUNNING} ORDER BY q.created_at, q.id LIMIT %(limit)s"
+    f" WHERE q.id = ANY(%(ids)s::uuid[]) AND {TRIED} AND {_TRIED_REST}{_NOT_RUNNING}"
+    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
 )
-"""The requests with an attempt (`TRIED`) whose merge the hub's own facts prove at their pinned head, with the merge
-commit the mirror names (`_MERGED_KNOWN` alike): read by the partial index `merge_request_tried` alone, then the unique
-names of `hub.core_repo`, `hub.core_pull` and `hub.gh_pull`; a base with a running request takes no place."""
+"""Of the window (`_TRIED_AFTER`, `ids`), the requests with an attempt (`TRIED`) whose merge the hub's own facts prove
+at their pinned head, with the merge commit the mirror names (`_MERGED_KNOWN` alike): the primary key, then the unique
+names of `hub.core_repo`, `hub.core_pull` and `hub.gh_pull`; a base with a running request takes no place. Before, the
+statement read every request with an attempt and limited only what it found (follow-up of #4452, point 5 of the second
+analysis)."""
+_TRIED_START = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+_tried_from: list[tuple[datetime, UUID]] = []
+"""Where the next window begins (`_tried_window`): empty for the first request. The executor's one pass at a time
+moves it; a new process begins at the first."""
+
+
+def _tried_window(connection: Connection) -> list[UUID]:
+    """The next window of requests with an attempt (`_TRIED_AFTER`), from where the last pass stopped and on from the
+    first one where the window passes the last, at most `TRIED_WINDOW`."""
+    start = _tried_from[0] if _tried_from else _TRIED_START
+    rows = connection.execute(_TRIED_AFTER, {"at": start[0], "id": start[1], "window": TRIED_WINDOW}).fetchall()
+    rest = TRIED_WINDOW - len(rows)
+    if rest and start != _TRIED_START:  # the end of the requests: the window goes on from the first one
+        seen = {row[0] for row in rows}
+        params = {"at": _TRIED_START[0], "id": _TRIED_START[1], "window": rest}
+        rows += [row for row in connection.execute(_TRIED_AFTER, params).fetchall() if row[0] not in seen]
+    _tried_from.clear()
+    if len(rows) == TRIED_WINDOW:
+        _tried_from.append((rows[-1][1], rows[-1][0]))
+    return [row[0] for row in rows]
+
+
 _TRIED_ONE = f"SELECT {C} FROM hub.merge_request q WHERE q.id = %s AND {TRIED} AND {_TRIED_REST} FOR UPDATE SKIP LOCKED"
 """One of them, locked for its claim (`_settle_tried`), unless a pass or a cancel holds it: the primary key."""
 _RUNNING = "SELECT 1 FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'running'"
@@ -1123,10 +1158,14 @@ def _scope_end(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
 
 
 def _unwritten(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
-    """Back to `queued` without an attempt, looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`)."""
+    """Back to `queued` without an attempt, looked at again after `RECHECK_SECONDS` (`_back`, `UNWRITTEN`); a request a
+    cancel marked after an attempt waits for the hub's facts instead, and their proof ends it `merged` (`_proven`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
-        return "lost" if fresh is None else _back(connection, fresh, Written(UNWRITTEN), clock())
+        if fresh is None:
+            return "lost"
+        ended = _back(connection, fresh, Written(UNWRITTEN), clock())
+    return _proven(pool, clock, row, ended)
 
 
 def _taken(
@@ -1456,7 +1495,12 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
     taken (`code` `unclear`), looked at again -, not begun (`UNWRITTEN`, no attempt) or unclear (one more attempt). An
     unclear answer to a request a cancel marked while it ran is no retry: its write may have merged, so it counts the
     attempt and waits for the hub's facts as a cancel after an attempt makes it (`_unsettled_end`; follow-up of #4452,
-    point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`)."""
+    point 2) - `PROVEN` where they prove the merge, which the caller ends `merged` (`_proven`). So does a retry a
+    cancel marked whose writer could not begin (`UNWRITTEN`, also `SCOPE_UNKNOWN` of its read, `_unwritten`): before, it
+    went back without looking at the cancel, and the next claim read GitHub before the cancel again, so a scope that
+    stayed unknown held it open for ever (follow-up of #4452, point 4 of the second analysis)."""
+    if written.outcome == UNWRITTEN and fresh[CANCEL] and int(fresh[ATTEMPTS]) > 0:
+        return _unsettled_end(connection, fresh, now, MERGE_UNCONFIRMED, begins=True)
     if written.outcome == ENQUEUED:
         done = _update(
             connection,
@@ -1530,7 +1574,8 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
     names (`_merged`); no read or write at GitHub. Without the proof nothing changes here: with a writer the next claim
     reads GitHub's answer first (`_retried`), without one it waits as every ordinary request does. How many ended."""
     with pool.connection() as connection:
-        found = connection.execute(_TRIED_PROVEN, {"limit": BASES_PER_PASS}).fetchall()
+        ids = _tried_window(connection)
+        found = connection.execute(_TRIED_PROVEN, {"ids": ids, "limit": BASES_PER_PASS}).fetchall() if ids else []
     moved = 0
     for ident, org, repo, base, sha in found:
         with pool.connection() as connection, connection.transaction():

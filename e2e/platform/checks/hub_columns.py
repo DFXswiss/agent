@@ -1023,7 +1023,7 @@ release_overview: deploys | org_id:uuid number:number head_sha:code base_sha:cod
   rules_read_at:time rules_error:code rules_error_at:time
 release_request: deploys | id:uuid request_id:code org_id:uuid wg_id:uuid number:number base:code head:code tree:code
   target:uuid seq:number text:clear proposal_sig:clear issued:time not_after:time state:code reason:code
-  merge_request_id:uuid created_by:uuid created_at:time updated_at:time
+  merge_request_id:uuid created_by:uuid created_at:time updated_at:time merge_owner:flag
 release_review: deploys | release_id:uuid org_id:uuid wg_id:uuid request_id:uuid merge_request_id:uuid person_id:uuid
   device_id:uuid outcome:code outcome_at:time written_at:time writes:number created_at:time
 person_act: corepulls | id:uuid request_id:uuid org_id:uuid person_id:uuid account_id:number act:code repo:clear
