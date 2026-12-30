@@ -5703,6 +5703,10 @@
   },
   "contracts/api/subscriptions-summary.response.json": {
    "/$defs/group/properties/subscriptions/maxItems": "open",
+   "/$defs/overview/properties/releases/anyOf/0/items/properties/gain_percent/maximum": "integer",
+   "/$defs/overview/properties/releases/anyOf/0/maxItems": "answer",
+   "/$defs/overview/properties/tenths/maxItems": "integer",
+   "/$defs/overview/properties/tokens/properties/providers/maxItems": "answer",
    "/$defs/percent/maximum": "integer",
    "/$defs/preview/properties/lines/items/properties/held/items/properties/subscriptions/maxItems": "answer",
    "/$defs/preview/properties/lines/items/properties/held/maxItems": "answer",
