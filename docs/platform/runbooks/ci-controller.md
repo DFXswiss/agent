@@ -719,8 +719,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   Each release starts its check once; a check that then ends with a fault of the platform needs the Review 1 or a new start of an admin to run again.
   `ci.release_lost` says that the runner's answer to such a start was lost and it knows no check of it (a restart, or over an hour); nothing starts again by itself.
   `ci.release_dropped` says that a member's later start or rerun gave a waiting check a new key, which ended the admin's release; the check's status says so too.
-  `ci.start_waits` names what a start waits for: `head_not_synced` (the regular poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record) or `archive_not_synced` (the poll has not fetched its archive yet).
-  The archives of followed heads stay in the spool, at most 8 GiB of heads whose checks all ended.
+  `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.
   Only a release rule's pull request is not held (`rule=release_rule`).
 - A draft without the label `ci` starts nothing: no attribution, no audit row, no status, no VM.

@@ -1,0 +1,6 @@
+{
+  "event": "refused",
+  "state": "open",
+  "reason": "head_not_synced",
+  "checks": 1
+}

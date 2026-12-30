@@ -94,12 +94,17 @@ def rows_for(connection: Any, user: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def short_for(connection: Any, user: UUID, limit: int, endpoint_sha256: str | None) -> dict[str, Any]:
-    """`GET /v1/me/push-subscriptions` with `limit`: the newest `limit` rows of the user, newest first, the total of the
-    user's subscriptions and `own`, the row of the browser whose endpoint has the digest `endpoint_sha256` (null without
-    it or without such a row): the caller's own row may lie behind the shown ones. A user holds at most `PER_USER` rows,
-    so they are read once and the digest is compared here, as `rows_for` makes it."""
-    rows = rows_for(connection, user)[::-1]
+def short_for(
+    connection: Any, user: UUID, limit: int, endpoint_sha256: str | None, *, oldest: bool = False
+) -> dict[str, Any]:
+    """`GET /v1/me/push-subscriptions` with `limit`: the newest `limit` rows of the user, newest first, or with `oldest`
+    the oldest ones, oldest first; the total of the user's subscriptions and `own`, the row of the browser whose
+    endpoint has the digest `endpoint_sha256` (null without it or without such a row): the caller's own row may lie
+    behind the shown ones. A user holds at most `PER_USER` rows, so they are read once and the digest is compared here,
+    as `rows_for` makes it."""
+    rows = rows_for(connection, user)
+    if not oldest:
+        rows.reverse()
     own = next((row for row in rows if row["endpoint_sha256"] == endpoint_sha256), None)
     return {"subscriptions": rows[:limit], "total": len(rows), "own": own}
 

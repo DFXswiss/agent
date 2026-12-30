@@ -80,12 +80,14 @@ places and their reasons are listed there.
     A hub older than these parameters refuses them with `400 request_invalid`; a client then repeats the request once without them.
 - Topic: Order, search and filters of a list
   - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`), the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
+    So do `GET /v1/me/passkeys`, `GET /v1/me/push-subscriptions`, `GET /v1/me/agents` and `GET /v1/orgs/{org}/access/{user}/entries` (contracts/changes/LISTS-VIEWS-ACCOUNT.md).
     A search of one of the first three is `POST <list>/search` with `{q, sort?, before?, limit?}` (the log queries also `outcome?`), under the right of the list.
     It answers a page of the list and stores nothing but the write log's row of its key; its text stands in the signed body, because it may name a person and a hub of before logs the address of a request.
     Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`.
     With `sort`, one of the account audit belongs to its `from` and `to` as well, and one issued without `sort` is refused.
     With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; no such answer names a `total`, and the hub counts nothing for it (KONZEPT E-101).
     `q` has 1 to 128 characters, not of spaces alone and no control character.
+    An explicit null for `before` or `outcome` is `400 request_invalid` at its name: it is neither a cursor nor an outcome.
     They look only through fields the answer shows this reader, of rows this reader may read.
     No line of the hub's process log names the query of a request.
 - Topic: Rights
@@ -341,7 +343,8 @@ The hub is operated as exactly one process
   - `?passkeys=<1 to 200>` (contracts/changes/LISTS-ADMIN.md): only the newest passkeys, at most that many, with `passkeys_total`, the exact number of the active ones.
 - Endpoint: `GET /v1/me/passkeys`
   - Right: user
-  - Request → Response: `?before=&limit=` → `{passkeys,next_before,total}`: the active passkeys as `GET /v1/me` names them, newest first, `limit` 1 to 200 (default 50); `total` is exact; read log `read.me.passkeys`
+  - Request → Response: `?before=&limit=&sort=` → `{passkeys,next_before,total}`: the active passkeys as `GET /v1/me` names them, newest first, `limit` 1 to 200 (default 50); `total` is exact; read log `read.me.passkeys`
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation, `newest` or `oldest` first; a cursor belongs to its order.
 - Endpoint: `GET /v1/me/bundles/recovery`
   - Right: user
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)
@@ -645,9 +648,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/access/{user}/entries`
   - Right: org:admin
   - Rights check: as `GET /v1/orgs/{org}/access`, in the snapshot of the read; anybody who is no current user member of this organization is `404 not_found`; read log `read.org.access_entries`
-  - Request → Response: `?kind=passkey|agent|session&before=&limit=` (`kind` is required, `limit` 1 to 200, default 50) → `{user_id,kind,restricted,entries,next_before,total}` (contracts/changes/LISTS-ADMIN.md): one of the member's lists page by page, `total` exact.
+  - Request → Response: `?kind=passkey|agent|session&before=&limit=&sort=` (`kind` is required, `limit` 1 to 200, default 50) → `{user_id,kind,restricted,entries,next_before,total}` (contracts/changes/LISTS-ADMIN.md): one of the member's lists page by page, `total` exact.
     Passkeys (`{number,created_at,last_used_at,sessions}`) and agents (`{number,kind,created_at,activated_at,last_used_at}`) come in the order of their number, sessions (`{passkey,started_at,expires_at}`, `passkey` the number of its passkey) newest first.
-  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place alone.
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the beginning of the entry, `newest` or `oldest` first; without it passkeys and agents stand oldest first and sessions newest first.
+    It is the order of the places every admin sees; there is none by a last use or an end, because the order alone would tell of the times that are withheld.
+  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place and at most its order.
 - Endpoint: `GET /v1/orgs/{org}/members/count`
   - Right: org:member
   - Request → Response: → `{total,admins,members}`: the current user members, disabled accounts included; `total` is counted up to 10001, which means that many or more, and then `admins` and `members` are null, else exact; read log `read.org.members_count`
@@ -867,12 +872,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its checks are borne by the workgroup whose session created it, else by that of the row's task.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate`, each audited `pr.ci_start` with result `denied`.
     `duplicate`: a member's start of the head is open, also in another linked workgroup; `detail.wg_id` names that workgroup to whoever may read it.
+    An open start past the review rule, or by the role org:admin alone, is none for a start or rerun with write rights in the workgroup (ADR-4463).
     `past_review` true starts the checks of a head without its Review 1, only for an admin of the organization, never with `rerun` and never by a session; a local agent and the hosted orchestrator of the admin may give it.
     The start keeps `past_review` true only when the Review 1 was missing, and its audit row then names `passed_over` `review1_missing`; an open ordinary start of the head is no `duplicate` of it.
     `rerun` true (at least one name) runs the named checks that ended on this head again whatever their end was, as "Re-run jobs" does on GitHub (ADR-889, amendment of 2026-12-29).
     It has the same right and is never `review1_missing`; a release pull request no task leads needs no linked task for it, one that only tasks of other workgroups lead is `other_workgroup`, and it is a `duplicate` only of an open rerun of the head by the same workgroup that names one of its checks.
     `state` is `open`, `taken` or `refused` (with the controller's `reason` `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`).
-    `waiting` names what an open start waits for of the controller's regular poll, which reads nothing at GitHub for it: `head_not_synced` or `archive_not_synced`, else null (ADR-4463).
+    `waiting` names what an open start waits for: `head_not_synced`, the controller's poll does not follow the head and is not made to for the start, else null (ADR-4463).
     `unserved` true: a CI controller of the workgroup does not serve the repository, and the start stays open for another one.
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).
@@ -4220,8 +4226,10 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push)
 - Endpoint: `GET /v1/me/push-subscriptions`
   - Right: user
-  - Request → Response: `?limit=&endpoint_sha256=` (both optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
+  - Request → Response: `?limit=&endpoint_sha256=&sort=` (all optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
     With a parameter the newest `limit` of them (1-20, default 20), newest first, `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation; `oldest` gives the oldest `limit` ones, oldest first.
+    It asks for the answer with `total` and `own`.
 - Endpoint: `POST /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way
@@ -7327,15 +7335,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `past_review` are the starts of an admin past a missing Review 1, in the form of `reruns` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun` and `by_admin` and in no other list: those of pull requests outside the core repositories, and those of an admin in a workgroup they hold no grant in.
-    The controller compares the `wg_id` of the former with the bearer and reads nothing at GitHub for any of them; one from before the list takes none.
-    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
+    The controller compares the `wg_id` of the former with the bearer and reads no fact at GitHub for any of them; one from before the list takes none.
+    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
   - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; another body `400`) → `{state, automatic}`: the one end of an open start of the device's workgroups whose head is still the head of the open pull request.
     `refused` with `repository_not_served` ends nothing: the answer is `open`, the start reads `unserved`, and a repeat changes nothing.
-    `refused` with `head_not_synced` or `archive_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
+    `refused` with `head_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
     `pull_request_left` ends a start past the review rule for good, also when the hub's records show the pull request open at that head again.
     `automatic` says whether the hub ordered the start itself, also on the repeat of an end ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md) point 6).
     It is one conditional update, so a start is taken at most once, also across restarts of the controller and between two controllers; the controller runs a start only after the hub confirmed its `taken`.

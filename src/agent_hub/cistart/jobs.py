@@ -17,10 +17,11 @@ the base, so it never starts a heavy check (`store.open_starts`). A head is owed
 - its light checks have not begun: the aggregate status `light.STATUS` is missing, was last posted before the Review 1
   (a final one only until a controller took one order made since), or has been pending without a change for longer than
   any check runs (`light_begun`; the job asks GitHub nothing);
-- no start of the head is under way: none open, and in the task's workgroup none that ended `refused` within
-  `store.OPEN_FOR_S` or `taken` within `AGAIN_AFTER_S`, both counted from the end. An unanswered start is over after
-  `store.OPEN_FOR_S` (`expired`), so the start is ordered again for as long as the checks have not begun and the head
-  stays the same.
+- no start of the head is under way, but for one the hub refused before ADR-4463 (`store`, "A start of a member beside
+  them"), which may wait for an hour and starts what it orders beside this one: none open, and
+  in the task's workgroup none that ended `refused` within `store.OPEN_FOR_S` or `taken` within `AGAIN_AFTER_S`, both
+  counted from the end. An unanswered start is over after `store.OPEN_FOR_S` (`expired`), so the start is ordered again
+  for as long as the checks have not begun and the head stays the same.
 
 Each start is a transaction of its own, which asks the whole condition again for its head once it holds the lock of the
 pull request's starts, in the statement that stores the start (`order`, `STILL`): a member's start, a push or a
@@ -74,11 +75,11 @@ def _owed(records: bool, only: str = "") -> str:
         f" AND {light_begun.begun(records)} IS NULL"
         " AND (SELECT 1 FROM hub.ci_start o WHERE o.org_id = p.org_id AND o.repo = r.full_name"
         "   AND o.number = p.number AND o.head_sha = p.head_sha AND o.state = 'open' AND o.created_at > %(open)s"
-        "   LIMIT 1) IS NULL"
+        "   AND NOT (o.past_review OR o.by_admin) LIMIT 1) IS NULL"
         " AND (SELECT 1 FROM hub.ci_start s WHERE s.wg_id = t.wg_id AND s.repo = r.full_name"
         "   AND s.number = p.number AND s.created_at > %(created)s AND s.head_sha = p.head_sha"
         "   AND ((s.state = 'refused' AND s.ended_at > %(open)s) OR (s.state = 'taken' AND s.ended_at > %(taken)s))"
-        "   LIMIT 1) IS NULL"
+        "   AND NOT (s.past_review OR s.by_admin) LIMIT 1) IS NULL"
         " ORDER BY p.repo_id, p.number LIMIT %(limit)s"
     )
 
