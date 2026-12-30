@@ -337,6 +337,62 @@ def test_a_state_that_does_not_end_is_ended_and_started_again(
     assert run(desk) == 0
 
 
+def requests_an_operation(desk: Desk, session: str) -> None:
+    """An operation the session requests now: it reaches the hub directly, not through the device's outbox."""
+    desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'github.checkout', 'succeeded', %s"
+        " FROM hub.session WHERE id = %s",
+        new_id(),
+        context(desk).clock(),
+        session,
+    )
+
+
+@pytest.mark.parametrize("state", ["requested", "vm_ready", "agent_starting", "resuming"])
+def test_a_session_that_requested_an_operation_since_is_not_stalled(desk: Desk, state: str) -> None:
+    """2026-12-30: the outbox of a device ran minutes behind, so the hub still read `vm_ready` for a session that had
+    started and worked, and ended it `stalled` after it had carried out its operations. An operation of the session
+    proves that its start or resume has ended; the age of the state counts from the newest one."""
+    task, first = desk.started()
+    if state == "resuming":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended")
+        desk.hub.clock.advance(1)
+        desk.prompt(desk.scene.writer, task)
+    if state != "requested":
+        desk.transition(first, state)
+    limit = watchdog.MAX_SECONDS[state]
+    desk.hub.clock.advance(limit - 60)
+    requests_an_operation(desk, first)
+    desk.hub.clock.advance(60)
+    keep_online(desk)
+    assert run(desk) == 0  # its transitions are late, but it works
+    assert desk.session(first)["state"] == state
+    assert audit_rows(desk, "session.failed") == []
+    assert [row[0] for row in mains(desk, task)] == [first]  # no further session was started
+    # a session that requests nothing any more and whose transitions never arrive is still ended
+    desk.hub.clock.advance(limit - 61)
+    keep_online(desk)
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:
+    task, first = desk.started()
+    requests_an_operation(desk, first)  # at the moment it was placed: not after it
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+    with desk.hub.pool.connection() as connection:
+        since = context(desk).clock() - timedelta(seconds=30)
+        assert watchdog.worked_since(connection, UUID(first), "stopping", since) == since
+        assert watchdog.worked_since(connection, UUID(first), "idle", since) == since
+
+
 def resumed_again_while_working(desk: Desk) -> tuple[str, str, str]:
     """The task of 2026-12-11 (01a260ae, session 01a26459): the session waits `suspended`, a person's prompt resumes it
     and its turn runs (`working`); its device resumes it again while the turn runs (`working` -> `resuming`, no

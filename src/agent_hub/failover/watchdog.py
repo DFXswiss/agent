@@ -72,6 +72,17 @@ every hub process) ends a session that stays longer:
   Taken as a hold, that stale reason left a prompt to such a session waiting for good, unseen by this watchdog
   (owner's report of 2026-12-19: tasks #1718 and #2216 stayed idle with their prompts `waiting`).
 
+- **Not stalled: a session that demonstrably works** (2026-12-30: the outboxes of several devices ran 3 to 20 minutes
+  behind, so the transitions of a session reached the hub long after the session had started, worked and even ended
+  its turn; the hub ended such sessions `failed`/`stalled` out of `vm_ready` and `requested` while it had already
+  carried out their operations, and each false end started one more session on the loaded devices). A transition
+  travels through the device's outbox, in order behind every other item of the device; an operation of the session
+  reaches the hub directly, and only an agent that runs requests one. So an operation the session requested since
+  its state began proves that the start, the resume or the delivery has ended, whatever the transition rows say yet:
+  the age of the state counts from the newest such operation (`worked_since`). A session whose transitions never
+  arrive and that requests nothing any more is still ended, `MAX_SECONDS` after its last operation; `stopping` and
+  the waiting states are judged as before (a session that stops may still request operations).
+
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
 at the next run, and its state and age are read again under the lock. The effects go out after each commit. The
@@ -81,7 +92,7 @@ function answers the number of sessions ended; each is logged (`session_stalled`
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -197,6 +208,26 @@ def undelivered_since(connection: Connection, task_id: UUID, session_id: UUID) -
 def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool:
     """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long."""
     return waited is not None and max(waited, since) <= now - timedelta(seconds=PROMPT_SECONDS)
+
+
+PROVED_BY_WORK = frozenset(MAX_SECONDS) - {STOPPING}
+"""The states an operation of the session ends in fact (module docstring, "a session that demonstrably works"): the
+start chain and `resuming`. Only an agent that runs requests an operation, so none of these states still lasts."""
+WORKED_SQL = (
+    "SELECT o.created_at FROM hub.operation o WHERE o.session_id = %s AND o.created_at > %s"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
+)
+"""The newest operation the session requested after a moment, by the index `operation_session`: one row at most."""
+
+
+def worked_since(connection: Connection, session_id: UUID, state: str, since: datetime) -> datetime:
+    """Since when the age of the session's state counts (module docstring, "a session that demonstrably works"):
+    `since`, or the later moment the session requested its newest operation, which reached the hub directly while the
+    transitions that end the state may still wait in the device's outbox. Any other state keeps `since`."""
+    if state not in PROVED_BY_WORK:
+        return since
+    found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
+    return since if found is None else cast(datetime, found[0])
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -370,6 +401,8 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if locked is None:
         return False
     task, found = locked
+    # read again under the lock: an operation the session requested meanwhile proves that it works
+    found = replace(found, since=worked_since(connection, found.id, found.state, found.since))
     if _again(connection, task, found, now, effects, room_beside=beside, move=planned):
         return True
     if not _due(connection, task, found, now):
@@ -427,6 +460,14 @@ def run(context: Any) -> int:
             waited = waits.get(session_id)
             late = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
             due = late or unplaced(state, since, now)
+        if due and state in PROVED_BY_WORK:
+            # before any lock: a session that requested an operation since then works, whatever its transitions say
+            with transaction(context.pool) as connection:
+                proved = worked_since(connection, session_id, state, since)
+            if proved != since:
+                waited = waits.get(session_id)
+                late = overdue(state, delivering_since(proved, waited), now) and not at_terminal(state, depth, waited)
+                due = late or unplaced(state, proved, now)  # `handle` judges it again under its locks
         if not due:
             continue
         effects = Effects()
