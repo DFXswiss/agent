@@ -282,8 +282,13 @@ def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the
     that installation takes the lock while that read is in flight. GitHub gives the token before the withdrawal, the
     check reads the withdrawal, and the mint keeps its token before the check is taken: the take drops it, so no token
     GitHub gave before the withdrawal is kept after the drop, and the next ask is refused from memory. Red on develop:
-    the token stayed kept and was handed out."""
+    the token stayed kept and was handed out.
+
+    The check's answer is handed over only once `writer_token` returned: it mints the token in `_grant` and asks
+    `_token` again for it, with the lock free in between, so a withdrawal taken in that gap refuses the second ask
+    (`permission_missing`, fail closed). Without the handoff the order of the two threads at the lock decided it."""
     armed, asking, minting, read = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    returned = threading.Event()
     installation_path = f"/app/installations/{GIFTS.installation_id}"
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -294,6 +299,7 @@ def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the
             world.gifts.installation["permissions"]["contents"] = "read"
             found = World.handler(world, request)
             read.set()
+            assert returned.wait(10)  # the withdrawal is taken only after `writer_token` returned its token
             return found
         if armed.is_set() and path == f"{installation_path}/access_tokens" and b'"contents"' in request.content:
             given = World.handler(world, request)  # GitHub gives it while the permission still holds
@@ -304,11 +310,18 @@ def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the
 
     world.handler = handler  # type: ignore[method-assign]
     made = _verified(world, key)
+
+    def mint() -> tuple[str, Any]:
+        try:
+            return made.writer_token("merge", GIFT, tenant=TENANT)
+        finally:
+            returned.set()
+
     armed.set()
     with ThreadPoolExecutor(max_workers=2) as pool:
         checked = pool.submit(made.verify_further)
         assert asking.wait(10)  # the check holds no lock while it asks GitHub
-        minted = pool.submit(made.writer_token, "merge", GIFT, tenant=TENANT)
+        minted = pool.submit(mint)
         both: list[Future[Any]] = [minted, checked]
         wait(both, timeout=20)
     minted.result()  # the mint itself succeeded: GitHub gave the token before the withdrawal
