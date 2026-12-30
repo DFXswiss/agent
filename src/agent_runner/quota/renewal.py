@@ -28,7 +28,7 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    its place on this device, nothing is handed over. A failure of the hand-over is logged and changes nothing else.
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
-   /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
+   /v1/device/subscriptions/{id}` without a request (`subscriptions.put_sealed`). Written → the row goes. `version_conflict`
    → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
    the row goes; is it the login the renewal was made of (`follows`: it still holds the refresh token the renewal
    replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
@@ -373,11 +373,13 @@ async def _write(context: Any, item: Subscription, body: Mapping[str, object], *
     """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`. `renewed`:
     it holds the login the provider gave for the refresh token of `item` (`cache.send_expecting`), no mark."""
     owner, (version, sig), base = item.owner, item.state, item.record
-    if not item.primary:
-        return await subscriptions._put(
-            context, owner, item.id, item.state, body, request_id=None, renewed=renewed, words=base
-        )
     sealed = await subscriptions.seal(context, owner, item.id, item.state, body)
+    if renewed:
+        ahead.stored(context, (item.id, version + 1, cache.signature(sealed)))
+    if not item.primary:
+        return await subscriptions.put_sealed(
+            context, owner, item.id, version, sealed, sig=sig, renewed=renewed, words=base
+        )
     kind = str(base["header"]["kind"])
     return await cache.put_renewal(context, owner, kind, sealed, version, sig=sig, renewed=renewed, words=base)
 
@@ -410,7 +412,6 @@ async def flush(context: Any, item: Pending) -> bool:
             if not await ended(context, item.base_record):
                 stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
-                ahead.stored(context, item.id, stored)
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
                 return True
@@ -505,6 +506,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
+            ahead.stored(context, current.login)
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         reset = await ended(context, item.base_record)

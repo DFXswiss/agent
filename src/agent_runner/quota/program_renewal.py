@@ -786,6 +786,8 @@ class ProgramRenewer(OwnLogins):
         """Write `sealed` as the renewal of exactly the record `base`; None after a `version_conflict`. `renewed`:
         it holds the login the provider gave (`cache.send_expecting`), no mark of a refused renewal."""
         version, sig = subscriptions.state_of(int(base["header"]["version"]), base)
+        if renewed:
+            ahead.stored(self.context, _login(sealed))
         if slot.record is None:
             return await cache.put_renewal(
                 self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed, words=base
@@ -919,7 +921,6 @@ class ProgramRenewer(OwnLogins):
                     _line(self.context, f"program_pending_resealed {slot} reason=epoch_stale")
                     continue
                 if stored is not None:
-                    ahead.stored(self.context, item.id, stored)
                     await _drop(self.context, item, renewal.WRITTEN)
                     self.retry_at.pop(slot.key, None)
                     _line(self.context, f"program_renewed {slot} version={stored}")
@@ -986,6 +987,7 @@ class ProgramRenewer(OwnLogins):
         try:
             version = int(current["header"]["version"])
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
+                ahead.stored(self.context, _login(current))
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
             reset = await renewal.ended(self.context, item.base_record)

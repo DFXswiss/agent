@@ -230,7 +230,7 @@ class FurtherPoller(OwnLogins):
                 read_of.begin(self.context)
                 if replaced.seen(self.signed, item.login):
                     await self.anew(item)
-                read = self.polled.get(item.id) == item.version or ahead.renewed(self.context, item.id, item.version)
+                read = self.polled.get(item.id) == item.version or ahead.renewed(self.context, item.login)
                 if read and ahead.only_new(self.context):
                     continue  # read already: a new login goes first
                 if now >= self.reseal_after.get(item.id, float("-inf")):
@@ -379,7 +379,7 @@ class FurtherPoller(OwnLogins):
         at_once = changed and now >= self.limited.get(item.id, float("-inf"))  # a new version
         if not at_once and now < state.next_at:
             return
-        old = not at_once or ahead.renewed(self.context, item.id, item.version)
+        old = not at_once or ahead.renewed(self.context, item.login)
         if old and not ahead.takes(self.context, f"read:{item.id}"):
             return
         await self.poll(item, state, now)
