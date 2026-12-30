@@ -7455,7 +7455,7 @@ The first screen measured 2620 to 2661 ms against 2868 to 2875 ms for develop ee
 ### 12.2a Page budget
 
 Every page has its own maximum load time, 500 ms by default; it stands in the list of the page times, [page-times.csv](../measurements/page-times.csv), and a higher one needs its reason in the same row (owner order of 2026-12-30, [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
-Before that order the budget was 100 ms for every page (owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden").
+From 2026-12-14 until that order the budget was 100 ms for every page.
 The budget has three parts.
 A page held to it is measured against its maximum, and a time over it is reported and fails no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
