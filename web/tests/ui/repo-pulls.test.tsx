@@ -5,7 +5,7 @@
 // organization is not verified yet.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import { OpenPullsScreen, repoPullsPath } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { RepoPullsScreen } from '../../src/ui/screens/open-pulls/RepoPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -39,7 +39,7 @@ function serve(t: TaskWorld, page: (after: number | null) => { pulls: unknown[];
     const after = value === null ? null : Number(value);
     reads.push(after);
     const { next, ...answer } = page(after);
-    return { repo: 'example-org/app', ...answer, more: next !== null, next };
+    return { repo: 'example-org/app', ...answer, more: next !== null, next, counted_at: null };
   });
   return reads;
 }
@@ -89,6 +89,65 @@ describe('the open pull requests of one repository', () => {
     fireEvent.change(search, { target: { value: 'change 8' } });
     await waitFor(() => expect(numbers()).toEqual(['8']));
     expect(screen.queryByTestId('open-pulls.repo.author')).toBeNull();
+  });
+
+  it('reads nothing for "Mine" before the signed-in user is known, never everyone\'s pull requests', async () => {
+    const t = await taskWorld();
+    const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
+    const me = t.store.getState().me.userId;
+    act(() => t.store.update('me', (state) => ({ ...state, userId: null })));
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=mine`);
+    expect(await screen.findByTestId('open-pulls.repo')).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(reads).toEqual([]);
+    act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
+    await waitFor(() => expect(numbers()).toEqual(['1']));
+    expect(reads).toEqual([null]);
+    const asked = t.client.calls.filter((call) => call.target.includes('/pulls/open-list'));
+    expect(asked.map((call) => new URL(call.target, 'https://hub.example').searchParams.get('person'))).toEqual([me]);
+  });
+
+  it('leads with the one page on to the list of every open pull request with the repository as its filter', async () => {
+    const t = await taskWorld();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true, pulls_stale_by_person: true } } as never,
+      })),
+    );
+    const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
+    const listed = [...PAGES, { path: '/o/:org/pulls/open', element: <p data-testid="open-list" /> }];
+    // `updated` is this page's name of the order the list calls `changed`; every other order has one name
+    for (const [sort, there] of [
+      ['updated', 'changed'],
+      ['oldest', 'oldest'],
+    ]) {
+      const from = `?person=mine&age=3d&wg=${t.wg}&sort=${sort}#q=some+text`;
+      const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app${from}`);
+      await screen.findByTestId('open-list');
+      const { pathname, search, hash } = router.state.location;
+      expect(pathname).toBe(`/o/${t.org}/pulls/open`);
+      const query = Object.fromEntries(new URLSearchParams(search));
+      expect(query).toMatchObject({ orepo: 'example-org/app', person: 'mine', wg: t.wg, sort: there });
+      // the search text stays in the fragment, which no request carries
+      expect(hash).toBe('#q=some+text');
+      cleanup();
+    }
+    expect(reads).toEqual([]);
+  });
+
+  it('names the address of a repository for either form of the list, and none without an owner', () => {
+    expect(repoPullsPath('o', 'example-org/app', 'mine', '3d', '')).toBe(
+      '/o/o/pulls/repos/example-org/app?person=mine&age=3d',
+    );
+    // the workgroup a person's pull requests are of goes along on either way
+    expect(repoPullsPath('o', 'example-org/app', 'mine', '', 'a-wg')).toBe(
+      '/o/o/pulls/repos/example-org/app?person=mine&wg=a-wg',
+    );
+    expect(repoPullsPath('o', 'example-org/app', '', '', 'a-wg', true)).toBe(
+      '/o/o/pulls/open?wg=a-wg&orepo=example-org%2Fapp',
+    );
+    expect(repoPullsPath('o', 'app', '', '', '', true)).toBeNull();
   });
 });
 

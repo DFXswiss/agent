@@ -315,6 +315,8 @@ def _start_calls(
     """The reads of the start of the light checks (`prflow.start`): every open pull request has a clean Review 1, first
     without a start and then with one (`_records`)."""
     repo, middle = pull.repo_id, pull.view.number
+    # no review yet: every open pull request is asked whether a measuring run wrote it
+    _each_call("unstarted without a review", lambda: store.unstarted(writer, 200))
     owner.execute(
         "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect' WHERE repo_id = %s"
         " AND state = 'open'",
@@ -335,6 +337,8 @@ def _start_calls(
     assert row is not None
     assert row[1:] == (True, False)
     _each_call("started", lambda: writer.execute(start._STARTED, started).fetchone())
+    _enters(writer.execute("EXPLAIN " + start._MEASURED, started).fetchall(), "core_pull_change_head", "(number = ")
+    _each_call("started of a measuring run", lambda: writer.execute(start._MEASURED, started).fetchone())
 
 
 @pytest.mark.usefixtures("planned")

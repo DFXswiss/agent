@@ -41,7 +41,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.update_pull_request": ({"repo", "number"}, {"title", "body", "draft", "labels"}),
     "github.list_pull_requests": ({"repo"}, {"state", "base", "sort", "direction", "per_page", "page"}),
     "github.request_connection": (set(), set()),
-    "subagent.request": ({"purpose", "prompt"}, {"model_id"}),
+    "subagent.request": ({"purpose", "prompt"}, {"model_id", "profile", "pull_request"}),
     # ADR-088 (KOR-45)
     "subagent.instruct": ({"session_id", "prompt"}, set()),
     "subagent.stop": ({"session_id"}, set()),

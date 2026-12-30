@@ -6,6 +6,9 @@ repository joins by its entry there and by nothing else.
 - `seconds_per_endpoint`: how long one measurement takes with its set-up, for the order of the VMs;
 - `least_cores` (optional): the fewest cores of the VM of a test run, for a repository whose test runs need the memory
   that comes with them;
+- `least_cores_of` (optional): the same for the test runs whose name begins with a text, as `{"e2e/": 8}`, for a
+  repository where only some need it. The cores in a row are those of its last run anywhere, also on a machine with
+  more memory per core, so they alone may give a VM that cannot run the test;
 - `beside` (optional): the repositories a VM needs next to the measured one, by their name or `alias:<alias>`. Each VM
   gets them at the head of develop the run was started with, in `/<alias>`, or in `/<name>` without the owner
   (`agent_hub.measuring.sources`).
@@ -25,7 +28,7 @@ from agent_hub.pulls import core_repos
 
 PATH = Path(__file__).with_name("repositories.json")
 _NUMBERS = ("endpoints_per_vm", "seconds_per_endpoint")
-_OPTIONAL = {"beside", "least_cores"}
+_OPTIONAL = {"beside", "least_cores", "least_cores_of"}
 
 
 class RepositoriesInvalid(ValueError):
@@ -41,6 +44,15 @@ class Repository:
     seconds_per_endpoint: int
     beside: tuple[str, ...] = ()
     least_cores: int = 1
+    least_cores_of: tuple[tuple[str, int], ...] = ()
+
+    def fewest_cores(self, test: str) -> int:
+        """The fewest cores of the VM of this test run."""
+        return max([self.least_cores, *(cores for start, cores in self.least_cores_of if test.startswith(start))])
+
+
+def _is_size(value: object) -> bool:
+    return type(value) is int and value in vm_size.ALL_SIZES
 
 
 def _beside(value: object, where: str, own: str, known: frozenset[str]) -> tuple[str, ...]:
@@ -71,10 +83,15 @@ def _entry(value: object, index: int, known: frozenset[str]) -> Repository:
     if value["endpoints_per_vm"] > MAX_ROWS:
         raise RepositoriesInvalid(f"{where}: endpoints_per_vm is at most {MAX_ROWS}")
     cores = value.get("least_cores", 1)
-    if type(cores) is not int or cores not in vm_size.ALL_SIZES:
-        raise RepositoriesInvalid(f"{where}: least_cores is one of {', '.join(map(str, vm_size.ALL_SIZES))}")
+    sizes = ", ".join(map(str, vm_size.ALL_SIZES))
+    if not _is_size(cores):
+        raise RepositoriesInvalid(f"{where}: least_cores is one of {sizes}")
+    some = value.get("least_cores_of", {})
+    if not isinstance(some, dict) or "" in some or not all(map(_is_size, some.values())):
+        raise RepositoriesInvalid(f"{where}: least_cores_of gives the beginning of a test run's name one of {sizes}")
     beside = _beside(value.get("beside", []), where, key, known)
-    return Repository(key, value["endpoints_per_vm"], value["seconds_per_endpoint"], beside, cores)
+    numbers = (value["endpoints_per_vm"], value["seconds_per_endpoint"])
+    return Repository(key, *numbers, beside, cores, tuple(some.items()))
 
 
 def parse(document: object) -> tuple[Repository, ...]:

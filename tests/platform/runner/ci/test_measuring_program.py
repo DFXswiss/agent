@@ -9,6 +9,7 @@ import logging
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -220,7 +221,8 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     file = folder.with_suffix(".csv")
     header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
     file.write_text(header + "".join(rows), encoding="utf-8")
-    slow = f"00000000,{new},650.0,,GET {measured[1]}\n"
+    until = f"{datetime.now(UTC) + timedelta(days=20):%Y-%m-%dT%H:%M:%SZ}"  # it stays only while it is ignored
+    slow = f"00000000,{new},650.0,{until},GET {measured[1]}\n"
     lines = [f"00000000,{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
     (folder / "20261221T000100Z-00000000.csv").write_text("".join([*lines, slow]), encoding="utf-8")
     (file.parent / "production-values.csv").write_text(

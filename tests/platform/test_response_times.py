@@ -9,7 +9,7 @@ import logging
 import subprocess
 import sys
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
@@ -509,33 +509,35 @@ REAL = "2026-12-24T08:58:05.583Z"
 """When production measured its value in the tests of `--keep-production`."""
 
 
-def night(tmp_path: Path, row: str, ms: str) -> tuple[int, str]:
-    """Enter `ms` of a test VM for an endpoint whose value in production is 737.3 ms and whose row is `row`."""
+def night(tmp_path: Path, row: str, ms: str, now: str = "2026-12-26T01:30:00Z") -> tuple[int, str]:
+    """Enter `ms` of a test VM at the time `now` for an endpoint whose value in production is 737.3 ms and whose row is
+    `row`."""
     path = tmp_path / "response-times.csv"
     path.write_text(HEADER + row, encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(
         f"endpoint,duration_ms,measured_at\nGET /v1/me,737.3,{REAL}\n", encoding="utf-8"
     )
     lines = line("2026-12-26T09:00:00Z", "GET", "/v1/me", ms) + line("2026-12-26T09:00:00Z", "GET", "/v1/a", "3.0")
-    code = times.main(["--file", str(path), "--keep-production"], stdin=io.StringIO(lines))
+    at = datetime.fromisoformat(now)
+    code = times.main(["--file", str(path), "--keep-production"], stdin=io.StringIO(lines), now=at)
     return code, path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("ms", ["6.9", "628.7", "737.3"])
 @pytest.mark.parametrize(
-    "row",
+    ("row", "now"),
     [
-        f"GET /v1/me,737.3,{REAL},{UNTIL}\n",
-        f"GET /v1/me,737.3,{REAL},\n",
-        f"GET /v1/me,737.3,{REAL},2026-12-25T00:00:00Z\n",  # its time is over
-        f"GET /v1/me,800.0,2026-12-26T01:00:00.000Z,{UNTIL}\n",  # a slower value of an earlier night
-        "GET /v1/me,800.0,2026-12-26T01:00:00.000Z,\n",  # the same, not ignored
+        (f"GET /v1/me,737.3,{REAL},{UNTIL}\n", "2026-12-26T01:30:00Z"),
+        (f"GET /v1/me,737.3,{REAL},2026-12-28T01:30:01Z\n", "2026-12-26T01:30:00Z"),  # more than two days are left
+        (f"GET /v1/me,737.3,{REAL},\n", "2026-12-25T08:58:05Z"),  # a day old, not ignored
+        (f"GET /v1/me,800.0,2026-12-26T01:00:00.000Z,{UNTIL}\n", "2026-12-26T01:30:00Z"),  # a slower one since
+        ("GET /v1/me,800.0,2026-12-26T01:00:00.000Z,\n", "2026-12-26T01:30:00Z"),  # the same, not ignored
     ],
 )
-def test_a_faster_test_value_never_replaces_a_slow_one_of_production(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], row: str, ms: str
+def test_a_faster_test_value_leaves_a_slow_one_of_production_that_holds_nothing_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], row: str, now: str, ms: str
 ) -> None:
-    code, text = night(tmp_path, row, ms)
+    code, text = night(tmp_path, row, ms, now)
     assert code == 0
     assert text == HEADER + "GET /v1/a,3.0,2026-12-26T09:00:00.000Z,\n\n" + row
     held = row.split(",")[1]
@@ -560,7 +562,32 @@ def test_every_other_test_value_is_entered(
     assert capsys.readouterr().out == ""
 
 
-def test_a_slow_night_and_the_end_of_the_ignore_open_no_way_for_a_fast_value(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("until", "ms", "left"),
+    [
+        ("", "6.9", ""),
+        ("2026-12-25T00:00:00Z", "6.9", ""),  # its time is over
+        ("2026-12-28T01:30:00Z", "6.9", ""),  # exactly two days are left: over before the next night is merged
+        ("2026-12-28T01:30:00Z", "628.7", "2026-12-28T01:30:00Z"),  # slow as well: no script ends the ignore
+    ],
+)
+def test_a_value_of_production_goes_before_its_row_holds_anything_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], until: str, ms: str, left: str
+) -> None:
+    """Nobody renews a kept row, so it would turn develop and the release red for ever once its ignore ends."""
+    code, text = night(tmp_path, f"GET /v1/me,737.3,{REAL},{until}\n", ms)
+    assert code == 0
+    assert f"GET /v1/me,{ms},2026-12-26T09:00:00.000Z,{left}\n" in text
+    assert capsys.readouterr().out == ""
+
+
+def test_a_kept_value_is_renewed_by_the_next_night_before_it_is_too_old() -> None:
+    """The numbers belong together: a value kept at `KEPT_HOURS` is still in time `RENEWAL_HOURS` later."""
+    check = times.beside("response_times_check")
+    assert times.KEPT_HOURS + times.RENEWAL_HOURS == check.MAX_AGE_HOURS
+
+
+def test_a_slow_night_opens_no_way_for_a_fast_value_while_the_row_is_young(tmp_path: Path) -> None:
     path = tmp_path / "response-times.csv"
     path.write_text(HEADER + f"GET /v1/me,737.3,{REAL},{UNTIL}\n", encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(
@@ -569,7 +596,7 @@ def test_a_slow_night_and_the_end_of_the_ignore_open_no_way_for_a_fast_value(tmp
 
     def enter(at: str, ms: str, *options: str) -> str:
         lines = io.StringIO(line(at, "GET", "/v1/me", ms))
-        assert times.main(["--file", str(path), *options], stdin=lines) == 0
+        assert times.main(["--file", str(path), *options], stdin=lines, now=datetime.fromisoformat(at)) == 0
         return path.read_text(encoding="utf-8").splitlines()[1]
 
     slower = enter("2026-12-25T01:00:00Z", "800.0", "--keep-production")
@@ -641,6 +668,8 @@ def test_the_kept_values_are_judged_again_by_the_maximum_of_their_row(
 
 AT_VOLUME = "2026-12-27T10:00:00.000Z"
 """When the volume scenes measured their value in the tests of `volume-values.csv`."""
+NIGHT = datetime(2026, 12, 28, 1, tzinfo=UTC)
+"""The night after it, while such a value is less than a day old."""
 VALUES = "endpoint,duration_ms,measured_at\n"
 
 
@@ -655,9 +684,14 @@ def test_a_slow_value_of_the_volume_scenes_is_kept_like_one_of_production(
     path.with_name(times.PRODUCTION).write_text(VALUES, encoding="utf-8")
     path.with_name(times.VOLUME_VALUES).write_text(f"{VALUES}GET /v1/me,650.0,{AT_VOLUME}\n", encoding="utf-8")
     night = io.StringIO(line("2026-12-28T01:00:00Z", "GET", "/v1/me", "5.0"))
-    assert times.main(["--file", str(path), "--keep-production"], stdin=night) == 0
+    assert times.main(["--file", str(path), "--keep-production"], stdin=night, now=NIGHT) == 0
     assert path.read_text(encoding="utf-8") == HEADER + row
     assert capsys.readouterr().out == "volume value kept: GET /v1/me: 650.0 ms, test VM 5.0 ms\n"
+    second = io.StringIO(line("2026-12-29T01:00:00Z", "GET", "/v1/me", "6.0"))
+    later = NIGHT + timedelta(days=1)
+    assert times.main(["--file", str(path), "--keep-production"], stdin=second, now=later) == 0  # else too old for ever
+    assert path.read_text(encoding="utf-8") == HEADER + "GET /v1/me,6.0,2026-12-29T01:00:00.000Z,\n"
+    path.write_text(HEADER + row, encoding="utf-8")
     touched = io.StringIO(line("2026-12-28T09:00:00Z", "GET", "/v1/me", "5.0"))
     assert times.main(["--file", str(path)], stdin=touched) == 0
     assert path.read_text(encoding="utf-8") == HEADER + "GET /v1/me,5.0,2026-12-28T09:00:00.000Z,\n"
@@ -668,14 +702,15 @@ def test_a_measuring_run_of_the_volume_scenes_keeps_its_values_over_their_maximu
     path = tmp_path / "response-times.csv"
     path.write_text(HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,737.3,{REAL},\n", encoding="utf-8")
     path.with_name(times.PRODUCTION).write_text(f"{VALUES}GET /v1/me,737.3,{REAL}\n", encoding="utf-8")
+    young = datetime.fromisoformat(REAL)  # the value of production still stays
     volume = path.with_name(times.VOLUME_VALUES)
     volume.write_text(f"{VALUES}GET /v1/a,640.0,{AT_VOLUME}\n\nGET /v1/me,900.0,{AT_VOLUME}\n", encoding="utf-8")
     at = "2026-12-28T09:00:00Z"
     lines = [line(at, "GET", "/v1/me", "7.0"), line(at, "GET", "/v1/me", "620.0"), line(at, "GET", "/v1/a", "3.0")]
-    times.update(path, lines, {"GET /v1/a", "GET /v1/me"}, keep=True, volume=True)
+    times.update(path, lines, {"GET /v1/a", "GET /v1/me"}, keep=True, volume=True, now=young)
     assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,3.0,{at[:-1]}.000Z,\n\nGET /v1/me,737.3,{REAL},\n"
     assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,620.0,{at[:-1]}.000Z\n"
-    times.update(path, [line(at, "GET", "/v1/me", "620.0")], {"GET /v1/me"}, keep=True)
+    times.update(path, [line(at, "GET", "/v1/me", "620.0")], {"GET /v1/me"}, keep=True, now=young)
     assert volume.read_text(encoding="utf-8") == f"{VALUES}GET /v1/me,620.0,{at[:-1]}.000Z\n"
 
 

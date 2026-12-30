@@ -618,7 +618,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Note of 2026-12-22: the package's text above named the stream of ML-19 for the head archive; ML-20 no longer needs it, because the target's CI VM downloads the archive itself (the package itself is unchanged)
   - Left: the room is judged by the room rules of the central builds (the free CPU, RAM and disk hold the check's own VM, ADR-2928; a claimed check counted until the device's capacity sample shows its VM).
     Among devices of equal occupancy the placement orders like every other since ML-22 (#2139): by the stored free figure while the switch `placement_free_figure` is on and every device with room has one, else by the load score.
-    Only a device with a CI area announces `ci.placed_check`; the kind `ci` of `agent_hub/capacity/starts.py` stays pinned, now to the device the hub placed the check on
+    Every runner device announces `ci.placed_check` (since 2026-12-30, ADR-1316 P11b; before, only one with a CI area); the kind `ci` of `agent_hub/capacity/starts.py` stays pinned, now to the device the hub placed the check on
   - Depends on: none on the base branch; with P11a and P11b, which take the controller off the devices
   - Release first: yes, the hub first (the routes behind the switch), then the runners (one raise file of the runner version, `PR-2098.json`); the switch is switched on after both
   - Owner: no

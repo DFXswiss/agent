@@ -25,8 +25,8 @@ scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a m
 on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left). The
 measured task's last `RECORDS` to-dos are done review to-dos, one of each record, so the measured later page of its list
 reads the run of 40 records with its rows (#2413, `review_runs`) and finds the verdict of `VERDICTS` of them among
-`OPERATIONS` further operations of the session, while it searches a whole day of them in vain for each of the others
-(#4476, `review_texts`), as the measured registration of that page with `texts` does.
+`OPERATIONS` further verdicts of the session, and none for each of the others (#4476, #4537, `review_texts`), as the
+measured registration of that page with `texts` does.
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
 the hub app, without the client's contract checks, which run right after the timer (`Clock.time`), every single one held
 to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
@@ -77,7 +77,7 @@ RECORDS = 40
 FINDINGS = 50
 """To-dos per review record (a record holds at most 50 findings)."""
 OPERATIONS = 2_000
-"""Further operations of the session that gave the records (#4476)."""
+"""Further verdicts of the session that gave the records (#4476)."""
 VERDICTS = 20
 """The records whose verdict the hub finds; for each of the others the search walks a whole day of the session's
 operations, its worst case."""
@@ -158,11 +158,11 @@ _VERDICTS = (
 """The `review.verdict` that gave each of `VERDICTS` records, decided at the record's time (#4476, `review_texts`)."""
 _OPERATIONS = (
     "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,"
-    f" decided_at) SELECT {V7}, %(org)s, %(wg)s, %(task)s, %(session)s, %(device)s, %(device)s, 'github.comment',"
-    " 'succeeded', o.at, o.at FROM (SELECT %(t0)s - make_interval(secs => 30 * i) AS at"
+    f" decided_at) SELECT {V7}, %(org)s, %(wg)s, %(task)s, %(session)s, %(device)s, %(device)s, 'review.verdict',"
+    " 'succeeded', o.at, o.at FROM (SELECT %(t0)s - make_interval(secs => 30 * i + 0.005) AS at"
     " FROM generate_series(1, %(operations)s) i) o"
 )
-"""Further operations of the measured session, before, among and after its verdicts."""
+"""Further verdicts of the measured session, none decided at the time of a record."""
 _SISTER = (
     "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
     " created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"

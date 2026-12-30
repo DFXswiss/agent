@@ -88,7 +88,7 @@ The operator's secrets stay in their files on the runner devices, and no central
 **The hub host's settings, once the hold ends** (pull request #1860; nothing here is done before then):
 
 - The runner admits a Linux host only on aarch64 and only with `LOGIN_SANDBOX=container`; any other Linux setting answers `unsupported_os`, and macOS refuses `container`.
-- With it the host runs no VM of any kind, whatever the hub or a central certificate says: its Lima answers every call as missing, it keeps no warm VM, reports no VM capacity and no VM, has no work VMs and announces neither `ci.checks` nor `ci.central_build`.
+- With it the host runs no VM of any kind, whatever the hub or a central certificate says: its Lima answers every call as missing, it keeps no warm VM, reports no VM capacity and no VM, has no work VMs and announces none of `ci.central_build`, `ci.placed_check` and `ci.measuring`.
 - It refuses the settings of VMs and of the operator's secret files (`config.CONTAINER_HOST_REFUSED`: `GOLDEN_TEMPLATE`, `WORKVM_TEMPLATE`, `WORKVM_SLOTS_SELF`, `MAC_MDM_COMMAND`, the `OPERATOR_*` settings, `OPENROUTER_KEY_FILE` and `OPENROUTER_MANAGEMENT_KEY_FILE`).
 - The service account: a dedicated account (for example `agentrun`) that is not root and in no group of `config.PRIVILEGED_GROUPS` (`root`, `sudo`, `wheel`, `admin`, `docker`, `lxd`, `incus-admin`, `libvirt`, `disk`, `shadow`), with no sudo rule and no access to the host's rootful Docker socket.
   Its rootless Docker engine, as root once: `apt-get install uidmap dbus-user-session` plus Docker's rootless extras, a range in `/etc/subuid` and `/etc/subgid` for the account, `loginctl enable-linger <account>`, and the cgroup controllers `cpu`, `memory` and `pids` delegated to user services (a drop-in `Delegate=cpu cpuset io memory pids` for `user@.service`), so the container's bounds apply.
@@ -522,7 +522,7 @@ So the hub reads the branch heads of the rules the root signed (check 2), and or
 Built as well (pull request #1632): the archive channel's transport for the image builds (D-538-6, `agent_runner.central.archive`): the executor serves it on `ARCHIVE_LISTEN` with its own TLS front, the certificate and key of `ARCHIVE_TLS`.
 It gives the head archive only to the device of the build's current placement and takes the image archive only from it, by its own desired state; every request is signed by the device's key, every answer by the executor's, and the archives are sealed in parts of at most 1 MiB in order.
 The TLS handshake of a connection runs in that connection's own thread within 120 s (`TIMEOUT_S`), so a client that connects and sends nothing never holds up the next one; a connection over the 64 at once is closed without an answer (#1771).
-A runner device with a CI area announces `ci.central_build`.
+Every runner device announces `ci.central_build` (ADR-1316 P11b).
 It fails closed until provisioned: without `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` whose material loads, `agent_runner.central.buildseams.channel_ready` is false, so the executor announces no `central.builds` and the hub orders no step and places no build, whatever the rules say.
 Not built: the archives of handed-over sessions (section 4b of ADR-538), which take the same transport later.
 

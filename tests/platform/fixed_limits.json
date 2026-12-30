@@ -2881,6 +2881,7 @@
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/operations/review_records.py": {
+   "MAX_CHILDREN": "answer",
    "MAX_GIVEN_FINDINGS": "answer",
    "MAX_GIVEN_COUNT": "answer"
   },
@@ -3261,8 +3262,12 @@
    "ALIASES_MAX": "answer",
    "PLACES_MAX": "answer"
   },
-  "src/agent_runner/contexts/prlinks.py": {
-   "ALIASES_MAX": "answer"
+  "src/agent_runner/orgs/pull_tags.py": {
+   "OTHERS_MAX": "answer"
+  },
+  "src/agent_hub/agents/implementer.py": {
+   "MAX_EPOCH": "integer",
+   "MAX_TAGS": "answer"
   },
   "src/agent_hub/automation/catalog.py": {
    "ACTIONS_MAX": "answer",
@@ -3977,6 +3982,7 @@
   "contracts/api/device-operations.request.json": {
    "/oneOf/0/properties/mac_booking/properties/duration_minutes/maximum": "setting",
    "/oneOf/0/properties/dispatch_pull/properties/tags/maxItems": "answer",
+   "/oneOf/0/properties/review_pull/properties/tags/maxItems": "answer",
    "/oneOf/0/properties/merge_target/properties/number/maximum": "integer",
    "/oneOf/0/properties/notice_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/ready_target/oneOf/0/properties/actor/properties/id/maximum": "integer",
@@ -4108,6 +4114,7 @@
    "/oneOf/1/properties/ci_retry/properties/heavy/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/heavy/properties/reasons/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/reasons/maxItems": "answer",
+   "/oneOf/1/properties/ci_retry/properties/uncounted/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",

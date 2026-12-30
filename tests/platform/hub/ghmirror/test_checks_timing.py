@@ -12,7 +12,7 @@ consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their ne
 indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
 record of kind `delivery` names; one commit (`RECORDS_SHA`) that `RECORDS` such records name;
 and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
-settled GitHub Actions runs with their workflow run held in `ROLLUP_ATTEMPTS` attempts of one suite and
+settled GitHub Actions runs, `ci.MAX_ROWS` workflow runs of `ROLLUP_ATTEMPTS` attempts each, one of them theirs, and
 `ci.MAX_ROWS` statuses, in two shapes - every run of its
 own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Every row is
 bound to its owner (ADR-2032 S3b): the consumer reads for `OWNER`, and another owner (`OTHER`) holds rows of the same
@@ -79,6 +79,11 @@ class Volume:
     worst_flows: int
     worst_closed: int
     records: int
+    rollup_flows: int
+    """The workflow runs of each commit of `ROLLUP`, the first of them that of its check runs' suite."""
+    other_flows: int
+    """The workflow runs of other commits of repository 1, ten of each. Without them the worst commit and those of
+    `ROLLUP` are most of the table, and the server walks all runs by the primary key instead of the commit's index."""
 
 
 def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
@@ -176,10 +181,11 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT %s, 1, %s,"
-            " n, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s,"
-            " 'delivery', %s FROM generate_series(1, %s) n",
-            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER, ROLLUP_ATTEMPTS),
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT"
+            " %s + r * 10, 1, %s, n, '.github/workflows/ci.yml', %s + r * 10, 'completed', 'success', '{}',"
+            " sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(0, %s) r,"
+            " generate_series(1, %s) n",
+            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER, volume.rollup_flows - 1, ROLLUP_ATTEMPTS),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
@@ -187,6 +193,13 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
             " FROM generate_series(1, %s) n",
             (first, sha, NOW, NOW, OWNER, ci.MAX_ROWS),
         )
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT 40000000 + n, 1,"
+        " lpad(to_hex(1000000 + n / 10), 40, '0'), 1, '.github/workflows/ci.yml', 95000000 + n, 'completed', 'success',"
+        " '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
+        (NOW, NOW, OWNER, volume.other_flows),
+    )
     retotal(owner)  # the reasons seeded directly: their running totals as OPEN would have moved them
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -221,14 +234,16 @@ RECORDS = 20_000
 RECORDS_FIRST = 1_000
 ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
-runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
-all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+runs of one held workflow run, `Volume.rollup_flows` workflow runs and `ci.MAX_ROWS` statuses; the runs of `distinct`
+each of its own name, those of `shared` all of one name, the pull reader's worst case (`ci.counted_runs`). No reason
+names them."""
 ROLLUP_ATTEMPTS = 51
-"""The attempts of the one workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
-re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone."""
-FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS)
+"""The attempts of each workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
+re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone,
+the oldest time of the run (`ci.WORKFLOW_RUNS`) reads them all."""
+FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS, ci.MAX_ROWS, 200_000)
 """The volume the timed test measures at (module docstring)."""
-SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000)
+SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000, 3, 0)
 """More rows than each bound the assertions name: beyond `MIDDLE` and on the worst commit a whole batch of
 `rebuild.BATCH` rows of each table, and on the worst commit more runs, statuses and workflow runs than `ci.MAX_ROWS`.
 The commits beside the worst one keep its rows a small part of each table, so its index is the cheapest way to them."""
@@ -522,6 +537,8 @@ def _rollup(writer: psycopg.Connection[Any]) -> None:
         for shape, sha in ROLLUP.items():
             checks = functools.partial(ci.head_checks, writer, 1, OWNER, sha, CURRENT, enabled=True)
             _each_call(f"ci.head_checks rollup {shape}", checks)
+            flows = functools.partial(_fetch, writer, ci.WORKFLOW_RUNS, (1, sha, OWNER, ci.MAX_ROWS + 1))
+            _each_call(f"ci.WORKFLOW_RUNS rollup {shape}", flows)
 
 
 def _pull_runs_plans(writer: psycopg.Connection[Any]) -> tuple[Reads, tuple[str, int, str]]:

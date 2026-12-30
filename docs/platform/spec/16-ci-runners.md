@@ -1580,7 +1580,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
 - ID: D-14
   - Decision: Upgrade
   - Options: (a) drain; (b) VM takeover
-  - Decision or tendency: open
+  - Decision or tendency: **Decided 2026-12-30 for the checks of §18: (b)** ([ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)); open for the GitHub jobs of §17
 - ID: D-15
   - Decision: Trust in the golden image
   - Options: (a) digest + SBOM; (b) also signed; (c) reproducible build
@@ -2028,7 +2028,7 @@ A job that is not taken is not acquired and stays at GitHub.
   A job the controller did not
   accept on one of its runners ends the VM at once (`job_not_accepted`).
 - A runner without a job for 600 s is ended (`runner_idle`).
-  A restart of the runner deletes all CI VMs (D-14 open);
+  A restart of the runner deletes the VMs of these jobs (D-14 open for them);
   the job fails at GitHub and is never repeated silently.
 
 ### 17.5 Failure handling
@@ -2247,7 +2247,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
-   A heavy check that a restart of the runner cut (`runner_restarted`) runs once more by itself, on the same head (`heavy` of `ci_retry`).
+   A heavy check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`heavy` and `uncounted` of `ci_retry`).
    The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
@@ -2261,7 +2261,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   the bound the hub's); a heavy check runs again by itself only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 1/2 after runner_restarted"; such an end counts as no run, [ADR-1929, amendments](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2326,7 +2326,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back, it runs anew.
-   A restart of the runner ends every check; the controller ends it `error` (`runner_restarted`) and never repeats it silently (D-14 open): the hub's schedule runs it again with a status that says so, a heavy one once (step 4).
+   A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
+   A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
+   What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2564,7 +2567,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A VM it refused before it existed is reported `refused` (ADR-1774 section 1.4), also after its claim: nothing ran, the check is `requested` again (unless the controller cancelled it, step 4) and the job places it on the next eligible device, and when none is left the check runs on the controller's device.
    A target lost before it claimed the check (120 s offline) is treated the same way by the job; a claimed check is never placed anew or ended `lost`, and one whose target is lost for 900 s after the claim ends `error` (`vm_lost`) - the placement of a check that may have run is never started again (D-14).
    Its controller runs the check again only by the hub's retry schedule, as a new check (`ci_retry`).
-   So the target claims and starts only an order in state `placed`, also after a restart (it was never claimed, so it never ran); an order the hub lists `running` that its runner knows nothing of (it restarted after its claim - before its VM or while the check ran, its VM gone with it) is reported ended with the sealed result `error` `runner_restarted`, without a VM.
+   So the target claims and starts only an order in state `placed`, also after a restart (it was never claimed, so it never ran); an order the hub lists `running` goes on in the runner that took its check up after a restart (step 5), and one its runner knows nothing of (no record outlived the restart) is reported ended with the sealed result `error` `runner_restarted`, without a VM.
    Both bounds count from the time the target went offline (its `disconnected_at`, or its last heartbeat when the connection stayed open but the heartbeat is stale), never from the placement's age or before the claim: a short disconnect of an old placement changes nothing.
    The job's round selects only the rows whose bound has passed (`store.due`, in SQL), so the rows on offline targets within their bound never take the places of a row past its bound.
    The job decides each row in a transaction of its own under the row's lock (`FOR UPDATE SKIP LOCKED`) and checks the bound again under that lock, and every report and cancel locks the row too, so a report of the target that came in between is never overwritten.
@@ -2585,6 +2588,7 @@ The same setting bounds the measuring VMs that are placed at the same time (poin
 An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
+A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
@@ -2598,13 +2602,15 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    | `device_vms` | the measuring VMs of one device, of every organization | 2 | 1 to 4 |
    | `device_cores` | their cores | 4 | 1 to 6 |
    | `total_vms` | the measuring VMs of the organization on all devices | 8 | 1 to 32 |
-   | `total_cores` | their cores | 24 | 1 to 64 |
+   | `total_cores` | their cores | 24 | 16 to 64 |
 
-   A VM with more cores than `device_cores`, a large one, goes only to a device without another measuring VM, on at most two devices of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
+   A change names only what it sets: the rest, the free share as well, keeps its value, also beside another change at the same time, and every placement reads the setting under the placement lock.
+   On a device that hosts measuring VMs of several organizations, the least `device_vms` and `device_cores` of their settings and of the one whose VM comes next hold.
+   A VM with more cores than the `device_cores` of its own organization, a large one, goes only to a device without another measuring VM, on at most two devices of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
    A device stays for the CI: the second large VM, and every VM of the largest size of its device's class, is placed only while a further online device that serves the workgroup and announced `ci.placed_check` and `run.placed` hosts no large measuring VM.
    At most one VM of the largest size of its device's class runs at a time.
    A started VM the hub gave up, by a stop or because its device was offline, counts within these bounds until the device's `ci.job` row `ended` of that placement is there, at most 2 hours after its start.
-   One with more cores than `total_cores` goes only while the organization has no other measuring VM.
+   No VM exceeds `total_cores`, not even the only one of its organization; it is therefore at least 16, the cores of the largest VM a run may need, or the rows of such a VM would never be renewed.
    CI checks and test runs go first (`agent_hub.measuring.precedence`): in the transaction of every placement the hub reads what waits, and a device that could run it gets no measuring VM, whatever room it has now.
    A device could run it when it serves its workgroup, announced the feature of such a placement, has a class that offers the cores and did not refuse it.
    Such a wait is a check in state `requested` (section 18.1a), a check the hub had no room for within the last 60 seconds (`hub.ci_wait`), and the waiting start of the VM of a `test.run` (`hub.work_start`).
@@ -2630,11 +2636,14 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`; until that row the hub counts the VM (point 1).
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished (`no_room`).
    The last one holds only when no device started a VM of the organization within the same 12 hours: a VM that waits for its turn within the bounds of point 1 is not given up, and a refused or never started placement keeps none waiting.
+   A VM that started and was lost later counts with its start (`lost_started_at`).
    From the start of its run a VM that measures waits at most 20 hours and one that enters results at most 24, whatever else goes on; then it stays not finished (`too_late`).
+   The hub moves the runs on before it ends such VMs, so a run past its limit places none, not even one that would only now enter the results.
    The pull request names the reason beside each row of such a VM.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
+   When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.2 Release `develop` → `main`

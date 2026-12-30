@@ -110,7 +110,7 @@ from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 Connection = psycopg.Connection[Any]
 
 FEATURE = "ci.placed_check"
-"""Announced by a runner whose CI area runs the checks the hub places on it (`agent_runner.ci.placed`)."""
+"""Announced by a runner that runs the checks the hub places on it, or refuses one (`agent_runner.ci.placed`)."""
 ORDER_MAX = 16384
 """The longest sealed order (the migration's bound): the head, the command and a download link, never code."""
 RESULT_MAX = 32768

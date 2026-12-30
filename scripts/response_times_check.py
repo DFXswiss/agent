@@ -26,8 +26,10 @@ maximum, or without the reason it needs, does not pass, ignored or not.
 A duration over the maximum of its own row does not decide this check, but every report names each one with its count. A
 row holds the slowest request of its last fed log. Every endpoint with a request over its maximum in the last log of
 more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
-well, also when a later single measurement was within it. A row without a route decides nothing either and is
-named as well; `tests/platform/test_response_times.py` refuses it.
+well, also when a later single measurement was within it. So is every endpoint that was over its maximum in production
+(`production-values.csv` beside the file) while its row holds a value within it, because a value of a test VM proves
+nothing about production. A row without a route decides nothing either and is named as well;
+`tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -107,6 +109,8 @@ class Verdict(NamedTuple):
     """The ignored routes, each with its result and the time it counts again."""
     logs: Mapping[str, Any] = MappingProxyType({})
     """The counts of the routes whose last fed log of more than one request had one over their maximum."""
+    production: Mapping[str, Any] = MappingProxyType({})
+    """The values of `production-values.csv` of the routes whose own row is not over their maximum."""
 
     @property
     def passed(self) -> bool:
@@ -137,9 +141,14 @@ def reason_of(row: Any, now: datetime) -> str | None:
 
 
 def judge(
-    rows: Mapping[str, Any], routes: Iterable[str], now: datetime, counts: Mapping[str, Any] = MappingProxyType({})
+    rows: Mapping[str, Any],
+    routes: Iterable[str],
+    now: datetime,
+    counts: Mapping[str, Any] = MappingProxyType({}),
+    production: Mapping[str, Any] = MappingProxyType({}),
 ) -> Verdict:
-    """The verdict over the rows of the file, at the time `now`; the `counts` of the fed logs only name."""
+    """The verdict over the rows of the file, at the time `now`; the `counts` of the fed logs and the values of
+    `production` only name."""
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
@@ -170,6 +179,7 @@ def judge(
         others=sorted(rows.keys() - set(wanted)),
         ignored=ignored,
         logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
+        production={name: production[name] for name in wanted if name in production and name not in over},
     )
 
 
@@ -214,6 +224,13 @@ def summary(verdict: Verdict) -> str:
             f"- `{name}`: {count.over} of {count.requests} requests, the newest of {times.written(count.measured_at)}"
             for name, count in verdict.logs.items()
         ]
+    if verdict.production:
+        words = "over their maximum in production, with a row within it"
+        lines += ["", f"## {len(verdict.production)} {words}", "", "They do not decide this check.", ""]
+        lines += [
+            f"- `{name}`: {row.duration_ms} ms in production, measured {times.written(row.measured_at)}"
+            for name, row in verdict.production.items()
+        ]
     if verdict.others:
         lines += ["", f"## {len(verdict.others)} rows without a route", "", "They do not decide this check.", ""]
         lines += [f"- `{name}`" for name in verdict.others]
@@ -236,6 +253,10 @@ def document(verdict: Verdict) -> dict[str, Any]:
             name: {"requests": count.requests, "over": count.over, "measured_at": times.written(count.measured_at)}
             for name, count in verdict.logs.items()
         },
+        "production_over_budget": {
+            name: {"duration_ms": row.duration_ms, "measured_at": times.written(row.measured_at)}
+            for name, row in verdict.production.items()
+        },
         "rows_without_route": verdict.others,
         "ignored": {
             name: {"result": result, "until": f"{until:{times.UNTIL}}"}
@@ -245,8 +266,8 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 
 def fetched(commit: str, url: str, into: Path) -> Path:
-    """The file, its entries, the counts beside it and the routes of the commit `commit` of the repository `url`, in the
-    empty directory `into`."""
+    """The file, its entries, the counts and production's values beside it and the routes of the commit `commit` of the
+    repository `url`, in the empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
 
@@ -258,7 +279,8 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
 
     file = times.FILE.relative_to(times.ROOT)
-    files = [f"/{path.as_posix()}" for path in (file, file.with_name(times.COUNTS), file.with_name(times.WORK_FILE))]
+    names = (file.name, times.COUNTS, times.WORK_FILE, times.PRODUCTION)
+    files = [f"/{file.with_name(name).as_posix()}" for name in names]
     files.append(f"/{times.entries.folder(file).as_posix()}/")
     try:
         git("init", "--quiet")
@@ -294,7 +316,7 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
         file = root / times.FILE.relative_to(times.ROOT)
         rows, counts = rows_of(times.list_text(file)), times.counts_beside(file)
-        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts)
+        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts, times.production_values(file))
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:

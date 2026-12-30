@@ -110,6 +110,7 @@ LISTED = {
         "tests/platform/monitoring/test_ci_queue.py",
         "tests/platform/probes/test_m0_document.py",
         "tests/platform/release/test_components.py",
+        "tests/platform/runner/ci/test_placed_device_step.py",
         "tests/platform/runner/crypto/test_copy.py",
         "tests/platform/runner/github/test_local_ci_path.py",
         "tests/platform/runner/github/test_pull_text_lines.py",

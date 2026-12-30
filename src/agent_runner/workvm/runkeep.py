@@ -27,6 +27,11 @@ One more is named by an attempt instead of an operation, since its operation is 
   its VM, the end of its output (`saved`, as `tail`) and, before that VM goes, the end of its run (`ended`). It goes
   once the sealed result is in the store (`Folder.forget`).
 
+And one belongs to a CI check instead of a test run:
+
+- `check`: what the next runner needs to go on with a check of the CI area (`agent_runner.ci.keep`), named by the
+  check's ID. It goes when the area forgets the check (`Folder.forget`).
+
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
 afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any
 more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written, or not be read a few times
@@ -57,9 +62,14 @@ TAIL = "tail"
 RESULT = "result"
 LOST = "lost"
 PLACED = "placed"
+CHECK = "check"
 PART = ".part"
 _NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
 _PLACED_RE = re.compile(r"^([0-9a-f-]{36})\.([0-9a-f-]{36})\.placed(?:\.part)?$")
+_CHECK_RE = re.compile(r"^([0-9a-f-]{36})\.(ck-[0-9a-f]{12})\.check$")
+"""A complete record only: one still being written belongs to a check this runner started itself."""
+_FORGETTABLE = frozenset({f".{PLACED}", f".{CHECK}"})
+"""The endings of the records `Folder.forget` removes; the others go with their operation (`Folder.sweep`)."""
 AGAIN_SECONDS = (0.1, 0.4, 1.5)
 """The pauses before a read that failed is tried again (`Folder.again`): a passing failure, for example `EMFILE` right
 after a start, loses no run, and a disk that stays broken holds the others for no more than their sum, once."""
@@ -119,8 +129,8 @@ class Folder:
     forgotten: set[Path] = field(default_factory=set)
     """The records `forget` removed: a write that a slow disk held up until then never brings one back (`_publish`)."""
     naming: dict[Path, threading.Lock] = field(default_factory=dict)
-    """One lock for each `PLACED` record, held while it gets its name and while `forget` removes it: never while it is
-    written, and never by the record of another attempt."""
+    """One lock for each `PLACED` or `CHECK` record, held while it gets its name and while `forget` removes it: never
+    while it is written, and never by the record of another attempt."""
     broken: bool = False
     """A read failed until its last try (`again`); it stays so for the life of the process."""
 
@@ -190,8 +200,8 @@ class Folder:
         return True
 
     def _named(self, target: Path) -> contextlib.AbstractContextManager[object]:
-        """The lock of a `PLACED` record (`naming`); the other kinds are never forgotten and need none."""
-        if target.suffix != f".{PLACED}":
+        """The lock of a `PLACED` or `CHECK` record (`naming`); the other kinds are never forgotten and need none."""
+        if target.suffix not in _FORGETTABLE:
             return contextlib.nullcontext()
         return self.naming.setdefault(target, threading.Lock())
 
@@ -218,9 +228,20 @@ class Folder:
             self._failed(PLACED, "unknown", error)
             return []
 
+    async def checks(self) -> list[tuple[str, str]]:
+        """The task and the ID of every kept `CHECK` record; none when the directory cannot be read."""
+        try:
+            return await self._pairs(_CHECK_RE)
+        except OSError as error:
+            self._failed(CHECK, "unknown", error)
+            return []
+
     async def _attempts(self) -> list[tuple[str, str]]:
-        names = await self.again(_names, self.directory, _PLACED_RE)
-        return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
+        return await self._pairs(_PLACED_RE)
+
+    async def _pairs(self, wanted: re.Pattern[str]) -> list[tuple[str, str]]:
+        names = await self.again(_names, self.directory, wanted)
+        return sorted({(found.group(1), found.group(2)) for name in names if (found := wanted.fullmatch(name))})
 
     async def retire(self, placement_id: str) -> bool:
         """`forget` the record of an attempt whose task the caller does not know, if there is one; False when it may
@@ -232,14 +253,15 @@ class Folder:
             return False
         return all([await self.forget(task_id, placement_id) for task_id in tasks])
 
-    async def forget(self, task_id: str, placement_id: str) -> bool:
-        """Remove the `PLACED` record of an attempt for good (`forgotten`); False when it could not be removed."""
-        path = self.path(task_id, placement_id, PLACED)
+    async def forget(self, task_id: str, name: str, kind: str = PLACED) -> bool:
+        """Remove the `PLACED` record of an attempt, or the `CHECK` one of a check, for good (`forgotten`); False when
+        it could not be removed."""
+        path = self.path(task_id, name, kind)
         self.forgotten.add(path)  # before the removal, so a write that ends meanwhile sees it
         try:
             await bulkio.run(self._withdraw, path)
         except OSError as error:
-            self._failed(PLACED, placement_id, error)
+            self._failed(kind, name, error)
             return False
         return True
 

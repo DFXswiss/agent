@@ -24,6 +24,7 @@ NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 ORG, PERSON, DEVICE, SESSION = (UUID(uuid7()) for _ in range(4))
 TEST, TIME = "test-results", "response-times"
 AT, OLD = "2026-12-27T01:00:00Z", "2026-12-20T01:00:00Z"
+NEWER = "2026-12-27T09:00:00Z"
 SOON, LATER = "2026-12-30T00:00:00Z", "2027-01-10T00:00:00Z"
 RUNS = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 ENDPOINTS = "endpoint,duration_ms,measured_at,ignored_until\n"
@@ -117,6 +118,25 @@ class Scene:
 
     def publish(self) -> int:
         return publish.publish_waiting(self.context)
+
+    def pull(self, mergeable: str = "conflict") -> None:
+        """The hub reads the open pull request of the branch, with what GitHub says of its merge."""
+        head = self.github.refs[BRANCH]
+        self.connection.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, mergeable,"
+            " mergeable_current, mergeable_head_sha)"
+            " VALUES (%s, %s, %s, 7, 'a run', 'app', false, 'open', 'develop', %s, %s, %s, %s, 'waiting', true, false,"
+            " false, %s, 'reconcile', %s, true, %s)"
+            " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
+            " mergeable = EXCLUDED.mergeable, mergeable_head_sha = EXCLUDED.mergeable_head_sha",
+            (UUID(uuid7()), ORG, self.repo, BRANCH, head, NOW, NOW, NOW, mergeable, head),
+        )
+
+    def renewed(self) -> str:
+        """Somebody renews the row `red` on develop."""
+        lines = [ran("red", NEWER, "pass"), ran("green", OLD, "fail"), ran("open", OLD, "pass"), ""]
+        return self.github.develop({**files(), TESTS: RUNS + "\n".join(lines)})
 
     def state(self, run: UUID) -> Any:
         return self.connection.execute(
@@ -236,6 +256,146 @@ def test_after_a_merge_the_next_run_opens_its_own_pull_request(scene: Scene) -> 
     )
     assert scene.publish() == 1
     assert (scene.state(run)[2], len(scene.github.pulls)) == (8, 2)
+
+
+def test_a_pull_request_in_conflict_is_written_anew_on_the_newest_develop(scene: Scene) -> None:
+    """Somebody renewed one of its rows: that one stays, the others are proposed again, and the hub knows the head."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    first, develop = scene.github.refs[BRANCH], scene.renewed()
+    scene.pull()
+    assert scene.publish() == 0  # no run ended
+    head = scene.github.refs[BRANCH]
+    assert scene.github.branch().parents == (first, develop)
+    lines = scene.github.branch().files[TESTS].split("\n")
+    assert lines[1:3] == [ran("red", NEWER, "pass"), ran("green", AT, "pass")]
+    assert scene.state(run) == ("done", None, 7, head)
+    assert len(scene.github.pulls) == 1
+
+
+def test_the_refresh_keeps_the_rows_of_the_earlier_runs(scene: Scene) -> None:
+    scene.run(result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    for _again in range(publish.RUNS - 1):
+        run = scene.run(result("open", "pass", "pass"))
+        assert scene.publish() == 1
+    scene.renewed()
+    scene.pull()
+    assert scene.publish() == 0
+    assert ran("green", AT, "pass") in scene.github.branch().files[TESTS]
+    assert scene.state(run)[3] == scene.github.refs[BRANCH]
+
+
+@pytest.mark.parametrize("stops", [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"])
+def test_the_hub_knows_its_commit_wherever_it_stopped_in_a_refresh(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, stops: str
+) -> None:
+    """Before the branch moved or right after it, with no further answer of GitHub: a later conflict is refreshed."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    first = scene.github.refs[BRANCH]
+    scene.renewed()
+    scene.pull()
+    answers = scene.github.request
+    stopped: list[str] = []
+
+    def request(method: str, path: str, **sent: Any) -> Any:
+        if stopped or f"{method} {path.removeprefix(f'/repos/{CORE}/')}" == stops:
+            stopped.append(path)
+            raise RuntimeError("the hub stops")
+        return answers(method, path, **sent)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.github, "request", request)
+        assert scene.publish() == 0
+    head, kept = scene.github.refs[BRANCH], scene.state(run)[3]
+    assert scene.github.commits[kept].parents[0] == first
+    assert head == (kept if stops == "PATCH pulls/7" else first)
+    develop = scene.renewed()  # another renewal
+    scene.pull()
+    scene.now += publish.AGAIN
+    assert scene.publish() == 0
+    assert scene.github.branch().parents == (head, develop)
+    assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
+
+
+def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    scene.github.refs[BRANCH] = scene.github._commit(files(), (scene.github.refs[BRANCH],), "somebody")
+    scene.renewed()
+    scene.pull()
+    before = dict(scene.github.refs), list(scene.github.writes)
+    assert scene.publish() == 0
+    assert (scene.github.refs, scene.github.writes) == before
+
+
+@pytest.mark.parametrize(("head", "commit"), [(None, "b" * 40), ("b" * 40, None)])
+def test_no_head_is_the_hubs_own_without_a_branch_or_a_kept_commit(
+    scene: Scene, head: str | None, commit: str | None
+) -> None:
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW, commit)
+    assert not publish._own(scene.github.repository("", CORE), run, head)
+
+
+@pytest.mark.parametrize("case", ["clean", "foreign", "closed", "old"])
+def test_only_the_hubs_own_open_pull_request_in_conflict_is_written_anew(scene: Scene, case: str) -> None:
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    scene.renewed()
+    scene.pull("clean" if case == "clean" else "conflict")
+    if case == "foreign":  # a commit the hub did not read yet
+        scene.github.refs[BRANCH] = scene.github.refs["develop"]
+    if case == "closed":
+        scene.github.pulls[0]["state"] = "closed"
+    if case == "old":
+        scene.now += publish.SERVES
+    before = scene.state(run), dict(scene.github.refs), list(scene.github.writes)
+    assert scene.publish() == 0
+    assert (scene.state(run), scene.github.refs, scene.github.writes) == before
+
+
+def test_a_refresh_that_broke_off_keeps_its_commit_and_waits_for_the_next_look(scene: Scene) -> None:
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    first = scene.github.refs[BRANCH]
+    scene.renewed()
+    scene.pull()
+    scene.github.refused["POST git/trees"] = 502
+    assert scene.publish() == 0
+    asked = len(scene.github.asked)
+    scene.now += publish.AGAIN - timedelta(seconds=1)
+    assert scene.publish() == 0
+    assert (len(scene.github.asked), scene.github.refs[BRANCH]) == (asked, first)
+    scene.now += timedelta(seconds=1)
+    scene.github.refused["PATCH pulls/7"] = 502  # after the branch moved
+    assert scene.publish() == 0
+    assert scene.github.refs[BRANCH] != first
+    assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
+
+
+def test_a_pull_request_whose_rows_are_all_newer_on_develop_stays_as_it_is(scene: Scene) -> None:
+    run = scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    first = scene.github.refs[BRANCH]
+    scene.renewed()
+    scene.pull()
+    assert scene.publish() == 0
+    assert scene.state(run) == ("done", None, 7, first)
+    assert scene.github.refs[BRANCH] == first
+
+
+def test_an_unexpected_failure_of_a_refresh_holds_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.pull()
+
+    def fails(*_args: Any) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(scene.github, "repository", fails)
+    assert scene.publish() == 0
+    assert scene.state(run)[0] == "done"
 
 
 def test_a_failed_pass_is_repeated_and_a_run_that_cannot_be_written_ends(scene: Scene) -> None:

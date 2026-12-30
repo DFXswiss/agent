@@ -40,7 +40,8 @@ export function ReadDetailText({ detail, testId }: { readonly detail: AutoMergeD
   if (parts.length === 0) return null;
   return (
     <span
-      className="text-gray-700"
+      // GitHub's own message may hold a long word: it breaks inside its cell
+      className="min-w-0 max-w-full text-gray-700 [overflow-wrap:anywhere]"
       data-testid={testId}
       {...(code !== undefined && { title: code, 'data-code': code })}
     >

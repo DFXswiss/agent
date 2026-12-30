@@ -2547,8 +2547,9 @@ def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> No
         # KONZEPT E-104: the job names no model, so the hub starts Review 1 on the implementer's agent program
         assert (
             "Request subagent.request with no model_id (Review 1 runs on the implementer's agent program), the profile"
-            ' "review", the purpose' in text
+            ' "review", the pull_request' in text
         )
+        assert f'the pull_request {{"repo": "{REPO}", "number": 7}}' in text
         assert "an explicit model_id" not in text
         assert texts.REVIEW2_ANSWER.format(run=1) in text
         assert texts.REVIEW2_POSTING.format(run=1) not in text

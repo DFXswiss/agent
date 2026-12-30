@@ -23,7 +23,7 @@ from agent_hub.ciplace import store as ciplace
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import RUN_PLACED
-from agent_hub.measuring import place, rules, settings, store
+from agent_hub.measuring import place, plan, repositories, rules, settings, store
 from agent_hub.scheduler import occupancy
 from agent_runner.ci import measuring
 from agent_runner.ci.central_build import WITHDRAWN, Built
@@ -303,17 +303,43 @@ def test_one_device_holds_a_bounded_number_of_measuring_vms_and_cores(
 
 @pytest.mark.parametrize(
     ("bounds", "cores", "count"),
-    [({"total_vms": 3}, 1, 3), ({"total_cores": 5}, 2, 2), ({"total_cores": 6}, 2, 3), ({"total_vms": 1}, 4, 1)],
+    [({"total_vms": 3}, 1, 3), ({"total_vms": 1}, 4, 1)],
 )
-def test_an_organization_has_a_bounded_number_of_measuring_vms_and_cores_in_all(
+def test_an_organization_has_a_bounded_number_of_measuring_vms_in_all(
     scene: Moves, bounds: dict[str, int], cores: int, count: int
 ) -> None:
-    """The two devices alone would take four VMs of 1 or 2 cores and two of 4."""
+    """The two devices alone would take four VMs of 1 core and two of 4."""
     bound(scene, **bounds)
     run_of(scene, *vms(8, cores))
     assert (placed(scene), placed(scene)) == (count, 0)
     finish(scene, scene.short, scene.room)
     assert (placed(scene), placed(scene)) == (count, 0)
+
+
+@pytest.mark.parametrize(("total", "small"), [(16, 0), (17, 1), (18, 2)])
+def test_an_organization_has_a_bounded_number_of_cores_in_all(scene: Moves, total: int, small: int) -> None:
+    """Two VMs of 8 cores on two devices; the third one alone would take two small ones."""
+    bound(scene, total_cores=total)
+    third = further(scene)
+    serves(scene, scene.short, scene.room, third)
+    run_of(scene, *vms(2, 8, seconds=300), *vms(3, 1))
+    assert (placed(scene), placed(scene)) == (2 + small, 0)
+    assert running(scene) == [[8], [8], *([[1] * small] if small else [])]
+
+
+@pytest.mark.parametrize(("total", "reached"), [(4, True), (7, True), (8, False)])
+def test_the_only_vm_of_an_organization_has_no_more_cores_than_it_may_use(total: int, reached: bool) -> None:
+    job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, 8, (), None)
+    assert place._reached(job, settings.Bounds(total_cores=total), {}) is reached
+
+
+def test_every_vm_a_run_can_need_fits_the_least_cores_in_all(scene: Moves) -> None:
+    """So no setting leaves a row unmeasured for ever."""
+    planned = plan.vms(repositories.Repository(CORE, 1, 5), [("test-results", "unit", 60, 64)])
+    assert [vm.cores for vm in planned] == [settings.LEAST_TOTAL_CORES]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        bound(scene, total_cores=settings.LEAST_TOTAL_CORES - 1)
+    bound(scene, total_cores=settings.LEAST_TOTAL_CORES)
 
 
 def test_the_vms_of_another_organization_count_on_the_device_alone(scene: Moves) -> None:
@@ -326,6 +352,85 @@ def test_the_vms_of_another_organization_count_on_the_device_alone(scene: Moves)
     scene.desk.execute(another)
     assert placed(scene) == 0  # none is its own, but both devices are full
     assert running(scene) == [[1, 1], [1, 1]]
+
+
+def of_another(scene: Moves, **bounds: int) -> None:
+    """The placed VMs belong to another organization, whose setting has these bounds."""
+    org = uuid7()
+    scene.desk.execute("UPDATE hub.measuring_job SET org_id = %s WHERE state = 'placed'", org)
+    scene.desk.execute(
+        "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
+        " SELECT %s, task_id, 0, set_by, set_at FROM hub.measuring_setting",
+        org,
+    )
+    for name, value in bounds.items():
+        scene.desk.execute(f"UPDATE hub.measuring_setting SET {name} = %s WHERE org_id = %s", value, org)
+
+
+def test_a_vm_is_large_by_the_setting_of_its_own_organization(scene: Moves) -> None:
+    """Nothing joins the two of 4 cores, which would leave room by the setting of the one that comes, and beside them no
+    third large VM runs."""
+    bound(scene, device_cores=6)
+    serves(scene, scene.short, scene.room, further(scene), further(scene))
+    run_of(scene, *vms(2, 4))
+    assert (placed(scene), running(scene)) == (2, [[4], [4]])
+    of_another(scene, device_cores=2)
+    run_of(scene, *vms(1, 8, seconds=300), *vms(6, 1), name="invented-org/second")
+    assert (placed(scene), placed(scene)) == (4, 0)
+    assert running(scene) == [[4], [4], [1, 1], [1, 1]]
+
+
+@pytest.mark.parametrize(
+    ("bounds", "there"),
+    [({}, [1, 1, 1, 1]), ({"device_vms": 2}, [1, 1]), ({"device_cores": 3}, [1, 1, 1])],
+)
+def test_a_device_gives_what_the_strictest_of_its_organizations_allows(
+    scene: Moves, bounds: dict[str, int], there: list[int]
+) -> None:
+    loose = {"device_vms": 4, "device_cores": 6}
+    bound(scene, **loose)
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", place.FEATURE, scene.short.id
+    )
+    run_of(scene, *vms(1, 1))
+    assert placed(scene) == 1
+    of_another(scene, **{**loose, **bounds})
+    run_of(scene, *vms(5, 1), name="invented-org/second")
+    assert (placed(scene), placed(scene)) == (len(there) - 1, 0)
+    assert running(scene) == [there]
+
+
+def test_a_placement_reads_the_setting_under_its_lock(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One that was written until then holds, here one that leaves the VM no memory."""
+    bound(scene)
+    tried = occupancy.tried
+
+    def written_first(connection: store.Connection) -> None:
+        tried(connection)
+        bound(scene, free_percent=90)
+
+    monkeypatch.setattr(occupancy, "tried", written_first)
+    run_of(scene, *vms(1, 1))
+    assert placed(scene) == 0
+
+
+def test_a_run_past_its_last_limit_places_nothing_and_ends(scene: Moves) -> None:
+    """The hub was down: a result waits to be entered, a VM still waits to measure, and both limits have passed."""
+    run_of(scene, vm(4, UNIT), vm(2, OTHER))
+    bound(scene, total_vms=1)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is not None
+    assert end(scene, device, job, rows=[line(UNIT), line(OTHER)])
+    later(scene, rules.ENTERED_WITHIN)
+    online(scene)
+    assert [placed(scene) for _ in range(3)] == [0, 0, 0]
+    assert sorted(jobs(scene)) == [
+        ("enter", "unfinished", rules.TOO_LATE),
+        ("test", "done", None),
+        ("test", "unfinished", rules.TOO_LATE),
+    ]
+    assert scene.desk.rows("SELECT state, reason FROM hub.measuring_run") == [("failed", "enter_unfinished")]
 
 
 def serves(scene: Moves, *devices: Actor) -> None:
@@ -408,15 +513,6 @@ def test_a_device_that_takes_no_ci_check_does_not_stay_for_the_ci(scene: Moves) 
     assert host(scene)[0] is scene.room
 
 
-def test_a_vm_with_more_cores_than_the_bound_in_all_goes_alone(scene: Moves) -> None:
-    bound(scene, total_cores=4)
-    run_of(scene, *vms(1, 1, seconds=300), *vms(1, 8), *vms(1, 2, seconds=50))
-    assert placed(scene) == 2
-    assert sorted(cores for there in running(scene) for cores in there) == [1, 2]
-    finish(scene, scene.short, scene.room)
-    assert (placed(scene), running(scene)) == (1, [[8]])
-
-
 def test_a_run_goes_on_by_day_under_the_same_bounds(scene: Moves) -> None:
     """Every three hours for fifteen hours, as from 02:00 over the end of the night at 05:00 to 17:00: no hour lets the
     run grow, and its waiting VMs wait on until its last limit (`rules.MEASURED_WITHIN`)."""
@@ -464,10 +560,11 @@ def test_memory_promised_since_the_last_report_is_no_free_share(
     used = budget // 2 - vm_size.memory_mib(4, "M5", budget) * (1 + len(fresh))
     capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
     job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, 4, (), None)
-    hosted = {"a": place.Hosted((rules.TEST,) * len(fresh), fresh, fresh)}
+    bounds, count = settings.Bounds(device_cores=8), len(fresh)
+    hosted = {"a": place.Hosted((rules.TEST,) * count, fresh, fresh, (job.org_id,) * count, (bounds,) * count)}
     reserved = disk.Reserved(work_memory_mib=promised)
     candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=reserved)]
-    setting = settings.Setting(UUID(uuid7()), 50, settings.Bounds(device_cores=8))
+    setting = settings.Setting(UUID(uuid7()), 50, bounds)
     admits = place._admits(job, setting, hosted, {"a": "M5"}, frozenset())
     assert admits(candidates, {}) == (candidates if admitted else [])
 

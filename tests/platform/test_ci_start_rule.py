@@ -172,9 +172,9 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_tests.py": "e177d05e282d6f3a0883ab9b3ad1ab40f0f1c537a702990ffb1b5ed186fb4dcd",
     "scripts/last_test_results.py": "1960f727b85decddc9b6ca15e6231726e023c9b79cc89ece9707462f398f86b4",
     "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
-    "scripts/measure_response_time.py": "de7d203cfe4aa1ed92fa50e1a390f83b759f610051a46334fe27f73aa1651017",
-    "scripts/response_times.py": "f211a84dc75850ed8d08221719b86ddfb3f225b68f464f154e46c8343294e66f",
-    "scripts/response_times_check.py": "6d0f86dfc9fb546159674052543a6818f949ba82c27081f58539ab9e222d2a4e",
+    "scripts/measure_response_time.py": "fa884ae322d6c7e3845caf7577fd2d9857a6ca93adf1f15f6ca8b95d964d0966",
+    "scripts/response_times.py": "41c7709f636d46ae3be7c4e38f2766ac4a6dc75f115cd3d18dc879b37de5555c",
+    "scripts/response_times_check.py": "40a0ee6d56f6627af5c752489d278aaa45c6237db052485b581df4211cabbd68",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "b92bcc520a6f9706f1ff9dacd6e59e80745d30d8e0fa25fb7acefe44cc331e79",
 }

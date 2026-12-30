@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -11,7 +12,7 @@ import pytest
 
 from agent_runner.failplace import PassAlarm
 from agent_runner.registry import TaskSpec
-from agent_runner.workvm import proof, tasks
+from agent_runner.workvm import checkkeep, proof, tasks
 
 ROUND = [
     "volume_pass",
@@ -36,7 +37,8 @@ class FakeWorkVms:
         self.calls: list[str] = []
         self.pool_wanted = asyncio.Event()
         self.lines: list[str] = []
-        self.deps = SimpleNamespace(log=self.lines.append)
+        self.deps = SimpleNamespace(log=self.lines.append, now=lambda: datetime.now(UTC))
+        self.kept_checks: dict[str, datetime] = {}
         self.alarm = PassAlarm(self.lines.append, "workvm")
         self.runs_reconciled = False
         self.reconciled = False
@@ -98,6 +100,8 @@ class FakeWorkVms:
 
 
 class FakeRuns:
+    keep = None
+
     def __init__(self, workvms: FakeWorkVms) -> None:
         self.workvms = workvms
 
@@ -363,6 +367,30 @@ def test_a_failing_pass_is_logged_with_its_place_and_the_round_goes_on(monkeypat
     assert "secret" not in failed
     assert alarm.startswith("runner.alert pass_failing area=workvm pass=idle_pass error=PermissionError errno=EACCES")
     assert again.startswith("runner.workvm pass_failed pass=idle_pass ")
+
+
+def test_the_vms_of_the_kept_checks_are_named_before_the_look_at_what_is_left_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reconciliation deletes every CI VM nobody named, so a running check would go with the restart."""
+
+    async def spare(workvms: Any, keep: Any) -> None:
+        assert keep is None  # the folder of the test runs
+        workvms.calls.append("spare")
+
+    monkeypatch.setattr(checkkeep, "spare", spare)
+
+    async def run() -> list[str]:
+        stopping = asyncio.Event()
+        stopping.set()
+        workvms = FakeWorkVms(stopping, passes=0)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        for _ in range(2):  # a restart of the task alone names nothing again
+            await tasks.run_workvm(SimpleNamespace(stopping=stopping))
+        return workvms.calls
+
+    again = ["check_volume", "left_over"]
+    assert asyncio.run(run()) == [*again, "runs", "spare", "reconcile", *again]
 
 
 def test_a_restart_of_the_task_does_not_reconcile_again(monkeypatch: pytest.MonkeyPatch) -> None:
