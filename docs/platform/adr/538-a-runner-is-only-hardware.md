@@ -1048,7 +1048,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The parts are sealed and opened one at a time under the transfer's key (04-crypto.md §4.15f), at most 1 MiB of plaintext each, in order; the whole is checked against the descriptor after the last part, and an image archive is renamed to its final name only then, so a step never takes a partial archive.
 - Bounds as point 4: the head archive at most 512 MiB, the image archive at most the rule's `max_bytes` and of exactly the size and SHA-256 the device reported to the hub, one transfer per build, placement and direction at a time (a new opening replaces the older one).
 - It fails closed until provisioned: `channel_ready` is true only with `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` set and the TLS material loading, so an executor without them announces no `central.builds` and the hub orders nothing (point 9).
-- A device with a CI area announces `ci.central_build`; the hub places a build only for a root-signed rule and an executor that serves.
+- Every runner device announces `ci.central_build` (since 2026-12-30, ADR-1316 P11b; before, only one with a CI area); the hub places a build only for a root-signed rule and an executor that serves.
 - Not built: the archives of the handed-over sessions of section 4b (checkout, bundle, merge_base, commit snapshot, workspace listing, large results, the keeper's kinds); they take the same transport once the hand-over is built, and until then no session is handed over (section 4b point 1).
 
 **11. External image rules (amendment of 2026-12-18, pull request #1632).**

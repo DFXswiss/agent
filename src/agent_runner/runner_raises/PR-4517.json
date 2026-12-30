@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner takes the parameter pull_request of subagent.request and names its tags to the hub, so a Review 1 runs the agent program that implemented its own pull request; an older runner refuses the parameter, and the newest push of the task decides"}

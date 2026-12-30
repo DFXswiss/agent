@@ -12,8 +12,8 @@ export function MergeObligation({ link, testId }: { readonly link: PullLink; rea
   const state = link.obligation?.state;
   if (state !== 'review' && state !== 'fix') return null;
   return (
-    <span className="inline-flex shrink-0" data-testid={testId} data-obligation={state}>
-      <StateLabel label={t(`pulls.obligation.${state}`)} tone="warn" code={state} testId={`${testId}.label`} />
+    <span className="inline-flex min-w-0 max-w-full" data-testid={testId} data-obligation={state}>
+      <StateLabel label={t(`pulls.obligation.${state}`)} tone="warn" code={state} testId={`${testId}.label`} wrap />
     </span>
   );
 }

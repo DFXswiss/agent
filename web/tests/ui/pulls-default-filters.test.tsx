@@ -391,7 +391,7 @@ describe('an address that names "No task"', () => {
   });
 });
 
-describe('the page of one repository with "Mine" in its address', () => {
+describe('the open pull requests of one repository with "Mine" in the address', () => {
   it('reads nothing while the signed-in person is not known, and theirs once it is', async () => {
     const t = await taskWorld();
     serve(t);
@@ -399,7 +399,7 @@ describe('the page of one repository with "Mine" in its address', () => {
     const me = t.store.getState().me.userId;
     act(() => t.store.update('me', (state) => ({ ...state, userId: null })));
     mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app?person=mine`);
-    expect(await screen.findByTestId('open-pulls.repo')).toBeInTheDocument();
+    expect(await screen.findByTestId('pulls.open')).toBeInTheDocument();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(reads(t)).toEqual([]);
     act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
@@ -490,21 +490,20 @@ describe('the links of the page', () => {
     ] as const) {
       mount(t, ROUTES, `/o/${t.org}/pulls${search}`);
       const link = await screen.findByTestId('open-pulls.name');
-      expect(searchOf(link), search).toEqual(named);
+      expect(searchOf(link), search).toEqual({ ...named, orepo: 'example-org/app' });
       const href = link.getAttribute('href')!;
       cleanup();
       mount(t, ROUTES, href);
-      const back = await screen.findByTestId('open-pulls.repo.back');
-      expect(back.getAttribute('href')!.split('?')[0]).toBe(`/o/${t.org}/pulls`);
+      const back = await screen.findByTestId('pulls.open.back');
+      expect(back.getAttribute('href')!.split(/[?#]/)[0]).toBe(`/o/${t.org}/pulls`);
       expect(searchOf(back), search).toEqual(named);
       cleanup();
     }
-    // the page of one repository has no default: without a choice it shows all, and leads back to all
+    // the list has no default: without a choice it shows all, and leads back to all
     const from = t.client.calls.length;
     mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app`);
-    expect(searchOf(await screen.findByTestId('open-pulls.repo.back'))).toEqual({ person: 'all', age: 'all' });
+    expect(searchOf(await screen.findByTestId('pulls.open.back'))).toEqual({ person: 'all', age: 'all' });
     await waitFor(() => expect(t.client.calls.length).toBeGreaterThan(from));
-    expect(screen.getByTestId('calm.filter.select')).toHaveValue('');
     expect(age()).toBe('');
     expect(t.client.calls.slice(from).every((call) => !/[?&](person|age)=/.test(call.target))).toBe(true);
   });
@@ -566,11 +565,12 @@ describe('the links of the page', () => {
     // the links to a repository, to every repository and to every open pull request
     const named = { person: OTHER, age: '24h', wg: one };
     const repo = await screen.findByTestId('open-pulls.name');
-    expect(searchOf(repo)).toEqual(named);
+    const ofRepo = { ...named, orepo: 'example-org/app' };
+    expect(searchOf(repo)).toEqual(ofRepo);
     const every = await screen.findByTestId('pulls.every.feature.overview.show-all');
-    expect(searchOf(every)).toEqual(named);
+    expect(searchOf(every)).toEqual({ ...named, kind: 'feature' });
     const pages: [string, string, string][] = [
-      [repo.getAttribute('href')!, 'open-list', 'open-pulls.repo.back'],
+      [repo.getAttribute('href')!, 'open-all', 'pulls.open.back'],
       [every.getAttribute('href')!, 'open-all', 'pulls.open.back'],
       [`/o/${t.org}/pulls/repos?person=${OTHER}&age=24h&wg=${one}`, 'open-counts', 'open-pulls.all.back'],
     ];
@@ -582,7 +582,7 @@ describe('the links of the page', () => {
       await waitFor(() => expect(asked(from).some((read) => read.part === part)).toBe(true));
       expect(asked(from).every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
     }
-    expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual(named);
+    expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual(ofRepo);
     // without a person, and for those of no task, the figures are no workgroup's
     for (const search of ['person=all', 'person=all&otask=none']) {
       const from = t.client.calls.length;
@@ -627,7 +627,7 @@ describe('the links of the page', () => {
     mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/${page}`);
     const back = await screen.findByTestId(`${list}.back`);
     expect(back.getAttribute('href')!.split('?')[0]).toBe(`/o/${t.org}/pulls`);
-    expect(searchOf(back)).toEqual({ person: 'all', age: 'all', wg: expect.stringContaining(t.wg) as string });
+    expect(searchOf(back)).toEqual({ person: 'all', age: 'all', wg: t.wg });
     await waitFor(() =>
       expect(t.client.calls.slice(from).some((call) => call.target.includes('/pr-links?'))).toBe(true),
     );

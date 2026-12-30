@@ -1141,7 +1141,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`, `watch`, `untold`, `auto_merge` and `obligation` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
     A link no pass has looked at yet carries no `auto_merge` and no `person_id`, and no figure and no list of a workgroup with `state` holds it.
     `open`: the hub holds the pull request as open; `ended` (`state_reason` `merged` or `closed`): it holds it as ended, or a device reported the end; `unknown` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`): it knows neither, and the link is in no open list and no open figure.
-    What the hub holds is the newest successful evidence of its reader's row and of its own read of the named pull request, of the same moment the end; a failed read is none.
+    What the hub holds is its reader's row while the reader holds the pull request current, else the newest evidence of that row and of its own read of the named pull request, of the same moment the end; a failed read takes nothing from an end read before it, and a merge either of them holds is final.
+    Of several links marked as one pull request the hub's own tie of any of them says which one it is, and what it holds of another one a link is named as says nothing of them.
     A link reported closed beside another link of its pull request that goes on is `ended`: the pull request is open by the other link, and the closed one is in no open list of its task.
     A pull request whose links are all closed is open again once the hub read it as open after the newest close.
     `opened_known` says whether `opened_at` is GitHub's opening of the pull request, else it is the time of a link.
@@ -6258,11 +6259,12 @@ The job `measuring.night` starts the runs of the night (`night` their date, `sta
 It also keeps the nights without one, which the read only shows.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
-- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before`
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
     The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
+    `nights_sort` is `newest` (as without it) or `oldest`, the order of the nights and of their pages, any other value `400 request_invalid`;
     `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
@@ -6273,9 +6275,10 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
   - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`, one whose pull request the hub writes (`publishing`) `409 conflict`; audit `measuring_run.stop`
 - Method and path: `PUT /v1/orgs/{org}/measuring-setting`
   - Auth, right: browser, `org:admin`
-  - Answer: `{task_id, free_percent}` → the same: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
-    The body may also name `device_vms` (1 to 4), `device_cores` (1 to 6), `total_vms` (1 to 32) and `total_cores` (1 to 64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all (`16-ci-runners.md` §18.1b).
-    One that is not named keeps its value, at first the default 2, 4, 8 and 24; the answer, and `setting` of the runs, always carry all four.
+  - Answer: `{task_id, free_percent}` → the setting as it is now: the task of the organization the VMs belong to and are billed to, and the share (0 to 90 percent) of every device's VM memory they leave free; a task of another organization or without a main session `404 not_found`; audit `measuring_setting.set`, none for an unchanged setting
+    The body may also name `device_vms` (1 to 4), `device_cores` (1 to 6), `total_vms` (1 to 32) and `total_cores` (16 to 64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all (`16-ci-runners.md` §18.1b).
+    A number that is not named, `free_percent` as well, keeps its value, also beside another change at the same time, at first the default 30, 2, 4, 8 and 24; null is `400 request_invalid` with its pointer.
+    The answer, and `setting` of the runs, always carry all five.
 
 ## 5. Browser live channel
 
@@ -8379,7 +8382,7 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?,rerun_target?:{repo,run_id,own,fork,event,branch,workflow}}`
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?,rerun_target?:{repo,run_id,own,fork,event,branch,workflow},review_pull?:{tags:[{epoch,tag}]}}`
 →`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix},rerun_target?:{refused}}`
 (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
@@ -8413,6 +8416,8 @@ Such a refusal names its reason `mac_booking_refused` (`elsewhere` or `pending`)
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4b, the refusal of a subagent (ADR-4487): a `subagent.request` it rejects names `child_refused:{reason,agent_program,access_kind,models}` to a device that announced `child.refusal`, not on a repetition (contracts/changes/CHILD-REFUSED.md).
 `reason` is `outside_combination` (`params_invalid`), `not_offered` (`model_not_allowed`) or `implementer_program` (`combination_unavailable`); `models` are the allowed ones.
+A `subagent.request` that passed and names `pull_request` names `review_pull:{tags:[{epoch,tag}]}`, sent only to a hub with `limits.api` 23: the pull request a Review 1 is for, by its link tag under each key epoch of the workgroup the device holds, at most 65 (contracts/changes/REVIEW-1-PULL.md).
+On any other type or a registration that did not pass the local checks it is `400 request_invalid`; the answer names nothing of it.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
 It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
 No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
@@ -8463,6 +8468,7 @@ repository of the task's organization (else `not_core`), the closed lists and li
 to the end), its head (`stale_head` and `head_not_seen`, below), a link of the session's task to it in `hub.core_pull_task`
 (else `not_reviewer`), a head that is not known to change no file against its base (else `no_change_yet`) and no review
 record of the same run at the head (else `review_recorded`).
+Last, a Review 1 names in `models` only models that the giving session or one of its direct children that worked runs or began with (else `review_model`, ADR-4487); while the hub does not know the model of one of them, or with more than 100 direct children, it judges none.
 `not_core` and `not_kept` refuse nothing: the hub keeps no row of the pull request; after `not_core` the review stays a
 comment, after `not_kept` the session rules say what follows; the verdict is decided as without the field and,
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.
@@ -8997,7 +9003,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{login}` of the connected account
 - Type: `subagent.request`
-  - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
+  - Params: `{purpose,prompt,model_id?,github_identity?,profile?,pull_request?:{repo,number}}` (`pull_request`: the one a Review 1 is for, registered as `review_pull`;
+    `github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` of the model-ID form only (else `params_invalid`), under every `profile`;
     whether the model may run the hub decides alone at the registration (check H4b): it admits the reviewer of ADR-1882 decision 4 and a model of the task's pin, without a pin a model of the catalog of some access kind, else `params_invalid` for a pinned task and `model_not_allowed` for one without a pin (ADR-1882 amendments of 2026-12-21 and 2026-12-22, rule E-76);
@@ -9111,7 +9118,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     - `automerge_class`, absent when the review confirms none, is the auto-merge class it confirms, of the closed list `bugfix`, `feature_off`, `tests`.
     - The runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12; `automerge_class` only to a hub with `limits.api` 14).
     - The hub decides the rest with the reasons of H3f (section 8.3): more than 50 findings `findings_limit`, a merge blocker without a harm `harm_missing`, and a model ID out of the hub's form `review_facts`.
-    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `other_task`, `not_kept`, `stale_head`, `head_not_seen`, `not_reviewer`, `no_change_yet` and `review_recorded`.
+    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `other_task`, `not_kept`, `stale_head`, `head_not_seen`, `not_reviewer`, `no_change_yet`, `review_recorded` and `review_model`.
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
   - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without)

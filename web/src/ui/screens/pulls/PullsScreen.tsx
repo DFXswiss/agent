@@ -38,7 +38,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { byNeed, STATE_FILTERS } from '../../../core/pulls/order';
-import type { PullCounts } from '../../../core/pulls/state';
+import type { OpenFigure } from '../../../core/pulls/state';
 import { Card } from '../../calm/Card';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Info } from '../../calm/Info';
@@ -63,7 +63,7 @@ const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 bg-
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
 /** The ring of a tile: what needs a person in the bad tone, what waits in the warn tone. */
-export const FIGURE_RING: Readonly<Record<keyof PullCounts, Tone>> = {
+export const FIGURE_RING: Readonly<Record<OpenFigure, Tone>> = {
   open: 'busy',
   conflict: 'bad',
   untold: 'warn',
@@ -197,7 +197,7 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
   // the hub has a further page: the loaded rows are not the whole list
   const partial = list.nextCursor !== null;
   const all = scope.path(wg, true);
-  const figure = (id: keyof PullCounts, query: string): Figure => ({
+  const figure = (id: OpenFigure, query: string): Figure => ({
     id,
     label: t(`pulls.summary.${id}`),
     ring: FIGURE_RING[id],

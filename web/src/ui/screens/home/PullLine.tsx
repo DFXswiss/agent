@@ -19,7 +19,7 @@ import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { fixConflicts } from '../../../core/pulls/fix';
 import { loadLinks } from '../../../core/pulls/links';
-import { canFix, endedOf, stateOf } from '../../../core/pulls/view';
+import { canFix, endedOf, stateOf, storedOf } from '../../../core/pulls/view';
 import { linkList, listKey, type PullLink } from '../../../core/pulls/state';
 import type { PullUntold } from '../../../core/store/slices/pulls';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -84,7 +84,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const { pull, wg, taskId: task } = link;
-  const { display } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null);
+  const { display } = usePull({ org, wg, task }, pull, endedOf(link), link.watch ?? null, storedOf(link));
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const state = stateOf(display);
   const conflict = display.kind === 'found' || display.kind === 'kept' ? display.conflict : null;
@@ -104,7 +104,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
       data-pull={pull === null ? '' : pullLabel(pull)}
       data-state={state}
       data-conflict={conflict ?? ''}
-      data-at={display.kind === 'ended' ? display.at : undefined}
+      data-at={display.kind === 'ended' ? (display.at ?? undefined) : undefined}
     >
       <span className="break-all font-mono">{pull === null ? t('pulls.unavailable') : pullLabel(pull)}</span>
       {pull !== null && (

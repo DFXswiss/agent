@@ -1,5 +1,5 @@
 """The measuring runs of an organization as its members read them (ADR-2852), and the nights without one, the newest
-first."""
+first; the nights also the oldest first."""
 
 from __future__ import annotations
 
@@ -40,14 +40,16 @@ _RUNS = (
     " ORDER BY m.created_at DESC, m.id DESC"
 )
 """One page of runs with the counts of their VMs and rows; `before` is the last run of the page before."""
-_NIGHTS = (
+_NIGHTS, _OLDEST_NIGHTS = (
     "SELECT n.id, r.full_name, r.alias, n.night, n.reason FROM (SELECT * FROM hub.measuring_night"
-    " WHERE org_id = %(org)s AND reason IS NOT NULL AND (%(before)s::uuid IS NULL OR (night, id) <"
+    f" WHERE org_id = %(org)s AND reason IS NOT NULL AND (%(before)s::uuid IS NULL OR (night, id) {behind}"
     " (SELECT night, id FROM hub.measuring_night WHERE org_id = %(org)s AND id = %(before)s))"
-    " ORDER BY night DESC, id DESC LIMIT %(limit)s) n JOIN hub.core_repo r ON r.id = n.repo_id"
-    " ORDER BY n.night DESC, n.id DESC"
+    f" ORDER BY night {way}, id {way} LIMIT %(limit)s) n JOIN hub.core_repo r ON r.id = n.repo_id"
+    f" ORDER BY n.night {way}, n.id {way}"
+    for behind, way in (("<", "DESC"), (">", "ASC"))
 )
-"""One page of the nights without a run (`agent_hub.measuring.nights`); `before` as for the runs."""
+"""One page of the nights without a run (`agent_hub.measuring.nights`), the newest or the oldest first; `before` as for
+the runs. The index `measuring_night_silent` gives both orders, the second one read backwards."""
 
 
 def runs(connection: store.Connection, org_id: UUID, before: UUID | None) -> tuple[list[dict[str, Any]], str | None]:
@@ -57,9 +59,13 @@ def runs(connection: store.Connection, org_id: UUID, before: UUID | None) -> tup
     return found, found[-1]["id"] if len(rows) > PAGE else None
 
 
-def nights(connection: store.Connection, org_id: UUID, before: UUID | None) -> tuple[list[dict[str, Any]], str | None]:
-    """One page of the nights without a run, and the `nights_before` of the next one, None on the last."""
-    rows = connection.execute(_NIGHTS, {"org": org_id, "before": before, "limit": PAGE + 1}).fetchall()
+def nights(
+    connection: store.Connection, org_id: UUID, before: UUID | None, *, oldest: bool = False
+) -> tuple[list[dict[str, Any]], str | None]:
+    """One page of the nights without a run, and the `nights_before` of the next one in the same order, None on the
+    last."""
+    statement = _OLDEST_NIGHTS if oldest else _NIGHTS
+    rows = connection.execute(statement, {"org": org_id, "before": before, "limit": PAGE + 1}).fetchall()
     found = [
         {"id": str(ident), "repo": repo, "alias": alias, "night": night.isoformat(), "reason": reason}
         for ident, repo, alias, night, reason in rows[:PAGE]

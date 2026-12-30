@@ -208,6 +208,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         "A finding has one class of merge_blocker, task_todo and hint; only a merge blocker names a harm, and only a"
         " task_todo the done to-do it finds not done, each at most once."
     ),
+    "review_model": (
+        "A Review 1 names in models only what its lanes really ran: the model of this session, which get_context names,"
+        " and those of its own subagents. Correct models and give the verdict again."
+    ),
     "not_kept": (
         "The verdict is recorded, but the hub keeps no row of this pull request yet, so it stored no review record;"
         " the session rules say what follows."

@@ -48,8 +48,11 @@ one (the switch off and no open placement left, Review 2 pass 2, defect 3).
 claims the check at the hub (`running`, `_claim`) and waits for the acknowledgement (`claimed`); only then does it
 obtain the VM and start the command. A refused claim (the row is no longer placed on this device: re-placed after its
 target was offline, or `lost` and run on the controller's device) starts nothing. So the hub's rule holds: a `placed`
-row never ran anywhere, a `running` one may have. Only an order in state `placed` starts the claim: a listed `running`
-order this runner knows nothing of (it restarted after its claim, its VM, if any, gone with it) is reported ended with
+row never ran anywhere, a `running` one may have. A restart of the target's runner hands a check whose job began over
+to the next one: its area keeps the check with the placement (`Area.placed_check`, `ci.keep`), the first pass takes it
+up (`Area.take_up`) and reports its end as if nothing had happened. Only an order in state `placed` starts the claim: a
+listed `running` order this runner knows nothing of (it restarted after its claim and before the job began - the order's
+download link would be too old by now - or no record of the job was left) is reported ended with
 a sealed result `error` `runner_restarted` without starting a VM, so the target never runs a check again that may have
 run: only its controller does, by the hub's retry schedule and as a new check (contracts/changes/CI-RETRY.md); a listed
 `placed` order it does not know was never claimed, so it never ran, and its claim starts it.
@@ -83,7 +86,8 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf
 
 FEATURE = "ci.placed_check"
-"""Announced by a runner with a CI area (`agent_runner.sync.ws`): it runs the checks the hub places on it."""
+"""Announced by every runner but the container host's (`agent_runner.sync.ws`): it runs the checks the hub places on it,
+or refuses them when it has no work VMs (`device_step`)."""
 BASE = "/v1/device/ci-placements"
 ROOM, POLL, CANCEL, REPORT = BASE + "/room", BASE + "/poll", BASE + "/cancel", BASE + "/report"
 MAGIC = b"cip1"
@@ -299,10 +303,14 @@ class TargetState:
     """The report of a check's end, sent again every pass until the hub no longer lists the order."""
     dropped: set[str] = field(default_factory=set)
     """The placements the hub no longer lists whose check is still being stopped: no end of theirs is kept or sent."""
+    done: dict[str, Any] = field(default_factory=dict)
+    """The area's record of each check that ended: its file goes once the hub no longer lists the order (`_drop`)."""
+    resumed: dict[str, Any] = field(default_factory=dict)
+    """The checks the runner before this one began and the area took up (`Area.take_up`), until the next `step`."""
     area: Any = None
-    """The CI area the checks run in (`Area`); None until the first order."""
+    """The CI area the checks run in (`Area`); None until the first pass with work VMs (`device_step`)."""
     keys: Any = None
-    """The device's workgroup keys (`keys_of`); None until the first order."""
+    """The device's workgroup keys (`keys_of`); None as long as `area`."""
 
 
 _state: dict[int, TargetState] = {}
@@ -418,7 +426,6 @@ def open_order(workgroup_key: bytes, order: Mapping[str, Any]) -> dict[str, Any]
 async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetState) -> None:
     """One check placed on this device, from its order to its reported end (module docstring, **The target**)."""
     from agent_runner.ci.area import class_of, owner_of, spec_of  # noqa: PLC0415 - the area imports this module
-    from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
 
     area = kept.area
     ident = str(order["id"])
@@ -453,13 +460,24 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
         await _ended(hub, keys, order, {**ERROR_RESULT, "state": "cancelled", "reason": cancel}, kept)
         return
     # the CI VM downloads the head from the link itself (module docstring): nothing is fetched on this host
-    found = area.placed_check(owner, str(body["key"]), spec, str(url), body.get("head"))
+    found = area.placed_check(owner, str(body["key"]), spec, str(url), body.get("head"), order=ident)
     kept.checks[ident] = found
+    await _attend(hub, keys, order, found, kept)
+
+
+async def _attend(hub: Hub, keys: Keys, order: Mapping[str, Any], found: Any, kept: TargetState) -> None:
+    """Wait for the end of a check of this device's area and report it: one just started (`carry`), or one the runner
+    before this one began and the area took up (`step`)."""
+    from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
+
+    area, ident = kept.area, str(order["id"])
     if found.task is not None:
         await asyncio.gather(found.task, return_exceptions=True)
     if ident in kept.dropped:  # the hub no longer lists it: stopped in the area, nothing to report (`step`)
         area.log(f"runner.ci placed_dropped placement={ident} state={found.state}")
+        await area.forget(found)
         return
+    kept.done[ident] = found
     if refused_before_start(found):  # no VM, no command: the hub places it on the next device (ADR-1774 section 1.4)
         area.log(f"runner.ci placed_refused placement={ident}")
         kept.outcomes[ident] = {"id": ident, "state": "refused"}
@@ -525,6 +543,9 @@ async def _drop(kept: TargetState, ident: str) -> None:
     from agent_runner.ci.link import LinkRefused  # noqa: PLC0415 - the link imports the area, which imports this
 
     kept.outcomes.pop(ident, None)
+    done = kept.done.pop(ident, None)
+    if done is not None:
+        await kept.area.forget(done)
     task = kept.tasks.get(ident)
     if task is None:
         kept.checks.pop(ident, None)
@@ -543,9 +564,17 @@ async def _drop(kept: TargetState, ident: str) -> None:
 async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: TargetState) -> None:
     """One pass over the orders of `ci_placements` (module docstring, **The target**): claim and start each new `placed`
     order (**The claim**), end a `running` one this runner knows nothing of without a VM (`RESTARTED_RESULT`, D-14),
-    pass the controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists."""
+    pass the controller's cancel on, report a kept end again, and stop and forget a check the hub no longer lists. A
+    check taken up after a restart is attended first, like one started here."""
     _settled(kept)
     listed = {str(order["id"]): order for order in orders}
+    for ident in list(kept.resumed):
+        found = kept.resumed.pop(ident)
+        if ident not in listed:  # ended elsewhere meanwhile: stopped and forgotten, never reported (`_drop`)
+            kept.dropped.add(ident)
+            await kept.area.cancel({"check_id": found.check_id, "reason": STOPPED})
+        kept.checks[ident] = found
+        kept.tasks[ident] = asyncio.ensure_future(_attend(hub, keys, listed.get(ident, {"id": ident}), found, kept))
     for ident in [ident for ident in {*kept.tasks, *kept.outcomes} if ident not in listed]:
         await _drop(kept, ident)
     for ident, order in listed.items():
@@ -562,9 +591,9 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
             # never claimed, so it never ran (**The claim**): also after a restart its claim may start it
             kept.tasks[ident] = asyncio.ensure_future(carry(hub, keys, order, kept))
         else:
-            # `running` at the hub, unknown here: this runner restarted after its claim - in the gap before its VM, or
-            # while the check ran, its VM gone with it (the work VM reconciliation deletes what was left). Ended without
-            # a VM: this target never runs a check again that may have run (D-14, spec 16 section 18.1a point 3)
+            # `running` at the hub, unknown here: this runner restarted after its claim and before the check was kept,
+            # or no record of it was left (`Area.take_up`; the work VM reconciliation deletes its VM). Ended without a
+            # VM: this target never runs a check again that may have run (D-14, spec 16 section 18.1a point 3)
             if kept.area is not None:
                 kept.area.log(f"runner.ci placed_restarted placement={ident}")
             await _ended(hub, keys, order, RESTARTED_RESULT, kept)
@@ -575,29 +604,39 @@ async def device_step(run: Any) -> None:
     says (a placement made before the switch went off still finishes). A desired state without the list while this
     device still keeps checks or ends of placements counts as an empty list (Review 2 pass 2, defect 3): the hub omits
     it once the switch is off and no placement on the device is open, so a check it no longer lists is stopped and its
-    data go (spec 16 section 18.1a step 4). Without a desired state (none read yet) the pass changes nothing."""
+    data go (spec 16 section 18.1a step 4). Without a desired state (none read yet) the pass changes nothing.
+
+    The first pass with work VMs makes the area and takes up the checks the runner before this one began, whether the
+    hub sends the list or not: one it no longer lists is stopped. A pass without work VMs refuses the `placed` orders
+    and takes nothing up."""
     context, desired = run.context, run.desired
     if desired is None:
         return
-    orders = desired.get("ci_placements")
-    if not isinstance(orders, list):
-        found = _state.get(id(context))
-        if found is None or not (found.tasks or found.outcomes):
-            return
-        orders = []
     from agent_runner.ci.area import Area  # noqa: PLC0415 - the area imports this module
     from agent_runner.credentials import cache  # noqa: PLC0415 - the credentials area imports the service
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
-    from agent_runner.workvm.service import workvms_for  # noqa: PLC0415
+    from agent_runner.workvm.service import kept_files, workvms_for  # noqa: PLC0415
 
-    kept = state_of(context)
+    kept, listed = state_of(context), desired.get("ci_placements")
+    orders = [dict(order) for order in listed] if isinstance(listed, list) else []
     if kept.area is None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
+            # every device announces the feature, also one without work VMs: it claims nothing and refuses, so the hub
+            # places the check on the next device instead of waiting for this one
+            for order in orders:
+                if order.get("state") == "placed":
+                    refused = {"id": str(order["id"]), "state": "refused"}
+                    await _report(cache._sync(context).client, refused, lambda text: _line(context, text))
             return
-        kept.area = Area(workvms, _no_audit, lambda text: _line(context, text))
+        keep = kept_files(context, workvms)
+        area = Area(workvms, _no_audit, lambda text: _line(context, text), env=service.env, keep=keep)
         kept.keys = keys_of(service.env.db, service.env.storage_key)
-    await step(cache._sync(context).client, kept.keys, [dict(order) for order in orders], kept)
+        kept.resumed = {str(found.order): found for found in await area.take_up(placed=True)}
+        kept.area = area
+    if not isinstance(listed, list) and not (kept.tasks or kept.outcomes or kept.resumed):
+        return
+    await step(cache._sync(context).client, kept.keys, orders, kept)
 
 
 async def _no_audit(item: Mapping[str, Any]) -> None:

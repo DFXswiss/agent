@@ -1,23 +1,34 @@
 // Every open pull request of the repositories of the organization's overview setting on a page of its own (ADR-1516
-// section 12): `/o/:org/pulls/open`, the release pull requests with `?kind=release`, the list "Show all {n}" of the one
-// page "Pull Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
+// section 12): `/o/:org/pulls/open`, of one kind with `?kind=feature` or `?kind=release`, the list the page "Pull
+// Requests" leads to. In the shared shell (`FullListPage`): the way back, the heading, the search over the
 // repository, the number, the title and the author, the filters and orders of the hub, and every row (`OpenRow`).
 //
-// - The filters are those of the one page and come with its link: the person (`person`) in the workgroup the page shows
-//   (`wg`), the age (`age`), and the list's own (`EVERY_KEYS`). This page has no defaults: a filter the address does
-//   not name is "All".
-// - The hub filters, orders and counts; the total stands in the introduction. The list reads its next page of 50 while
-//   scrolling, and only that one; every other read of the page (a live frame `pulls`, "Reload", the fallback) reads the
-//   pages asked for again, one after the other (`readOpenAll`), at most `MAX_PAGES`; beyond them the page says that it
-//   shows a part.
+// - The filters are those of the one page and come with its link: the person (`person`) and the age (`age`), and the
+//   list's own (`OPEN_FILTER_KEYS`). This page has no defaults: a filter the address does not name is "All".
+// - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, the one the
+//   address names (`wg`, the default workgroup without it): the page names it and leads to the others (`Levels`).
+//   Without a person it holds every repository of the setting.
+// - The hub filters, orders and counts. The one number of the page is the total the hub stored for exactly these
+//   filters; where it stores none (`total` null) the page shows no number, and it never counts its rows. The list reads
+//   its next page of 50 while scrolling, and only that one; every other read of the page (a live frame `pulls`,
+//   "Reload", the fallback) reads the pages asked for again, one after the other (`readOpenAll`), at most `MAX_PAGES`;
+//   beyond them the page says that it shows a part.
 // - The search takes the rows that are read and reads on while none matches (`WindowedList`): the hub has no search.
 import '../../../core/i18n/lazy/pulls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { SORT_KEY } from '../../../core/calm/query';
+import { useLocation, useParams } from 'react-router-dom';
+import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullsAgeFilterActive } from '../../../core/work/features';
-import { type OpenAllPull, openAllQuery, type OpenPages, readOpenAll, SORTS } from '../../../core/repos/openAll';
+import {
+  KINDS,
+  OPEN_ALL_PAGE,
+  type OpenAllPull,
+  openAllQuery,
+  type OpenPages,
+  readOpenAll,
+  SORTS,
+} from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
@@ -26,10 +37,20 @@ import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { Levels, usePullsScope } from '../pulls/parts';
 import { AgeFilter } from './age';
-import { EVERY_FILTER_KEYS, EVERY_KEYS, Head, KIND_KEY, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
+import {
+  everyOpenPath,
+  EVERY_KEYS,
+  Head,
+  KIND_KEY,
+  OPEN_FILTER_KEYS,
+  OpenRow,
+  queryOf,
+  useEveryFilters,
+} from './EveryOpenPull';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
-import { onePageAddress } from './onePage';
+import { onePageAddress, WG_KEY } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
 
 /** The most pages the list loads (2,000 pull requests): beyond them the page says that it shows a part. */
@@ -38,19 +59,45 @@ export const MAX_PAGES = 40;
 /** What the search matches (module comment). */
 const searchText = (item: OpenAllPull): string => `${item.repo}#${item.number} ${item.title} ${item.author}`;
 
+/** The workgroup a chosen person's list holds (module comment): its name in one sentence and the tabs of the others. */
+function PersonWorkgroup({ org, wg }: { readonly org: string; readonly wg: string }) {
+  const { t } = useI18n();
+  const location = useLocation();
+  const found = usePullsScope(wg);
+  if (found.kind !== 'ready') return null;
+  const { scope } = found;
+  const path = (id: string) => {
+    const next = withAddress(location, { [WG_KEY]: id });
+    return `${everyOpenPath(org)}${next.search}${next.hash}`;
+  };
+  return (
+    <>
+      <Levels scope={{ ...scope, path }} />
+      <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="pulls.open.wg" data-wg={scope.wg}>
+        {t('pulls.every.wg', { wg: scope.wgName(scope.wg) })}
+      </p>
+    </>
+  );
+}
+
 export function EveryOpenScreen() {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
   const { org } = useParams() as { readonly org: string };
-  const [kindValue] = useQueryParam(KIND_KEY);
-  const kind = kindValue === 'release' ? 'release' : 'feature';
+  const [kindValue, setKind] = useQueryParam(KIND_KEY);
+  const kind = KINDS.find((id) => id === kindValue) ?? 'all';
+  // `all` in a typed address is no choice of the filter "Kind" but no filter: the address loses it, so no chip names it
+  const noKind = kindValue === 'all';
+  useEffect(() => {
+    if (noKind) setKind(null, 'effect');
+  }, [noKind, setKind]);
   const release = kind === 'release';
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const aged = useStore(pullsAgeFilterActive, app.store);
   const wg = useWgChoice();
   const named = useNamedChoices();
-  const { values } = useUrlFilters(EVERY_FILTER_KEYS);
+  const { values } = useUrlFilters(OPEN_FILTER_KEYS);
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = SORTS.find((id) => id === sortValue) ?? SORTS[0];
   const query = useMemo(
@@ -84,14 +131,14 @@ export function EveryOpenScreen() {
   const more = next && (pages < MAX_PAGES || short);
   const capped = next && !more;
   const personFilter = usePersonFilter(org);
-  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state]);
+  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state], true);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   const sorts = useMemo(
     // the hub orders the list: a stable sort that compares nothing keeps its order
     () => SORTS.map((id): SortDef<OpenAllPull> => ({ id, label: t(`pulls.every.sort.${id}`), compare: () => 0 })),
     [t],
   );
-  const title = t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title');
+  const title = t(`pulls.every.${kind}.title`);
   return (
     <FullListPage<OpenAllPull>
       title={title}
@@ -108,9 +155,12 @@ export function EveryOpenScreen() {
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
       filteredByHub
+      // the hub's stored total is the one number of the page
+      uncounted
       sorts={sorts}
       intro={
         <>
+          {person !== null && <PersonWorkgroup org={org} wg={named.wg} />}
           <AgeFilter />
           {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>
@@ -124,9 +174,10 @@ export function EveryOpenScreen() {
               {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}
             </p>
           )}
-          {answer !== null && capped && (
+          {capped && (
             <p className="text-sm text-gray-600" data-testid="pulls.open.capped">
-              {t('pulls.every.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              {/* the page's own limit, not a number of its rows */}
+              {t('pulls.every.capped', { count: formatNumber(MAX_PAGES * OPEN_ALL_PAGE, locale) })}
             </p>
           )}
         </>

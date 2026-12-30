@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import plan, read, repositories, routes, store
+from agent_hub.measuring import plan, read, repositories, routes, settings, store
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -245,9 +245,12 @@ BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24}
 """The bounds of a setting nobody gave other ones."""
 
 
-def setting(desk: Desk, task: str, free: int = 40, status: int = 200, actor: Any = None, **bounds: int) -> Json:
+def setting(
+    desk: Desk, task: str, free: int | None = 40, status: int = 200, actor: Any = None, **bounds: int | None
+) -> Json:
+    """`free` None names no free share."""
     path = f"/v1/orgs/{desk.scene.org}/measuring-setting"
-    body = {"task_id": task, "free_percent": free, **bounds}
+    body = {"task_id": task, **({} if free is None else {"free_percent": free}), **bounds}
     extensions = NOT_CONTRACT if status == 400 else {}
     answer = (actor or desk.scene.admin).browser.put(path, json=body, extensions=extensions)
     assert answer.status_code == status, answer.text
@@ -284,26 +287,44 @@ def test_the_bounds_have_a_default_and_keep_what_is_not_named(desk: Desk, seed: 
     kept = listed(desk)["setting"]
     assert {name: kept[name] for name in BOUNDS} == BOUNDS
     task = kept["task_id"]
-    assert setting(desk, task, total_cores=8, device_vms=1) == {
-        "task_id": task,
-        "free_percent": 40,
-        **BOUNDS,
-        "total_cores": 8,
-        "device_vms": 1,
-    }
-    assert setting(desk, task, free=20) == {
-        "task_id": task,
-        "free_percent": 20,
-        **BOUNDS,
-        "total_cores": 8,
-        "device_vms": 1,
-    }
-    for name, over in (("device_vms", 5), ("device_cores", 7), ("total_vms", 33), ("total_cores", 65)):
-        for value in (0, over):
-            setting(desk, task, status=400, **{name: value})
-    assert listed(desk)["setting"]["total_cores"] == 8
+    changed = {"task_id": task, **BOUNDS, "total_cores": 16, "device_vms": 1}
+    assert setting(desk, task, free=50, total_cores=16, device_vms=1) == {**changed, "free_percent": 50}
+    assert setting(desk, task, free=None, total_vms=8) == {**changed, "free_percent": 50}  # nothing changed
+    assert setting(desk, task, free=None, total_vms=7) == {**changed, "free_percent": 50, "total_vms": 7}
+    kept = {**changed, "free_percent": 20, "total_vms": 7}
+    assert setting(desk, task, free=20) == kept
+    details = desk.fleet.rows("SELECT detail FROM hub.audit WHERE action = 'measuring_setting.set' ORDER BY seq")
+    assert [(detail["free_percent"], detail["total_vms"]) for (detail,) in details] == [(50, 8), (50, 7), (20, 7)]
+    limits = {"device_vms": (0, 5), "device_cores": (0, 7), "total_vms": (0, 33), "total_cores": (15, 65)}
+    for name, refused in {**limits, "free_percent": (-1, 91)}.items():
+        for value in (*refused, None):  # null names no value: only an absent name keeps the one there is
+            pointed = setting(desk, task, status=400, **{name: value})
+            assert (pointed["error"], pointed["detail"]) == ("request_invalid", {"pointers": [f"/{name}"]})
+    assert listed(desk)["setting"] == kept
     old = "SELECT 1 FROM hub.row_history WHERE table_name = 'measuring_setting' AND old_values->>'total_cores' = '24'"
     assert desk.fleet.rows(old)  # the overwritten bound is kept
+
+
+def test_a_first_setting_names_what_it_wants_alone(desk: Desk, seed: Seed) -> None:
+    task = listed(desk)["setting"]["task_id"]
+    seed.run("UPDATE hub.measuring_setting SET org_id = gen_random_uuid()", {})  # another organization's
+    first = setting(desk, task, free=None, device_vms=1)
+    assert first == {"task_id": task, "free_percent": 30, **BOUNDS, "device_vms": 1}
+
+
+def test_two_changes_at_the_same_time_keep_each_other(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second one names another bound: it is written between the first one's rights and its own write."""
+    task = listed(desk)["setting"]["task_id"]
+    write = settings.write
+
+    def after_another(*given: Any, **by: Any) -> Any:
+        seed.run("UPDATE hub.measuring_setting SET device_vms = 1, free_percent = 50", {})
+        return write(*given, **by)
+
+    monkeypatch.setattr(settings, "write", after_another)
+    answer = setting(desk, task, free=None, total_vms=3)
+    assert answer == {"task_id": task, "free_percent": 50, **BOUNDS, "device_vms": 1, "total_vms": 3}
+    assert listed(desk)["setting"] == answer
 
 
 def test_an_admin_stops_a_run_once(desk: Desk, seed: Seed) -> None:

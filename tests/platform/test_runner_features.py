@@ -253,9 +253,31 @@ def test_the_allow_list_keeps_its_rules() -> None:
         assert all(isinstance(text, str) and text.strip() for text in entry.values()), feature
         assert not feature.startswith(CENTRAL_PREFIX), feature
     for feature, reads in central.items():
-        assert feature.startswith(CENTRAL_PREFIX) or feature == CENTRAL_HOST, feature
+        assert feature.startswith(CENTRAL_PREFIX) or feature in {CENTRAL_HOST, *ws.DEVICE_WORK}, feature
         assert isinstance(reads, str), feature
         assert reads.strip(), feature
+
+
+def test_runner_devices_announce_one_list_whatever_their_home_holds(tmp_path: Path) -> None:
+    """Two runner devices, one with the CI area of the device that carries the CI controller: the hub finds no
+    difference between their real announcements, and both take the CI VMs the hub places."""
+    plain, controller = tmp_path / "plain", tmp_path / "controller"
+    plain.mkdir()
+    (controller / "ci").mkdir(parents=True)
+    area = {"socket": str(controller / "ci.sock"), "gid": 601, "spool": str(controller / "spool")}
+    (controller / "ci" / "area.json").write_text(json.dumps(area), encoding="utf-8")
+    found = {
+        home.name: ws.features(SimpleNamespace(config=SimpleNamespace(home=home, login_argv=None)))
+        for home in (plain, controller)
+    }
+    assert parity.differences(found) == {}
+    assert set(ws.DEVICE_WORK) <= set(found["plain"])
+
+
+def test_only_the_central_executor_leaves_out_the_work_of_a_device() -> None:
+    central = SimpleNamespace(config=SimpleNamespace(login_argv=None, container_host=True))
+    runner = SimpleNamespace(config=SimpleNamespace(login_argv=None))
+    assert set(ws.features(runner)) - set(ws.features(central)) == set(ws.DEVICE_WORK)
 
 
 def test_every_listed_feature_makes_a_device_differ_at_the_hub() -> None:

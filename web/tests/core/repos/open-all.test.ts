@@ -51,6 +51,14 @@ describe('the query of one page', () => {
       ).toString(),
     ).toBe('kind=release&repo=Example-Org%2FApp&state=ready&age=week&person=none&sort=state&after=after-id');
     expect(openAllQuery({ kind: 'feature', person: '' }, null).toString()).toBe('');
+    expect(openAllQuery({ kind: 'feature', next: '', wg: null }, null).toString()).toBe('');
+  });
+
+  it('names every kind, who acts next and the workgroup of the person', () => {
+    expect(openAllQuery({ kind: 'all' }, null).toString()).toBe('kind=all');
+    expect(
+      openAllQuery({ kind: 'all', state: 'red', next: 'session', wg: 'a-wg', person: 'a-user' }, null, 10).toString(),
+    ).toBe('kind=all&state=red&next=session&person=a-user&form=2&wg=a-wg&limit=10');
   });
 
   it('names the workgroup only with a person', () => {
@@ -135,11 +143,27 @@ describe('the answer of the hub', () => {
     expect(page.pulls.slice(STATES.length).map((pull) => pull.next)).toEqual([...NEXT]);
   });
 
+  it('keeps the total as the hub gives it: none is null, never the number of its rows', async () => {
+    const t = await taskWorld();
+    let total: number | null = null;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total,
+      uncounted: 0,
+      pulls: [ROW],
+      more: false,
+      next: null,
+    }));
+    expect((await loadOpenAll(t.context, t.org, { kind: 'all' }, null)).total).toBeNull();
+    total = 69;
+    expect((await loadOpenAll(t.context, t.org, { kind: 'all' }, null)).total).toBe(69);
+  });
+
   it('refuses every answer of another form', async () => {
     const t = await taskWorld();
     const answers: unknown[] = [
       null,
       { total: -1, uncounted: 0, pulls: [], more: false, next: null },
+      { uncounted: 0, pulls: [], more: false, next: null },
       { total: 0, uncounted: 0.5, pulls: [], more: false, next: null },
       { total: 0, uncounted: 0, pulls: {}, more: false, next: null },
       { total: 0, uncounted: 0, pulls: [], more: 'no', next: null },
