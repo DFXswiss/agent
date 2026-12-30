@@ -485,6 +485,10 @@ CORE_PULL_TABLES = (
     # set), branch and SHAs only
     "core_head_write",
     "core_default_head",
+    # ADR-695, addendum of 2026-12-30 (migration `20261230100000_core_default_ancestry`): whether GitHub names a commit
+    # a push was built on contained in the default branch of a listed core repository (`repo_id` references
+    # `hub.core_repo`, `org_id` set), with the number of the pull request whose walk asked, SHAs and times only
+    "core_default_answer",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next", "core_pull_shown"})
@@ -508,8 +512,8 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
-    # ADR-2852 (migration `20261230102058_measuring_nights`): a night in which a core repository
-    # got no measuring run, with the reason, no pull request
+    # ADR-2852 (migration `20261230102058_measuring_nights`): the nights a measuring run of a core repository is due and
+    # why one had none, no pull request
     "measuring_night",
     # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
     # class and who wrote it - with the text sealed in the operation's event, no pull request state

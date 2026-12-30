@@ -516,19 +516,15 @@ TODOS_OF_TASK: LiteralString = (
 """A page of a task's to-dos by position (`task_todo_item_position`), each with the run of the review record it came
 from (`Todo.run`): one probe of the primary key `pull_record_pkey` per to-do with a record, null without one."""
 REVIEW_TEXTS: LiteralString = (
-    "SELECT r.id, o.id, r.wg_id, r.task_id FROM hub.pull_record r CROSS JOIN LATERAL (SELECT w.id FROM"
-    " (SELECT v.id, v.type, v.decided_at, v.created_at FROM hub.operation v WHERE v.session_id = r.session_id"
-    " AND v.created_at <= r.at + interval '2 minutes' ORDER BY v.created_at DESC, v.id DESC LIMIT 2000) w"
-    " WHERE w.type = 'review.verdict' AND w.decided_at = r.at ORDER BY w.created_at DESC, w.id DESC LIMIT 1) o"
-    " WHERE r.id = ANY(%s) AND r.org_id = %s"
+    "SELECT r.id, o.id, r.wg_id, r.task_id FROM hub.pull_record r CROSS JOIN LATERAL (SELECT v.id FROM hub.operation v"
+    " WHERE v.session_id = r.session_id AND v.decided_at = r.at AND v.type = 'review.verdict' ORDER BY v.id DESC"
+    " LIMIT 1) o WHERE r.id = ANY(%s) AND r.org_id = %s"
 )
 """The `review.verdict` that gave each of the review records (`review_texts`): its registration stored the record and
 wrote its own decision at the same instant of the hub (`decided_at` = `at`), so no column names it. Per record of the
-page one probe of `pull_record_pkey` and the newest operations of the session backwards from the record's time
-(`operation_session`), which begins at the verdict: `created_at` is the time the device asked, at most two minutes
-ahead of the hub (`agent_hub.operations.register.FUTURE_SKEW`), and may lie days before the decision of a verdict its
-device held. The walk therefore ends after 2,000 operations and at no age, so a record without its verdict never
-reads the whole history of its session."""
+page one probe of `pull_record_pkey` and one of `operation_verdict` (hub migration
+`20261230142718_operation_verdict`: the verdicts of a session by their decision), however many operations the session
+has and whenever its device asked for the verdict."""
 TODOS_OF_PULL: LiteralString = (
     "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY id DESC LIMIT %(limit)s"
