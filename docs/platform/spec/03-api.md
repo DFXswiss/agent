@@ -7205,6 +7205,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    With `{ticket, session_id, cpus, reason}` the source settles a request whose answer was lost (`agent_hub.ciplace.store.withdraw`): a `requested` or `placed` check ends the same way, a `running`, `ended` or `gone` one is answered as it stands and gets no cancel.
+    A ticket without a row gets one that ended, so its request never places a check any more; `ended` without `result_sealed` proves that nothing ran and nothing will.
     `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device

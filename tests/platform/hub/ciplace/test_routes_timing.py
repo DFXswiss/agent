@@ -22,6 +22,7 @@ contract check and is printed only):
 - `report refused`: the target refused the VM (its row `requested` again);
 - `report gone`: a claimed check whose result its target cannot seal (its row `gone` `unsealed`, Review 2 pass 2);
 - `cancel`: the controller cancels a placed check;
+- `cancel, by ticket`, `cancel, unknown ticket`: a source settles a request whose answer was lost (`store.withdraw`);
 - `poll, lost targets`: `POLL_MAX` placements of one device that went offline an hour ago (`_lost`), read only.
 
 The job, each step on its own (`jobs.step`, one transaction: the row lock, the placement lock tried, the candidates,
@@ -43,6 +44,7 @@ device (`occupancy.counts`, which counts the open placements since ML-20), each 
 
 from __future__ import annotations
 
+import functools
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -245,7 +247,18 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert all(item["state"] == "placed" for item in post("/poll", {"ids": requests})["placements"])
     cancelled = at_hub("cancel", lambda index: post("/cancel", {"id": second[index]["id"], "reason": "superseded"}))
     assert all(answer["state"] == "ended" for answer in cancelled)
-    lost = _lost(hub, desk.wg, scene.device.id, mains, list(roomy))
+
+    def withdrawn(first: int, index: int) -> dict[str, Any]:
+        named = {"ticket": f"{first + index:032x}", "session_id": mains[index], "cpus": 2}
+        return post("/cancel", {**named, "reason": "stopped"})
+
+    asked, unknown = 10 * HISTORY, 20 * HISTORY  # tickets beyond those of the ended placements
+    for index in range(TRIES):
+        placed(index, asked + index)
+    for name, ticket in (("cancel, by ticket", asked), ("cancel, unknown ticket", unknown)):
+        settled = at_hub(name, functools.partial(withdrawn, ticket))
+        assert all(answer["state"] == "ended" for answer in settled)
+    lost =_lost(hub, desk.wg, scene.device.id, mains, list(roomy))
     polled = at_hub("poll, lost targets", lambda _index: post("/poll", {"ids": lost}))
     assert all(len(answer["placements"]) == store.POLL_MAX for answer in polled)
     assert job("job lost targets" + switched(closing)) == store.DUE_MAX

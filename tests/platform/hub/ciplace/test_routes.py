@@ -279,6 +279,80 @@ def test_a_repeated_request_answers_its_row_as_it_stands(scene: Moves) -> None:
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
 
 
+def withdraw(scene: Moves, session: str, ticket: int = 1, caller: Actor | None = None) -> Any:
+    body = {"ticket": f"{ticket:032x}", "session_id": session, "cpus": 2, "reason": "stopped"}
+    return scene.fleet.client(caller or scene.short).post(BASE + "/cancel", json=body)
+
+
+@pytest.mark.parametrize("state", ["requested", "placed"])
+def test_a_request_whose_answer_was_lost_is_settled_by_its_ticket_before_its_claim(scene: Moves, state: str) -> None:
+    """Nothing ran: it ends, and a claim that comes afterwards is refused, so nothing will run either."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    ident = place(scene, session).json()["id"]
+    if state == "placed":
+        decided(scene)
+        assert poll(scene, ident)["target_id"] == scene.room.id
+    answer = withdraw(scene, session).json()
+    assert (answer["id"], answer["state"], answer["reason"]) == (ident, "ended", "cancelled")
+    assert answer["result_sealed"] is None
+    assert decided(scene) == 0
+    assert orders(scene, scene.room) == []
+    if state == "placed":
+        assert report(scene, scene.room, ident, "running").json()["claimed"] is False
+    assert withdraw(scene, session).json() == answer
+
+
+def test_a_claimed_check_is_never_withdrawn_by_its_ticket(scene: Moves) -> None:
+    """Its target runs it: the answer names it as it stands and no cancel reaches the target, whose result stays."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    ident = placed(scene, session)["id"]
+    assert report(scene, scene.room, ident, "running").json()["claimed"] is True
+    assert withdraw(scene, session).json() == poll(scene, ident)
+    [order] = orders(scene, scene.room)
+    assert (order["state"], order["cancel"]) == ("running", None)
+    assert report(scene, scene.room, ident, "ended", RESULT).json()["state"] == "ended"
+    assert withdraw(scene, session).json() == poll(scene, ident)
+    assert poll(scene, ident)["result_sealed"] == RESULT
+
+
+def test_a_ticket_the_hub_does_not_know_is_closed_for_its_request(scene: Moves) -> None:
+    """The request may still be on its way: it is answered with the end and never placed."""
+    session = linked(scene)
+    answer = withdraw(scene, session).json()
+    assert (answer["state"], answer["reason"], answer["result_sealed"]) == ("ended", "cancelled", None)
+    assert place(scene, session).json() == answer
+    assert decided(scene) == 0
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
+    with scene.desk.hub.pool.connection() as connection:
+        assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
+
+
+def test_a_ticket_is_settled_only_for_its_source_and_session(scene: Moves) -> None:
+    session = linked(scene)
+    _task, unlinked = scene.task(state="working")
+    ident = place(scene, session).json()["id"]
+    assert withdraw(scene, unlinked).status_code == 400  # the ticket of another session's check
+    assert withdraw(scene, unlinked, ticket=2).status_code == 403
+    assert withdraw(scene, session, caller=scene.room).json()["id"] != ident  # a ticket counts per source
+    assert poll(scene, ident)["state"] == "requested"
+
+
+def test_a_cancel_names_its_check_in_exactly_one_way(scene: Moves) -> None:
+    session = linked(scene)
+    ident = place(scene, session).json()["id"]
+    ticket = {"ticket": f"{1:032x}", "session_id": session, "cpus": 2}
+    client = scene.fleet.client(scene.short)
+    wrong = ({}, {"id": None}, {"id": ident, **ticket}, {"ticket": ticket["ticket"]}, {**ticket, "cpus": None})
+    for body in wrong:
+        # deliberately invalid requests: the client's check against the contract is off for them (`hub/conftest.py`)
+        named = {**body, "reason": "stopped"}
+        refused = client.post(BASE + "/cancel", json=named, extensions={"contract": False})
+        assert refused.status_code == 400, refused.text
+    assert poll(scene, ident)["state"] == "requested"
+
+
 def test_a_refused_vm_goes_to_the_next_device_and_back_to_its_source_when_none_is_left(scene: Moves) -> None:
     """ADR-1774 section 1.4: the target refused the VM before it existed; the row is `requested` again, the job places
     it on the next device with room, and when none is left the check is `gone` with `refused` and its controller runs
@@ -873,6 +947,9 @@ def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: 
     assert poll(scene, ident)["result_sealed"] == RESULT
     assert client.post(BASE + "/cancel", json={"id": ident, "reason": "closed"}).json()["state"] == "ended"
     assert "ci_placements" not in scene.state(scene.room)
+    # a source that lost an answer still learns what became of its check, and that a request never came
+    assert withdraw(scene, session).json()["result_sealed"] == RESULT
+    assert withdraw(scene, session, ticket=2).json()["reason"] == "cancelled"
 
 
 @contextmanager
