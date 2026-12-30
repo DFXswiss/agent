@@ -433,6 +433,8 @@ async def _decide(
         # nothing, green or red: the light check of the recorded heavy runs judges them
         required = defined - heavy
         earlier = earlier_of(found, gate.login, version) | heavy
+        if heavy and not required:
+            earlier |= {AGGREGATE}  # it stands for no check that runs, so one left on the head is never posted anew
         # the contexts of agent CI count only with the statuses of the controller's own app: a newer `success` of
         # another account on `agent/<name>` never hides a red status of the app (`own_states`)
         own = defined | {AGGREGATE}

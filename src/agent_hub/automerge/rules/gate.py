@@ -272,6 +272,8 @@ def refusal(
     defined, heavy, version = required_checks_of(raw)
     required = defined - heavy
     earlier = earlier_of(found, login, version) | heavy
+    if heavy and not required:
+        earlier |= {AGGREGATE}  # it stands for no check that runs, so one left on the head is never posted anew
     own = defined | {AGGREGATE}
     state = checks_state(
         [run for run in runs if run["name"] not in earlier],

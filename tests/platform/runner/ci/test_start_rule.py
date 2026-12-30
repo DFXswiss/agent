@@ -1873,6 +1873,48 @@ def test_a_heavy_check_an_older_controller_left_waiting_for_a_retry_ends_after_a
     assert control.ended_runs == {}
 
 
+@pytest.mark.parametrize("statuses", ["aggregate", "both"])
+@pytest.mark.parametrize("draft", [True, False], ids=["unlabelled-draft", "no-draft"])
+@pytest.mark.parametrize(
+    ("left", "ledger"),
+    [
+        ("pending", {"heads": [{"checks": {"suite": "ck-0000000000b2"}, "ordered": ["suite"], "own": ["suite"]}]}),
+        ("failure", {"ended": [{"name": "suite", "attempt": 0, "state": "failed"}]}),
+        ("failure", {}),  # a check that failed under its first key and that no command ordered stands in no ledger
+    ],
+    ids=["running", "failed", "failed-unknown"],
+)
+@pytest.mark.usefixtures("tick_order")
+def test_the_aggregate_a_heavy_check_left_red_or_pending_is_posted_anew_from_the_light_checks(
+    tmp_path: Path, left: str, ledger: dict[str, Any], draft: bool, statuses: str
+) -> None:
+    """ADR-4552: an older controller left `agent/ci` pending or red because of a heavy check. The new one posts it again
+    from the light checks alone, under the same definition: `success` once they passed, so the merge gate, which takes
+    the newest one, is not held. On a draft without the label `ci` that happens once its light checks may start."""
+    control, link, github, _clock, _logs, _orders = _mixed(tmp_path, repositories=[_repository(statuses)])
+    github.open = [Pull(7, SHA, "develop", draft=draft)]
+    link.results = {"ck-0000000000b2": {"state": "running"}}
+    version = version_of(MIXED)
+    github.statuses.append((SHA, "agent/ci", left, f"[{version}] 1 of 2 not passed: suite (failed)", None))
+    place = {"repo": REPO, "number": 7, "sha": SHA, "version": version}
+    extra = {"heads": {"link": None}}
+    _older_ledger(
+        control,
+        **{part: [{**place, **extra.get(part, {}), **entry} for entry in found] for part, found in ledger.items()},
+    )
+    _tick(control)
+    github.open = [Pull(7, SHA, "develop")]
+    for _ in range(3):
+        _tick(control)
+    assert _started(link) == [(7, SHA, "lint")]
+    assert _aggregates(github)[-1] == ("pending", "1 of 1 running")
+    link.finish(_ids(link, 7, SHA)["lint"])
+    for _ in range(3):
+        _tick(control)
+    assert _aggregates(github)[-1] == ("success", "1 of 1 passed")
+    assert github.statuses[-1][3].startswith(f"[{version}] ")
+
+
 def test_an_older_ledger_that_names_every_heavy_check_loads(tmp_path: Path) -> None:
     """ADR-4552: a controller from before it kept an order of the heavy checks as `*`. Each part of its ledger loads,
     keeps the light names beside it and drops the mark; a start without names, which meant every heavy check, ends

@@ -263,6 +263,22 @@ def test_neither_gate_counts_a_heavy_check(mode: str, digest: str, heavy: str | 
     assert device_refusal(client, LOGIN) == expected
 
 
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("kinds", [("heavy",), ("light", "heavy")], ids=["heavy-alone", "with-a-light-one"])
+def test_an_aggregate_left_where_every_check_is_heavy_holds_no_head(kinds: tuple[str, ...], state: str) -> None:
+    """ADR-4552: where the base defines heavy checks alone, `agent/ci` stands for no check that runs and nothing posts
+    it anew, so one an earlier controller left there under the same definition counts for nothing. Beside a light check
+    it counts as before: the controller posts it anew from the light checks. Red on the old state: a red or pending one
+    held a head of heavy checks alone for good."""
+    raw = definition(*(check(kind, kind=kind) for kind in kinds))
+    described = {"description": f"[{device_definition.version_of(raw)}] result", "creator": {"login": LOGIN}}
+    client = head_with(raw, [{"context": "agent/ci", "state": state, **described}], [])
+    told = {"success": None, "pending": "pending", "failure": "failure", "error": "failure"}[state]
+    expected = None if told is None or "light" not in kinds else gate.GATE.format(state=told)
+    assert hub_refusal(client, LOGIN, raw) == expected
+    assert device_refusal(client, LOGIN) == expected
+
+
 @pytest.mark.parametrize("raw", DEFINITIONS)
 def test_the_definition_reads_alike(raw: bytes | None) -> None:
     client = FakeGitHub(answers={} if raw is None else {f"/repos/{REPO}/contents/.agent/ci.json": contents(raw)})
