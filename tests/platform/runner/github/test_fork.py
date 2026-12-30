@@ -28,6 +28,7 @@ import httpx
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.github import client as github_client
 from agent_runner.github import fork, merge_base
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
@@ -123,6 +124,9 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         committed = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Change."})
         commit = ok(committed, "github.commit")
         assert (commit["parent_sha"], commit["fork"]) == (upstream, FORK)
+        # GitHub answers the fork's repository now, so its ID counts; an answer the cache kept from the commit's
+        # pre-check would name none (`ops.confirmed`, Review 2 of #4439, `test_kept_repository_id`)
+        github_client.settings_for(r.ok.env.context).cache.clear()
         pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": commit["commit_sha"]})
         assert ok(pushed, "github.push") == {
             "branch": "work",
