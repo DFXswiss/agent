@@ -1835,7 +1835,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
     The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
     `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
-    After an outage of the hub every missed night gets its row, at most 30 per repository and pass, the oldest first; until then the newest one added stays open beside the coming night, and the next pass goes on after it with the nights that have no row.
+    After an outage of the hub every missed night gets its row, the oldest first, at most 30 per repository and call of `nights.keep`; until then the newest one added stays open beside the coming night, and the next call goes on after it with the nights that have no row.
+    A pass calls it once; one that makes up for earlier ones calls it up to three times per kept night, of which it writes up to 31, so it adds at most 31 × 3 × 30 = 2,790 nights per repository.
     `left_at` is when a pass found the repository of the coming night not measured any more; a pass that finds it measured again before the window ended empties it.
     A night that closes with `left_at` has a reason only when a pass within the window had found one, and no night after it is added as missed.
     A closed row of a night that has passed never changes; a closed row whose window has not passed, as the hub before `left_at` left it, opens again without its `reason` and `left_at` once the repository is measured.
