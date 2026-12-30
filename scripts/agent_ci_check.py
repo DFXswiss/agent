@@ -1,4 +1,4 @@
-"""One check of this repository on the platform CI (ADR-817): the command of every check of `.agent/ci.json`.
+"""One check of this repository on the platform CI (ADR-817): the command of the check of `.agent/ci.json`.
 
     python3 -I scripts/agent_ci_check.py platform|legacy|static|web
 
@@ -10,8 +10,8 @@ workflow, on the merge of the head into its base, as GitHub tests a pull request
 (`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only on a person's order there (ADR-863, ADR-889,
 ADR-2559); this script keeps the
 pull request selection they had: `platform` runs what `scripts/ci_plan.py` selects for the change. Which check
-starts when is the kind in `.agent/ci.json` (ADR-889): `static` is light, `platform`, `legacy` and `web` are heavy
-and start only on a person's manual command.
+runs is what `.agent/ci.json` names, and that is `static` alone, a light one: `platform`, `legacy` and `web` are heavy,
+and no heavy check runs in the CI (ADR-4552).
 
 1. **History** (`history`): many tests compare with the target branch (`test_legacy_untouched`, `test_hygiene`,
    `scripts/ci_plan.py`). The script makes `/workspace` a git checkout of the head without touching a file: `git

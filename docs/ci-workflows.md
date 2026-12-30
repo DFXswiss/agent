@@ -24,6 +24,3 @@
 | Cancel link: [platform-static](../.github/workflows/ci-cancel-platform-static.yml) | — | — | — | — |
 | Cancel link: [platform-pr-check](../.github/workflows/ci-cancel-platform-pr-check.yml) | — | — | — | — |
 | [agent/static](../.agent/ci.json) | — | — | — | — |
-| [agent/platform](../.agent/ci.json) | — | — | — | — |
-| [agent/legacy](../.agent/ci.json) | — | — | — | — |
-| [agent/web](../.agent/ci.json) | — | — | — | — |
