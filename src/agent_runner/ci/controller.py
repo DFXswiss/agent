@@ -4726,8 +4726,8 @@ class Controller:
         that happens, under the number it had. That run also fulfils an order of the check that waited for
         the runner's answer (`_fulfilled`). A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
-        they ended. A heavy check has a schedule of its own (`_runs_for`): the hub lists only the restart of the
-        runner; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
+        they ended. A heavy check has a schedule of its own (`_runs_for`), which only an older hub sends;
+        else it runs again only by a person's new command (ADR-902, `_order_again`).
         The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820
         section 4)."""
         schedule = self._runs_for(run.check)

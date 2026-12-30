@@ -359,7 +359,7 @@ def test_a_check_that_waits_for_the_first_look_can_be_cancelled_and_left_again(
 @pytest.mark.parametrize("gone", ["vm", "job", "head", "claim"])
 def test_a_check_that_did_not_outlive_the_restart_ends_runner_restarted(world: World, spool: Path, gone: str) -> None:
     """The device rebooted, the VM lost the job, or a check of which nothing ran cannot start any more: the hub's
-    schedule runs `runner_restarted` again, also for a heavy check (`vm_lost` it does not)."""
+    schedule runs a light check that ended `runner_restarted` again without counting the run."""
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         old = _runner(world, vms.deps.db, spool)

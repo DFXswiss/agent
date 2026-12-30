@@ -10,4 +10,5 @@
   head: a check that never ran is refused (`not_ended`), because a session starts no heavy check itself.
   The CI controller takes the order with its next poll, and the new run shows in `get_task` with `ci` and on the head.
   An order no controller took within an hour lapses and one it refused starts nothing: then no new run shows.
-  A check a runner restart cut before it ended is started again once by the platform itself.
+  A running check outlives a restart of its runner; a light one that was cut all the same (`runner_restarted`) runs
+  again by itself, a heavy one never does.
