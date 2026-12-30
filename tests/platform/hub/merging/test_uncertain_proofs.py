@@ -175,7 +175,9 @@ def test_a_cancel_before_the_write_ends_superseded_whatever_the_executor_reports
     cancel = f"/v1/workgroups/{checkpoints.scene.wg}/merge-requests/{mine}/cancel"
     status, body = error(release.writer.browser.post(cancel, json={}))
     assert (status, body["state"], body["cancel_requested"]) == (200, "queued", True), body
-    release.answer(str(envelope["header"]["id"]), "act_stale")
+    device = str(envelope["header"]["id"])
+    assert release.may(device)[1]["state"] != "write"  # the cancel holds the write back
+    release.answer(device, "act_stale")
     status, body = release.approve(
         *release.own()["conditions"], sealed=release.sealed(), signature=release.key.approve(release.text)
     )
