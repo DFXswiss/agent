@@ -299,9 +299,10 @@ def test_a_request_whose_worker_crashed_after_the_merge_ends_only_by_proof_or_de
     """Part C (Review 2 of #4452, finding 3; review of #4464, point 2): the worker crashed after GitHub merged and
     before it recorded that, and no writer is available. The first event meets the running request before its lease
     is taken back, every later one the request the pass took back (`lease_expired`, one attempt, or `S` after a cancel
-    while it ran). A cancel only stops the request, which waits for the facts like `S`; the facts end it `merged` also without a
-    cancel. Red before: the cancel ended it `cancelled` at once, although GitHub may have merged it; a cancel while it
-    ran left it open for ever without a writer; the facts never ended an uncancelled one without a writer."""
+    while it ran). A cancel only stops the request, which waits for the facts like `S`; the facts end it `merged` also
+    without a cancel. Red before: the cancel ended it `cancelled` at once, although GitHub may have merged it; a
+    cancel while it ran left it open for ever without a writer; the facts never ended an uncancelled one without a
+    writer."""
     found = [order for order in orders(CRASHED_EVENTS) if order[0] == first]
     assert len(found) == 1 + 2 + 2
     off = Counted(on=False)
