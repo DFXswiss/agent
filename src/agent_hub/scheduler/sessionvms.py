@@ -27,11 +27,11 @@ new or a restarted VM.
 
 A session placed on a device without a named VM is **awaited** there until its VM is ready, for `AWAIT` at most - the
 time the runner lets another start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`):
-the next sessions of its program join that VM instead of asking for one more (`core.Candidate.awaiting`). The time counts
-from the **oldest** session of the program that waits there: a session that joins the awaited VM waits for the same one
-and starts no time of its own. Otherwise each new session kept a VM on its way that never came, and starts piled up on
-a full device while another one was free (2026-12-30). Once it is over the device is judged by its real room, so the
-next session goes where a VM can be made or waits in the queue.
+the next sessions of its program join that VM instead of asking for one more (`core.Candidate.awaiting`). The time
+counts from the **oldest** session of the program that waits there: a session that joins the awaited VM waits for the
+same one and starts no time of its own. Otherwise each new session kept a VM on its way that never came, and starts
+piled up on a full device while another one was free (2026-12-30). Once it is over the device is judged by its real
+room, so the next session goes where a VM can be made or waits in the queue.
 """
 
 from __future__ import annotations
