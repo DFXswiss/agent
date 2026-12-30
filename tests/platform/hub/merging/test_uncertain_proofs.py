@@ -41,9 +41,9 @@ Review 1 of #4464 added one test per branch in which the approval's device reque
 unwritten one it replaces -, each red at 44f624b1 with the same deadlock as point 2, and a guard that no way of
 approving holds the audit lock when its order reaches the rows of merge requests.
 
-The follow-up of #4464 added two tests, each red at c250e541: one valid approval allows exactly one rollout, whatever
-text asks - a third text was ordered beside a valid text that referred to the merge -, and the database refuses the same
-write of the previous hub code."""
+The follow-up of #4464 added three tests, each red at c250e541: one valid approval allows exactly one rollout, whatever
+text asks - a third text was ordered beside a valid text that referred to the merge -, the database refuses the same
+write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts."""
 
 from __future__ import annotations
 
@@ -798,6 +798,35 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
     assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
+
+
+_ROLLOUT_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, idempotency_key, state, merge_sha, created_at, updated_at, ended_at, person_act)"
+    " SELECT %s, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, 'release', grant_id, %s, 'merged',"
+    " %s, now(), now(), now(), person_act FROM hub.merge_request WHERE id = %s"
+)
+"""The insert by which the hub code from before the follow-up of #4452 records the rollout of a merge made on GitHub,
+read without the lock of the live request (`requests._insert` before `_LIVE_LOCK` and `_MERGED_AT`)."""
+
+
+def test_the_database_refuses_a_second_rollout_record_the_previous_hub_writes(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4464, the rolling start and the way back: GitHub refused the person's write, the facts prove the
+    merge, and a hub that reads without the lock of the live request records the rollout of the merge as a second
+    request, `merged` from the start. The trigger `merge_request_one_rollout_record` refuses that insert while the
+    waiting request of the same head is live and after the settlement ended it `merged`: one record. Red at c250e541:
+    both inserts passed, and the merge had two records."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    with pytest.raises(psycopg.errors.UniqueViolation, match="merge_request_one_rollout_record|has a record"):
+        release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
+    release.settle()
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    with pytest.raises(psycopg.errors.UniqueViolation, match="merge_request_one_rollout_record|has a record"):
+        release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])
