@@ -13,7 +13,8 @@ Judged from what each case's world is, independently of the table of `pull_of_br
 
 - the answer is the same with and without `timed` and for each of the three seedings: a commit decides nothing;
 - never a pull request of a repository known to be another one: a row whose ID differs from the write's fresh ID, or
-  a creation whose head repository has another name where the IDs are not equal;
+  from its kept one for a write to the repository itself (Review 1 of #4454), or a creation whose head repository has
+  another name where the IDs are not equal;
 - never worse than before #4403, which named the task's newest candidate: where that was `RIGHT` and its row names the
   write's repository (equal IDs, a creation by the moved repository's name, or a row without the head's repository for
   a write to the repository itself), the answer is `RIGHT` - except where the write's kept ID is the replaced fork's
@@ -136,8 +137,8 @@ def known_other(case: Case, repository: Repository, row: Row) -> bool:
     if row.identified and named is not None:
         if repository.id == named:
             return False
-        if case.write_id == "fresh":
-            return True
+        if case.write_id == "fresh" or case.write.moved == REPO:
+            return True  # the repository itself is not made anew within the cache's minutes (Review 1 of #4454)
     return row.kind == "creation" and repository.named.lower() != case.write.moved.lower()
 
 
@@ -166,7 +167,7 @@ def rank(case: Case, repository: Repository, row: Row) -> int | None:
     both = row.identified and named is not None
     if both and repository.id == named:
         return 0
-    if both and case.write_id != "kept":
+    if both and (case.write_id != "kept" or case.write.moved == REPO):
         return None
     by_name = repository.named.lower() == case.write.moved.lower()
     fits = by_name if row.kind == "creation" else case.write.moved == REPO
@@ -334,43 +335,57 @@ def test_every_generated_case(rig: Rig) -> None:
 
 
 def test_a_repository_made_anew_under_its_name_never_outranks_the_equal_id(rig: Rig) -> None:
-    """Rule (a) of Review 2 of #4448: the pull request of a repository deleted since (its creation names the old ID,
-    the store does not know it closed) and a newer one of the repository made anew under the same name (the new ID).
-    A write whose ID the cache kept from the old repository confirms the old one by its equal ID, and the new one,
-    whose ID differs from it, never outranks that; with the old ID fresh from GitHub the new one counts for none. Alone,
-    the new one takes the write with the kept ID (a kept ID never excludes, finding 3 of Review 2 of #4448)."""
+    """Rule (a) of Review 2 of #4448: the pull request of a fork deleted since (its creation names the old ID, the
+    store does not know it closed) and a newer one of the fork made anew under the same name (the new ID). A write whose
+    ID the cache kept from the old fork confirms the old one by its equal ID, and the new one, whose ID differs from it,
+    never outranks that; with the old ID fresh from GitHub the new one counts for none. Alone, the new one takes the
+    fork's write with the kept ID (finding 3 of Review 2 of #4448). A write to the repository itself, which is not made
+    anew within the cache's minutes, never takes a row of another known ID, kept or fresh (Review 1 of #4454)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        task, alone = (str(uuid.uuid5(uuid.UUID(TASK), name)) for name in ("made-anew", "made-anew/alone"))
-        branch = "made/anew"
         at = ck.contexts.now()
-        opened = Jsonb({"repo": REPO, "head": branch, "base": "develop"})
-        creations = [
-            (task, {"number": 71, "head_repo_id": 5}, at - timedelta(minutes=3)),
-            (task, {"number": 72, "head_repo_id": 6}, at - timedelta(minutes=2)),
-            (alone, {"number": 73, "head_repo_id": 6}, at - timedelta(minutes=2)),
-        ]
-        create = "github.create_pull_request"
-        rows = [(session_id(1), owner, WG, ORG, create, opened, Jsonb(made), when) for owner, made, when in creations]
+        found = {}
         async with ck.contexts.sessions.transaction() as conn:
-            async with conn.cursor() as cur:
-                await cur.executemany(INSERT, rows)
-            found = {}
-            for owner, kept in ((task, True), (task, False), (alone, True), (alone, False)):
-                found[owner == alone, kept] = await store.pull_of_branch(
-                    conn,
-                    owner,
-                    REPO,
-                    branch,
-                    at=at,
-                    others=False,
-                    open_only=True,
-                    head_repo=REPO,
-                    head_repo_id=5,
-                    head_repo_kept=kept,
-                )
-        assert found == {(False, True): 71, (False, False): 71, (True, True): 73, (True, False): None}
+            for moved in (FORK.named, REPO):
+                task, alone = (str(uuid.uuid5(uuid.UUID(TASK), f"{name}/{moved}")) for name in ("anew", "alone"))
+                branch = f"made/anew/{moved}"
+                opened = Jsonb({"repo": REPO, "head": branch, "base": "develop"})
+                creations = [
+                    (task, 71, 5, at - timedelta(minutes=3)),
+                    (task, 72, 6, at - timedelta(minutes=2)),
+                    (alone, 73, 6, at - timedelta(minutes=2)),
+                ]
+                create = "github.create_pull_request"
+                rows = []
+                for owner, number, named, when in creations:
+                    made = Jsonb({"number": number, "head_repo_id": named, **fork_of(moved)})
+                    rows.append((session_id(1), owner, WG, ORG, create, opened, made, when))
+                async with conn.cursor() as cur:
+                    await cur.executemany(INSERT, rows)
+                for owner, kept in ((task, True), (task, False), (alone, True), (alone, False)):
+                    found[moved == REPO, owner == alone, kept] = await store.pull_of_branch(
+                        conn,
+                        owner,
+                        REPO,
+                        branch,
+                        at=at,
+                        others=False,
+                        open_only=True,
+                        head_repo=moved,
+                        head_repo_id=5,
+                        head_repo_kept=kept,
+                    )
+        assert found == {
+            (False, False, True): 71,
+            (False, False, False): 71,
+            (False, True, True): 73,
+            (False, True, False): None,
+            (True, False, True): 71,
+            (True, False, False): 71,
+            (True, True, True): None,
+            (True, True, False): None,
+        }
 
     run(rig, body)
 

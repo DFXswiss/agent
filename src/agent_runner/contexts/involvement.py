@@ -65,9 +65,9 @@ rebase that found the branch up to date, a second read) is `skipped` at once. On
 the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
 and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache where `head_repo_id_kept`), by the
 table of `store.pull_of_branch`: by the identity of that repository alone - equal IDs first, then a creation in that
-repository by its name, then a read or a merge preparation without an ID for a write to the repository itself, last a
-row whose ID differs from a kept one; two different IDs never match where the write's came from GitHub now, and a
-commit decides nothing.
+repository by its name, then a read or a merge preparation without an ID for a write to the repository itself, last
+for a write to a fork a row whose ID differs from a kept one; two different IDs never match where the write's came
+from GitHub now or the write went to the repository itself, and a commit decides nothing.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request

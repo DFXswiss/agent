@@ -884,10 +884,11 @@ index, so the many candidate rows of one number cost no more than one."""
 _BOTH = "%(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
 HEAD_RULE = (
     f"CASE WHEN {_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0"
-    f" WHEN {_BOTH} AND NOT %(kept)s THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_BOTH} THEN 3 ELSE {{named}} END"
+    f" WHEN {_BOTH} AND (%(own)s OR NOT %(kept)s) THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_BOTH} THEN 3"
+    f" ELSE {{named}} END"
 )
 """The rank of a candidate row for the write's head repository (`pull_of_branch`, its table); `fits` and `named` per
-kind (`_KINDS`). Only the repository's identity counts - never a commit."""
+kind (`_KINDS`). Only the repository's identity counts - never a commit. Rank 3 only for a write to a fork."""
 _KINDS = [
     (kind, number, head, typed, HEAD_RULE.format(fits=fits, named=named))
     for kind, number, head, typed, fits, named in (
@@ -941,7 +942,9 @@ async def pull_of_branch(
     rank by the identity of its head's repository alone (`HEAD_RULE`), the lowest rank wins, and within it the order
     above decides, as before #4403. `head_repo_id` is GitHub's immutable ID of the moved repository, a candidate's the
     plain `result.head_repo_id` (`operations.records.DEVICE_ONLY`); `head_repo_kept`: the write's ID came from the
-    response cache (`github.ops.confirmed`) and may name a repository deleted since. A creation names the repository of
+    response cache (`github.ops.confirmed`) and may name a repository deleted since - in practice only a fork is made
+    anew within the cache's minutes, so for a write to `repo` itself a different known ID excludes the row, kept or
+    fresh (Review 1 of #4454: no link is better than a wrong one). A creation names the repository of
     its head (`result.fork`, else `repo`); a read (GitHub's, or the hub's, which names no ID) and a merge preparation
     name none.
 
@@ -949,9 +952,10 @@ async def pull_of_branch(
     |---|---|---|
     | equal (the write's fresh or kept) | any                                                       | 0     |
     | different, the write's fresh     | any                                                        | never |
+    | different, for a write to `repo` itself (fresh or kept) | any                                 | never |
     | none on one side                 | a creation whose head repository is the moved one          | 1     |
     | none on one side                 | a read or merge preparation, for a write to `repo` itself  | 2     |
-    | different, the write's kept      | as in one of the two rows above                            | 3     |
+    | different, the write's kept, for a write to a fork | a creation whose head repository is the moved one | 3 |
     | not equal                        | a creation of another head repository                      | never |
     | not equal                        | a read or merge preparation, for a write to a fork         | never |
     | any; the row's pull request known closed at `at` (`OPEN_NOW`, with `open_only`) | -           | never |

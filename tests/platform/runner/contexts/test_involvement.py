@@ -609,7 +609,8 @@ def test_a_read_whose_id_differs_from_a_kept_one_never_outranks_one_that_fits(ri
     cache kept found the branch at S. An older read of the member's #601 of a fork, with the fork's ID and head S, and a
     newer read the hub answered of the owner's #600 at T: S lifted #601 over #600, so the fork's pull request took the
     write that its different ID had excluded before. Now a row whose ID differs from a kept one ranks below every row
-    that fits by the ID or the names, and #600 takes the write."""
+    that fits by the ID or the names, for a write to the repository itself it counts for none (Review 1 of #4454), and
+    #600 takes the write."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -624,6 +625,27 @@ def test_a_read_whose_id_differs_from_a_kept_one_never_outranks_one_that_fits(ri
         )
         assert await involvement.round(ck.contexts) == 3
         assert roles(ck)[pushed] == (session_id(1), tag(600), "pushed")
+
+    run(rig, body)
+
+
+def test_a_known_other_id_never_takes_a_write_to_the_repository_itself_with_a_kept_id(rig: Rig) -> None:
+    """Red at d839e944 (Review 1 of #4454): a push to the repository itself whose ID the response cache kept, and the
+    task's only candidate a read of the member's #602 with the fork's ID. Rank 3 booked the push to the fork's pull
+    request. The repository itself is not made anew within the cache's minutes, so a different known ID excludes the
+    row for a write to it, kept or fresh; the push waits (no link is better than a wrong one)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(602), {"head": {"ref": BRANCH, "sha": "5" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "head_repo_id_kept": True},
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[pushed] == "pending"
 
     run(rig, body)
 
