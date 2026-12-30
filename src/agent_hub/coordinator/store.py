@@ -1316,11 +1316,10 @@ def light_absent(
     """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
     delivered statuses and check runs, whatever else lies on the head; one that is there but shows no begun check, or
-    is not the platform's own, is judged by `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
-    required workflow has no run (`light_missing`), unless their build could not read the runs
+    is not the platform's own, is judged by `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`)
+    say whether a required workflow has no run (`light_missing`), unless their build could not read the runs
     (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
-    (`Delivered.light_missing`). There the hub
-    starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
+    (`Delivered.light_missing`). There the hub starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
     newest facts of the pull request say (`built`, also those of an earlier head; without any it is not known); a
     Review 1 of the head newer than the hold (`reviewed_at`) ends it, as at the start."""
     from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors

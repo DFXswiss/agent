@@ -755,7 +755,7 @@ def test_the_aggregate_counts_as_a_check_run_alone(
     ids=[
         "both passed", "the run still runs", "the status still waits", "the status failed", "the run failed",
         "a status without a time", "a run without a time", "check runs since a waiting status",
-        "check runs since a failed status", "a newer failed run", "a newer running run", "statuses since a leftover run",
+        "check runs since a failed status", "a newer failed run", "a newer running run", "statuses since a leftover",
         "a newer failed status", "a newer run after an earlier definition", "one of both of an earlier definition",
         "a newer run of an earlier definition", "a newer status of another account",
     ],

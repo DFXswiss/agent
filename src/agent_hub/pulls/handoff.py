@@ -31,9 +31,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   workflow name the reader wrote stays; a new run (a re-run has a new ID) takes the workflow of its check suite's row
   (`check_run.check_suite.id`) where the hub holds it, so it replaces the earlier run of its name in that workflow, else
   it is stored with workflow `''`. Of two runs of one name in one workflow the one with the higher ID keeps the row,
-  whatever their times: an earlier run that ends late takes it from no newer one that runs. The rollup counts only the newest run of a name (`derive.counted_results`), so an
-  earlier run whose row a re-run could not take counts no more. Then the CI rollup (`agent_hub.pulls.derive`) of every
-  pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
+  whatever their times: an earlier run that ends late takes it from no newer one that runs. The rollup counts only the
+  newest run of a name (`derive.counted_results`), so an earlier run whose row a re-run could not take counts no more.
+  Then the CI rollup (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
   with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
   suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
   ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the page of the pull request
