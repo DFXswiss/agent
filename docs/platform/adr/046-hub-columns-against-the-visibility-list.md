@@ -73,14 +73,13 @@ Status: Accepted (2026-11-22)
     - Section 7 also names these tables in its row on deploy approvals, but the map holds them by what they are: `release_canary` → **placement** (the canary task of a release request), `release_update` → **placement** (the update of a runner device in a release), `release_review_run` → **operations** (a review a person starts), `approval_passkey` → **auth** (a passkey).
     - `<table>_removed` → the row of its table: an archive holds the columns of its table with the order and time of the removal; `event_removed` holds a record of the removed event without its content.
     - `core_list`, `core_list_row`, `core_skip`, `core_skip_read` → **corelists**.
+    - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).
     - The other `core_*`, `merge_*`, `auto_merge_*`, `pr_link_auto_merge`, `pull_record`, `pull_record_comparison`, `pull_finding`, `pull_person_wait`, `review_claim`, `ci_start`, `workflow_run_request`, `workflow_run_outside`, `wg_merge_constraints` → **corepulls**.
     - `pull_record_pull` → **outsidepulls**: the pull requests outside the core repositories, which the hub keeps in the clear by the last step of [the pull request records](../pull-request-records.md); section 7 has no row of its own for them yet.
       A row of `pull_record`, `pull_finding` or `pull_person_wait` may name one of them by its ID.
     - `context_start_failure` → **contexts**: checkpoints whose restored start failed.
     - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
     - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
-      Also how many of them, with how many cores, are placed at the same time on one device and in all.
-    - `ci_wait` → **cichecks**: per controller's device, workgroup and VM size, when the hub last had no device with room for a CI check (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
   The values of `operator`, `hardware`, `host` and `entry` are not checked either.

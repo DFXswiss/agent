@@ -1542,8 +1542,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
-  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task, the free share and the bounds of the VMs, all three for org admins; ADR-2852)
-  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free --device-vms --device-cores --total-vms --total-cores`
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
+  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
+  - State: done
+- Action: measuring-bounds
+  - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, for org admins; ADR-2852)
+  - Command: `measure setting --org --task --device-vms --device-cores --total-vms --total-cores`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
