@@ -199,8 +199,9 @@ def _brace(code: str, at: int) -> int:
     return -1
 
 
-def _literal(code: str, at: int, quote: str, constants: dict[str, str]) -> tuple[str, int]:
-    """The SQL text of the string literal whose content starts at `at`, and the place after its closing quote."""
+def _literal(code: str, at: int, quote: str, constants: dict[str, str], *, plain: bool) -> tuple[str, int]:
+    """The SQL text of the string literal whose content starts at `at`, and the place after its closing quote. In a
+    `plain` one, no f-string, `{name}` is filled by `str.format` and never names a constant of the module."""
     found: list[str] = []
     while at < len(code) and not code.startswith(quote, at):
         if code[at] == "\\":
@@ -210,7 +211,8 @@ def _literal(code: str, at: int, quote: str, constants: dict[str, str]) -> tuple
             found.append(code[at])
             at += 2
         elif code[at] == "{" and (end := _brace(code, at)) > 0:
-            found.append(GAP if _PLACE.match(code, at) and end == at + 1 else _sql(code[at + 1 : end], constants))
+            filled = plain and (code[at + 1].isidentifier() or _PLACE.match(code, at))
+            found.append(GAP if filled else _sql(code[at + 1 : end], constants))
             at = end + 1
         else:
             found.append(code[at])
@@ -222,7 +224,7 @@ def _sql(code: str, constants: dict[str, str]) -> str:
     """The SQL text of lines of Python: their string literals and the module constants they name, each in its place,
     and `GAP` for every other name. Python's own parentheses and comments are left out."""
     found: list[str] = []
-    at = 0
+    at, plain = 0, True
     while at < len(code):
         char = code[at]
         word = re.compile(r"[A-Za-z_]\w*").match(code, at)
@@ -230,11 +232,14 @@ def _sql(code: str, constants: dict[str, str]) -> str:
             at = code.find("\n", at) if "\n" in code[at:] else len(code)
         elif char in "\"'":
             quote = char * 3 if code.startswith(char * 3, at) else char
-            text, at = _literal(code, at + len(quote), quote, constants)
+            text, at = _literal(code, at + len(quote), quote, constants, plain=plain)
             found.append(text)
+            plain = True
         elif word:
             at = word.end()
-            if not (word[0].lower() in ("f", "r", "fr", "rf") and code.startswith(('"', "'"), at)):
+            if word[0].lower() in ("f", "r", "fr", "rf") and code.startswith(('"', "'"), at):
+                plain = "f" not in word[0].lower()
+            else:
                 found.append(constants.get(word[0], GAP))
         else:
             found.append(char if char == _HERE else "" if char in "+(\t " else " ")
@@ -488,7 +493,9 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute("SELECT 1 FROM hub.org o JOIN hub.task t ON true FOR UPDATE OF"\n'
         "              # why\n"
         "              # the task\n"
-        '              " t", (x,))\n',
+        '              " t", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN ({_KNOWN}) t ON true FOR UPDATE".format(_KNOWN=kind))\n'
+        '_KNOWN = "SELECT id FROM hub.credential"\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -561,7 +568,8 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
     # Last: a constant that ends inside a parenthesis is read in its place, a derived table of a local text fails, a
     # comment between two literals is no SQL, and an `OF` list goes on in the next literal or fails; an alias is the one
     # of the lock's own level, and a derived table with a part the source does not show fails beside its known table;
-    # a text in triple quotes is read from its opening, an alias may be long, a table `%` or `str.format` fills fails
+    # a text in triple quotes is read from its opening, an alias may be long, a table `%` or `str.format` fills fails,
+    # also when a constant of the module has the name of the field
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -598,6 +606,7 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:68",
         "bad.py:69",
         "bad.py:70",
+        "bad.py:74",
     ]
 
 
@@ -1255,7 +1264,11 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         '    c.execute("SELECT 1 FROM hub.org o JOIN (%s) t ON true FOR NO KEY UPDATE" % kind)\n'
         '    c.execute("""SELECT c.id\n'
         "        FROM hub.credential c JOIN hub.task t ON t.id = c.task_id\n"
-        '        WHERE c.id = %s FOR NO KEY UPDATE OF c""", (x,))\n',
+        '        WHERE c.id = %s FOR NO KEY UPDATE OF c""", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR NO KEY UPDATE OF {kind}")\n'
+        '    c.execute("SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR NO KEY UPDATE OF c, t")\n'
+        '    c.execute("SELECT 1 FROM hub.org o JOIN ({_KNOWN}) t ON true FOR NO KEY UPDATE".format(_KNOWN=kind))\n'
+        '_KNOWN = "SELECT id FROM hub.credential"\n',
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
@@ -1264,8 +1277,9 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
     # through a constant and by itself, and none of the scalar subquery; `placed` locks through a constant that ends
     # inside a parenthesis, a derived table of a local text, one after a comment and one an `OF` names a line later;
     # `scoped` locks a task whose alias an outer derived table has too, and a derived table that is shown in part;
-    # `tripled` locks in a text in triple quotes, by a long alias and in tables filled at run time
-    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58, 65, 68, 69, 70)
+    # `tripled` locks in a text in triple quotes, by a long alias, in tables filled at run time, by an `OF` name given
+    # at run time and by the second name of an `OF` list
+    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58, 65, 68, 69, 70, 74, 75, 76)
     writes = [f"writes.py:{line}" for line in lines]
     assert graph.unordered(()) == ["locks.py:5", *writes]
     assert graph.unordered([("writes.py", "late")]) == writes
