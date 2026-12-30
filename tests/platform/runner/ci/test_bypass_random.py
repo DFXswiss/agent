@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import random
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -499,7 +500,7 @@ SEEDS = {True: range(8), False: range(30)}
 def test_no_course_of_events_runs_a_check_nobody_released(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int
 ) -> None:
-    make = controller_module.tempfile.mkstemp
+    make = tempfile.mkstemp
     reads: dict[bool, list[Counter[str]]] = {}
     for admitted in (False, True):
         (tmp_path / str(admitted)).mkdir()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -80,7 +81,7 @@ def _full_disk(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         raise OSError("no space left on device")
 
     with monkeypatch.context() as broken:
-        broken.setattr(controller_module.tempfile, "mkstemp", full)
+        broken.setattr(tempfile, "mkstemp", full)
         yield
 
 
@@ -331,7 +332,7 @@ def test_a_ledger_whose_name_may_not_have_reached_the_disk_is_written_again(
             raise OSError("no answer")
         sync(descriptor)
 
-    monkeypatch.setattr(controller_module.os, "fsync", synced)
+    monkeypatch.setattr(os, "fsync", synced)
     assert not control._save_ledger()
     failing.append(False)
     assert control._save_ledger()
