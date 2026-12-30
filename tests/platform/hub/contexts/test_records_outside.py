@@ -371,6 +371,61 @@ def test_a_merge_a_device_reported_does_a_todo_of_another_task_outside(ops: Ops)
     assert done_rows(ops, other) == [("done", True, True, 544, HEAD)]
 
 
+def test_a_merge_is_known_after_the_key_of_the_workgroup_changed(ops: Ops) -> None:
+    """`todos.OUTSIDE_PULL`: a push after a rotation registers a tag of the new epoch without a link; the merge is then
+    known by the pull request's name (`hub.pr_link_pull`): the hub's own read of it, or the outcome of the link a device
+    named - not that of a link a member named, and not of another organization's or another pull request's."""
+    _task, session = ops.session()
+    _other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    device = ops.fleet.client(ops.device)
+    link = {"session_id": session, "epoch": 1, "tag": TAG}
+    assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
+    ops.hub.clock.advance(1)
+    item = {**link, "outcome": "merged", "at": format_time(ops.hub.clock())}
+    assert device.post("/v1/device/pr-outcomes", json={"items": [item]}).status_code == 200
+    # the row's newest registration carries a tag no link has
+    ops.desk.execute("UPDATE hub.pr_involvement SET tag = %s WHERE tag = %s", OTHER, TAG)
+    refusal, now = {"error": "not_found", "reason": "pull"}, ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, %s, 544, 'member', %s)",
+        *(ops.scene.wg, TAG, ops.desk.org, REPO.lower(), now),
+    )
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull") == [(1,)]
+    assert marked(ops, stranger, added(ops, stranger)) == refusal
+    told_so = ("source = 'device'", "state = 'merged', read_at = now(), github_at = now()")
+    for change in told_so:
+        reset = "source = 'member', state = NULL, read_at = NULL, github_at = NULL"
+        ops.desk.execute(f"UPDATE hub.pr_link_pull SET {reset}, number = 545")
+        ops.desk.execute(f"UPDATE hub.pr_link_pull SET {change}")
+        todo = added(ops, stranger)
+        assert marked(ops, stranger, todo) == refusal
+        ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544, org_id = %s", new_id())
+        assert marked(ops, stranger, todo) == refusal
+        ops.desk.execute("UPDATE hub.pr_link_pull SET org_id = %s", ops.desk.org)
+        assert marked(ops, stranger, todo)["todo"]["state"] == "done"
+
+
+def test_a_todo_of_another_task_answers_outside_as_one_that_does_not_exist(ops: Ops) -> None:
+    """`todos._same_repo`: with a merged pull request outside the core repositories, whether the to-do of another task
+    is of its repository or not, a session learns nothing of it."""
+    _task, session = ops.session()
+    other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert noted(ops, stranger, "github.create_pull_request", "created", number=545) == (200, {"replayed": False})
+    assert told(ops.register(verdict(ops, stranger, repo=REPO, number=545)).json()) == ACCEPTED
+    [(left,)] = ops.desk.rows("SELECT id::text FROM hub.task_todo_item WHERE task_id = %s", other)
+    _third, reader = ops.session()
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'merged' WHERE number = 544")
+    for repo in (REPO.lower(), "example-org/elsewhere"):
+        ops.desk.execute("UPDATE hub.pull_record_pull SET repo = %s WHERE number = 545", repo)
+        for todo in (left, new_id()):
+            assert marked(ops, reader, todo) == {"error": "not_found"}
+            assert marked(ops, reader, todo, head=NEWER) == {"error": "params_invalid", "reason": "head"}
+    assert open_todos(ops, other) == 1
+
+
 def test_a_todo_keeps_its_repository_when_the_organization_lists_or_unlists_it(ops: Ops) -> None:
     """`todos._same_repo`: a to-do a review left while its repository was outside the core repositories is done by a
     merged pull request of the same repository once it is listed, and the other way round."""

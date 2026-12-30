@@ -76,6 +76,15 @@ ROUND_TODO = (
     " WHERE t.task_id = %s AND r.head_sha = %s AND r.kind = 'review' AND r.run = 1"
 )
 """The to-do the round's Review 1 record opened (not measured)."""
+NAMED = """
+INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)
+SELECT %(wg)s, 1, lpad(n::text, 42, '0') || 'A', %(org)s,
+  CASE WHEN n <= 3 THEN %(repo)s ELSE 'example-org/repo-' || (n %% 50) END, CASE WHEN n <= 3 THEN 1 ELSE n END,
+  'device', %(now)s
+FROM generate_series(1, %(pulls)s) n
+"""
+"""The links the hub keeps by name (`todos.OUTSIDE_PULL` reads them by repository and number), three of them of the
+measured pull request, as after two rotations of the workgroup's key."""
 __all__ = [
     "checkpoints",
     "desk",
@@ -141,7 +150,8 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str) -> 
     params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": ops.hub.clock(), "todos": TODOS}
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "records": RECORDS, "start": 0})
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    owner.execute(NAMED, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute("ANALYZE hub.pr_link_pull, " + ", ".join(SEEDED))
 
 
 def _push(ops: Ops, session: str, head: str) -> None:
@@ -190,6 +200,11 @@ def _sister(ops: Ops, owner: psycopg.Connection[Any], clock: Clock, seeded: tupl
     doing = _registration(ops, stranger, "task.todo_done", {"todo_id": str(row[0]), **body})
     marked = clock("task.todo_done outside merged by another task", partial(_answer, ops, doing))
     assert marked["todo"]["todo"]["state"] == "done", marked
+    # one that is not merged: the statement reads every link the hub keeps of it by name in vain
+    unmerged = {**body, "number": 1, "todo_id": str(row[0])}
+    refusing = _registration(ops, stranger, "task.todo_done", unmerged)
+    refused = clock("task.todo_done outside not merged", partial(_answer, ops, refusing))
+    assert refused["todo"] == {"error": "not_found", "reason": "pull"}, refused
     writer, path = ops.scene.writer.browser, f"/v1/tasks/{other}/todos/{row[0]}"
     assert writer.post(f"{path}/reopen", json={}).status_code == 200
     person = clock("route done outside merged by another task", partial(writer.post, f"{path}/done", json=body))

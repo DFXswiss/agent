@@ -64,13 +64,21 @@ OUTSIDE_PULL = (
     "SELECT p.id, p.head_sha, p.task_id, p.repo, coalesce(p.state = 'merged', false) OR EXISTS (SELECT 1"
     " FROM hub.pr_involvement n JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " WHERE n.id = p.noted_by AND (l.outcome = 'merged' OR w.state = 'merged'))"
+    " WHERE n.id = p.noted_by AND (l.outcome = 'merged' OR w.state = 'merged')) OR EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull k LEFT JOIN hub.pr_link l ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " WHERE k.repo = p.repo AND k.number = p.number AND k.org_id = p.org_id AND (k.state = 'merged'"
+    " OR (k.source = 'device' AND (l.outcome = 'merged' OR w.state = 'merged'))))"
     " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request outside the core repositories by its key (`pull_record_pull_key`): its ID, head, task and
 repository, and whether it is merged, all of one snapshot (`_outside_pull`). It is merged when the hub's own read of it
 says so (only while the hub acts outside the core repositories), or when a device reported the merge of its link: the
-link carries the opaque tag of the row's newest registration (`noted_by`), each read by primary key."""
+link carries the opaque tag of the row's newest registration (`noted_by`), each read by primary key. After a rotation of
+the workgroup key a push registers a tag of the new epoch and no link, so the links the hub keeps by name count too
+(`hub.pr_link_pull`, one range of `pr_link_pull_number`), whatever their epoch: the state the hub read of the pull
+request itself, or the outcome of a link a device named; the outcome of one a member named is only that person's word
+that the tag is of this pull request, so it does not count."""
 MERGED = "merged"
 LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""

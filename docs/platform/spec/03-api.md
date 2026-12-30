@@ -1554,7 +1554,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     done only by a pull request of the task (its `hub.core_pull` row names the task as responsible) or by a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise `404 not_found` `pull`;
     at the head that row keeps (otherwise `409 conflict` `head`); both routes for members of the task's organization only (`404 not_found` otherwise);
     while `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all does a to-do through its row of `hub.pull_record_pull` (one row by key);
-    the row's task is the to-do's task, or the row is merged and of that repository (otherwise `404 not_found` `pull`, also without a row), and the named head is the row's head (otherwise `409 conflict` `head`);
+    the row's task is the to-do's task, or the pull request is merged (the hub's own read of it, or the outcome a device reported for its link) and of that repository (otherwise `404 not_found` `pull`, also without a row), and the named head is the row's head (otherwise `409 conflict` `head`);
     the to-do names the row (`done_pull_id`) and `done.repo` its `owner/name`; the session's `task.todo_done` decides alike
 - Endpoint: `POST /v1/tasks/{task}/todos/{todo}/reopen` **(new, #2411, pull-request-records.md; feature `task_todos`)**
   - Right: task:write, and a member of the task's organization (`404 not_found` otherwise), as done and drop
