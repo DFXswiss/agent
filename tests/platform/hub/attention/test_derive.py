@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.attention import derive
 from agent_hub.attention.derive import Attention, Inputs, Operation
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -577,7 +578,7 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     `failed`, before what its pull requests lack; while the platform's continuation is due the record names that time
     (rule 3d), and a task that works shows its work."""
     stopped = Attention("blocked", "model_refused", "session", MAIN)
-    for reason in sorted(derive.MODEL_STOP_REASONS):
+    for reason in sorted(MODEL_STOP_REASONS):
         assert derive.derive(_inputs("idle", main_state="idle", task_reason=reason)) == stopped
     limited = _inputs("idle", main_state="idle", task_reason="model_rate_limit", pull="pull_review_missing")
     assert derive.derive(limited) == stopped
