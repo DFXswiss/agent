@@ -62,10 +62,10 @@ _MAIN = (
 )
 _CHILDREN = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
-    " active_at)"
+    " active_at, agent_path)"
     " SELECT md5('child-' || n)::uuid, %(task)s, %(org)s, %(wg)s, %(owner)s, %(main)s, 1,"
     " CASE WHEN n %% 3 = 0 THEN 'stopped' WHEN n %% 3 = 1 THEN 'idle' ELSE 'suspended' END,"
-    " %(now)s + make_interval(secs => n), %(now)s FROM generate_series(1, %(sessions)s) AS n"
+    " %(now)s + make_interval(secs => n), %(now)s, n::text FROM generate_series(1, %(sessions)s) AS n"
 )
 _STEPS = (
     "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"

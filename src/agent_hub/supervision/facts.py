@@ -89,7 +89,8 @@ _STOPS = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
 reason, as it was before the runner named the class."""
 _SESSION = (
     "SELECT s.id, s.state, (SELECT i.received_at FROM hub.session_transition i WHERE i.session_id = s.id"
-    f" AND i.state = 'idle' AND (i.reason IS NULL OR i.reason IN ({_STOPS})) AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
+    f" AND i.state = 'idle' AND (i.reason IS NULL OR i.reason IN ({_STOPS}))"
+    " AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
     " WHERE w.session_id = s.id AND w.state = 'working'), 0) ORDER BY i.seq DESC LIMIT 1)"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
 )

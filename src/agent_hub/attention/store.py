@@ -71,10 +71,10 @@ from agent_hub.attention.derive import (
     Attention,
     Inputs,
     Operation,
+    continuation_expected,
     derive,
     quota_paused,
     served,
-    continuation_expected,
     waits,
 )
 from agent_hub.audit.chain import wait_audit_lock
