@@ -50,6 +50,7 @@ After that the run enters the value of the test VM, and a value within the bound
 `production-values.csv` keeps the slow value, and `scripts/response_times_check.py` names it with its time for as long as it stands there, whatever the row holds.
 It names the values of [volume-values.csv](volume-values.csv) the same way, in the report and in the JSON of the check, and neither list decides its result.
 Its first line, which is also the commit status and the JSON entry of `scripts/list_checks.py`, counts both, such as `0 over 100 ms, 2 in production, 1 at volume`.
+While the check does not pass, these counts stand before the reasons, because a commit status is cut at its end.
 
 A row that left the list and came back holds no run, except when its line in the CSV file is its value of `production-values.csv`: then it holds that one again ([ADR-3245](../adr/3245-two-branches-never-conflict-in-a-result-list.md) point 3).
 

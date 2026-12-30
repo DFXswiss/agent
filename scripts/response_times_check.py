@@ -188,7 +188,8 @@ def judge(
 def message(verdict: Verdict) -> str:
     """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
     how many routes have a value over it of production and of the volume scenes, when any has, and, while the check does
-    not pass, the oldest measurement."""
+    not pass, the oldest measurement. The line is cut at its end, here and behind the words `scripts/list_checks.py`
+    puts before it, so while the check does not pass the overruns stand before the reasons."""
     kept = ((verdict.production, "in production"), (verdict.volume, "at volume"))
     named = [f"{len(values)} {where}" for values, where in kept if values]
     over = ", ".join([f"{len(verdict.over)} over {BUDGET_MS:.0f} ms", *named])
@@ -198,7 +199,7 @@ def message(verdict: Verdict) -> str:
         count = f"{verdict.routes - len(verdict.ignored)} of" if verdict.ignored else "All"
         return f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
-    return f"Response times: {ignored}, {counts}; {oldest}; {over}"[:MESSAGE]
+    return f"Response times: {over}; {ignored}, {counts}; {oldest}"[:MESSAGE]
 
 
 def summary(verdict: Verdict) -> str:

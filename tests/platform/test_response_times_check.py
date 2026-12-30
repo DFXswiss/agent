@@ -111,13 +111,13 @@ def test_each_reason_does_not_pass_and_names_the_route(
     found = out(root)
     assert found["reasons"] == {reason: [B]}
     printed = capsys.readouterr().out
-    assert printed.startswith(f"Response times: 0 ignored, 1 {check.REASONS[reason][0]}; oldest ")
+    assert printed.startswith(f"Response times: 0 over 100 ms; 0 ignored, 1 {check.REASONS[reason][0]}; oldest ")
     assert f"## 1 {check.REASONS[reason][0]}\n\nWhat to do: {check.REASONS[reason][1]}.\n\n- `{B}`\n" in printed
 
 
 def test_a_file_without_a_measurement_has_no_oldest_one(root: Path) -> None:
     assert judged(root, f"{A},0,0", f"{B},0,0", f"{WS},0,0") == 1
-    assert out(root)["message"] == "Response times: 0 ignored, 3 not measured; no measurement; 0 over 100 ms"
+    assert out(root)["message"] == "Response times: 0 over 100 ms; 0 ignored, 3 not measured; no measurement"
 
 
 def test_a_duration_over_the_bound_is_named_and_does_not_decide(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -185,7 +185,7 @@ def test_a_slow_value_of_production_or_of_the_scenes_is_named_whatever_a_test_vm
     short = {"in production": "in production", "in the volume scenes": "at volume"}[where]
     assert str(out(root)["message"]).endswith(f"; 1 over 100 ms, 2 {short}")
     judged(root, ROWS[0], f"{B},0,0", ROWS[2])  # also while the check does not pass
-    assert str(out(root)["message"]).endswith(f"; 0 over 100 ms, 2 {short}")
+    assert str(out(root)["message"]).startswith(f"Response times: 0 over 100 ms, 2 {short}; 0 ignored, 1 ")
     values.write_text(head + "broken\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2
 
@@ -261,7 +261,7 @@ def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_fresh_row(
 ) -> None:
     assert judged(root, ROWS[0], f"{B},3.0,{FRESH},{until}", ROWS[2]) == 1
     assert out(root)["reasons"] == {reason: [B]}
-    assert str(out(root)["message"]).startswith(f"Response times: 0 ignored, 1 {words}; oldest ")
+    assert str(out(root)["message"]).startswith(f"Response times: 0 over 100 ms; 0 ignored, 1 {words}; ")
     assert judged(root, ROWS[0], f"{B},0,0,{until}", ROWS[2]) == 1
     assert out(root)["reasons"] == {"not_measured": [B], reason: [B]}
 
@@ -327,6 +327,19 @@ def test_the_message_fits_a_commit_status_with_every_reason() -> None:
     assert len(check.message(verdict)) <= check.MESSAGE
     many = check.Verdict(NOW, 9999, dict.fromkeys(check.REASONS, names * 2), NOW, dict.fromkeys(names, "101.0"), [], {})
     assert len(check.message(many)) == check.MESSAGE
+
+
+def test_no_reason_and_no_words_before_the_line_cut_off_the_overruns() -> None:
+    """A commit status ends after `MESSAGE` characters, and `scripts/list_checks.py` puts words before the line."""
+    names = [f"GET /{number}" for number in range(9999)]
+    over = dict.fromkeys(names, "101.0")
+    counts = "9999 over 100 ms, 9999 in production, 9999 at volume"
+    words = "Not of this change. "
+    held = check.Verdict(NOW, 9999, dict.fromkeys(check.REASONS, names), NOW, over, [], {}, {}, over, over)
+    until = dict.fromkeys(names, ("too old", NOW))
+    passed = check.Verdict(NOW, 9999, {}, NOW, over, [], until, {}, over, over)
+    for verdict in (held, passed):
+        assert counts in (words + check.message(verdict))[: check.MESSAGE]
 
 
 def test_a_verdict_that_cannot_be_written_is_not_judged(root: Path, capsys: pytest.CaptureFixture[str]) -> None:

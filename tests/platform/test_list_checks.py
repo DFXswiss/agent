@@ -208,7 +208,8 @@ def test_the_endpoints_are_judged_the_same_way(repository: Repository) -> None:
     measured(repository, a=AGED, b=MEASURED)
     develop(repository)
     _heavy, times = judged(repository, "all", 1)
-    assert times["description"].startswith("Response times: 0 ignored, 1 too old; oldest 2026-12-20T11:00Z")
+    message = "Response times: 0 over 100 ms; 0 ignored, 1 too old; oldest 2026-12-20T11:00Z"
+    assert times["description"] == message
     _heavy, times = judged(repository, "own", 0)
     assert times["description"].startswith("Not of this change. Response times: ")
     route(repository, "new")
