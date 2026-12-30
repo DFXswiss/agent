@@ -259,11 +259,26 @@ def test_the_answer_holds_the_kept_figures_and_computes_none(keys: Keys) -> None
     assert (stored["releases"], stored["tenths"][0]) == (releases[:1], 9)
 
 
-def test_an_old_row_one_of_other_organizations_and_a_page_have_no_such_field(keys: Keys) -> None:
+def test_a_page_of_one_list_neither_answers_nor_reads_the_row(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pass(keys)
+    reads: list[UUID] = []
+    real = overview.served
+
+    def served(connection: Any, user: UUID, now: datetime) -> Json | None:
+        reads.append(user)
+        return real(connection, user, now)
+
+    monkeypatch.setattr(overview, "served", served)
+    assert "overview" not in _answer(keys, part="owner_requests")
+    assert reads == []
+    assert "overview" in _answer(keys)
+    assert len(reads) == 1
+
+
+def test_an_old_row_and_one_of_other_organizations_are_not_answered(keys: Keys) -> None:
     writer = keys.bill.meter.scene.writer
     _pass(keys)
     assert "overview" in _answer(keys)
-    assert "overview" not in _answer(keys, part="owner_requests")
     [(orgs,)] = keys.rows("SELECT org_ids FROM hub.subscription_overview WHERE user_id = %s", writer.id)
     keys.execute("UPDATE hub.subscription_overview SET org_ids = '{}' WHERE user_id = %s", writer.id)
     assert "overview" not in _answer(keys)
@@ -295,12 +310,28 @@ def test_every_member_is_computed_once_a_minute_and_a_failure_holds_up_nobody(
     assert [row[0] for row in keys.rows(stored)] == members[1:]
     monkeypatch.setattr(overview, "compute", real)
     monkeypatch.setattr(overview, "PEOPLE", 20)
-    assert _pass(keys, job) == 0  # the failed person waits a minute like everybody
+    # nobody is behind the last one, and in the next round the failed person waits a minute like everybody
+    assert [_pass(keys, job), _pass(keys, job)] == [0, 0]
     fresh = overview.Pass()
     assert _pass(keys, fresh) == 1  # only the person without a row
     assert _pass(keys, fresh) == 0  # every row is younger than a minute
     keys.hub.clock.advance(overview.EVERY.total_seconds())
     assert _pass(keys, fresh) == len(members)
+
+
+def test_with_more_people_than_the_passes_of_a_minute_take_nobody_is_left_out(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every row is due again before the next pass: the pass goes on after the last person, never from the first one."""
+    active = "SELECT DISTINCT principal_id FROM hub.org_member WHERE kind = 'user' AND removed_seq IS NULL"
+    members = keys.rows(active)
+    assert len(members) > 1
+    monkeypatch.setattr(overview, "PEOPLE", 1)
+    job = overview.Pass()
+    for _member in members:
+        assert _pass(keys, job) == 1
+        keys.hub.clock.advance(overview.EVERY.total_seconds())
+    assert keys.rows("SELECT count(*) FROM hub.subscription_overview") == [(len(members),)]
 
 
 # --- the paused urgencies ---
