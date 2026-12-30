@@ -98,7 +98,7 @@ from outbox_push_bursts import compute  # noqa: E402
 
 from agent_core.record.connection import parse_connection_string  # noqa: E402
 from agent_hub.db.pool import open_served_pool, transaction  # noqa: E402
-from agent_hub.http import timing  # noqa: E402
+from agent_hub.http import maximum, timing  # noqa: E402
 from agent_hub.http.headers import SecurityHeaders  # noqa: E402
 
 
@@ -245,12 +245,12 @@ def turn(name: str, load: str, port: int, seen: Seen, report: list[str], wrong: 
         single = [seconds for _ended, seconds in steps]
         each = [owner.statement_seconds / owner.statements for _seconds, owner in some]
         whole = [seconds for seconds, _owner in some]
-        over = sum(seconds > timing.BUDGET_SECONDS for seconds in whole)
+        over = sum(seconds > maximum.DEFAULT_SECONDS for seconds in whole)
         report += [
             f"== {reads} reads: {len(whole)} requests, {len(single)} statements",
             f"statement: {figures(single)}",
             f"request, db_ms per statement: {figures(each)}",
-            f"request in all: {figures(whole)}; {over} over 100 ms",
+            f"request in all: {figures(whole)}; {over} over the maximum",
         ]
         if computing is not None:
             beside = [seconds for ended, seconds in steps if computing.met(ended - seconds, ended)]
@@ -323,7 +323,7 @@ def main() -> None:
         wrong.append(f"the hub's timing failed {timing.TIMINGS.failures} times")
     summary = [
         f"== small statements, {os.cpu_count()} CPUs; turn, load, reads | ms of a statement: median / p90 / p99 /"
-        " slowest | db_ms per statement of a request: the same | slowest request (over 100 ms/requests)",
+        " slowest | db_ms per statement of a request: the same | slowest request (over the maximum/requests)",
         *table,
         *(f"WRONG: {text}" for text in wrong),
     ]

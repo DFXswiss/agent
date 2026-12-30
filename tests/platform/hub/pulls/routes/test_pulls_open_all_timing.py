@@ -408,7 +408,7 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
-def test_every_request_of_every_open_pull_request_stays_below_100_ms(
+def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

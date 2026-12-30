@@ -1101,7 +1101,7 @@ def test_a_slow_statement_writes_one_line(
     with timing.attributed("test.slow"):
         with hub_pool.connection() as connection:
             connection.execute("SELECT pg_sleep(0.52), %s::text", (SECRET,))
-        timing.statement_done("SELECT timing_at_budget", timing.BUDGET_SECONDS)
+        timing.statement_done("SELECT timing_at_budget", maximum.DEFAULT_SECONDS)
         timing.statement_done("SELECT timing_under_budget", 0.0)
     slow = [record for record in lines.records if record.getMessage().startswith("hub.statement ")]
     mine = [record for record in slow if record.getMessage().endswith('sql="SELECT pg_sleep(?), %s::text"')]

@@ -507,7 +507,7 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
 
 
 def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Scene) -> None:
-    """All the rows the run may enter in one VM; a statement over 100 ms fails every hub test."""
+    """All the rows the run may enter in one VM; a statement over its maximum fails every hub test."""
     names = [f"run {number}" for number in range(rules.MAX_ROWS)]
     scene.github.develop(files(**dict.fromkeys(names, "pass")))
     run = scene.run(*(result(name, "pass", "pass") for name in names))

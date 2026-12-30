@@ -427,7 +427,7 @@ its build, due."""
 
 
 @pytest.mark.timing
-def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_100_ms(
+def test_the_hubs_merge_of_an_owners_pull_requests_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     task, session = ops.session()

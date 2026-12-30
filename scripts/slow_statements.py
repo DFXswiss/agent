@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 
 TEXT = r'"(?:[^"\\]|\\.)*"'
 HUB = re.compile(
@@ -180,7 +180,7 @@ def server_ms(slow: Slow, logged: Iterable[Logged]) -> float | None:
 
 
 def compare(slow: Sequence[Slow], logged: Sequence[Logged]) -> list[str]:
-    budget = timing.BUDGET_SECONDS * 1000
+    budget = maximum.DEFAULT_MS
     lines: list[str] = []
     counts = dict.fromkeys(("over", "between", "under", "n/a"), 0)
     for entry in sorted(slow, key=lambda one: (one.ended is None, one.ended or 0.0)):

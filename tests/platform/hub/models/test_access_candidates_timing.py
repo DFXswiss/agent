@@ -23,25 +23,19 @@ right after such a restart before the job has run, when the decision checks ever
 client measures it at the maximum or more (`BOUND`): strict, every single request, no retry, no percentile. A
 listed call and state is a known violation: it is measured in every run like the others, its figures and its count over
 the bound are printed (`E-87 known violation ...`), and it decides no verdict. With the prepared candidate lists of
-#1963 (ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
-`subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
-every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
-234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a
-restart were still over the bound (the inventory entries hold the figures), so the rows list both calls in those two
-states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
-`docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
-still judges it).
+#1963 (ADR-1963) the decision reads no signature and verifies no log for a row that holds.
 
-These rows repair nothing: they record an open priority 1 defect, not solved, listed by the owner's
-decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed
-as measured, recorded known violations and stay an open priority 1 defect with its own follow-up; never call them
-solved and raise no limit"). Its follow-up is #1963 (option C: the candidate lists prepared in the background,
-ADR-1191 section 4), which repairs them partially.
-Each row names the inventory entry of its call and evidence of a run that
-showed the call over 100 ms in that state (`<date>, <head>, <k> of <n> <state> ...`), and that entry's text holds the
-evidence word for word: `tests/platform/test_access_candidates_known_over.py` (a light consistency test) fails on a
-row without it, and this test runs the same check on its rows as the process holds them (`known_rows_hold`). Removing
-a row is a person's change after a re-measurement; adding one needs its entry and evidence in the inventory first.
+The list is empty since the owner's order of 2026-12-30, which gave every endpoint its own maximum: the five calls and
+states it named were recorded over the former bound of 100 ms, the slowest with 162.9 ms, and each is within the maximum
+of its endpoint. So every call and state decides the verdict. The figures stay in the inventory
+(`docs/platform/hub-call-inventory.md`: `POST /v1/tasks` as V7, `POST /v1/device/operations` with `subagent.request` as
+V33).
+
+A row names the inventory entry of its call and evidence of a run that showed the call over the maximum in that state
+(`<date>, <head>, <k> of <n> <state> ... slowest <ms> ms`), and that entry's text holds the evidence word for word:
+`tests/platform/test_access_candidates_known_over.py` (a light consistency test) fails on a row without it, and this
+test runs the same check on its rows as the process holds them (`known_rows_hold`). A row records an open priority 1
+defect and repairs nothing; adding one needs its entry and evidence in the inventory first.
 
 This file needs the release statement of #1930: without it the statement alone takes 65-130 ms here after the seed's
 `VACUUM (ANALYZE)` (JIT compiling). The volume is an estimate (#1930 names "a few dozen" released subscriptions in
@@ -106,46 +100,18 @@ entry `Vn.md` the inventory gives each (`docs/platform/hub-call-inventory/`)."""
 
 @dataclass(frozen=True)
 class Known:
-    """A known violation of this test (module docstring, "The verdict"): an open priority 1 defect, not solved, whose
-    follow-up is #1963."""
+    """A known violation of this test (module docstring, "The verdict"): an open priority 1 defect, not solved."""
 
     entry: str
     """Its entry in the inventory, the same as its call's in `CALLS`."""
     evidence: str
-    """A run that showed the call over 100 ms in the row's state: `<date>, <head>, <k> of <n> <state> ...`, word for
-    word in the text of the entry."""
+    """A run that showed the call over the maximum in the row's state: `<date>, <head>, <k> of <n> <state> ... slowest
+    <ms> ms`, word for word in the text of the entry."""
 
 
-KNOWN_OVER: dict[tuple[str, str], Known] = {
-    ("POST /v1/tasks", "warm"): Known(
-        "V7",
-        "2026-12-22, 067193a, 3 of 120 warm (the hub or the client at 100 ms or more, three runs of both items;"
-        " slowest 153.7 ms)",
-    ),
-    ("POST /v1/tasks", "after a restart and the job"): Known(
-        "V7",
-        "2026-12-22, 067193a, 4 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
-        " runs of both items; slowest 162.9 ms)",
-    ),
-    ("POST /v1/tasks", "after a restart before the job"): Known(
-        "V7",
-        "2026-12-24, d8db758, 6 of 6 after a restart before the job (the hub or the client at 100 ms or more, one run"
-        " of both items; slowest 124.1 ms)",
-    ),
-    ("POST /v1/device/operations", "warm"): Known(
-        "V33",
-        "2026-12-22, 067193a, 2 of 120 warm (the hub or the client at 100 ms or more, three runs of both items;"
-        " slowest 138.4 ms)",
-    ),
-    ("POST /v1/device/operations", "after a restart and the job"): Known(
-        "V33",
-        "2026-12-22, 067193a, 1 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
-        " runs of both items; slowest 108.2 ms)",
-    ),
-}
-"""The calls and states of this test measured over 100 ms at 1,000 candidates, by the owner's decisions on #1942 of
-2026-12-21 and 2026-12-22 (module docstring): an open priority 1 defect, not solved; its follow-up is #1963 (option C).
-Checked by `tests/platform/test_access_candidates_known_over.py`."""
+KNOWN_OVER: dict[tuple[str, str], Known] = {}
+"""The calls and states of this test over the maximum of their endpoint at 1,000 candidates; none since 2026-12-30
+(module docstring). Checked by `tests/platform/test_access_candidates_known_over.py`."""
 SEEDED = ("hub.credential", "hub.subscription_use", "hub.subscription_quota", "hub.scope_epoch", "hub.org_member")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d+) ms=([0-9.]+)")
@@ -371,7 +337,7 @@ def verdict_of(figures: dict[tuple[str, str], list[tuple[float, float]]]) -> tup
                 )
             continue
         lines.append(
-            f"E-87 known violation {row.entry} (open priority 1 defect, not solved; follow-up #1963) {call}, {state}:"
+            f"E-87 known violation {row.entry} (open priority 1 defect, not solved) {call}, {state}:"
             f" {count} of {len(found)} at the maximum or more in this run, slowest {slowest:.1f} ms"
         )
     return lines, broken

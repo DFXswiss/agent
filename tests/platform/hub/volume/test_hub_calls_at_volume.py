@@ -198,7 +198,6 @@ REPORT_VARIABLE = "AGENT_HUB_VOLUME_REPORT"
 """Names a file for the run's JSON document (for a workflow to keep as an artifact); unset: printed only."""
 PROFILED = 6
 """Statement shapes the report names for the slowest warm request of each call."""
-BOUND = timing.BUDGET_SECONDS
 NOT_CONTRACT = {"contract": False}
 V2_COPY = 100
 """The copy (by its number in the scene, `scene.SPECIAL`) whose live session is V2's own object: a copy of another

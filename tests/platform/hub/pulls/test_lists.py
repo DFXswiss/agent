@@ -17,6 +17,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
@@ -718,7 +719,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
 
 @pytest.mark.timing
 @pytest.mark.parametrize("size", [30, lists.MAX_ENTRY_BYTES])
-def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
+def test_every_statement_of_a_list_stays_below_the_maximum(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
     lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
     name and one that removes all but one; with names of today's length and with the longest ones the hub takes. Each
@@ -787,4 +788,4 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
     print("the slowest statement in ms:", round(max(taken) * 1000, 1), "of", len(taken))
     gone = len(files) * (4 * lists.MAX_ROWS - 1)
     assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (gone,)
-    assert max(taken) < 0.100
+    assert max(taken) < maximum.DEFAULT_SECONDS

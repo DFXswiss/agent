@@ -7,24 +7,27 @@ keeps the rows of the volume test.
 - A row is `(call, state): Known(entry, evidence)`. Its entry is the call's entry in the timing test's `CALLS` and a
   violation entry `Vn.md` of the inventory (read by `tests/platform/hub_call_inventory.py`), and the route file of that
   method and route marks it `violation Vn` (`test_volume_known_over.row_problems`).
-- Its state is one of `STATES`, and its evidence is a run that showed the call over 100 ms in that state:
-  `<date>, <head>, <k> of <n> <state> ...`, k at least 1. The text of the entry (its file `Vn.md`, read by
+- Its state is one of `STATES`, and its evidence is a run that showed the call over the maximum in that state:
+  `<date>, <head>, <k> of <n> <state> ... slowest <ms> ms`, k at least 1 and the slowest figure over the maximum of the
+  call (`agent_hub.http.maximum`). The text of the entry (its file `Vn.md`, read by
   `tests/platform/hub_call_inventory.py`) holds the evidence word for word, so a row cannot be added without its entry
   and evidence in the inventory.
 - `KNOWN_OVER` is bound once, as a literal at module level, and never changed (`test_volume_known_over.changes`); the
   timing test also runs `row_problems` on its rows as the process holds them (`known_rows_hold`).
 
-The rows record an open priority 1 defect, not solved (the owner's decisions on #1942 of 2026-12-21 and 2026-12-22);
-its follow-up is #1963. Removing a row is a person's change after a re-measurement; this test only keeps the rows
-truthful. A light consistency test: it reads the files with `ast` and text only (no import of the hub, no database).
+A row records an open priority 1 defect, not solved. The list may be empty, as it is since the owner's order of
+2026-12-30 gave every endpoint its own maximum; this test only keeps the rows truthful. A light consistency test: it
+reads the files with `ast` and text only (of the hub it imports the maxima alone, no database).
 """
 
 from __future__ import annotations
 
 import ast
+import re
 
 import pytest
 
+from agent_hub.http import maximum
 from tests.platform import hub_call_inventory as inventory
 from tests.platform import test_volume_known_over as volume_check
 
@@ -96,7 +99,6 @@ def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its
     tree = ast.parse(TIMING_TEST.read_text(encoding="utf-8"))
     rows, table = known_over(tree), calls(tree)
     assert table, "CALLS is read"
-    assert rows, "KNOWN_OVER is read"
     listed = inventory.load()
     problems = [
         problem
@@ -104,6 +106,22 @@ def test_every_known_violation_is_a_recorded_violation_of_the_inventory_with_its
         for problem in row_problems(key, entry, evidence, table, listed)
     ]
     assert problems == []
+    figures = {key: slowest(evidence) for key, (_entry, evidence) in rows.items()}
+    assert {key: ms for key, ms in figures.items() if ms <= maximum.of_ms(key[0])} == {}
+
+
+def slowest(evidence: str) -> float:
+    """The slowest figure in ms the evidence names (`slowest 612.4 ms`), 0 when it names none."""
+    return max(map(float, re.findall(r"\bslowest ([0-9.]+) ms", evidence)), default=0.0)
+
+
+def test_the_reader_reads_the_rows_and_their_slowest_figure() -> None:
+    """The list may be empty, so the reader is shown on a row of its own."""
+    text = f"{SAMPLE_EVIDENCE[:-1]}; slowest 612.4 ms)"
+    tree = ast.parse(f'KNOWN_OVER = {{("POST /x", "warm"): Known("V1", {text!r})}}\n')
+    assert known_over(tree) == {("POST /x", "warm"): ("V1", text)}
+    assert slowest(text) == 612.4
+    assert slowest(SAMPLE_EVIDENCE) == 0.0
 
 
 def test_every_call_names_the_entry_its_route_has() -> None:
@@ -180,8 +198,7 @@ def test_a_row_without_a_run_over_is_refused() -> None:
 
 
 def test_the_readers_refuse_a_row_without_its_facts() -> None:
-    """The readers fail on a row that is no `Known(entry, evidence)` or whose key is no (call, state), and find the
-    rows of the real file."""
+    """The reader fails on a row that is no `Known(entry, evidence)` or whose key is no (call, state)."""
     for bad in (
         'KNOWN_OVER = {("POST /x", "warm"): "V1: some text"}\n',
         'KNOWN_OVER = {"POST /x": Known("V1", "e")}\n',
@@ -189,8 +206,6 @@ def test_the_readers_refuse_a_row_without_its_facts() -> None:
     ):
         with pytest.raises(AssertionError):
             known_over(ast.parse(bad))
-    rows = known_over(ast.parse(TIMING_TEST.read_text(encoding="utf-8")))
-    assert all(volume_check.EVIDENCE.match(evidence) for _entry, evidence in rows.values())
 
 
 def test_the_timing_test_reads_its_rows_from_this_check() -> None:

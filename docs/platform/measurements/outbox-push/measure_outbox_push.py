@@ -18,7 +18,7 @@ interpreter, the hard limit. The bursts come last, so the two others run as befo
 `BENCH_SWITCH_MS` names the interpreter's switch intervals to measure, in ms, for example `5,0.2`; without it the
 interval stays the one the process has. An interval may stand there twice (`5,0.2,0.2,5`); every turn is reported.
 
-The last lines name the summary, every statement of the hub over 100 ms, why the run is red, and the proof of what the
+The last lines name the summary, every statement of the hub over the maximum, why the run is red, and the proof of what the
 insert of the scope heads waits for (`outbox_push_waits.py`), read from the server's log that `BENCH_PG_LOG` names.
 """
 
@@ -45,7 +45,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_served_pool
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.outbox import process, routes
 from tests.platform.hub.conftest import HubDatabase, admin_params, real_decisions
 from tests.platform.hub.events.support import Json
@@ -175,7 +175,7 @@ class Watch:
             ended = time.perf_counter()
             done(query, seconds, **options)
             owner = timing.CURRENT.get()
-            if seconds > timing.BUDGET_SECONDS:
+            if seconds > maximum.DEFAULT_SECONDS:
                 fixed = options.get("fixed")
                 name = owner.name if owner is not None else timing.UNATTRIBUTED
                 shape = shaped(fixed.text if fixed is not None else timing.query_text(query))
@@ -383,11 +383,11 @@ def detail(push: Push, pushes: list[Push], server: dict[str, float]) -> list[str
 
 def reported(title: str, some: list[Push], met: int | None) -> list[str]:
     """The pushes of one case and kind, slowest first: the slowest in full, of a long case the others by their ms."""
-    over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
-    slow = sum(step.ms > timing.BUDGET_SECONDS * 1000 for push in some for step in push.steps)
+    over = sum(push.ms > maximum.DEFAULT_SECONDS * 1000 for push in some)
+    slow = sum(step.ms > maximum.DEFAULT_SECONDS * 1000 for push in some for step in push.steps)
     beside = "" if met is None else f", {met} of them beside a burst"
     whole, others = some[: 2 * ROUNDS], some[2 * ROUNDS :]
-    lines = [f"== {title}: {len(some)} pushes{beside}, {over} over 100 ms, {slow} statements over 100 ms"]
+    lines = [f"== {title}: {len(some)} pushes{beside}, {over} over the maximum, {slow} statements over the maximum"]
     lines += [row(push) for push in whole]
     if others:
         lines.append("the others, ms: " + " ".join(f"{push.ms:.1f}" for push in others))
@@ -441,7 +441,7 @@ def measured(
             title = f"{name}, {load}, {kind}"
             met = None if burst is None else sum(burst.met(push.begun, push.ended) for push in some)
             found.lines += reported(title, some, met)
-            over = sum(push.ms > timing.BUDGET_SECONDS * 1000 for push in some)
+            over = sum(push.ms > maximum.DEFAULT_SECONDS * 1000 for push in some)
             count = f"{over} of {len(some)}" + ("" if met is None else f", met {met}, {beside}")
             found.table.append(f"{turn} | {load} | {name}, {kind} | {some[0].ms:.1f} | {count}")
             if kind == "original":
@@ -589,13 +589,13 @@ def test_every_push_at_volume(
     over = [line for _ms, line in sorted(watch.over, reverse=True)]
     causes = [f"WRONG LOAD: {text}" for text in found.wrong]
     if over:
-        causes.append(f"{len(over)} statements of the hub took over 100 ms (tests/platform/statement_budget.py)")
+        causes.append(f"{len(over)} statements of the hub took over the maximum (tests/platform/statement_budget.py)")
     if timing.TIMINGS.failures:
         causes.append(f"the hub's timing failed {timing.TIMINGS.failures} times")
     last = [
-        "== summary: turn | load | case | slowest ms | pushes over 100 ms",
+        "== summary: turn | load | case | slowest ms | pushes over the maximum",
         *found.table,
-        f"== statements of the hub over 100 ms: {len(over)}",
+        f"== statements of the hub over the maximum: {len(over)}",
         *over,
         f"== invalid turns beside the bursts, not used: {len(found.invalid)}",
         *found.invalid,

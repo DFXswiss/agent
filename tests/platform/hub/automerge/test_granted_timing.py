@@ -182,7 +182,7 @@ def run_of(
 
 
 @pytest.mark.timing
-def test_the_statement_of_a_new_grant_stays_below_100_ms(
+def test_the_statement_of_a_new_grant_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     hub, wg = checkpoints.outbox.hub, str(checkpoints.scene.wg)

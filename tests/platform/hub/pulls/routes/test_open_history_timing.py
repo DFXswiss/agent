@@ -113,7 +113,7 @@ def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int, hubs: int 
 
 
 @pytest.mark.timing
-def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
+def test_the_history_and_every_statement_of_its_job_stay_within_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)

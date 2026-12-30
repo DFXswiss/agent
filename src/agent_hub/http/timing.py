@@ -82,8 +82,6 @@ from agent_hub.http import maximum
 
 LOGGER = "agent_hub.timing"
 LOG = logging.getLogger(LOGGER)
-BUDGET_SECONDS = maximum.DEFAULT_SECONDS
-"""The default maximum of a request and of a statement, for a reader that judges neither by its route."""
 DEFAULT_SLOW_SECONDS = 1.0
 SLOW_SECONDS = DEFAULT_SLOW_SECONDS
 """A request that took longer writes its line `hub.slow` (`configure`, `AGENT_HUB_SLOW_REQUEST_MS`)."""
