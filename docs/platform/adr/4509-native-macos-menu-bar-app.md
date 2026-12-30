@@ -49,7 +49,7 @@ Three things already stand between the platform and a person's computer:
 
 ### Figures the app computes
 
-E-101 and [CONTRIBUTING](../../../CONTRIBUTING.md) ("The frontend shows what the database holds") forbid a client to compute a shown figure, total, count, order or state.
+E-101 and CONTRIBUTING.md ("The frontend shows what the database holds") forbid a client to compute a shown figure, total, count, order or state.
 The app does so in these places, and each is a deviation until the owner decides:
 
 1. The outlook: "probably x to y % free this time tomorrow", its band in the chart and the warning derived from it (`Outlook.swift`).
