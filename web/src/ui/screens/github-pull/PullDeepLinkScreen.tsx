@@ -6,6 +6,8 @@
 // - The heading names the pull request (`owner/name#n` as the address spells it) with "Open on GitHub" (https only).
 // - "Merge by the hub" is the first card, one per workgroup that links it (`MergeSections`); what follows is shown with
 //   its first answer, so it does not jump.
+// - "Merge after Review 1" per organization that keeps the pull request: whether an admin released it or its task, by
+//   whom and when, with the admin's release and take-back (`merges/MergeAfter.tsx`, ADR-1153).
 // - Its links in every organization and workgroup the user reads (`core/pulls/deeplink.ts` `findPull`), newest first,
 //   each with its organization and workgroup (a link to that workgroup's pull requests) and the one row of a link
 //   (`PullRow`: the state - also merged or closed as the hub keeps it -, the conflict state, the linked task, the
@@ -75,6 +77,7 @@ import { ciStartOn, mergeRequestsOn } from '../../../core/work/features';
 import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PullMergeAfter } from '../../merges/MergeAfter';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import { PassedAll } from '../../personacts/PassedAll';
 import { PersonActs } from '../../personacts/PersonActs';
@@ -369,6 +372,8 @@ function Found({
       )}
       {/* the first card of the page, above everything else */}
       <MergeSections pull={pull} hits={hits}>
+        {/* whether an admin released the pull request or its task to merge after Review 1 (ADR-1153) */}
+        <PullMergeAfter pull={pull} found={found} />
         {hits.length > 0 && (
           // the design's card table of the links (the columns of the pull request lists, `PullHead`)
           <section className={CARD} aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.merge_release.json",
+  "title": "audit detail task.merge_release",
+  "description": "detail of audit rows with action task.merge_release: an admin released one task, so that every pull request of it merges after a clean Review 1, or took it back (target the task; ADR-1153, amendment of 2026-12-30; contracts/changes/MERGE-RELEASES.md): the value before and after, review1 or inherit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "before_merge_after": {
+      "type": "string",
+      "enum": [
+        "review1",
+        "inherit"
+      ]
+    },
+    "merge_after": {
+      "type": "string",
+      "enum": [
+        "review1",
+        "inherit"
+      ]
+    }
+  },
+  "required": [
+    "before_merge_after",
+    "merge_after"
+  ],
+  "additionalProperties": false
+}

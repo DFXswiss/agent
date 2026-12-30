@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-merge-release-put.request.json",
+  "title": "PUT /v1/tasks/{task}/merge-release request",
+  "description": "org:admin, never a session: 403 mode_needs_instruction. review1 releases, inherit takes back; an unchanged setting writes nothing.",
+  "type": "object",
+  "properties": {
+    "merge_after": {
+      "enum": [
+        "review1",
+        "inherit"
+      ]
+    }
+  },
+  "required": [
+    "merge_after"
+  ],
+  "additionalProperties": false
+}

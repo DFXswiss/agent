@@ -107,7 +107,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import heads, hubfacts, mergerules, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB
@@ -295,8 +295,8 @@ def _walk(where: LiteralString) -> LiteralString:
     `where` after the cursor (`after_*`), or of the pull requests a pass reads by name (`{pulls}`, `_named`), and their
     repository; what qualifies is asked of those keys alone (`ok`)."""
     return (
-        " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at FROM hub.core_pull p WHERE "
-        + where
+        " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at, p.release"
+        " FROM hub.core_pull p WHERE " + where
         + " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
         " ORDER BY p.repo_id, p.number LIMIT {window}) p JOIN hub.core_repo r ON r.id = p.repo_id"
     )
@@ -326,9 +326,9 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at,"
-    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR ((p.pulls = 'all' OR p.released) AND {_ORDERED})) AS mine FROM ("
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls,"
-    f" (mr.org_id IS NOT NULL AND {_OK}) AS ok"
+    f" {mergerules.RELEASED} AS released, ((mr.org_id IS NOT NULL OR {mergerules.RELEASED}) AND {_OK}) AS ok"
     + _walk(
         "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
         " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
@@ -337,9 +337,10 @@ _REVIEWED_ONCE = (
     " AND mr.base = p.base AND mr.merge_after = 'review1'" + _FINISHED_FACTS + ") p ORDER BY p.repo_id, p.number"
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
-and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
-but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
-is asked as above (`BY_ADMIN`; under a rule for `admins` a merge order does not stand in for it), of its window alone.
+and base or by an admin's release (`mergerules.RELEASED`; without either a key does not qualify): a clean Review 1 is
+enough, but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose
+they are is asked as above (`BY_ADMIN`; under a rule for `admins` alone a merge order does not stand in for it), of its
+window alone.
 Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
 window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
@@ -437,11 +438,14 @@ _UNLINKED_REVIEWED = (
     "SELECT p.repo_id, p.number, p.built_at, " + unlinked.WHOSE + " FROM ("
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    + _UNLINKED_FACTS
+    " LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    " AND mr.merge_after = 'review1'" + _UNLINKED_FACTS
     + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _UNLINKED_WINDOW
+    " AND (mr.org_id IS NOT NULL OR "
+    + mergerules.RELEASED
+    + ") AND r.unlisted_at IS NULL AND r.coordinated"
+    + _UNLINKED_WINDOW
 )
 """The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
 auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`), decided by

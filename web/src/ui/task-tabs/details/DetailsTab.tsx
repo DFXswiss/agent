@@ -12,7 +12,8 @@
 // shown once, in the head of the conversation), how the task is handled (`TaskHandling`, ADR-1012), its main session
 // with the subagents at work, for a task whose monitor exists the monitor block with pause and resume for writers
 // (`TaskMonitor`, ADR-940 P4), and what the agent is set to (combination, GitHub identity, rights profile, working
-// modes; `TaskAgentParts.tsx`); then the card "Labels" and the milestones the task belongs to as links
+// modes; `TaskAgentParts.tsx`); then the card "Merge after Review 1" with the admin's release of the task's pull requests
+// (`merges/MergeAfter.tsx`, ADR-1153), the card "Labels" and the milestones the task belongs to as links
 // (`TaskMilestones`, ADR-1049 section 9, while the hub has them on), and the card "To-dos" of the task's to-do list
 // (`TaskTodos`, pull-request-records.md, while the hub has `task_todos` on). The linked pull requests are the head's sub-line
 // and the tab "Pull requests" (rule E-61, ADR-642). Creation and last change are
@@ -35,6 +36,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { lastChange } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { TaskMergeAfter } from '../../merges/MergeAfter';
 import { TaskMilestones } from '../../milestones/TaskMilestones';
 import { TaskTodos } from '../../records/TaskTodos';
 import { knownPersonName } from '../../names/names';
@@ -257,6 +259,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
         monitor={<TaskMonitor row={row} writer={open} />}
         settings={<TaskAgentSettings row={row} writer={writer} directory={directory} />}
       />
+      {/* whether an admin released the task's pull requests to merge after Review 1 (ADR-1153) */}
+      <TaskMergeAfter row={row} />
       <TaskLabels row={row} writer={writer} />
       {/* the milestones the task belongs to, as links to their one place (ADR-1049 section 9) */}
       <TaskMilestones org={orgId} task={taskId} />

@@ -16,6 +16,11 @@
 - `GET /v1/orgs/{org}/merge-owners` (`org:member`) and `PUT /v1/orgs/{org}/merge-owners` (`org:admin`, never a session:
   `403 mode_needs_instruction`; the user's hosted orchestrator for its user): whose finished pull requests the hub
   merges at once (ADR-695, addendum of 2026-12-28, `owners`). A change sends the frame `pulls` after its commit.
+- `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` (`org:member`) and `PUT` of it (`org:admin`), and
+  `GET /v1/tasks/{task}/merge-release` (`task:read`) and `PUT` of it (`org:admin`), never a session:
+  `403 mode_needs_instruction`; the user's hosted orchestrator for its user: whether one pull request, or every pull
+  request of one task, merges after a clean Review 1 (ADR-1153, amendment of 2026-12-30, `mergereleases`). A change
+  sends the frame `pulls` after its commit.
 
 After the commit of a setting, the switch, a merge order, a rule or a person whose pull requests the hub merges at once
 the hub decides the waiting links and pull requests again at once (`hubdecide.again`), without waiting for a new build
@@ -33,9 +38,16 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import hubdecide, mergerules, orders, owners, store
+from agent_hub.automerge import hubdecide, mergereleases, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
-from agent_hub.automerge.models import LinkRequest, MergeOwnerRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
+from agent_hub.automerge.models import (
+    LinkRequest,
+    MergeOwnerRequest,
+    MergeReleaseRequest,
+    MergeRuleRequest,
+    OrderRequest,
+    ReleaseRequest,
+)
 from agent_hub.contexts import linkstates
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
@@ -46,6 +58,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
+from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -262,6 +275,104 @@ async def put_merge_owner(
         frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
         hubdecide.again(every=True)  # and what waited for the person's setting is decided again at once
     return answer
+
+
+def _pull_ref(owner: str, name: str, number: str) -> tuple[str, int]:
+    """The pull request a path names, as the pull request routes read it; anything else names nothing."""
+    if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
+        raise HubError("not_found")
+    if int(number) > NUMBER_MAX:
+        raise HubError("not_found")
+    return f"{owner}/{name}".lower(), int(number)
+
+
+def _released(org: UUID) -> None:
+    """After the commit of a changed release: what the pages say of a waiting merge changed, and what waited for
+    Review 2 is decided again at once."""
+    frames.send([org])
+    hubdecide.again(every=True)
+
+
+def _pull_release(context: HubContext, user: UUID, org: UUID, ref: tuple[str, int]) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return mergereleases.pull(connection, org, user, ref)
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+    auth="browser",
+    right="org:member",
+    read_resource="org.pull_merge_release",
+)
+async def get_pull_merge_release(  # noqa: PLR0917 - the path names a pull request
+    context: Context, principal: CurrentPrincipal, org: str, owner: str, name: str, number: str
+) -> dict[str, Any]:
+    ref, user = _pull_ref(owner, name, number), cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_pull_release, context, user, path_id(org), ref)
+
+
+def _put_pull_release(
+    context: HubContext, principal: Principal, org: UUID, ref: tuple[str, int], wanted: str
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # a session never releases a pull request
+        changed = mergereleases.put_pull(connection, org, user, ref, wanted, context.clock())
+        answer = mergereleases.pull(connection, org, user, ref)
+    if changed:
+        _released(org)
+    return answer
+
+
+@router.put("/v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release", auth="browser", right="org:admin")
+async def put_pull_merge_release(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    owner: str,
+    name: str,
+    number: str,
+    body: MergeReleaseRequest,
+) -> dict[str, Any]:
+    ref = _pull_ref(owner, name, number)
+    return await asyncio.to_thread(_put_pull_release, context, principal, path_id(org), ref, body.merge_after)
+
+
+def _task_release(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.TASK_READ, wg_id=mergereleases.scope(connection, task)[1])
+        return mergereleases.task_answer(connection, task)
+
+
+@router.get("/v1/tasks/{task}/merge-release", auth="browser", right="task:read", read_resource="task.merge_release")
+async def get_task_merge_release(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_task_release, context, cast(UUID, principal.principal_id), path_id(task))
+
+
+def _put_task_release(context: HubContext, principal: Principal, task: UUID, wanted: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    with context.pool.connection() as connection, connection.transaction():
+        org, wg = mergereleases.scope(connection, task)
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)  # a stranger never learns that it exists
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # a session never releases a task, its own included
+        changed = mergereleases.put_task(connection, (org, wg), user, task, wanted, context.clock())
+        answer = mergereleases.task_answer(connection, task)
+    if changed:
+        _released(org)
+    return answer
+
+
+@router.put("/v1/tasks/{task}/merge-release", auth="browser", right="org:admin")
+async def put_task_merge_release(
+    context: Context, principal: CurrentPrincipal, task: str, body: MergeReleaseRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_put_task_release, context, principal, path_id(task), body.merge_after)
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right=("wg:write", "org:admin"))

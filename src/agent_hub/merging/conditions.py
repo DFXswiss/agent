@@ -5,8 +5,9 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks, the organization's freeze and the job or
-  wait of the coordinator that leads it for a task of the workgroup; no row,
+  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks, the organization's freeze, the job or
+  wait of the coordinator that leads it for a task of the workgroup and an admin's release that lets Review 2 follow
+  the merge (`agent_hub.automerge.mergereleases`); no row,
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
@@ -28,7 +29,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, review_columns
+from agent_hub.automerge import check_details, hubfacts, ignores, mergereleases, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -80,8 +81,8 @@ PULL = (
     " SELECT tm.driver_state -> 'others' -> (r.full_name || '#' || p.number)) k"
     " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
     " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
-    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1)"
-    " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
+    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
+    " " + mergereleases.STANDING + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -267,6 +268,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         base_busy=bool(busy),
         attempt=None if newest[0] is None else tree.Attempt(*newest),
         driver=None if pull[28] is None else tree.Driver(**pull[28]),
+        release=mergereleases.shown(pull[29]),
     )
 
 

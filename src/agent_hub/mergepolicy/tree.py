@@ -386,6 +386,9 @@ class Source:
     attempt: Attempt | None = None
     driver: Driver | None = None
     """None while the hub does not lead the pull request at its current head for a task of the workgroup."""
+    release: Mapping[str, str] | None = None
+    """The admin's release that holds now, `{level, set_by, set_at}` (`agent_hub.automerge.mergereleases.shown`); None
+    without one: then the setting of the repository and base says when Review 2 follows."""
 
 
 # ---------------------------------------------------------------------------------------------- the stored outcomes
@@ -488,6 +491,7 @@ FOUND: frozenset[str] = frozenset(
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
         "text_ok", "text_broken",
         "review_clean", "review_blocked", "review_missing", "review_follows", "review_found",
+        "review_released_pull", "review_released_task",
         "reviews_not_asked", "no_blockers", "blockers", "blockers_after",
         "harm_build", "harm_regression", "harm_security", "harm_data", "harm_money", "harm_rule", "harm_false_rule",
         "verdict_ok", "verdict_by_reviews", "verdict_failed", "verdict_pending", "verdict_missing",
@@ -636,7 +640,12 @@ class Tree:
         given = self.rule(f"review{run}", "review_clean", "review_missing", words=words, link=link)
         if given.state == NOT_NEEDED:  # it follows the merge (`Conditions.review2_after`)
             blocked = given.found == "review_blocked"
-            given = replace(given, found="review_found" if blocked else "review_follows")
+            release = self.source.release
+            if blocked or release is None:
+                given = replace(given, found="review_found" if blocked else "review_follows")
+            else:  # an admin's release is why, with who set it and when
+                named = {"by": release["set_by"], "at": release["set_at"]}
+                given = replace(given, found=f"review_released_{release['level']}", values=named)
         found = [given]
         if "merge_blockers" in self.rules or "review1" not in self.rules:  # not while its switch leaves the rule out
             found.append(self.blockers(run))

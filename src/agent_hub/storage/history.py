@@ -407,6 +407,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
+        "core_pull_merge_release": (Kept(ORG, ("repo_id", "number")),),
+        "task_merge_release": (Kept(ORG, ("task_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)

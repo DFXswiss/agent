@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["org_id", "uuid"],
+    ["released", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a core pull request an admin released to merge after a clean Review 1 (ADR-1153, amendment of 2026-12-30,",
+      "migration 20261230180001_merge_release); `released` false is taken back, the row is never deleted (E-66)"
+    ]
+  }
+}

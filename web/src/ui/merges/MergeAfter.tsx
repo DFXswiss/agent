@@ -1,0 +1,260 @@
+// "Merge after Review 1" of one pull request (`PullMergeAfter`, its page) and of one task (`TaskMergeAfter`, the tab
+// "Details"): whether an admin released it, so that the hub merges after a clean Review 1 and Review 2 follows the merge
+// (ADR-1153, amendment of 2026-12-30; `core/merges/mergeAfter.ts`).
+//
+// - One line says what holds now, as the hub answers it, and below it who released it and when. On a pull request the
+//   line also names the release of its task and the organization's setting, which hold where the pull request has no
+//   release of its own.
+// - An admin of the organization releases or takes back with one button; everybody else only reads. The hub decides who
+//   may, and a refusal is said in words with its code.
+// - A pull request that takes no release (into `staging` or `main`) and one the hub does not keep have no card.
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { meOrgs } from '../../core/account/session';
+import {
+  loadPullRelease,
+  loadTaskRelease,
+  type PullRelease,
+  type Release,
+  savePullRelease,
+  saveTaskRelease,
+  type SetBy,
+} from '../../core/merges/mergeAfter';
+import { HubError } from '../../core/net/signedFetch';
+import type { PullRef } from '../../core/pulls/address';
+import type { DeepLinkFound } from '../../core/pulls/deeplink';
+import { requestErrorCode } from '../../core/requests/client';
+import type { TaskRow } from '../../core/store/slices/tasks';
+import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { Info, InfoRow } from '../calm/Info';
+import { StateLabel } from '../calm/StateLabel';
+import { TimeLabel } from '../calm/TimeLabel';
+import { useStore } from '../hooks/useStore';
+import { useI18n } from '../i18n';
+import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
+import { useDirectory, useOrgView } from '../screens/tasks/hooks';
+import { useAppEnv } from '../shell/context';
+import { Again, ChangeFailed, PersonName, useChange } from './parts';
+import '../../core/i18n/lazy/merge';
+import '../../core/i18n/lazy/pulls';
+
+const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+
+type Load<T> =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'hidden' }
+  | { readonly kind: 'ready'; readonly value: T }
+  | { readonly kind: 'failed'; readonly code: string };
+
+/** The answer of `read`, hidden for what the hub does not keep, with "read again" and the answer of a change. */
+function useRelease<T>(read: () => Promise<T>) {
+  const [load, setLoad] = useState<Load<T>>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    read().then(
+      (value) => live && setLoad({ kind: 'ready', value }),
+      (caught: unknown) => {
+        if (!live) return;
+        const none = caught instanceof HubError && caught.code === 'not_found';
+        setLoad(none ? { kind: 'hidden' } : { kind: 'failed', code: requestErrorCode(caught) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [read, attempt]);
+  const again = useCallback(() => setAttempt((value) => value + 1), []);
+  const keep = useCallback((value: T) => setLoad({ kind: 'ready', value }), []);
+  return { load, again, keep };
+}
+
+/** Whether the person is an admin of the organization by its verified log. */
+function useAdmin(org: string): boolean {
+  const { state, userId } = useOrgView(org);
+  return state !== null && userId !== null && state.isAdmin(userId);
+}
+
+/** Who released it and when. */
+function By({ org, set }: { readonly org: string; readonly set: SetBy }) {
+  const { t } = useI18n();
+  return (
+    <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm text-gray-600" data-testid="merge.after.by">
+      {t('merge.after.by')}
+      <PersonName org={org} id={set.by} testId="merge.after.person" />
+      <TimeLabel at={Date.parse(set.at)} testId="merge.after.at" />
+    </p>
+  );
+}
+
+/** The card's frame: its title, the line of what holds, who set it and the admin's button. */
+function AfterCard({
+  title,
+  beside,
+  info,
+  line,
+  by,
+  children,
+}: {
+  readonly title: string;
+  readonly beside?: string | null;
+  readonly info: string;
+  readonly line: { readonly key: string; readonly holds: boolean } | null;
+  readonly by?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const heading = useId();
+  return (
+    <section className={CARD_SECTION} aria-labelledby={heading} data-testid="merge.after">
+      <InfoRow
+        info={
+          <Info topic={title} testId="merge.after.info">
+            {info}
+          </Info>
+        }
+      >
+        <h2 id={heading} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
+          {title}
+          {beside != null && (
+            <span className="min-w-0 text-xs font-normal tracking-normal text-gray-500" data-testid="merge.after.org">
+              {beside}
+            </span>
+          )}
+        </h2>
+      </InfoRow>
+      {line !== null && (
+        <StateLabel
+          label={t(`merge.after.line.${line.key}`)}
+          ring={line.holds ? 'ok' : 'wait'}
+          wrap
+          code={line.key}
+          testId="merge.after.line"
+        />
+      )}
+      {by}
+      {children}
+    </section>
+  );
+}
+
+/** "Release" or "Take back" for an admin, with the failure of the change. */
+function Change<T extends Release>({
+  value,
+  save,
+  onSaved,
+}: {
+  readonly value: T;
+  readonly save: (released: boolean) => Promise<T>;
+  readonly onSaved: (value: T) => void;
+}) {
+  const { t } = useI18n();
+  const { busy, failed, act } = useChange();
+  return (
+    <>
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={busy}
+        onClick={() => void act(() => save(!value.released), onSaved)}
+        data-testid={value.released ? 'merge.after.take_back' : 'merge.after.release'}
+      >
+        {t(value.released ? 'merge.after.take_back' : 'merge.after.release')}
+      </button>
+      {failed !== null && <ChangeFailed failure={failed} testId="merge.after.failed" />}
+    </>
+  );
+}
+
+/** The failed first read, with "Try again". */
+function Failed({ code, again }: { readonly code: string; readonly again: () => void }) {
+  const { t } = useI18n();
+  return (
+    <p role="alert" className="m-0 text-sm text-red-800" data-testid="merge.after.unread" data-code={code}>
+      {t('merge.after.unread')} <Again onClick={again} testId="merge.after.retry" />
+    </p>
+  );
+}
+
+/** The card of each organization of the user that keeps the pull request, those that link or name it first. */
+export function PullMergeAfter({ pull, found }: { readonly pull: PullRef; readonly found: DeepLinkFound }) {
+  const { app } = useAppEnv();
+  const profile = useStore((state) => state.me.profile, app.store);
+  const { hits, tasks } = found;
+  const named = useMemo(() => new Set([...hits, ...tasks].map((item) => item.org)), [hits, tasks]);
+  const orgs = useMemo(() => [...new Set([...named, ...meOrgs(profile).map((me) => me.org_id)])], [named, profile]);
+  return (
+    <>
+      {orgs.map((org) => (
+        <PullCard key={org} org={org} pull={pull} named={named.has(org)} several={orgs.length > 1} />
+      ))}
+    </>
+  );
+}
+
+function PullCard({
+  org,
+  pull,
+  named,
+  several,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  /** The organization links or names the pull request: only then a failed read says so. */
+  readonly named: boolean;
+  readonly several: boolean;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const directory = useDirectory(org, true);
+  const admin = useAdmin(org);
+  const { repo, number } = pull;
+  const read = useCallback(() => loadPullRelease(app.tasks, org, repo, number), [app, org, repo, number]);
+  const { load, again, keep } = useRelease<PullRelease>(read);
+  if (load.kind === 'loading' || load.kind === 'hidden' || (load.kind === 'failed' && !named)) return null;
+  const value = load.kind === 'ready' ? load.value : null;
+  if (value !== null && !value.releasable && !value.released) return null;
+  const set = value === null ? null : value.level === 'pull' ? value.set : value.level === 'task' ? value.task : null;
+  return (
+    <AfterCard
+      title={t('merge.after.title')}
+      beside={several ? (directory.orgName ?? t('pulls.deeplink.org.unnamed')) : null}
+      info={t('merge.after.pull.info')}
+      line={value === null ? null : { key: value.level ?? 'both', holds: value.level !== null }}
+      by={set !== null && <By org={org} set={set} />}
+    >
+      {load.kind === 'failed' && <Failed code={load.code} again={again} />}
+      {value !== null && admin && (
+        <Change
+          value={value}
+          save={(released) => savePullRelease(app.tasks, org, repo, number, released)}
+          onSaved={keep}
+        />
+      )}
+    </AfterCard>
+  );
+}
+
+/** The card of the task (module comment). */
+export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const { task_id: task, org_id: org } = row;
+  const admin = useAdmin(org);
+  const read = useCallback(() => loadTaskRelease(app.tasks, task), [app, task]);
+  const { load, again, keep } = useRelease<Release>(read);
+  if (load.kind === 'loading' || load.kind === 'hidden') return null;
+  const value = load.kind === 'ready' ? load.value : null;
+  return (
+    <AfterCard
+      title={t('merge.after.title')}
+      info={t('merge.after.task.info')}
+      line={value === null ? null : { key: value.released ? 'released' : 'inherit', holds: value.released }}
+      by={value !== null && value.released && value.set !== null && <By org={org} set={value.set} />}
+    >
+      {load.kind === 'failed' && <Failed code={load.code} again={again} />}
+      {value !== null && admin && (
+        <Change value={value} save={(released) => saveTaskRelease(app.tasks, task, released)} onSaved={keep} />
+      )}
+    </AfterCard>
+  );
+}

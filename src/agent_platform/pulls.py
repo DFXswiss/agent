@@ -68,6 +68,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
   fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
   organization of its links (`autofix.read`, `autofix.put`).
+- `pr show` of a pull request whose end the hub's link does not name also reads whether it merges after Review 1 and by
+  whose release (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -82,7 +84,7 @@ from collections.abc import Iterator
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import autofix, involvement, tasks, tickets, weblinks
+from agent_platform import autofix, involvement, mergeafter, tasks, tickets, weblinks
 from agent_platform.account import Account, KeyRing, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -933,11 +935,17 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     _ended(shown)
     if shown["merge_state"] is None:
         # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
-        shown.update(_shown_state(Hub(account), _state_orgs(account, found, links, wg), name, number))
+        hub, orgs = Hub(account), _state_orgs(account, found, links, wg)
+        shown.update(_shown_state(hub, orgs, name, number))
+        keeper = next((org for org in orgs if name.lower() in hub.repos(org)), None)
+        released = mergeafter.shown(account, keeper, name, number)
+    else:
+        released = mergeafter.shown(account, None, name, number)
     fields = ("pull", "merge_state", "state_source", "state_current", "status_error", "hub", "state_line")
     return {
         **result,
         **{key: shown[key] for key in fields},
+        **released,
         "watch": kept,
         "fixable": fixable(shown["pull"]),
         **({"fresh": FRESH_NOTE} if fresh else {}),

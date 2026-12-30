@@ -569,7 +569,8 @@ def ready_remedy(ref: str) -> dict[str, Any]:
         "missing": "ready",
         "steps": [
             {
-                "who": "the pull request's task takes it out of draft once both reviews name its head (ADR-1905)",
+                "who": "the pull request's task takes it out of draft once both reviews name its head, or Review 1 alone"
+                " where Review 2 follows the merge (ADR-1905, ADR-1153)",
                 "command": f"agent-platform pr ready {ref}",
             }
         ],
@@ -581,7 +582,8 @@ READY_TEXT = (
     " {head}. First read the pull request (github.get_pull_request): when its head is no longer {head} or it is no"
     " longer a draft, change nothing and answer that. Otherwise request github.update_pull_request with repo {repo},"
     " number {number} and draft false. The platform grants it only with Review 1 and a clean Review 2 of exactly the"
-    " current head and no person's draft hold (ADR-1298); if it refuses, change nothing else and answer the refusal and"
+    " current head, or a clean Review 1 alone where Review 2 follows the merge (ADR-1153), and no person's draft hold"
+    " (ADR-1298); if it refuses, change nothing else and answer the refusal and"
     " its reason. Then answer whether the pull request is ready, and stop. This order asks for no merge: do not request"
     " github.merge for it; a merge needs its own authorized instruction, and your task's own instructions stay binding."
 )
@@ -691,7 +693,8 @@ def register(tree: Tree) -> None:
         "ready",
         _ready,
         "hand a finished draft to its task's session to take it out of draft (ADR-1905); the platform's Ready rule"
-        " grants it only with both reviews of exactly the head and no person's draft hold",
+        " grants it only with both reviews of exactly the head, or Review 1 alone where Review 2 follows the merge, and"
+        " no person's draft hold",
         writes=True,
         example="agent-platform pr ready <owner>/<name>#<n>",
         words="bereit ready entwurf draft aus dem entwurf nehmen leave draft handoff",

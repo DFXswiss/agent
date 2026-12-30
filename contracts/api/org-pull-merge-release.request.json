@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-merge-release.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release request",
+  "description": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release carries no body (ADR-1153, amendment of 2026-12-30).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
