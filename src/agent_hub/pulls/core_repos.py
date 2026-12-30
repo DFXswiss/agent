@@ -31,7 +31,7 @@ REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
 """`owner/name` as GitHub allows them (an owner of at most 39 characters)."""
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
-MAX_NAME_CHARS = 200
+MAX_SUITE_CHARS = 200
 _ENTRY_KEYS = frozenset({"repo", "alias", "branches", "when"})
 REACHED = "reached"
 """The one value of `when`."""
@@ -76,8 +76,8 @@ def _names(value: object, what: str, where: str, pattern: re.Pattern[str]) -> tu
             raise CoreReposInvalid(f"{where}: every entry of {what} is a non-empty string without surrounding spaces")
         if pattern.fullmatch(item) is None:
             raise CoreReposInvalid(f"{where}: {item!r} is no valid entry of {what}")
-        if len(item) > MAX_NAME_CHARS:
-            raise CoreReposInvalid(f"{where}: an entry of {what} is longer than {MAX_NAME_CHARS} characters")
+        if len(item) > MAX_SUITE_CHARS:
+            raise CoreReposInvalid(f"{where}: an entry of {what} is longer than {MAX_SUITE_CHARS} characters")
         if item in names:
             raise CoreReposInvalid(f"{where}: {item!r} is named twice in {what}")
         names.append(item)
