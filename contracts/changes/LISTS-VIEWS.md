@@ -21,7 +21,7 @@ A request without the new parameters gets exactly the answer of before.
 - Each of them asks for a page: `next_before` is there, and `limit` is 50 without one.
 - A cursor belongs to its order, search and filter; with any other it is `400 request_invalid` at `/before`.
 - A malformed value is `400 request_invalid` at the name of the parameter.
-- With `q` or `outcome` a page reads at most 250 rows below its cursor, for no index knows a part of a text.
+- With `q` or `outcome` a page reads at most 250 rows behind its cursor, for no index knows a part of a text.
   So a page may hold fewer rows than `limit`, even none, and `next_before` null alone is the end, as for the audit of a target.
 - With `q` or `outcome` the `total` is counted in the statement of the page, as for every search of the hub, and named only when it is right: on the first page, when the whole list has fewer than 250 rows.
   Every other page of a search names none, and a client concludes nothing from that.
