@@ -98,6 +98,24 @@ final class CourseTests: XCTestCase {
         XCTAssertEqual(course.usage?.prepared, false)
     }
 
+    func testHoursOfTheChartKeepTheOrderOfTheProvidersAndStayInItsTime() throws {
+        var course = try answer(historyJSON).course()
+        let start = try XCTUnwrap(HubTime.parse("2026-03-29T22:00:00Z"))
+        let end = start.addingTimeInterval(5400)
+        XCTAssertNil(course.tokensPerHour(providers: ["one"], from: start, now: end))
+        course.usage = try answer(hoursJSON).usage()
+        let parts = try XCTUnwrap(course.tokensPerHour(providers: ["two", "one"], from: start, now: end))
+        let next = start.addingTimeInterval(3600)
+        XCTAssertEqual(parts, [.init(hour: start, provider: "two", tokens: 50),
+                               .init(hour: start, provider: "one", tokens: 300),
+                               .init(hour: next, provider: "two", tokens: 15)])
+        XCTAssertEqual(course.tokensPerHour(providers: ["one"], from: .distantPast, now: start)?.map(\.tokens), [100, 300])
+        XCTAssertNil(course.tokensPerHour(providers: ["three"], from: start, now: end))
+        XCTAssertEqual(Course.parts(parts, at: next.addingTimeInterval(-1)).map(\.tokens), [50, 300])
+        XCTAssertEqual(Course.parts(parts, at: next).map(\.tokens), [15])
+        XCTAssertEqual(Course.parts(parts, at: start.addingTimeInterval(-1)), [])
+    }
+
     func testBothOrdersRepeatEncodedQueriesAcrossTheSummerTimeChange() async throws {
         let now = try XCTUnwrap(HubTime.parse("2026-03-30T00:00:00Z"))
         let script = CourseScript()

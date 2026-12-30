@@ -70,6 +70,10 @@ class Mac:
 
     @property
     def app(self) -> Path:
+        return self.home / "Applications" / "DFX Agent.app"
+
+    @property
+    def former(self) -> Path:
         return self.home / "Applications" / "DFX Agent Menu.app"
 
     @property
@@ -86,7 +90,8 @@ def test_install_builds_signs_places_and_opens_the_app(mac: Mac) -> None:
     assert mac.run("install") == 0
     contents = mac.app / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
-    assert (info["CFBundleIdentifier"], info["CFBundleName"]) == ("swiss.dfx.agent.menu", "DFX Agent Menu")
+    assert (info["CFBundleIdentifier"], info["CFBundleName"]) == ("swiss.dfx.agent.menu", "DFX Agent")
+    assert info["CFBundleDisplayName"] == "DFX Agent"
     assert (info["LSUIElement"], info["LSMinimumSystemVersion"]) == (True, "15.0")
     assert info["CFBundleLocalizations"] == ["en", "de"]
     assert (contents / "MacOS" / info["CFBundleExecutable"]).read_bytes() == b"program"
@@ -218,7 +223,63 @@ def test_uninstall_ends_the_app_and_removes_it_with_its_settings(mac: Mac) -> No
     assert mac.programs == [TOOL.PKILL, TOOL.DEFAULTS]
     assert mac.calls[1] == [TOOL.DEFAULTS, "delete", "swiss.dfx.agent.menu"]
     assert mac.run("uninstall") == 0
-    assert mac.said[-1] == "DFX Agent Menu is not installed."
+    assert mac.said[-1] == "DFX Agent is not installed."
+
+
+OURS = _bundle(plistlib.dumps({"CFBundleIdentifier": "swiss.dfx.agent.menu"}))
+
+
+def test_an_install_removes_the_app_under_its_former_name(mac: Mac) -> None:
+    OURS(mac.former)
+    assert mac.run("install") == 0
+    assert (mac.app.is_dir(), mac.former.exists()) == (True, False)
+    assert mac.programs == [TOOL.XCODE_SELECT, TOOL.SWIFT, TOOL.CODESIGN, TOOL.PKILL, TOOL.OPEN]
+    assert f"Removed {mac.former}, the app under its former name." in mac.said
+    assert TOOL.DEFAULTS not in mac.programs  # the settings belong to the identifier, which stays
+
+
+def test_a_failed_build_keeps_the_app_under_its_former_name(mac: Mac) -> None:
+    OURS(mac.former)
+    mac.failing = {TOOL.SWIFT}
+    assert mac.run("install") == 1
+    assert mac.former.is_dir()
+
+
+def _link_to_ours(app: Path) -> None:
+    OURS(app.parent / "elsewhere")
+    app.symlink_to("elsewhere")
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [
+        _link_to_ours,
+        _file,
+        _bundle(plistlib.dumps({"CFBundleIdentifier": "swiss.dfx.agent.menu.other"})),
+        _bundle(b"no plist"),
+    ],
+    ids=["link", "file", "other-app", "no-plist"],
+)
+def test_another_app_under_the_former_name_stays_and_stops_nothing(mac: Mac, foreign: Callable[[Path], None]) -> None:
+    mac.former.parent.mkdir(parents=True)
+    foreign(mac.former)
+    before = sorted(mac.former.parent.rglob("*"))
+    assert mac.run("install") == 0
+    assert mac.run("uninstall") == 0
+    assert not mac.app.exists()
+    assert sorted(mac.former.parent.rglob("*")) == before
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_uninstall_removes_the_app_under_both_names(mac: Mac, both: bool) -> None:
+    OURS(mac.former)
+    if both:
+        OURS(mac.app)
+    assert mac.run("uninstall") == 0
+    assert not mac.app.exists()
+    assert not mac.former.exists()
+    assert mac.programs == [TOOL.PKILL, TOOL.DEFAULTS]
+    assert str(mac.former) in mac.said[-1]
 
 
 def test_uninstall_runs_on_a_mac_only(mac: Mac, capsys: pytest.CaptureFixture[str]) -> None:

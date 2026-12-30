@@ -18,12 +18,43 @@ enum Ink {
     static let blue = Color(hex: 0x1E6EF7)
     static let accentText = Color(hex: 0x0B57CF)
     static let series = Color(hex: 0x1D4ED8)
+    /// The series of a chart with a part per provider, in the order of the hub.
+    static let parts = [series, Color(hex: 0xB45309), Color(hex: 0x047857), Color(hex: 0x7C3AED)]
     static let chartNow = Color(hex: 0x111827)
     static let chartGrid = Color(hex: 0x000000, opacity: 0.07)
     static let urgent = Color(hex: 0xDC2626)
     static let success = Color(hex: 0x15803D)
     static let warning = Color(hex: 0xD97706)
     static let tip = Color(hex: 0x0B1426)
+    static let barWarning = Color(hex: 0xF59E0B)
+    static let goodText = Color(hex: 0x166534)
+    static let badText = Color(hex: 0x991B1B)
+
+    static func bar(_ level: FreeLevel) -> Color {
+        switch level {
+        case .ok: return blue
+        case .warn: return barWarning
+        case .low: return urgent
+        }
+    }
+}
+
+/// A share of 0 to 100 as a bar.
+struct ShareBar: View {
+    let share: Double
+    var color = Ink.blue
+    var height: CGFloat = 8
+
+    var body: some View {
+        GeometryReader { proxy in
+            let part = CGFloat(min(100, max(0, share))) / 100
+            Capsule().fill(Ink.sunken)
+            // As on the web, a share above zero never looks like none.
+            Capsule().fill(color).frame(width: share > 0 ? max(2, proxy.size.width * part) : 0)
+        }
+        .frame(height: height)
+        .clipShape(Capsule())
+    }
 }
 
 extension View {
@@ -34,6 +65,13 @@ extension View {
 
     func pageTitle() -> some View {
         font(.system(size: 24, weight: .semibold)).frame(height: 32)
+    }
+
+    /// The title of a section of a page, in the size of the web client's card titles.
+    func sectionTitle() -> some View {
+        font(.system(size: 18, weight: .bold)).tracking(-0.3)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
     }
 
     /// A card of the window; with `fill` it takes the height it is given.

@@ -1,6 +1,6 @@
 # native/macos-menu-bar – the macOS menu bar app of agent.dfx.swiss
 
-`DFX Agent Menu.app` shows in the menu bar how much of the subscriptions of DFX Workspace is free and how many tasks wait for you.
+`DFX Agent.app` shows in the menu bar how much of the subscriptions of DFX Workspace is free and how many tasks wait for you.
 A click opens a small overview; from there a window with the pages My subscriptions, Tasks and Settings opens.
 [ADR-4509](../../docs/platform/adr/4509-native-macos-menu-bar-app.md) holds the decisions and the open points.
 
@@ -15,6 +15,7 @@ make menu-bar-app-uninstall    # end the app and remove it with its settings
 ```
 
 - Run the first command again to install a newer version.
+  It also removes the app under its first name, `DFX Agent Menu.app`, when that bundle has the identifier `swiss.dfx.agent.menu`; the settings stay.
 - The app reads through the agent tool: pair this Mac once with `agent-platform pair --hub https://agent.dfx.swiss --name "<name>"`, as for every other use of the tool.
   It looks for the tool at `~/.local/bin/agent-platform` and `~/.agent-platform-venv/bin/agent-platform`.
 - The app does not start by itself after a login; add it under System Settings > General > Login Items when you want that.
@@ -28,13 +29,15 @@ There is no download, no updater and no release workflow; a signed and notarised
 - It runs `agent-platform` with reading commands only and shows the hub's answers.
   Signing in, keys and requests stay in that tool; the app holds no credential.
 - Answers and decrypted task titles stay in memory and are gone when the app ends.
+- Who used how many tokens, and the names of these people, it reads only while the page My subscriptions is shown.
+  They stay in memory as well and stand in no error text.
 - Its settings (how often it reads, which notifications it sends, what the last notification was about) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
 - It logs nothing.
 
 ## Files
 
 - Directory: `Sources/MenuBar/Model`
-  - Content: the answers of the hub and what the app derives from them, among them the outlook (`Outlook.swift`)
+  - Content: the answers of the hub and what the app derives from them, among them the outlook (`Outlook.swift`) and the next releases (`Release.swift`)
 - Directory: `Sources/MenuBar/Texts`, file `texts.json`
   - Content: the one catalog of both languages, and the forms of numbers and times; `web` names the entry of the web client a text equals
 - Directory: `Sources/MenuBar/Data`
@@ -58,7 +61,7 @@ DFX_AGENT_MENU_DEMO=1 DFX_AGENT_MENU_OPEN=overview swift run DFXAgentMenu
 ```
 
 - `DFX_AGENT_MENU_DEMO=1` shows invented data and calls nothing.
-- `DFX_AGENT_MENU_STATE` chooses them: `live` (default), `big`, `low`, `offline` or `unpaired`.
+- `DFX_AGENT_MENU_STATE` chooses them: `live` (default), `big` (more than ten people), `low` (one person), `quiet` (no release, nobody used anything), `offline` (also the use of the people failed) or `unpaired`.
 - `DFX_AGENT_MENU_OPEN` opens `overview`, `subscriptions`, `tasks` or `settings` at the start.
 - On Linux the package leaves out `Views`, `App` and the tests in `Tests/MenuBarTests/Mac`; everything else builds and is tested there with a Swift toolchain.
 - CI builds and tests no Swift: the platform has no macOS runner.

@@ -24,6 +24,11 @@ enum Platform {
         guard let organization, valid(organization) else { return nil }
         return URL(string: "\(origin)/o/\(organization)/situation?show=\(situation.rawValue)")
     }
+
+    /// The page with every person of a period. The default period stands in no address of the web client.
+    static func people(_ period: UsagePeriod) -> URL? {
+        URL(string: "\(origin)/subscriptions/usage/people" + (period == .fiveHour ? "" : "?period=\(period.rawValue)"))
+    }
 }
 
 struct TaskRow: Decodable, Sendable {

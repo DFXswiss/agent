@@ -5,11 +5,14 @@ protocol AgentReading: Sendable {
     func fetchSummary() async throws -> Summary
     func fetchCourse() async throws -> Course
     func fetchCounts() async throws -> TaskCounts
+    /// The use of a period with the names of its people; `known` are the names of an earlier read.
+    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People
     func fetchList(scope: TaskScope, situation: TaskSituation, search: String) async throws -> TaskList
 }
 
 extension AgentReading {
     func fetchCourse() async throws -> Course { throw ReadError.badResponse }
+    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People { throw ReadError.badResponse }
 }
 
 /// Reads the hub with `agent-platform`, which alone holds the credential. Nothing here is logged or written to disk.
@@ -127,6 +130,64 @@ struct AgentClient: AgentReading {
             if let counts = try TaskCounts.decode(await run(["api", "GET", endpoint])) { return counts }
         }
         throw ReadError.timeout
+    }
+
+    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People {
+        let path = "/v1/me/subscriptions/usage?period=" + period.rawValue
+        async let use = readListResponse(["api", "GET", path], decode: PeopleUsage.decode)
+        var names: PeopleNames
+        let usage: PeopleUsage
+        if let known {
+            usage = try await use
+            names = known
+            if !usage.people.allSatisfy({ known.knows($0.id) }) { names = try await fetchNames() }
+        } else {
+            names = try await fetchNames()
+            usage = try await use
+        }
+        if !usage.people.allSatisfy({ names.knows($0.id) }) { names.agents = await fetchOwnAgents() }
+        try Task.checkCancellation()
+        return People(usage: usage, names: names)
+    }
+
+    /// The members of the person's organizations. One organization that cannot be read leaves its people without a name;
+    /// when none can be read, the read fails.
+    private func fetchNames() async throws -> PeopleNames {
+        let list = try await readListResponse(["org", "list"], decode: Self.plain(OrganizationList.self))
+        let organizations = list.orgs.map(\.orgId).filter(Platform.valid)
+        var names = PeopleNames()
+        var failure: Error?
+        var read = 0
+        for id in organizations {
+            do {
+                names.add(try await readListResponse(["member", "list", "--org", id], decode: Self.plain(MemberList.self)))
+                read += 1
+            } catch {
+                try Task.checkCancellation()
+                failure = error
+            }
+        }
+        if read == 0, let failure { throw failure }
+        return names
+    }
+
+    /// The agents of the person, or none when they cannot be read: then their rows stay without a name.
+    private func fetchOwnAgents() async -> Set<String> {
+        struct Agents: Decodable {
+            struct Agent: Decodable { let agentId: String }
+            let agents: [Agent]
+        }
+        let answer = try? await readListResponse(["api", "GET", "/v1/me/agents"], decode: Envelope<Agents>.decode)
+        return Set(answer?.agents.map(\.agentId) ?? [])
+    }
+
+    /// Decodes an answer of a command of the tool, which has no envelope.
+    private static func plain<Answer: Decodable>(_ type: Answer.Type) -> (Data) throws -> Answer {
+        { data in
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(Answer.self, from: data)
+        }
     }
 
     func fetchList(scope: TaskScope, situation: TaskSituation, search: String = "") async throws -> TaskList {

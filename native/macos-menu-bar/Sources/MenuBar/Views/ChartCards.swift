@@ -7,6 +7,50 @@ private extension View {
     }
 }
 
+/// A label of a vertical axis. Its width is the same in both charts, so their hours stand under each other.
+private struct AxisLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text).lineLimit(1).minimumScaleFactor(0.7).frame(width: 40, alignment: .trailing)
+    }
+}
+
+/// What a chart says of the time under the pointer.
+private struct ChartTip: View {
+    let time: String
+    let lines: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: time)
+            ForEach(lines, id: \.self) { line in Text(verbatim: line) }
+        }
+        .font(.system(size: 12)).padding(8).foregroundStyle(.white)
+        .background(Ink.tip, in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize()
+        .allowsHitTesting(false)
+    }
+}
+
+/// Follows the pointer over the plot of a chart.
+private struct ChartPointer: View {
+    let proxy: ChartProxy
+    let plot: CGRect
+    @Binding var time: Date?
+
+    var body: some View {
+        Rectangle().fill(.clear).contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    time = plot.contains(location) ? proxy.value(atX: location.x - plot.minX, as: Date.self) : nil
+                case .ended: time = nil
+                }
+            }
+    }
+}
+
 private struct CardTitle: View {
     let title: String
     let about: String
@@ -29,7 +73,7 @@ struct CourseCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            CardTitle(title: t(.historyTitle), about: t(.outlookAbout), figure: outlook.headline)
+            CardTitle(title: t(.historyTitle), about: t(.outlookAbout))
             if let missing = outlook.missing {
                 Text(verbatim: missing).foregroundStyle(Ink.sub)
             } else {
@@ -121,12 +165,12 @@ private struct CoursePlot: View {
             AxisMarks(position: .leading, values: [0.0, 50, 100]) { value in
                 AxisGridLine().foregroundStyle(Ink.chartGrid)
                 if let number = value.as(Double.self) {
-                    AxisValueLabel { Text(verbatim: Format.percent(number)) }
+                    AxisValueLabel { AxisLabel(text: Format.percent(number)) }
                 }
             }
             if let low = outlook.low, low > 0, low < 100, low != 50 {
                 AxisMarks(position: .leading, values: [low]) { _ in
-                    AxisValueLabel { Text(verbatim: Format.percent(low)) }
+                    AxisValueLabel { AxisLabel(text: Format.percent(low)) }
                 }
             }
         }
@@ -147,24 +191,10 @@ private struct CoursePlot: View {
     }
 
     @ViewBuilder private func pointer(_ proxy: ChartProxy, plot: CGRect) -> some View {
-        Rectangle().fill(.clear).contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    hover = plot.contains(location) ? proxy.value(atX: location.x - plot.minX, as: Date.self) : nil
-                case .ended: hover = nil
-                }
-            }
+        ChartPointer(proxy: proxy, plot: plot, time: $hover)
         if let tip, let x = proxy.position(forX: tip.date) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: Format.dayClock(tip.date, now: outlook.now))
-                Text(verbatim: tip.text)
-            }
-            .font(.system(size: 12)).padding(8).foregroundStyle(.white)
-            .background(Ink.tip, in: RoundedRectangle(cornerRadius: 8))
-            .fixedSize()
-            .position(x: plot.minX + x + (x > plot.width / 2 ? -112 : 112), y: 36)
-            .allowsHitTesting(false)
+            ChartTip(time: Format.dayClock(tip.date, now: outlook.now), lines: [tip.text])
+                .position(x: plot.minX + x + (x > plot.width / 2 ? -112 : 112), y: 36)
         }
     }
 }
@@ -175,36 +205,81 @@ struct UsageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             CardTitle(title: t(.usageTitle), about: t(.usageAbout), figure: model.average)
-            if let days = model.tokensPerDay { bars(days) }
+            if !model.hours.isEmpty {
+                HoursPlot(model: model)
+                if model.shown.count > 1 { legend }
+            }
             Text(verbatim: model.usageText).foregroundStyle(Ink.sub)
                 .fixedSize(horizontal: false, vertical: true)
         }.chartCard()
     }
 
-    private func bars(_ days: [Course.Day]) -> some View {
-        let peak = Double(max(1, days.map(\.tokens).max() ?? 0))
-        return VStack(spacing: 0) {
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(days, id: \.day) { day in
-                    VStack(spacing: 2) {
-                        Text(verbatim: Format.compact(Double(day.tokens)))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity)
-                        UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                            .fill(Ink.series.opacity(day.day == days.last?.day ? 0.45 : 1))
-                            .frame(maxWidth: 24).frame(height: 88 * CGFloat(Double(day.tokens) / peak))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    private var legend: some View {
+        HStack(spacing: 16) {
+            ForEach(model.shown, id: \.self) { provider in
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 2).fill(HoursPlot.color(provider, of: model.providers))
+                        .frame(width: 10, height: 10)
+                    Text(verbatim: Kinds.shared.name(provider)).font(.system(size: 12)).foregroundStyle(Ink.sub)
                 }
-            }.frame(height: 112)
-            Divider()
-            HStack(spacing: 2) {
-                ForEach(days, id: \.day) { day in
-                    Text(verbatim: day.day == days.last?.day ? t(.today) : Format.weekday(day.day))
-                        .foregroundStyle(Ink.sub).frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+/// The tokens of every hour, a part per provider, on the time axis of the course above it.
+private struct HoursPlot: View {
+    let model: SubscriptionsModel
+    @ViewLocal private var hover: Date?
+
+    static func color(_ provider: String, of providers: [String]) -> Color {
+        Ink.parts[(providers.firstIndex(of: provider) ?? 0) % Ink.parts.count]
+    }
+
+    var body: some View {
+        GeometryReader { geometry in chart(width: geometry.size.width) }.frame(height: 160)
+    }
+
+    private func chart(width: CGFloat) -> some View {
+        Chart {
+            ForEach(Array(model.hours.enumerated()), id: \.offset) { _, part in
+                BarMark(x: .value("time", part.hour, unit: .hour), y: .value("tokens", part.tokens))
+                    .foregroundStyle(Self.color(part.provider, of: model.providers))
+            }
+            RuleMark(x: .value("time", model.outlook.now)).foregroundStyle(Ink.chartNow)
+                .lineStyle(StrokeStyle(lineWidth: 1))
+        }
+        .chartXScale(domain: model.outlook.start...model.outlook.end)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine().foregroundStyle(Ink.chartGrid)
+                if let number = value.as(Double.self) {
+                    AxisValueLabel { AxisLabel(text: Format.compact(number)) }
                 }
-            }.padding(.top, 8)
-        }.font(.system(size: 12))
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: model.outlook.dateLabels(width: width)) { value in
+                if let date = value.as(Date.self) {
+                    AxisValueLabel { Text(verbatim: Format.day(date)) }
+                }
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let anchor = proxy.plotFrame { pointer(proxy, plot: geometry[anchor]) }
+            }
+        }
+        .accessibilityLabel(Text(verbatim: t(.usageTitle)))
+        .accessibilityValue(Text(verbatim: model.usageText))
+    }
+
+    @ViewBuilder private func pointer(_ proxy: ChartProxy, plot: CGRect) -> some View {
+        ChartPointer(proxy: proxy, plot: plot, time: $hover)
+        if let hover, let use = model.use(at: hover), let x = proxy.position(forX: use.hour) {
+            ChartTip(time: Format.dayClock(use.hour, now: model.outlook.now), lines: use.lines)
+                .position(x: plot.minX + x + (x > plot.width / 2 ? -112 : 112), y: 40)
+        }
     }
 }
 
@@ -214,28 +289,11 @@ struct HistogramCard: View {
     var fill = false
 
     var body: some View {
-        let peak = max(1, histogram.columns.max() ?? 0)
         VStack(alignment: .leading, spacing: 0) {
             CardTitle(title: t(.histogramTitle), about: t(.histogramAbout)).padding(.bottom, 16)
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(histogram.columns.indices, id: \.self) { index in
-                    let count = histogram.columns[index]
-                    VStack(spacing: 2) {
-                        if count > 0 {
-                            Text(verbatim: Format.count(count)).font(.system(size: 12)).minimumScaleFactor(0.7)
-                            UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                                .fill(Ink.series).frame(height: max(2, 88 * CGFloat(count) / CGFloat(peak)))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: t(.histogramRange, [
-                        "from": Format.wholePercent(Double(index * 10)),
-                        "to": Format.wholePercent(Double(index * 10 + 10)),
-                    ])))
-                    .accessibilityValue(Text(verbatim: Format.count(count)))
-                }
-            }.frame(height: 112)
+            // Beside a higher card the bars grow with it, so the card has no empty half.
+            GeometryReader { area in columns(height: area.size.height - 24) }
+                .frame(minHeight: 112, maxHeight: fill ? .infinity : 112)
             Divider()
             HStack(alignment: .top, spacing: 4) {
                 Text(verbatim: t(.free, ["p": Format.percent(0)])).fixedSize()
@@ -245,5 +303,31 @@ struct HistogramCard: View {
                 Text(verbatim: t(.free, ["p": Format.percent(100)])).fixedSize()
             }.font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 8)
         }.chartCard(fill: fill)
+    }
+
+    private func columns(height: CGFloat) -> some View {
+        let peak = CGFloat(max(1, histogram.columns.max() ?? 0))
+        return HStack(alignment: .bottom, spacing: 2) {
+            ForEach(histogram.columns.indices, id: \.self) { index in
+                column(index, height: max(2, height * CGFloat(histogram.columns[index]) / peak))
+            }
+        }
+    }
+
+    private func column(_ index: Int, height: CGFloat) -> some View {
+        let count = histogram.columns[index]
+        return VStack(spacing: 2) {
+            if count > 0 {
+                Text(verbatim: Format.count(count)).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.7)
+                UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                    .fill(Ink.series).frame(height: height)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: t(.histogramRange, [
+            "from": Format.wholePercent(Double(index * 10)), "to": Format.wholePercent(Double(index * 10 + 10)),
+        ])))
+        .accessibilityValue(Text(verbatim: Format.count(count)))
     }
 }

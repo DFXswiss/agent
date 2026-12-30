@@ -19,7 +19,7 @@ struct StatusModel: Equatable {
 }
 
 enum AppInfo {
-    static let name = "DFX Agent Menu"
+    static let name = "DFX Agent"
 }
 
 /// The small overview under the status item.
@@ -49,6 +49,8 @@ struct OverviewModel {
     let offline: Bool
     let readAt: String
     let free: String
+    /// The figure with its full name, for VoiceOver.
+    let freeLabel: String
     let urgencies: Urgencies
     let status: String
     let runsAgain: String?
@@ -68,6 +70,7 @@ struct OverviewModel {
         offline = store.offline
         readAt = store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline)
         free = store.status.free == nil ? Format.none : store.status.text
+        freeLabel = AvailabilityModel.label(free)
 
         let paused = summary?.paused ?? []
         if store.summary.failed || summary?.urgencyKnown != true || summary?.compared == nil {

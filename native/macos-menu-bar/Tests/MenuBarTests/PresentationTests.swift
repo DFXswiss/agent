@@ -13,10 +13,10 @@ final class PresentationTests: XCTestCase {
         let initial = StatusModel(free: nil, questions: nil, offline: false)
         XCTAssertEqual(initial.text, "DFX")
         XCTAssertNil(initial.badge)
-        XCTAssertEqual(initial.label, "DFX Agent Menu")
+        XCTAssertEqual(initial.label, "DFX Agent")
         XCTAssertNil(StatusModel(free: 0, questions: 0, offline: false).badge)
         XCTAssertEqual(StatusModel(free: 48.1, questions: 4, offline: false).label,
-                       "DFX Agent Menu, 48.1% free, Waiting for you: 4")
+                       "DFX Agent, 48.1% free, Waiting for you: 4")
         XCTAssertEqual(StatusModel(free: 101, questions: nil, offline: false).text, "DFX")
         XCTAssertEqual(StatusModel(free: 100, questions: 120, offline: false).badge, "99+")
         read(as: .de)
@@ -84,20 +84,42 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(WindowState(store: sample(.unpaired)).connection, "Not paired")
     }
 
-    func testUrgenciesWithTheirThresholdsInEachReading() async {
-        func rows(_ state: DemoState) -> [SubscriptionsModel.Urgency] {
-            SubscriptionsModel(store: sample(state), provider: nil).urgencies
+    func testDemoShowsEveryStateOfTheAvailabilityAndOfThePeople() async {
+        func models(_ state: DemoState) -> (AvailabilityModel, PeopleModel) {
+            let store = sample(state)
+            return (AvailabilityModel(store.summary, now: store.summary.fetchedAt ?? Date()),
+                    PeopleModel(store.people[.fiveHour], period: .fiveHour))
         }
-        XCTAssertEqual(rows(.live).map(\.id), ["low", "normal", "high", "urgent"])
-        XCTAssertEqual(rows(.live).map(\.status), [.running, .running, .running, .running])
-        XCTAssertEqual(rows(.low).map(\.status), [.paused, .running, .running, .running])
-        XCTAssertEqual(rows(.offline).map(\.status), [.unknown, .unknown, .unknown, .unknown])
-        XCTAssertEqual(rows(.live).map(\.threshold),
-                       ["pauses below 10% free", "pauses below 6% free", "pauses below 3% free", "never pauses"])
-        XCTAssertEqual(rows(.unpaired).first?.threshold, "no threshold known")
-        XCTAssertEqual(SubscriptionsModel(store: sample(), provider: nil).urgencyAbout,
-                       "Below 10% free (urgency low), 6% (normal) or 3% (high); urgent tasks never pause")
-        XCTAssertNil(SubscriptionsModel(store: sample(.unpaired), provider: nil).urgencyAbout)
+        let (live, several) = models(.live)
+        XCTAssertEqual(live.free, "35.9% free")
+        XCTAssertEqual(live.releases.count, 5)
+        XCTAssertEqual(live.releases.first?.free, "36.7% free")
+        XCTAssertEqual(several.rows.count, 6)
+        XCTAssertEqual(several.rows.map(\.name).prefix(5),
+                       ["Person A", "you", "Person C", "Name not known yet", "Agent of Person B"])
+        XCTAssertNil(several.showAll)
+        XCTAssertEqual(models(.big).1.showAll, "Show all 37")
+        XCTAssertEqual(models(.low).1.rows.map(\.percent), ["100%"])
+        let (quiet, nobody) = models(.quiet)
+        XCTAssertTrue(quiet.releases.isEmpty)
+        XCTAssertEqual(quiet.message, "No release in the next 7 days.")
+        XCTAssertEqual(nobody.message, "Nobody used a subscription in this period.")
+        let (offline, failed) = models(.offline)
+        XCTAssertEqual(offline.free, live.free)
+        XCTAssertTrue(failed.retry)
+    }
+
+    func testChartNamesTheTokensOfItsHourPerProvider() async throws {
+        let model = SubscriptionsModel(store: sample(.live), provider: nil)
+        let last = try XCTUnwrap(model.hours.last?.hour)
+        let use = try XCTUnwrap(model.use(at: last.addingTimeInterval(1800)))
+        XCTAssertEqual(use.hour, last)
+        XCTAssertEqual(use.lines.count, model.providers.count)
+        XCTAssertTrue(use.lines.first?.hasPrefix(Kinds.shared.kinds[0].name + ": ") == true)
+        XCTAssertNil(model.use(at: last.addingTimeInterval(3600)))
+        let one = SubscriptionsModel(store: sample(.live), provider: model.providers.last)
+        XCTAssertEqual(one.providers, model.providers, "a colour belongs to the place among all providers")
+        XCTAssertEqual(Set(one.hours.map(\.provider)), Set(model.providers.suffix(1)))
     }
 
     func testSubscriptionsOfOneProviderAndOfAll() async throws {
@@ -120,7 +142,7 @@ final class PresentationTests: XCTestCase {
         let live = SubscriptionsModel(store: sample(.live), provider: nil)
         XCTAssertEqual(live.usable, "82 of 84 subscriptions usable")
         XCTAssertTrue(live.usageText.hasSuffix("tokens so far today."))
-        XCTAssertTrue(live.average?.hasSuffix("on average") == true)
+        XCTAssertTrue(live.average?.hasSuffix(" per day on average") == true)
         let empty = SubscriptionsModel(store: sample(.unpaired), provider: nil)
         XCTAssertEqual(empty.usageText, "Loading…")
         XCTAssertNil(empty.usable)

@@ -73,7 +73,7 @@ final class AppTests: XCTestCase {
         controller.closed = { closed += 1 }
         controller.open(.tasks)
         let window = try XCTUnwrap(controller.window)
-        XCTAssertEqual(window.title, "DFX Agent Menu")
+        XCTAssertEqual(window.title, "DFX Agent")
         XCTAssertEqual(window.frame.size, WindowController.initialSize)
         XCTAssertEqual(window.minSize, WindowController.minimumSize)
         XCTAssertTrue(window.isVisible)
@@ -94,7 +94,7 @@ final class AppTests: XCTestCase {
     func testMainMenuGivesTheSearchFieldItsKeyCommands() {
         let commands = AppDelegate.mainMenu().items.compactMap(\.submenu).flatMap(\.items)
         XCTAssertEqual(commands.map(\.keyEquivalent), ["q", "x", "c", "v", "a"])
-        XCTAssertEqual(commands.first?.title, "Quit DFX Agent Menu")
+        XCTAssertEqual(commands.first?.title, "Quit DFX Agent")
     }
 }
 
@@ -151,6 +151,38 @@ final class ViewTests: XCTestCase {
                         XCTAssertGreaterThan(rendered.height, 25)
                     }
                 }
+            }
+        }
+    }
+
+    /// Several people, more than ten, one person, no release and nobody, a failed use, and no answer at all.
+    func testAvailabilityAndPeopleKeepTheirWidthInEveryStateAndLanguage() throws {
+        func height(_ card: some View, width: CGFloat, _ name: String) throws -> Int {
+            let renderer = ImageRenderer(content: card.fixedSize(horizontal: false, vertical: true))
+            renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage, name)
+            XCTAssertLessThanOrEqual(image.width, Int(width), name)
+            return image.height
+        }
+        for language in Reader.Language.allCases {
+            read(as: language)
+            // The narrowest and the default column of the window.
+            for width in [WindowController.minimumSize.width - 185, WindowController.initialSize.width - 233] {
+                var heights: [DemoState: Int] = [:]
+                for name in [DemoState.live, .big, .low, .quiet, .offline] {
+                    let store = sample(name)
+                    let model = AvailabilityModel(store.summary, now: store.summary.fetchedAt ?? Date())
+                    let first = AvailabilityContent(model: model)
+                    XCTAssertGreaterThan(try height(first, width: width, "\(language) \(name)"), 150)
+                    let people = PeopleModel(store.people[.fiveHour], period: .fiveHour)
+                    let card = PeopleCard(model: people, period: .constant(.fiveHour), reload: {})
+                    heights[name] = try height(card, width: min(width, 440), "\(language) \(name) people")
+                }
+                XCTAssertGreaterThan(try XCTUnwrap(heights[.live]), try XCTUnwrap(heights[.low]))
+                XCTAssertGreaterThan(try XCTUnwrap(heights[.big]), try XCTUnwrap(heights[.live]))
+                let empty = AvailabilityContent(model: AvailabilityModel(Reading(), now: Date()))
+                XCTAssertGreaterThan(try height(empty, width: width, "\(language) empty"), 80)
             }
         }
     }

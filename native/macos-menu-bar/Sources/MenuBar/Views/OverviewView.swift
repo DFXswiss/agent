@@ -56,18 +56,12 @@ struct OverviewView: View {
 
     private var headline: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                Text(verbatim: t(.freeHeadline)).font(.system(size: 12)).foregroundStyle(Ink.sub)
-                InfoButton(topic: t(.freeHeadline), text: t(.freeAbout))
-                Spacer(minLength: 0)
-            }
-            .frame(height: 16)
             Text(verbatim: model.free).font(.system(size: 32, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(model.offline ? Ink.sub : Ink.text)
                 .lineLimit(1).frame(height: 40)
+                .accessibilityLabel(Text(verbatim: model.freeLabel))
             HStack(spacing: 8) {
-                StatusIcon(status: model.urgencies == .unknown ? .unknown
-                                 : (model.urgencies == .paused ? .paused : .running))
+                StatusIcon(status: model.urgencies)
                 Text(verbatim: model.status).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(height: 20)
@@ -165,7 +159,7 @@ struct OverviewView: View {
 }
 
 struct StatusIcon: View {
-    let status: SubscriptionsModel.Status
+    let status: OverviewModel.Urgencies
 
     var body: some View {
         switch status {

@@ -16,6 +16,16 @@ struct FreeCurve: Sendable {
     }
 }
 
+/// What the hub says of a total beside its share. An older hub sends less.
+struct TotalCounts: Sendable {
+    /// The subscriptions "usable" is counted of.
+    var counted: Int?
+    var nextRelease: Date?
+    /// How many ask the person to act.
+    var asking = 0
+    var unverifiable = 0
+}
+
 /// The subscriptions of one provider, as the hub groups them.
 struct ProviderGroup: Sendable {
     let provider: String
@@ -25,6 +35,7 @@ struct ProviderGroup: Sendable {
     let free: Double?
     let subscriptions: [Double?]
     let curve: FreeCurve?
+    var counts = TotalCounts()
 }
 
 /// The subscriptions of DFX Workspace in one answer of `GET /v1/me/subscriptions/summary`.
@@ -39,6 +50,7 @@ struct Summary: Sendable {
     let groups: [ProviderGroup]
     let thresholds: [String: Double]?
     let organizationFree: Double?
+    var counts = TotalCounts()
 
     func group(_ provider: String?) -> ProviderGroup? { groups.first { $0.provider == provider } }
 
@@ -95,10 +107,14 @@ struct SummaryResponse: Decodable {
         let sections: [Section]
         let preview: Preview?
     }
-    struct Section: Decodable {
+    struct Section: Decodable, Counted {
         let category: String
         let total: Int?
         let usable: Int?
+        let counted: Int?
+        let nextRelease: String?
+        let asking: Int?
+        let unverifiable: Int?
         let headline: Headline?
         let subscriptions: [Subscription]?
         let groups: [Group]?
@@ -107,10 +123,14 @@ struct SummaryResponse: Decodable {
         let accounts: Int?
         let freePercent: Double?
     }
-    struct Group: Decodable {
+    struct Group: Decodable, Counted {
         let provider: String
         let total: Int?
         let usable: Int
+        let counted: Int?
+        let nextRelease: String?
+        let asking: Int?
+        let unverifiable: Int?
         let headline: Headline?
         let subscriptions: [Subscription]?
     }
@@ -152,12 +172,29 @@ struct SummaryResponse: Decodable {
             }
             return ProviderGroup(provider: group.provider, total: group.total ?? 0, usable: group.usable,
                                  accounts: group.headline?.accounts ?? 0, free: group.headline?.freePercent,
-                                 subscriptions: group.subscriptions?.map(\.freePercent) ?? [], curve: curve)
+                                 subscriptions: group.subscriptions?.map(\.freePercent) ?? [], curve: curve,
+                                 counts: group.counts)
         }
         return Summary(free: workspace.headline?.freePercent, total: workspace.total ?? 0,
                        usable: workspace.usable ?? 0,
                        subscriptions: workspace.subscriptions?.map(\.freePercent) ?? [], groups: groups,
                        thresholds: answer.urgencyHolds?.thresholds,
-                       organizationFree: answer.urgencyHolds?.orgs?.compactMap(\.general).min())
+                       organizationFree: answer.urgencyHolds?.orgs?.compactMap(\.general).min(),
+                       counts: workspace.counts)
+    }
+}
+
+/// The counts a section and a group of the answer share.
+protocol Counted {
+    var counted: Int? { get }
+    var nextRelease: String? { get }
+    var asking: Int? { get }
+    var unverifiable: Int? { get }
+}
+
+extension Counted {
+    var counts: TotalCounts {
+        TotalCounts(counted: counted, nextRelease: nextRelease.flatMap(HubTime.parse), asking: asking ?? 0,
+                    unverifiable: unverifiable ?? 0)
     }
 }

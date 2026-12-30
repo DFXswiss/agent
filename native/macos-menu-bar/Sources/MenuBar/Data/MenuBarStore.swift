@@ -34,6 +34,8 @@ final class MenuBarStore: ObservableObject {
     @Published private(set) var summary = Reading<Summary>()
     @Published private(set) var course = Reading<Course>()
     @Published private(set) var counts = Reading<TaskCounts>()
+    /// Who used how much, read only while its page is shown.
+    @Published private(set) var people: [UsagePeriod: PeopleReading] = [:]
     @Published private(set) var lists = Dictionary(uniqueKeysWithValues: TaskListKey.all.map { ($0, TaskList()) })
     @Published private(set) var searches: [TaskListKey: TaskList] = [:]
     @Published private(set) var notices: NoticeSettings
@@ -45,6 +47,7 @@ final class MenuBarStore: ObservableObject {
     var offline: Bool { summary.failed || counts.failed }
     var readAt: Date? { [summary.fetchedAt, counts.fetchedAt].compactMap { $0 }.min() }
     private(set) var courseJob: Task<Void, Never>?
+    private(set) var peopleJob: Task<Void, Never>?
     private(set) var failures = 0
 
     private let defaults: UserDefaults
@@ -62,6 +65,9 @@ final class MenuBarStore: ObservableObject {
     private var reloadAfterJob: Set<TaskListKey> = []
     private var requestedCounts: [TaskListKey: Int] = [:]
     private var visibleList: TaskListKey?
+    private var visiblePeople: UsagePeriod?
+    private var requestedPeople: UsagePeriod?
+    private var names: PeopleNames?
 
     init(defaults: UserDefaults = .standard, client: any AgentReading = AgentClient(),
          locate: @escaping () -> Bool = { AgentClient.locate() != nil }, demo: DemoState? = nil,
@@ -87,6 +93,7 @@ final class MenuBarStore: ObservableObject {
         summary = Reading(value: data.summary, fetchedAt: data.date, failed: data.offline)
         course = Reading(value: data.course, fetchedAt: data.date)
         counts = Reading(value: data.counts, fetchedAt: data.date, failed: data.offline)
+        people = data.people
         demoRows = data.rows
         for (key, rows) in data.rows {
             lists[key] = TaskList(rows: Array(rows.prefix(200)), total: rows.count, fetchedAt: data.date,
@@ -136,6 +143,7 @@ final class MenuBarStore: ObservableObject {
     func stop() {
         running = false
         cancelCourse()
+        forgetPeople()
         timer?.invalidate()
         timer = nil
         refresh?.cancel()
@@ -177,6 +185,7 @@ final class MenuBarStore: ObservableObject {
     func refreshAll() async {
         checkAvailability()
         requestCourse()
+        if let visiblePeople, !unpaired { requestPeople(visiblePeople, force: true) }
         guard available, !demo, refresh == nil else { return }
         timer?.invalidate()
         let job = Task {
@@ -222,7 +231,9 @@ final class MenuBarStore: ObservableObject {
     }
 
     private func note(_ error: Error) {
-        if case ReadError.unpaired = error { unpaired = true }
+        guard case ReadError.unpaired = error else { return }
+        unpaired = true
+        forgetPeople()
     }
 
     private func updateSummary() async {
@@ -256,6 +267,56 @@ final class MenuBarStore: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.course.update(result, now: self.now())
             self.courseJob = nil
+        }
+    }
+
+    // MARK: People
+
+    /// Their page is shown: reads the period unless its answer is younger than a minute.
+    func showPeople(_ period: UsagePeriod, force: Bool = false) {
+        visiblePeople = period
+        requestPeople(period, force: force)
+    }
+
+    /// Their page is gone: nothing reads them until it is shown again.
+    func hidePeople() {
+        visiblePeople = nil
+        cancelPeople()
+    }
+
+    private func cancelPeople() {
+        peopleJob?.cancel()
+        peopleJob = nil
+        requestedPeople = nil
+    }
+
+    private func forgetPeople() {
+        cancelPeople()
+        people = [:]
+        names = nil
+    }
+
+    private func requestPeople(_ period: UsagePeriod, force: Bool) {
+        guard available, !demo, requestedPeople != period else { return }
+        cancelPeople()
+        let last = people[period] ?? PeopleReading()
+        if !force, last.error == nil, let fetchedAt = last.fetchedAt, now().timeIntervalSince(fetchedAt) < 60 { return }
+        people[period] = PeopleReading(value: last.value, fetchedAt: last.fetchedAt)
+        requestedPeople = period
+        peopleJob = Task { [weak self, client, known = force ? nil : names] in
+            let result: Result<People, Error>
+            do { result = .success(try await client.fetchPeople(period, known: known)) } catch { result = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            switch result {
+            case .success(let value):
+                self.names = value.names
+                self.people[period] = PeopleReading(value: value, fetchedAt: self.now())
+            case .failure(let error):
+                // The rest of the page has its own reads and stays as it is.
+                self.people[period]?.error = error as? ReadError ?? .processFailed
+            }
+            self.peopleJob = nil
+            self.requestedPeople = nil
         }
     }
 

@@ -80,6 +80,27 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Format.day(now), "Mi. 30.12.")
     }
 
+    func testAColumnKeepsItsDecimal() {
+        read(as: .en)
+        XCTAssertEqual(Format.fixedPercent(50), "50.0%")
+        XCTAssertEqual([1, 0.94, 12.25].map(Format.points), ["1.0", "0.9", "12.2"])
+        read(as: .de)
+        XCTAssertEqual(Format.fixedPercent(50), "50,0\u{00A0}%")
+        XCTAssertEqual(Format.points(1), "1,0")
+    }
+
+    func testTimeLeftNamesItsTwoLargestUnits() {
+        let minute = 60.0, hour = 3600.0, day = 86400.0
+        let spans = [1, minute, 61, hour, 2 * hour + 14 * minute, day - 30, day + 5 * minute, 2 * day + 3 * hour]
+        func words() -> [String] { spans.map { Format.until(now.addingTimeInterval($0), now: now) } }
+        read(as: .en)
+        XCTAssertEqual(words(), ["in 1 min", "in 1 min", "in 2 min", "in 1 hr", "in 2 hr 14 min", "in 1 day",
+                                 "in 1 day", "in 2 days 3 hr"])
+        XCTAssertEqual(Format.until(now, now: now), "now")
+        read(as: .de)
+        XCTAssertEqual(words().suffix(2), ["in 1 Tag", "in 2 Tage 3 Std."])
+    }
+
     func testTimesOfTheHubWithAndWithoutFractions() {
         XCTAssertEqual(HubTime.parse("1970-01-01T00:00:01.500Z"), Date(timeIntervalSince1970: 1.5))
         XCTAssertEqual(HubTime.parse("1970-01-01T00:00:01Z"), Date(timeIntervalSince1970: 1))

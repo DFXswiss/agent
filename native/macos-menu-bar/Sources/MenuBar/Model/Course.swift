@@ -39,6 +39,30 @@ struct Course: Sendable {
         }
     }
 
+    /// The tokens of one provider in one hour, as the hub counts them.
+    struct HourPart: Equatable {
+        let hour: Date
+        let provider: String
+        let tokens: Int
+    }
+
+    /// The hours of the chart from `start` until `now`, a part per provider in the order of `providers`.
+    func tokensPerHour(providers: [String], from start: Date, now: Date) -> [HourPart]? {
+        guard let usage, providers.contains(where: { usage.tokens[$0] != nil }) else { return nil }
+        return usage.hours.enumerated().filter { $0.element >= start && $0.element <= now }.flatMap { index, hour in
+            providers.compactMap { provider in
+                guard let line = usage.tokens[provider], line.indices.contains(index), let tokens = line[index],
+                      tokens > 0 else { return nil }
+                return HourPart(hour: hour, provider: provider, tokens: tokens)
+            }
+        }
+    }
+
+    /// The parts of the hour a time lies in.
+    static func parts(_ parts: [HourPart], at date: Date) -> [HourPart] {
+        parts.filter { $0.hour <= date && date < $0.hour.addingTimeInterval(3600) }
+    }
+
     /// The tokens of the last seven days and of today, by the days of the reader. The hub counts per hour.
     func tokensPerDay(provider: String?, now: Date) -> [Day]? {
         guard let usage else { return nil }

@@ -1,13 +1,14 @@
 """Installs the macOS menu bar app of agent.dfx.swiss (native/macos-menu-bar, ADR-4509) on this Mac.
 
 - `python3 scripts/menu_bar_app.py install` (`make menu-bar-app`): builds the app with Apple's Command Line Tools in a
-  temporary folder, makes `DFX Agent Menu.app` of it, signs it ad hoc, puts it into `~/Applications` and opens it.
-  A repeated install replaces the former one.
-- `python3 scripts/menu_bar_app.py uninstall` (`make menu-bar-app-uninstall`): ends the app and removes it together with
-  its settings.
+  temporary folder, makes `DFX Agent.app` of it, signs it ad hoc, puts it into `~/Applications` and opens it.
+  A repeated install replaces the former one, also under its first name `DFX Agent Menu.app`.
+- `python3 scripts/menu_bar_app.py uninstall` (`make menu-bar-app-uninstall`): ends the app and removes it under both
+  names together with its settings.
 
-Neither touches an app of another maker at that path. Standard library only, and it runs with the Python 3.9 of the
-Command Line Tools: a Mac that only installs the app needs nothing else.
+Neither touches an app of another maker: only a bundle with the identifier of this app is replaced or removed.
+Standard library only, and it runs with the Python 3.9 of the Command Line Tools: a Mac that only installs the app
+needs nothing else.
 """
 
 from __future__ import annotations
@@ -31,8 +32,10 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "native" / "macos-menu-bar"
 RESOURCES = (PACKAGE / "texts.json", ROOT / "contracts" / "subscriptions" / "kinds.json")
 """The files the app reads at run time: its texts and the registry of the subscription kinds."""
-NAME = "DFX Agent Menu"
+NAME = "DFX Agent"
 APP = f"{NAME}.app"
+FORMER = "DFX Agent Menu.app"
+"""The first name of the bundle. It has the same identifier, so its settings and permissions stay."""
 IDENTIFIER = "swiss.dfx.agent.menu"
 PROGRAM = "DFXAgentMenu"
 MINIMUM = 15
@@ -78,6 +81,10 @@ class Local:
     def app(self) -> Path:
         return self.home / "Applications" / APP
 
+    @property
+    def former(self) -> Path:
+        return self.home / "Applications" / FORMER
+
     def run(self, *argv: str) -> subprocess.CompletedProcess[str]:
         return self.execute(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
 
@@ -96,17 +103,22 @@ def require_tools(local: Local) -> None:
         raise InstallError("Apple's Command Line Tools are missing. Install them with: xcode-select --install")
 
 
+def ours(app: Path) -> bool:
+    """Whether the bundle at this path is this app, by its identifier."""
+    try:
+        info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    except (OSError, ValueError, ExpatError):
+        return False
+    return not app.is_symlink() and isinstance(info, dict) and info.get("CFBundleIdentifier") == IDENTIFIER
+
+
 def present(app: Path) -> bool:
     """Whether the app is installed; an `InstallError` when something else lies at its path."""
     try:
         os.lstat(app)
     except FileNotFoundError:
         return False
-    try:
-        info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
-    except (OSError, ValueError, ExpatError):
-        info = None
-    if app.is_symlink() or not isinstance(info, dict) or info.get("CFBundleIdentifier") != IDENTIFIER:
+    if not ours(app):
         raise InstallError(f"{app} is not this app, so it stays as it is. Move it away and try again.")
     return True
 
@@ -153,10 +165,15 @@ def install(local: Local) -> None:
     with tempfile.TemporaryDirectory(prefix="dfx-agent-menu-") as folder:
         built = build(local, Path(folder))
         local.app.parent.mkdir(parents=True, exist_ok=True)
-        if present(local.app):
+        present(local.app)  # something else may lie there by now
+        earlier = [app for app in (local.app, local.former) if ours(app)]
+        if earlier:
             end(local)
-            shutil.rmtree(local.app)
+        for app in earlier:
+            shutil.rmtree(app)
         shutil.move(str(built), str(local.app))
+    if local.former in earlier:
+        local.say(f"Removed {local.former}, the app under its former name.")
     local.say(f"Installed {local.app}.")
     if local.run(OPEN, str(local.app)).returncode != 0:
         local.say("It did not open by itself: open it in the Finder.")
@@ -164,13 +181,16 @@ def install(local: Local) -> None:
 
 def uninstall(local: Local) -> None:
     require_mac(local)
-    if not present(local.app):
+    installed = [app for app in (local.app, local.former) if ours(app)]
+    if not installed:
+        present(local.app)  # names a foreign app at this path
         local.say(f"{NAME} is not installed.")
         return
     end(local)
-    shutil.rmtree(local.app)
+    for app in installed:
+        shutil.rmtree(app)
     local.run(DEFAULTS, "delete", IDENTIFIER)
-    local.say(f"Removed {local.app} and its settings.")
+    local.say(f"Removed {' and '.join(map(str, installed))} with the settings.")
 
 
 def main(argv: Sequence[str] | None = None, local: Local | None = None) -> int:

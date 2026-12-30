@@ -19,6 +19,10 @@ final class WindowState: ObservableObject {
     /// The provider of the figures, nothing for all of them.
     @Published var provider: String?
     @Published var expanded = false
+    /// The period of the card "Who used how much".
+    @Published var usagePeriod = UsagePeriod.fiveHour {
+        didSet { if usagePeriod != oldValue { showPeople() } }
+    }
     @Published var filters: TaskFilters {
         didSet {
             guard filters != oldValue else { return }
@@ -39,12 +43,19 @@ final class WindowState: ObservableObject {
     func navigate(_ target: WindowPage) {
         page = target
         if target != .tasks { store.hideList() }
+        if target != .subscriptions { store.hidePeople() }
         load()
+    }
+
+    func showPeople(force: Bool = false) {
+        guard page == .subscriptions, !store.unpaired else { return }
+        store.showPeople(usagePeriod, force: force)
     }
 
     func load(force: Bool = false) {
         guard !store.unpaired else { return }
         if page == .subscriptions, store.course.value == nil || store.course.failed { store.requestCourse() }
+        showPeople()
         guard page == .tasks else { return }
         store.load(filters.key, force: force)
         search()
@@ -130,25 +141,18 @@ struct TasksModel {
     }
 }
 
-/// The page of the subscriptions, for one provider or all of them.
+/// The charts of the page of the subscriptions, for one provider or all of them.
 struct SubscriptionsModel {
-    enum Status { case running, paused, unknown }
-
-    struct Urgency {
-        let id: String
-        let threshold: String
-        let status: Status
-    }
-
     let outlook: Outlook
     let historyPrepared: Bool
+    /// Every provider in the order of the hub. Its place is its colour, also when only one is shown.
+    let providers: [String]
+    let shown: [String]
+    let hours: [Course.HourPart]
     let tokensPerDay: [Course.Day]?
     let usagePrepared: Bool
     let histogram: Histogram
     let usable: String?
-    let urgencies: [Urgency]
-    let urgencyAbout: String?
-    let runsAgain: String?
 
     @MainActor init(store: MenuBarStore, provider: String?) {
         let summary = store.summary.value
@@ -157,26 +161,26 @@ struct SubscriptionsModel {
         outlook = Outlook(course: course, provider: provider, summary: summary, now: date,
                           offline: store.summary.failed, failed: store.course.failed)
         historyPrepared = course?.prepared ?? true
-        tokensPerDay = course?.tokensPerDay(provider: provider, now: max(date, store.course.fetchedAt ?? date))
+        let counted = max(date, store.course.fetchedAt ?? date)
+        tokensPerDay = course?.tokensPerDay(provider: provider, now: counted)
+        providers = summary?.groups.map(\.provider) ?? []
+        shown = provider.map { [$0] } ?? providers
+        hours = course?.tokensPerHour(providers: shown, from: outlook.start, now: counted) ?? []
         usagePrepared = course?.usage?.prepared ?? true
         let group = summary?.group(provider)
         histogram = Histogram((provider == nil ? summary?.subscriptions : group?.subscriptions) ?? [])
-        let figures = provider == nil ? summary.map { ($0.usable, $0.total) } : group.map { ($0.usable, $0.total) }
+        let figures = provider == nil ? summary.map { ($0.usable, $0.counts.counted ?? $0.total) }
+                                      : group.map { ($0.usable, $0.counts.counted ?? $0.total) }
         usable = figures.map { t(.usable, ["n": Format.count($0.0), "total": Format.count($0.1)]) }
+    }
 
-        let known = !store.summary.failed
-        let marks = summary?.thresholds ?? [:]
-        runsAgain = known ? summary?.runsAgain(now: date) : nil
-        urgencies = Summary.pausable.map { id in
-            guard let mark = marks[id].asPercent else {
-                return Urgency(id: id, threshold: t(.urgencyNoValue), status: .unknown)
-            }
-            let status = known ? summary?.compared.map { $0 < mark ? Status.paused : .running } : nil
-            return Urgency(id: id, threshold: mark == 0 ? t(.urgencyNever) : t(.urgencyBelow, ["p": Format.percent(mark)]),
-                           status: status ?? .unknown)
-        } + [Urgency(id: "urgent", threshold: t(.urgencyNever), status: known && !marks.isEmpty ? .running : .unknown)]
-        let values = marks.filter { Summary.pausable.contains($0.key) }.mapValues { Format.percent($0) }
-        urgencyAbout = values.count == Summary.pausable.count ? t(.urgencyAbout, values) : nil
+    /// What the chart of the hours says for the hour a time lies in, a line per provider.
+    func use(at date: Date) -> (hour: Date, lines: [String])? {
+        let parts = Course.parts(hours, at: date)
+        guard let hour = parts.first?.hour else { return nil }
+        return (hour, parts.map { part in
+            "\(Kinds.shared.name(part.provider)): \(t(.tokens, ["tokens": Format.compact(Double(part.tokens))]))"
+        })
     }
 
     var average: String? {
