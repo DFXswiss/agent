@@ -230,7 +230,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        written = settings.write(connection, org_id, task_id, named, user, now)
+        written = settings.write(connection, org_id, task_id, named, person=user, now=now)
         if written is None:
             raise HubError("not_found")
         setting, changed = written

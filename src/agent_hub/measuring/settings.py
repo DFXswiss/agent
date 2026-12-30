@@ -103,7 +103,7 @@ def bounds(connection: Connection, orgs: Collection[UUID]) -> dict[UUID, Bounds]
 
 
 def write(
-    connection: Connection, org_id: UUID, task_id: UUID, named: Mapping[str, int], person: UUID, now: datetime
+    connection: Connection, org_id: UUID, task_id: UUID, named: Mapping[str, int], *, person: UUID, now: datetime
 ) -> tuple[Setting, bool] | None:
     """Set the task and the `named` numbers (the names of `Setting.shares`); the others keep their value, or get the one
     of a first setting. The setting as it is now, and whether this changed it; None when the task is none of the

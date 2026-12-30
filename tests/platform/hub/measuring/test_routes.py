@@ -315,13 +315,11 @@ def test_a_first_setting_names_what_it_wants_alone(desk: Desk, seed: Seed) -> No
 def test_two_changes_at_the_same_time_keep_each_other(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     """The second one names another bound: it is written between the first one's rights and its own write."""
     task = listed(desk)["setting"]["task_id"]
-    write, other = settings.write, []
+    write = settings.write
 
-    def after_another(connection: Any, *given: Any) -> Any:
-        if not other:
-            other.append(True)
-            seed.run("UPDATE hub.measuring_setting SET device_vms = 1, free_percent = 50", {})
-        return write(connection, *given)
+    def after_another(*given: Any, **by: Any) -> Any:
+        seed.run("UPDATE hub.measuring_setting SET device_vms = 1, free_percent = 50", {})
+        return write(*given, **by)
 
     monkeypatch.setattr(settings, "write", after_another)
     answer = setting(desk, task, free=None, total_vms=3)
