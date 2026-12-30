@@ -4,12 +4,17 @@
     ["task_id", "uuid"],
     ["free_percent", "integer"],
     ["set_by", "uuid"],
-    ["set_at", "timestamp with time zone"]
+    ["set_at", "timestamp with time zone"],
+    ["device_vms", "integer"],
+    ["device_cores", "integer"],
+    ["total_vms", "integer"],
+    ["total_cores", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "ADR-2852, migration 20261226190000_measuring_placements: what an organization sets for its measuring runs"
+      "ADR-2852, migration 20261226190000_measuring_placements: what an organization sets for its measuring runs;",
+      "the bounds of the VMs and cores since 20261230110000_measuring_capacity_bound"
     ],
     "writer": [
       "an administrator overwrites the setting, and it is never deleted (E-66)"

@@ -2519,6 +2519,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   stores them and never opens them
   - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
     acceptance figure of ML-20
+- Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
+  - Purpose: no measuring VM takes the room such a check waits for
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person

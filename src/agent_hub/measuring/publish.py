@@ -63,6 +63,8 @@ _CHANGES = (
 )
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
+    " CASE WHEN r.report IS NULL THEN (SELECT m.reason FROM hub.measuring_job m WHERE m.id = r.job_id)"
+    " ELSE j.reason END,"
     f" {_HELD} FROM hub.measuring_row r LEFT JOIN hub.measuring_job j ON j.id = r.enter_job_id{_DEVELOP}"
     " WHERE r.run_id = %s ORDER BY r.list, r.entry"
 )
@@ -178,7 +180,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
-    for name, entry, verdict, milliseconds, was, becomes, entered, *held in rows:
+    for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
         develop = _develop(entry, held)
         if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds, develop):
             unfinished.append(text.Row(entry))
@@ -190,7 +192,8 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
             if entered and slow and (verdict == "pass" or faster):
                 kept.append(text.Row(entry, f"production {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
-                unfinished.append(text.Row(entry))
+                reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
+                unfinished.append(text.Row(entry, reasons.get(why, "")))
             continue
         if verdict == "pass":
             good[name] += 1

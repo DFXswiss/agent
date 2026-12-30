@@ -4,19 +4,32 @@ One pass, outside of any request:
 
 1. `_watch` ends the placements nobody waits for any longer (`rules.silent`): a VM its device never started waits for
    another device, one whose device went offline or that stayed silent is lost.
-2. `store.give_up` ends the jobs no device had room for, and `store.settle` moves the runs on whose jobs have ended.
+2. `store.give_up` ends the jobs no device had room for and those of a run past its last limit, and `store.settle` moves
+   the runs on whose jobs have ended.
 3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
    tries, the global audit lock before it (`occupancy.tried`), so no statement waits for another transaction. A held
    lock leaves the rest to the next pass.
 
 A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
-one of the organization's own devices, and `_admits` keeps two more rules:
+one of the organization's own devices, and under these rules:
 
 - **People first:** the share `free_percent` of the device's VM memory stays free; the memory the hub promised there
   since the device's last report (`agent_hub.scheduler.diskroom.Reserved`) counts as used. A VM that gets the whole
-  memory of its device (`vm_size.takes_budget`) can leave no share: it goes only to a device that holds no VM at all,
-  and at most one such device is taken at a time.
+  memory of its device (`vm_size.takes_budget`) can leave no share: it goes only to a device that holds no VM at all.
+- **Bounds** (`settings.Bounds`): only so many measuring VMs with only so many cores are placed at the same time, on one
+  device (`_joins`) and in all for the organization (`_reached`), whatever their kind and by day as by night. A VM with
+  more cores than one device may give, a large one, is still measured: alone among the measuring VMs of its device, on
+  at most `LARGE_DEVICES` devices of the platform at a time, and counted in full in all. One with more cores than the
+  organization may use in all goes only while it has no other VM.
+- **A device stays for the CI** (`stays` of `_admits`): a VM of the largest size of its device's class takes the whole
+  device (`_whole`), at most one at a time. Such a VM, and a large one beside another large one, is placed only while a
+  further online device of the workgroup that runs CI checks and test runs (`_serving`) hosts no large measuring VM.
+- **A VM the hub gave up counts until it has ended** (`_hosted`): after a stop, and when its device went offline, the
+  device ends the VM once it reads its orders again and then writes the `ended` row of the VM (`ci.job`). Until the hub
+  holds that row the VM counts as a placed one, at most `rules.SILENT` after its start: no VM lives longer.
+- **CI checks and test runs first** (`agent_hub.measuring.precedence`): no measuring VM goes to a device that could run
+  a CI check or a test run that waits.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -34,41 +47,100 @@ from uuid import UUID
 from agent_hub import vm_size
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.centralbuilds.store import owners, ranked_device, refusal_hold
+from agent_hub.ciplace.store import FEATURE as CI_CHECKS
 from agent_hub.ciplace.store import SAMPLED_SQL, offline_since
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import rules, settings, store
-from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.device.features import RUN_PLACED
+from agent_hub.measuring import precedence, rules, settings, store
+from agent_hub.scheduler import diskroom, load, occupancy
 from agent_hub.stream.publish import hint
 
 FEATURE = "ci.measuring"
 """Announced by a runner that hosts the VMs of the measuring runs."""
 QUIET_SCORE = 50
 """The highest load score of a device that gets a VM that measures endpoints; one without a stored load gets none."""
+LARGE_DEVICES = 2
+"""The most devices of the platform that run a measuring VM with more cores than one device may give (ADR-2852, point
+12): with one alone the large VMs of all repositories would take most of a day, one after the other."""
 PER_PASS = 20
 """The most jobs one pass places: each takes the placement lock and reads the devices."""
 RETRY_SECONDS = 0.5
 PAUSE_SECONDS = 0.010
+_ENDED = (
+    "(SELECT true FROM hub.audit a WHERE a.org_id = j.org_id AND a.action = 'ci.job' AND a.detail->>'stage' = 'ended'"
+    " AND a.target_id = 'ci:' || left(encode(sha256(convert_to(j.id::text, 'UTF8')), 'hex'), 24)"
+    " || ':' || lpad(to_hex(g.placement), 8, '0') LIMIT 1)"
+)
+"""Whether the device wrote the end of the VM `g` the hub gave up, after it deleted the VM
+(`agent_runner.ci.measuring`; the target of the row is that of `agent_runner.ci.central_build.target`). A scalar,
+so that its plan stays the index `audit_org_target_action_newest`."""
 
 
 @dataclass(frozen=True)
 class Hosted:
-    """The measuring VMs of a device: their kinds and cores, and the cores of those its capacity does not show yet."""
+    """The measuring VMs of a device: their kinds and cores, the cores of those its capacity does not show yet, and the
+    organization of each."""
 
     kinds: tuple[str, ...]
     cores: tuple[int, ...]
     fresh: tuple[int, ...]
+    orgs: tuple[UUID, ...] = ()
 
 
-def _hosted(connection: store.Connection) -> dict[str, Hosted]:
+def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
     rows = connection.execute(
         "SELECT p.device_id::text, array_agg(p.kind), array_agg(p.cores),"
-        " coalesce(array_agg(p.cores) FILTER (WHERE p.fresh), '{}') FROM (SELECT j.device_id, j.kind, j.cores,"
+        " coalesce(array_agg(p.cores) FILTER (WHERE p.fresh), '{}'), array_agg(p.org_id)"
+        " FROM (SELECT j.device_id, j.org_id, j.kind, j.cores,"
         f" j.started_at IS NULL OR j.started_at > {SAMPLED_SQL} AS fresh"
-        " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.device_id WHERE j.state = 'placed') p"
+        " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.device_id WHERE j.state = 'placed'"
+        # every VM the hub gave up (`store._LEFT`); the first start in a job's list is its newest: the index holds it
+        f" UNION ALL SELECT g.device_id, j.org_id, j.kind, j.cores, g.started_at > {SAMPLED_SQL}"
+        " FROM hub.measuring_job j CROSS JOIN LATERAL unnest(j.left_devices, j.left_placements, j.left_starts)"
+        " AS g (device_id, placement, started_at) JOIN hub.device d ON d.id = g.device_id"
+        f" WHERE j.left_starts[1] > %(alive)s AND g.started_at > %(alive)s AND {_ENDED} IS NULL) p"
         " GROUP BY p.device_id",
-        {"skew": diskroom.SKEW.total_seconds()},
+        {"skew": diskroom.SKEW.total_seconds(), "alive": now - rules.SILENT},
     ).fetchall()
-    return {row[0]: Hosted(tuple(row[1]), tuple(row[2]), tuple(row[3])) for row in rows}
+    return {row[0]: Hosted(tuple(row[1]), tuple(row[2]), tuple(row[3]), tuple(row[4])) for row in rows}
+
+
+def _reached(job: store.Job, bounds: settings.Bounds, hosted: Mapping[str, Hosted]) -> bool:
+    """Whether the organization of the job uses in all what its bounds allow, so that the job has to wait."""
+    own = [
+        cores
+        for there in hosted.values()
+        for org, cores in zip(there.orgs, there.cores, strict=True)
+        if org == job.org_id
+    ]
+    return bool(own) and (len(own) >= bounds.total_vms or sum(own) + job.cores > bounds.total_cores)
+
+
+def _joins(job: store.Job, bounds: settings.Bounds, there: Hosted, *, large: int) -> bool:
+    """Whether the bounds of one device leave room for the job beside the measuring VMs that are there. `large` is how
+    many devices run a VM with more cores than one device may give (module docstring, "Bounds")."""
+    if job.cores > bounds.device_cores:
+        return large < LARGE_DEVICES and not there.cores
+    return len(there.cores) < bounds.device_vms and sum(there.cores) + job.cores <= bounds.device_cores
+
+
+def _whole(cores: int, vm_class: str) -> bool:
+    """Whether a VM of `cores` leaves nothing of a device of this class to others: it is of the class's largest size."""
+    return cores >= vm_size.CLASSES[vm_class].cpus[-1]
+
+
+def _serving(connection: store.Connection, found: Iterable[Any]) -> frozenset[str]:
+    """The online devices among the workgroup's (`found`) that take the CI checks and the test runs the hub places."""
+    online = [
+        candidate.device_id
+        for candidate in found
+        if candidate.online and not candidate.below_minimum and not candidate.unpaid and not candidate.refused
+    ]
+    rows = connection.execute(
+        "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND features @> %s::text[]",
+        (online, [CI_CHECKS, RUN_PLACED]),
+    ).fetchall()
+    return frozenset(row[0] for row in rows)
 
 
 def _classes(connection: store.Connection, cores: int) -> tuple[dict[str, str], set[str]]:
@@ -82,34 +154,57 @@ def _classes(connection: store.Connection, cores: int) -> tuple[dict[str, str], 
     return {row[0]: row[1] for row in rows if row[1] in vm_size.CLASSES}, {row[0] for row in rows if not row[2]}
 
 
-def _admits(job: store.Job, free_percent: int, hosted: Mapping[str, Hosted], classes: Mapping[str, str]) -> Any:
-    """The rules of the module docstring over the candidates with room."""
+def _admits(
+    job: store.Job,
+    setting: settings.Setting,
+    hosted: Mapping[str, Hosted],
+    classes: Mapping[str, str],
+    serving: frozenset[str],
+) -> Any:
+    """The rules of the module docstring over the candidates with room; `serving` are the devices of `_serving`."""
+    bound = setting.bounds.device_cores
+    large = {device for device, there in hosted.items() if any(cores > bound for cores in there.cores)}
     taken = any(
-        vm_size.takes_budget(cores, classes[device])
-        for device, there in hosted.items()
-        if device in classes
-        for cores in there.cores
+        _whole(cores, classes[device]) for device, there in hosted.items() if device in classes for cores in there.cores
     )
+
+    def stays(device: str, vm_class: str) -> bool:
+        """Whether a device stays for CI checks and test runs beside the job on this one."""
+        whole = _whole(job.cores, vm_class)
+        alone = not whole and (job.cores <= bound or not large)
+        return not (whole and taken) and (alone or bool(serving - large - {device}))
 
     def admitted(candidate: Any) -> bool:
         vm_class = classes.get(candidate.device_id)
         if vm_class is None:  # it hosts no measuring VMs
             return False
         there = hosted.get(candidate.device_id, Hosted((), (), ()))
-        if job.kind == rules.TIME:
-            if there.kinds or candidate.load is None or candidate.load.score > QUIET_SCORE:
-                return False
-        elif rules.TIME in there.kinds:
-            return False
-        capacity = candidate.capacity
-        used = capacity.vm_memory_used_mib + candidate.reserved.memory_mib
-        if vm_size.takes_budget(job.cores, vm_class):
-            return not taken and not there.kinds and used == 0
-        budget = capacity.vm_memory_budget_mib
-        held = sum(vm_size.memory_mib(cores, vm_class, budget) for cores in (*there.fresh, job.cores))
-        return bool((budget - used - held) * 100 >= budget * free_percent)
+        return (
+            _joins(job, setting.bounds, there, large=len(large))
+            and stays(candidate.device_id, vm_class)
+            and _undistorted(job, there, candidate)
+            and _leaves(job, there, candidate, vm_class, setting.free_percent)
+        )
 
     return lambda found, _classes: [candidate for candidate in found if admitted(candidate)]
+
+
+def _undistorted(job: store.Job, there: Hosted, candidate: Any) -> bool:
+    """The module docstring's "Undistorted times" for the job on the candidate."""
+    if job.kind == rules.TIME:
+        return not there.kinds and candidate.load is not None and bool(candidate.load.score <= QUIET_SCORE)
+    return rules.TIME not in there.kinds
+
+
+def _leaves(job: store.Job, there: Hosted, candidate: Any, vm_class: str, free_percent: int) -> bool:
+    """The module docstring's "People first" for the job on the candidate."""
+    capacity = candidate.capacity
+    used = capacity.vm_memory_used_mib + candidate.reserved.memory_mib
+    if vm_size.takes_budget(job.cores, vm_class):
+        return not there.kinds and bool(used == 0)
+    budget = capacity.vm_memory_budget_mib
+    held = sum(vm_size.memory_mib(cores, vm_class, budget) for cores in (*there.fresh, job.cores))
+    return bool((budget - used - held) * 100 >= budget * free_percent)
 
 
 def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
@@ -127,8 +222,17 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
     if setting is None or owner is None:
         return None
     occupancy.tried(connection)
-    hosted = _hosted(connection)
+    hosted = _hosted(connection, now)
+    if _reached(job, setting.bounds, hosted):
+        return None
+    awaited = precedence.held(connection, FEATURE, now)
     classes, left_out = _classes(connection, job.cores)
+    found: list[Any] | None = None
+    serving: frozenset[str] = frozenset()
+    if job.cores > setting.bounds.device_cores:  # only such a VM may take a whole device
+        # `ranked_device` takes this read over and reads the reservations itself
+        found = load.candidates(connection, owner["wg_id"], now, online_seconds, reserved_now=False)
+        serving = _serving(connection, found)
     device = ranked_device(
         connection,
         owner["wg_id"],
@@ -138,8 +242,9 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         online_seconds=online_seconds,
         # `fresh` are the VMs the capacity does not show yet (`_hosted`): placed `now` for the ranking, so each counts
         placed={ident: [(cores, now) for cores in there.fresh] for ident, there in hosted.items()},
-        refused=_held_out(job, now) | left_out,
-        admits=_admits(job, setting.free_percent, hosted, classes),
+        refused=_held_out(job, now) | left_out | awaited,
+        admits=_admits(job, setting, hosted, classes, serving),
+        found=found,
     )
     return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
 
@@ -165,7 +270,7 @@ def _watch(pool: Any, now: datetime, online_seconds: int) -> set[UUID]:
             if item.started_at is None:  # unless the device started it after `watched` read it
                 ended = store.refused(connection, item.placement, reason, now, unstarted=True)
             else:
-                ended = store.lost(connection, item.placement, reason, now)
+                ended = store.lost(connection, item.placement, reason, now, left=True)
         if ended:
             told.add(device)
     return told

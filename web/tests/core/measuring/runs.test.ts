@@ -31,7 +31,11 @@ describe('the reads of the measuring runs', () => {
     const { t, asked, read } = await served(runPage([runRow(RUN)], { next_before: RUN }));
     const page = await read();
     expect(page.next).toBe(RUN);
-    expect(page.setting).toEqual({ taskId: TASK, freePercent: 30 });
+    expect(page.setting).toEqual({
+      taskId: TASK,
+      freePercent: 30,
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 },
+    });
     expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
     expect(page.runs[0]).toMatchObject({ id: RUN, state: 'done', number: 141, rows: { total: 24, failed: 2 } });
     await read(RUN);
@@ -68,6 +72,7 @@ describe('the reads of the measuring runs', () => {
     ['a text that is none', runPage([runRow(RUN, { head: 7 })])],
     ['a repository that is no object', runPage([], { repositories: ['api'] })],
     ['a setting without its task', runPage([], { setting: { task_id: null, free_percent: 30 } })],
+    ['a setting without its bounds', runPage([], { setting: { task_id: TASK, free_percent: 30 } })],
     ['a count below 0', runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
   ])('refuses an answer with %s', async (_name, answer) => {
     const { read } = await served(answer);
@@ -143,8 +148,9 @@ describe('the writes of the measuring runs', () => {
       { repo: null, alias: 'api', id: RUN, joined: true, reason: null },
     ]);
     await stopRun(t.context, t.org, RUN);
-    await saveSetting(t.context, t.org, { taskId: TASK, freePercent: 40 });
-    expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40 }]);
+    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 };
+    await saveSetting(t.context, t.org, { taskId: TASK, freePercent: 40, bounds });
+    expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, ...bounds }]);
   });
 
   it('refuses the answer of a start that does not say whether the run was joined', async () => {
