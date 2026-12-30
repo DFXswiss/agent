@@ -1,11 +1,12 @@
 // The page "Refusals and limits" of one own subscription (SUB-LIMITS; calm pages ADR-796):
 // `/subscriptions/limits/:subscription`, a sub-page of "My subscriptions" reached from the subscription on its full
-// list. Every limit the hub made of the subscription, the newest first, in the shared sub-page shell: what it was
-// (refused, used up, held back, model not in the plan, refused by the device) and when, the answer that made it (the
-// status; the provider's own text is not stored), the model, the record version and the reason where there is one,
-// until when, what ended it and when, and the session with its task (a link where the user reads its workgroup) and
-// the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits at a
-// time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the address.
+// list. Every limit the hub made of the subscription, the newest or the oldest first, in the shared sub-page shell:
+// what it was (refused, used up, held back, model not in the plan, refused by the device) and when, the answer that
+// made it (the status; the provider's own text is not stored), the model, the record version and the reason where there
+// is one, until when, what ended it and when, and the session with its task (a link where the user reads its workgroup)
+// and the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits
+// at a time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the
+// address.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/sublimits';
@@ -24,6 +25,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
+import { useListSorts } from '../task/work/sorts';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
 import { useSubscriptions } from '../../subscriptions/useSubscriptions';
 
@@ -262,6 +264,12 @@ function Limits({ id }: { readonly id: string }) {
   const now = useNow(true, TICK_MS);
   const row = subs.rows?.find((found) => found.key === id) ?? null;
   const items = useMemo(() => (state.limits ?? []).map((limit): LimitItem => ({ limit, now })), [state.limits, now]);
+  const sorts = useListSorts(
+    items,
+    limitKey,
+    { given: 'newest', back: true },
+    { hasMore: state.hasMore, loading: state.loading, failed: state.error !== null, loadMore: state.loadMore },
+  );
   const text = useCallback(
     (item: LimitItem) =>
       [
@@ -302,6 +310,7 @@ function Limits({ id }: { readonly id: string }) {
       Row={LimitRow}
       rowAttributes={limitAttributes}
       text={text}
+      sorts={sorts}
       searchLabel={t('sublimits.search')}
       localSearch
       filters={filters}

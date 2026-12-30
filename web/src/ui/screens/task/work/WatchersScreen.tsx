@@ -1,9 +1,9 @@
 // The full list of the watchers of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/watchers`, the sub-page of the task page, whose detail column shows the hub's count and the first
 // watchers and "Show all {n} watchers" to here (`WatchersField.tsx`). Every watcher the hub answers to this reader (only
-// people who read the task, invariant 2), in the hub's order, read in pages of 200 as it is scrolled, each with
-// since when and why the person watches, in the shared sub-page shell. The route belongs to work management
-// (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
+// people who read the task, invariant 2), the newest first as the hub orders them, the oldest first or by name, read in
+// pages of 200 as it is scrolled, each with since when and why the person watches, in the shared sub-page shell. The
+// route belongs to work management (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { parseTime } from '../../../../core/encoding/time';
@@ -20,6 +20,7 @@ import { Avatar } from '../../../work/Avatar';
 import { personName } from '../../../names/names';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useTaskWords } from './parts';
+import { useListSorts } from './sorts';
 import { FailedRead, TaskOfPage } from './TaskOfPage';
 import '../../../../core/i18n/lazy/watching';
 
@@ -53,6 +54,8 @@ type Read = {
   readonly next: string | null;
 };
 
+const watcherKey = (item: Watcher): string => item.user_id;
+
 function WatchersPage({ row }: { readonly row: TaskRow }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -80,6 +83,13 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
     setRead((was) => ({ ...was, status: 'loading' }));
     setAsked((was) => ({ cursor: read.next, attempt: was.attempt + 1 }));
   };
+  const nameOf = (item: Watcher) => personName(t, directory, item.user_id);
+  const sorts = useListSorts(
+    read.items,
+    watcherKey,
+    { given: 'newest', back: true, name: nameOf },
+    { hasMore: read.next !== null, loading: read.status === 'loading', failed: read.status === 'error', loadMore: readOn },
+  );
   const failedFirst = read.status === 'error' && read.items.length === 0;
   return (
     <FullListPage<Watcher>
@@ -92,9 +102,10 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
       searchPlaceholder={t('watching.page.search')}
       listId="task.watchers"
       items={read.items}
-      getKey={(item) => item.user_id}
+      getKey={watcherKey}
+      sorts={sorts}
       Row={Row}
-      text={(item) => personName(t, directory, item.user_id)}
+      text={nameOf}
       ready={read.items.length > 0 || read.status === 'ready'}
       hasMore={read.next !== null}
       loading={read.status === 'loading'}

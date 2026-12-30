@@ -72,21 +72,22 @@ export const readViewPage = async (
     : hubPage(await requestView(client, path, view, before, limit), key);
 
 /** An older hub's refusal of a parameter or of a search it does not know (module comment). */
-const refusesViews = (error: unknown, view: HubView): boolean =>
+const refusesViews = (error: unknown, view: Pick<HubView, 'text'>): boolean =>
   error instanceof HubError &&
   ((error.code === 'request_invalid' && error.detail === null) || (error.code === 'not_found' && view.text !== ''));
 
 /**
- * One page of the list `path` below `before` with the view (module comment). `read` asks for it with the view given,
+ * One page of the list `path` below `before` with the view (module comment); `path` names the list, also one part of
+ * an address that answers several. `read` asks for it with the view given,
  * null for a read without one; it must pass the hub's refusal on. Without a `view` (the ten newest of another page)
  * nothing is asked for and nothing said.
  */
-export async function readViewed<T extends object>(
+export async function readViewed<T extends object, V extends Pick<HubView, 'text'> = HubView>(
   client: Client,
   path: string,
-  view: HubView | undefined,
+  view: V | undefined,
   before: string | null,
-  read: (view: HubView | null) => Promise<T>,
+  read: (view: V | null) => Promise<T>,
 ): Promise<T & { readonly viewed?: boolean }> {
   if (view === undefined) return read(null);
   if (!plain.get(client)?.has(path)) {

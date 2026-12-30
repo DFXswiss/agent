@@ -755,6 +755,7 @@ def test_a_parameter_of_another_part_is_refused(watch: Watch) -> None:
         ({"part": "vms", "sort": "name"}, "/sort"),
         ({"part": "vms", "dir": "desc"}, "/dir"),
         ({"part": "vms", "sort": "memory", "dir": "down"}, "/dir"),
+        ({"part": "vms", "sort": "kind", "dir": "asc"}, "/dir"),
         ({"part": "orgs", "device": own, "sort": "memory"}, "/sort"),
         ({"part": "orgs", "device": own, "sort": "newest", "dir": "asc"}, "/dir"),
     ]
@@ -791,6 +792,7 @@ def test_the_vms_come_by_the_share_of_their_memory_in_use(watch: Watch) -> None:
     watch.sample("vm", ids["agent"], watch.own, age=3, memory=MEMORY, cpus=4)
     built(reader)
     order, _ = walk(reader, PATH, "vms", limit=200, part="vms")
+    assert walk(reader, PATH, "vms", limit=1, part="vms", sort="kind") == (order, {len(order)})
     shares = {vm.get("memory_share") for vm in order}
     assert None in shares
     assert len(shares) > 1

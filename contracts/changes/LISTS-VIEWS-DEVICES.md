@@ -8,16 +8,17 @@ A request without the new parameter gets exactly the answer of before.
 ## Changed
 
 - `api/monitoring-overview.request.json` (`GET /v1/monitoring/overview`): optional `sort` with `part=unassigned`, `part=device` and `part=vm`, by `vm.created_at` and `session.active_at`.
-- `api/platform-fleet.request.json` (`GET /v1/platform/fleet`): `part=vms` takes `sort=memory` with `dir`, `part=orgs` takes `sort` with the new values `newest` and `oldest`.
+- `api/platform-fleet.request.json` (`GET /v1/platform/fleet`): `part=vms` takes `sort` with the new value `kind` and with `memory`, the latter with `dir`, `part=orgs` takes `sort` with the new values `newest` and `oldest`.
 - `api/org-audit.request.json` (`GET /v1/orgs/{org}/audit`): optional `sort`, not together with `target`.
 - No response gets a new field.
 
 ## Meaning
 
-- `sort` is `newest` or `oldest` first, for the VMs of the platform `memory`; any other value is `400 request_invalid` at `/sort`.
+- `sort` is `newest` or `oldest` first, for the VMs of the platform `kind` or `memory`; any other value is `400 request_invalid` at `/sort`.
 - Unassigned entries: the VMs stand before the sessions in both orders, and `oldest` turns each of the two round.
   The time of a VM is its creation and that of a session its last activity, so one order over both would compare what cannot be compared.
 - Sessions stand by their last activity: `oldest` begins with the session that has rested longest.
+- VMs of the platform: `kind` is the order without `sort`, named so that a client learns from the first page whether the hub orders them; it takes no `dir`.
 - VMs of the platform: `memory` is the share of its memory a VM has in use, as its row names it (`memory_share`).
   A VM without the figure comes before every other, and VMs of one share stand by kind and ID in both directions.
 - Organizations of a device: their IDs begin with the time of their creation, so the order by ID is `oldest`, the order without `sort`.

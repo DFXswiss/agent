@@ -28,7 +28,7 @@ What an operator changed since the build (`fleet.Marks`) the hub stores with the
 over the rows, the orders, the filters and the figures (`View`), also for the whole answer (`View.whole`).
 
 **Order.** Devices by ID descending (a UUIDv7 begins with its time, so the newest comes first), or by `sort`, where
-devices of the same value come the newest first in both directions. VMs by kind, then ID, or with `sort=memory` by the
+devices of the same value come the newest first in both directions. VMs by kind, then ID (`sort=kind`), or with `sort=memory` by the
 share of their memory in use (`memory_share`), those of one share by kind and ID. The labels of the devices are sealed:
 `sort=name` and `q` know only the names the hub itself has, the host name and the hardware name. A cursor names the
 place of the last row and stays valid in the next stored answer; a device or VM whose figure changed may move.
@@ -134,8 +134,9 @@ _FLAGS = range(_STATUS * len(fleet_state.STATES))
 _NEWEST = "newest"
 WAITING = "waiting"
 _VM_MEMORY = "vm_memory"
-VM_SORTS = ("memory",)
-"""The order of the VMs beside their own one, by kind."""
+_VM_KIND = "kind"
+VM_SORTS = (_VM_KIND, "memory")
+"""The orders of the VMs: their own one by name, which has no direction, and the one beside it."""
 _SEPARATOR = "\0"
 """Between the texts of a row that `q` compares; no text of the database holds it and `asked` refuses it."""
 
@@ -541,7 +542,8 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
     for name, values in known.items():
         if name in named and named[name] not in values:
             raise _invalid(name)
-    if "dir" in named and "sort" not in named:
+    own_order = page.part == VMS and named.get("sort") == _VM_KIND
+    if "dir" in named and ("sort" not in named or own_order):
         raise _invalid("dir")
     if "state" in named and _STATE.fullmatch(named["state"]) is None:
         raise _invalid("state")
@@ -558,7 +560,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
         presence=named.get("presence"),
         kind=named.get("kind"),
         attention="attention" in named,
-        sort=named.get("sort"),
+        sort=None if own_order else named.get("sort"),
         descending=named.get("dir") == "desc",
         search=search,
         group=named.get("group"),

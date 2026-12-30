@@ -1,8 +1,9 @@
 // The list pages of the billing of an organization (12-billing.md section 9), below its page "Billing": every credit
 // entry, day with usage, workgroup, person, model price and market price, each in the order of the hub and read page by
 // page as the list is scrolled (`GET /v1/orgs/{org}/billing?part=…`, `GET /v1/orgs/{org}/market-prices`). The figures
-// are the hub's; the pages sum nothing. Each has a search and stands in the hub's order alone: it holds no other one of a
-// sum, and a page orders nothing itself (KONZEPT E-101).
+// are the hub's; the pages sum nothing. Each has a search, the hub's order first and beside it that order
+// the other way round where it is one of time, and the order by name (`useListSorts`: over the whole list, whose further
+// pages are read for it). No page orders by another sum: the hub stores none in that order (KONZEPT E-101).
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -37,6 +38,7 @@ import { REFRESH_MS } from '../../shell/header/billing';
 import { usePeople } from '../../task-tabs/people';
 import { sameValue } from '../members/lists';
 import { type PagedList, usePagedList } from '../members/usePagedList';
+import { type ListOrders, useListSorts } from '../task/work/sorts';
 
 const useOrg = (): string => (useParams() as { readonly org: string }).org;
 
@@ -79,6 +81,8 @@ interface PageProps<T> {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** What the search looks through (stable while the texts are the same). */
   readonly text: (item: T) => string;
+  /** The orders of the list, the hub's first. */
+  readonly orders: ListOrders<T>;
 }
 
 function BillingListPage<T>(props: PageProps<T>) {
@@ -86,6 +90,7 @@ function BillingListPage<T>(props: PageProps<T>) {
   const { t } = useI18n();
   const read = { answer: pages.rows, error: pages.code, reload: pages.reload };
   const testId = `billing.list.${list}`;
+  const sorts = useListSorts(props.items, props.getKey, props.orders, pages.paging);
   return (
     <FullListPage<T>
       listId={props.listId}
@@ -98,6 +103,7 @@ function BillingListPage<T>(props: PageProps<T>) {
       same={sameValue}
       {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
       text={props.text}
+      sorts={sorts}
       ready={pages.rows !== null}
       empty={
         pages.rows === null ? (
@@ -154,6 +160,9 @@ function UsageRow({ item }: RowProps<UsageItem>) {
   );
 }
 
+/** The order of a list of days or bookings: the hub's, the newest first, and the oldest first. */
+const BY_TIME = { given: 'newest', back: true } as const;
+
 const dayKey = (row: BillingParts['days']): string => row.day;
 
 export function BillingDaysScreen() {
@@ -176,6 +185,7 @@ export function BillingDaysScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
+      orders={BY_TIME}
     />
   );
 }
@@ -204,6 +214,7 @@ export function BillingWorkgroupsScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
+      orders={{ given: { label: t('billing.task.people.sort.amount') }, name: usageText }}
     />
   );
 }
@@ -236,6 +247,7 @@ export function BillingPeopleScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
+      orders={{ given: { label: t('billing.task.people.sort.amount') }, name: usageText }}
       rowAttributes={personAttributes}
     />
   );
@@ -278,6 +290,7 @@ export function BillingCreditsScreen() {
       getKey={creditKey}
       Row={CreditRow}
       text={text}
+      orders={BY_TIME}
     />
   );
 }
@@ -314,6 +327,7 @@ export function BillingPricesScreen() {
       getKey={priceKey}
       Row={ModelPriceRow}
       text={priceKey}
+      orders={{ given: { label: t('calm.list.sort.given') }, name: priceKey }}
     />
   );
 }
@@ -325,6 +339,7 @@ interface MarketItem {
 
 const marketKey = (price: MarketPrice): string => String(price.priceId);
 const marketItemKey = (item: MarketItem): string => marketKey(item.price);
+const marketName = (item: MarketItem): string => item.name;
 const marketText = ({ price, name }: MarketItem): string =>
   `${name} ${price.provider} ${price.product} ${price.region} ${price.readOn}`;
 const marketAttributes = (item: MarketItem): RowAttributes => ({ 'data-price': marketKey(item.price) });
@@ -391,6 +406,7 @@ export function MarketPricesScreen() {
       getKey={marketItemKey}
       Row={MarketRow}
       text={marketText}
+      orders={{ given: 'newest', back: true, name: marketName }}
       rowAttributes={marketAttributes}
     />
   );

@@ -1,6 +1,6 @@
 // Every rights profile usable in a workgroup, the list page `/o/:org/w/:wg/settings/profiles` below its settings
-// (ADR-094 section 2, 06-web.md section 8.0): by name, each with where it is defined, what it reads and its operation
-// types, and "Delete" for one the reader may delete.
+// (ADR-094 section 2, 06-web.md section 8.0): by name, also from Z to A, each with where it is defined, what it reads
+// and its operation types, and "Delete" for one the reader may delete.
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import type { ListedProfile } from '../../../core/profiles/profiles';
@@ -10,6 +10,7 @@ import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { useListSorts } from '../task/work/sorts';
 import { useOrgView } from '../tasks/hooks';
 import { wgSettingsPath } from './paths';
 import {
@@ -70,6 +71,11 @@ export function ProfilesScreen() {
     () => (list?.profiles ?? []).map((profile): Entry => ({ profile, rights: { writer, admin }, onDelete: remove })),
     [list, writer, admin, remove],
   );
+  // the hub answers the whole list by name
+  const sorts = useListSorts(items, entryKey, {
+    given: { label: t('calm.list.sort.name') },
+    back: { label: t('calm.list.sort.name.back') },
+  });
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -93,6 +99,7 @@ export function ProfilesScreen() {
       Row={ProfileRow}
       rowAttributes={attributesOf}
       text={textOf}
+      sorts={sorts}
       ready={list !== null}
       empty={
         list === null

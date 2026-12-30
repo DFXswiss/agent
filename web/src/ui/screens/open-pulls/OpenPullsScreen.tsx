@@ -65,6 +65,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
+import { useListSorts } from '../task/work/sorts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { OpenPullHistory } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
@@ -680,6 +681,9 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
   );
 }
 
+const NO_COUNTS: readonly OpenCount[] = [];
+const countKey = (item: OpenCount): string => item.repo;
+
 function All({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { person, ready } = usePersonChoice();
@@ -689,6 +693,9 @@ function All({ org }: { readonly org: string }) {
   const total = read.answer?.total ?? null;
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
+  const items = read.answer?.repos ?? NO_COUNTS;
+  // the hub answers the whole list at once
+  const sorts = useListSorts(items, countKey, { given: { label: t('calm.list.sort.given') }, name: countKey });
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
@@ -709,13 +716,14 @@ function All({ org }: { readonly org: string }) {
       // the one number of the page is the hub's, of the pull requests: it counts no rows
       uncounted
       listId="open-pulls.all"
-      items={read.answer?.repos ?? []}
+      items={items}
+      sorts={sorts}
       // the age filter stands outside the shell
       narrowedBy={age ?? ''}
-      getKey={(item) => item.repo}
+      getKey={countKey}
       Row={OpenPullLine}
       rowAttributes={(item) => ({ 'data-repo': item.repo })}
-      text={(item) => item.repo}
+      text={countKey}
       searchLabel={t('repos.open.all.search')}
       ready={read.answer !== null}
       empty={read.answer === null ? <Read read={read} /> : <Empty />}

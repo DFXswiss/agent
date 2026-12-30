@@ -1,7 +1,7 @@
 // The full list of the pull requests linked to a task (06-web.md section 5.6; calm pages C4): route
 // `/o/:org/t/:task/pulls/linked`, the sub-page of the task page, whose tab "Pull requests" shows the ten newest and
 // "Show all" to here (`ui/pulls/LinkList.tsx`). Every link of the task with the same rows, read from the hub in
-// pages while scrolling, newest first (the one order of the hub), with a search over `owner/name#n`. A failed
+// pages while scrolling, newest first (the order of the hub) or oldest first, with a search over `owner/name#n`. A failed
 // first read is said instead of the list, a failed later one above it, both with "Try again". The one number of the page
 // is the total the hub stores of the task's links (contracts/changes/PULLS-LINK-STATES.md); without one, or while it is
 // behind the rows the page holds already, there is none.
@@ -13,12 +13,13 @@ import { storedTotal } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, PULLS_MAX_ROWS } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, linkPaging, LinkRow, LinkState, PULLS_MAX_ROWS } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { sameValue } from '../members/lists';
 import { useOrgView } from '../tasks/hooks';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { TaskOfPage } from './work/TaskOfPage';
 
 /** What the search matches: the pull request's address (a link without details has none). */
@@ -39,6 +40,7 @@ function TaskPullsPage({ row }: { readonly row: TaskRow }) {
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: false })),
     [items, org, writer],
   );
+  const sorts = useListSorts(entries, linkKey, { given: 'newest', back: true }, linkPaging(links));
   return (
     <FullListPage<LinkEntry>
       title={t('pulls.task.all.title', { task })}
@@ -61,6 +63,7 @@ function TaskPullsPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       text={searchText}
+      sorts={sorts}
       // the hub's stored total is the one number of the page, never that of the loaded rows (E-101)
       uncounted
       listId="task.pulls"

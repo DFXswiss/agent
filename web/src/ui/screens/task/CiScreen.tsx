@@ -1,7 +1,7 @@
 // The full lists of the platform's own checks of a task (ADR-691, 06-web.md section 5.6a; calm pages C4), sub-pages of
 // the task page, whose tab "CI" shows the ten newest runs and of each its first ten checks. The runs,
-// `/o/:org/t/:task/ci`: every run in the hub's order, newest first, ten a page while scrolling (`useCiRuns`), with a
-// search over the pull request, the commit and the names of the checks. The checks of one run,
+// `/o/:org/t/:task/ci`: every run in the hub's order, newest first, or the oldest first, ten a page while scrolling
+// (`useCiRuns`), with a search over the pull request, the commit and the names of the checks. The checks of one run,
 // `/o/:org/t/:task/ci/checks?run=<run>`: every check (at most 20) with the same cells as in the tab and its memory and
 // CPU timeline across the row (ADR-3757), in the order they were first reported or by name (`useCiRun`).
 import { useMemo, useState } from 'react';
@@ -48,6 +48,7 @@ function RunsPage({ row }: { readonly row: TaskRow }) {
     () => runs.map((item): RunItem => ({ ...item, org: row.org_id, tab })),
     [runs, row.org_id, tab],
   );
+  const sorts = useListSorts(items, runKey, { given: 'newest', back: true }, paging);
   return (
     <FullListPage<RunItem>
       title={t('ci.runs.all.title', { task })}
@@ -55,6 +56,7 @@ function RunsPage({ row }: { readonly row: TaskRow }) {
       searchLabel={t('ci.runs.all.search')}
       searchPlaceholder={t('ci.runs.all.search')}
       text={runText}
+      sorts={sorts}
       listId="task.ci"
       items={items}
       getKey={runKey}

@@ -6,9 +6,9 @@
 // (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
 // "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
 // name and what the list is behind its (i), the level bar of the workgroups the user reads (the same list of another
-// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4); it reads on while the hub
-// has further pages. The client decides nothing: which links are listed and their state are the hub's (CONTRIBUTING
-// "The frontend shows what the database holds").
+// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4), the newest or the
+// oldest first; it reads on while the hub has further pages. The client decides nothing: which links are listed and
+// their state are the hub's (CONTRIBUTING "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { pullsOnePageOn } from '../../../core/work/features';
@@ -16,11 +16,12 @@ import { FullListPage } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
+import { type LinkEntry, LinkError, linkKey, linkPaging, LinkRow, LinkState, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
+import { useListSorts } from '../task/work/sorts';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 import { HubObligations } from './PullsHubLists';
 
@@ -46,6 +47,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
   );
+  const sorts = useListSorts(entries, linkKey, { given: 'newest', back: true }, linkPaging(links));
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
   const title = t('pulls.obligations.title', { wg: scope.wgName(wg) });
   const levels = scope.workgroups.length > 1;
@@ -74,6 +76,7 @@ function Obligations({ scope }: { readonly scope: PullsScope }) {
       tableHead={<PullHead />}
       same={sameValue}
       text={searchText}
+      sorts={sorts}
       ready={!locked && (list.status === 'ready' || items.length > 0)}
       empty={
         locked ? <Unlocking org={org} wg={wg} /> : <LinkState links={links} empty={t('pulls.obligations.empty')} />

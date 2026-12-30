@@ -89,6 +89,7 @@
   "sort.default": "Standard zuerst",
   "sort.reverse": "{order}, umgekehrt",
   "vms.title": "Veraltete VMs",
+  "vms.sort.since": "Am längsten zurückgehalten zuerst",
   "vms.loading": "VMs werden geladen…",
   "vms.failed": "Die VMs konnten nicht geladen werden: {reason}",
   "vms.empty": "Jede VM dieser Workgroup hat die neuste Fassung.",

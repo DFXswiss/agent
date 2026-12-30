@@ -1,6 +1,7 @@
 // The full list of the runs of the rules on a task (ADR-906 sections 8 and 10; calm pages C4; work package WM-15b):
 // route `/o/:org/t/:task/rule-runs`, the sub-page of the task page, whose detail column shows the newest runs and "Show
-// all runs on this task" to here (`AutomationField.tsx`). Every run the hub answers on the task, newest first, read in
+// all runs on this task" to here (`AutomationField.tsx`). Every run the hub answers on the task, newest first (the
+// hub's order), oldest first or by the name of its rule, read in
 // pages of 200 as it is scrolled, each with its rule by name, its outcome, its step in a chain and its time, in
 // the shared sub-page shell; the hub names no total of a task's runs, so the page names none and counts none
 // (invariant 7). Only the people of the task's workgroup read them: the hub answers `404` to anybody else, which the page
@@ -19,11 +20,15 @@ import { outcomeWord } from '../../automation/words';
 import { useOrgView } from '../../tasks/hooks';
 import { RunLine, useRuleNames } from './AutomationField';
 import { useTaskWords } from './parts';
+import { useListSorts } from './sorts';
 import { FailedRead, TaskOfPage } from './TaskOfPage';
 import '../../../../core/i18n/lazy/automation';
 
 /** One run with the words of its rule (the page's names). */
 type Item = Run & { readonly org: string; readonly name: string };
+
+const itemKey = (item: Item): string => item.id;
+const itemName = (item: Item): string => item.name;
 
 function Row({ item }: RowProps<Item>) {
   return (
@@ -70,6 +75,12 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
   const names = useRuleNames(row.org_id, rules, member);
   // the labels change with the names read, so they are taken at every render
   const items = read.items.map((run): Item => ({ ...run, org: row.org_id, name: names.label(run.rule) }));
+  const sorts = useListSorts(
+    items,
+    itemKey,
+    { given: 'newest', back: true, name: itemName },
+    { hasMore: read.next !== null, loading: read.status === 'loading', failed: read.status === 'error', loadMore: readOn },
+  );
   const failedFirst = read.status === 'error' && read.items.length === 0;
   return (
     <FullListPage<Item>
@@ -82,7 +93,8 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
       searchPlaceholder={t('automation.task.runs.search')}
       listId="task.rule-runs"
       items={items}
-      getKey={(item) => item.id}
+      getKey={itemKey}
+      sorts={sorts}
       Row={Row}
       text={(item) => `${item.name} ${outcomeWord(t, item.outcome)}`}
       ready={read.items.length > 0 || read.status === 'ready'}

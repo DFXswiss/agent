@@ -1,7 +1,7 @@
 // The audit screen (06-web.md section 9.2, route `/o/:org/audit`, right org:member; an admin sees every row of the org,
 // a member the rows of the workgroups it reads and its own actions, 03-api.md section 4.11). Admins verify the chain.
 // The page is the list of the audit rows alone: its filters in the design's card, then every row the hub finds under
-// them, read page by page while the list is scrolled.
+// them, the newest or the oldest first, read page by page while the list is scrolled.
 import { useParams } from 'react-router-dom';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
@@ -19,7 +19,7 @@ import {
 export function AuditScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
-  const { admin, items, paging, filterCard, failure, none } = useAuditView(org, null);
+  const { admin, items, sorts, paging, filterCard, failure, none } = useAuditView(org, null);
   return (
     <FullListPage<AuditItem>
       listId="audit"
@@ -32,6 +32,8 @@ export function AuditScreen() {
           {admin && <VerifyResultBlock org={org} />}
         </>
       }
+      {...(sorts !== undefined && { sorts })}
+      sortStays
       items={items}
       getKey={keyOf}
       Row={AuditLine}
