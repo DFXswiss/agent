@@ -30,7 +30,6 @@ classifier of a later head with the toolbox command of the reduced review that t
 23 December on the pull request records added (`ORDERED_RECORD_FILES`), and the coordinator's and
 `agent run`'s readers of a head's checks that the order of 28 December on running runs changed
 (`ORDERED_SHOWN_RUN_FILES`, ADR-3794).
-The 30 December draft-only parity probe orders one new top-level test file; only its addition is allowed.
 """
 
 from __future__ import annotations
@@ -76,7 +75,6 @@ PLATFORM_PREFIXES = (
 PLATFORM_FILES = frozenset(
     {"Makefile", ".coveragerc-platform", ".agent/ci.json", ".agent/measuring.json", ".agent/migration-ids.json"}
 )
-ORDERED_PARITY_PROBE_ADDITIONS = frozenset({"tests/test_parity_probe2_openai.py"})
 # The CI installation of the legacy side that the owner ordered changed on 4 December. When GitHub refused the guard's
 # pull_request_target trigger on this public repository, the guard took pull request events from a permissionless
 # signal workflow (its workflow, the signal, their examples, the guides that describe them, the tests that pin them, and
@@ -510,8 +508,6 @@ def problems(root: Path = REPO_ROOT, core_ref: str = CORE_BASE) -> list[str]:
     agent_paths, core_paths = paths_of(origin, root), paths_of(core, root)
     found = []
     for path in sorted(set(agent_rows) | set(core_rows)):
-        if path in ORDERED_PARITY_PROBE_ADDITIONS and agent_rows.get(path) == core_rows.get(path) == "A":
-            continue
         if is_platform_path(path) or path in ORDERED_CI_FILES | ORDERED_NAME_FILES | ORDERED_RELEASE_FILES | (
             ORDERED_IMPORT_FILES
             | ORDERED_RULE_FILES
@@ -641,8 +637,6 @@ def test_allowed_changes(repo: Path) -> None:
     (repo / "web" / "a.ts").write_text("")
     (repo / "REVIEW.md").write_text("# Review\n")
     (repo / "Makefile").write_text("x:\n")
-    (repo / "tests").mkdir()
-    (repo / "tests" / "test_parity_probe2_openai.py").write_text("")
     run(repo, "add", "Makefile")
     run(repo, "commit", "-q", "-m", "Add.")
     assert problems(repo, CORE) == []

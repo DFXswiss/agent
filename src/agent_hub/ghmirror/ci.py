@@ -226,7 +226,8 @@ class HeadChecks:
     """`success`, `failure`, `pending` or `unknown`."""
     as_of: datetime | None = None
     since: datetime | None = None
-    """GitHub's oldest time among the runs, the counted statuses and the workflow runs."""
+    """GitHub's oldest time among all stored rows of the commit, a status a newer one replaced, one that does not count
+    and a display included: whoever asks for a lost delivery looks back from here. None while `unknown`."""
     counts: dict[str, int] = field(default_factory=dict)
     """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them; empty while `unknown`."""
     reasons: tuple[str, ...] = ()
@@ -332,7 +333,7 @@ def head_checks(
     return HeadChecks(
         state,
         as_of,
-        min([*times, *(row[7] for row in flows if row[7] is not None)]),
+        min([*(row[7] for row in held), *(row[4] for row in statuses), *(row[7] for row in flows if row[7])]),
         counts,
         (),
         tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not display.shown(*row[1:4])),

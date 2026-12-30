@@ -42,8 +42,8 @@ DATA_KEY = "a38_models"
 POINTER = "/params/body"
 MESSAGE = (
     "a38_models: every pass lane of a review record names the model its review session ran with (KONZEPT E-80):"
-    " Provider, Model and Model number of a subagent session of this task, never a session ID; start the review"
-    " subagent with an explicit model_id, so the platform records its model; "
+    " Provider, Model and Model number of a subagent session of this task, never a session ID; the platform"
+    " records the model of every subagent once it started, also of one requested without a model_id; "
 )
 UNREADABLE = "a38_models: the models of this task's sessions could not be read at the platform, so nothing is posted."
 

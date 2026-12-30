@@ -77,7 +77,7 @@ export function useHubView<T>(
   const asked = JSON.stringify({ sort, text, filters: chosen } satisfies HubView);
   const view = useMemo(() => JSON.parse(asked) as HubView, [asked]);
   const took = useCallback(<P extends Pick<ListPage<unknown>, 'viewed'>>(page: P): P => {
-    if (page.viewed !== undefined) setOffered(page.viewed);
+    setOffered(page.viewed === true);
     return page;
   }, []);
   const sorts = useMemo(
