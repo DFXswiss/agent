@@ -456,7 +456,7 @@ class Sent:
     told: int = 0
     """The output records the furthest attempt received."""
     moved: float | None = None
-    """When the call's input or output last came further than in any attempt before (the loop's clock); None: not yet."""
+    """When the call's input or output last came further than any attempt before (the loop's clock); None: not yet."""
 
     def travelled(self, *, carried: int = 0, told: int = 0) -> None:
         """An attempt sent its input record `carried`, or received its output record `told`. One an earlier attempt
