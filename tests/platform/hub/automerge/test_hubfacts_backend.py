@@ -78,8 +78,8 @@ STATES = pytest.mark.parametrize(
 GREEN = ("agent/format", "agent/checks", "agent/ci")
 MIGRATION = "migration/1700000000000-example-change.js"
 TIP, MOVED = "c" * 40, "d" * 40
-"""The base's SHA that GitHub's answer of the pull request names, which is also the tip of the base branch and its proven
-tip (`standing.tips`) until a push, and the tip after one."""
+"""The base's SHA that GitHub's answer of the pull request names, which is also the tip of the base branch and its
+proven tip (`standing.tips`) until a push, and the tip after one."""
 IDS = 100
 """GitHub's ID of the oldest status of a head the world posts; each later one has the next."""
 
@@ -637,7 +637,7 @@ def test_the_list_agrees_only_with_the_same_newest_status(
     assert hubfacts._agrees(newest, shown) is agrees
 
 
-# -- the definition at the tip of the base branch (finding 2 of Review 2 of #3884, #4579) -------------------------------
+# -- the definition at the tip of the base branch (finding 2 of Review 2 of #3884, #4579) ----------------------------
 
 
 A_DEFINITION, B_DEFINITION = json.dumps({"checks": [{"name": "format"}]}), json.dumps({"checks": [{"name": "lint"}]})

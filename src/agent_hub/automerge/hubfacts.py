@@ -106,7 +106,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   notice or the aggregate reads it at GitHub whatever the deliveries prove (`_last_read`), compares GitHub's figures of
   the files as well, and raises `Moved` where the base branch, whose tip it reads again, moved to a commit whose
   definition differs (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy
-  `develop` starves none. A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
+  `develop` starves none.
+  A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
   list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name or
@@ -1660,6 +1661,16 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     return gate.version_of(None if text is None else text.encode("utf-8"))
 
 
+async def _at_tip(read: Any, repo: str, base_ref: str) -> tuple[str | None, str | None]:
+    """The tip of the base branch (`_tip`) and the digest of the definition of the checks at exactly it
+    (`_definition`), each None where it does not read; nothing is read for a repository whose light checks the platform
+    does not run."""
+    if not platform_light.platform_runs(repo):
+        return None, None
+    tip = await _tip(read, repo, base_ref)
+    return tip, await _definition(read, repo, tip)
+
+
 Newest = tuple[dict[str, Any] | None, dict[str, Any] | None]
 """The newest status of the aggregate's context of any account and the newest of the controller (`_newest_own`)."""
 
@@ -2652,8 +2663,7 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
     # which does not follow the branch, and never by the base's name (ADR-3826)
-    tip = await _tip(read, repo, base_ref) if platform_light.platform_runs(repo) else None
-    definition = await _definition(read, repo, tip)
+    tip, definition = await _at_tip(read, repo, base_ref)
     judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
