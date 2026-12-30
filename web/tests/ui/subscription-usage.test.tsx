@@ -816,7 +816,7 @@ describe('who used how much: the full list', () => {
     fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'foreign' } });
     expect(allKeys()).toEqual([OTHER]);
     expect(address(router)).toBe('/subscriptions/usage/all?use=used&owner=foreign');
-    expect(screen.getByTestId('subusage.all.count')).toHaveTextContent(/^1 of 4 entries$/);
+    expect(screen.queryByTestId('subusage.all.count')).toBeNull();
   });
 
   it('neither shows nor counts a subscription without an address (ADR-1892 section 6e)', async () => {

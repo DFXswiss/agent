@@ -154,7 +154,6 @@ export function EveryOpenScreen() {
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
-      filteredByHub
       // the hub's stored total is the one number of the page
       uncounted
       sorts={sorts}
@@ -184,6 +183,8 @@ export function EveryOpenScreen() {
       }
       listId={release ? 'open-pulls.every.release' : 'open-pulls.every'}
       items={answer?.pulls ?? []}
+      // the age filter stands outside the shell; the hub's total stays in the introduction
+      narrowedBy={age ?? ''}
       getKey={(item) => item.id}
       Row={OpenRow}
       tableHead={<Head />}

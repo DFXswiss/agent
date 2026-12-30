@@ -1273,7 +1273,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
   The list `/subscriptions/all` ("All subscriptions", `SubscriptionsAllScreen`) is the one place of the single subscriptions.
-  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (with a search or a filter "x of y entries").
+  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (none under a search or a filter, C4 of §12.3c).
   It holds nothing beside its one list: the totals of level 1 stand on the overview alone, and the organizations' waiting subscriptions with their notices on `/subscriptions/orgs`.
   An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
@@ -1295,12 +1295,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
+  Its number of rows is the hub's stored `owner_requests.count` of the newest answer, never the number of rows the browser holds.
   Without a choice it orders the rows as the hub's order "least free first".
   It says "No subscription is waiting for your login or check." when the hub's newest answer names none, and "No entry matches this selection." when a search or a filter finds none of them.
   While the newest read of the list or of the figures failed, and without a row to show also with an older hub or while the hub names one the list does not hold, it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows; the rows of an earlier read stay.
-  That sentence and the number stand in one live region, so a screen reader hears each change.
+  That sentence and the number stand in one status region, so a screen reader hears when the one takes the place of the other.
+  A search, a filter and an order are said by the live region of every full list (C4 of §12.3c), without a number.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
-  With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
+  With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`), and the page states no number of them.
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
   It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
   A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
@@ -4433,6 +4435,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
   When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  Under a filter the number above the rows is the hub's `total`, also once every row is read, for the list itself names none there (C4).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
   A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.
@@ -7917,7 +7920,16 @@ A **list page** is a sub-page whose single purpose is one list.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
     A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`): the log queries of a workgroup, the confirmations and the platform invitations.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
-    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
+    A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
+    Under a search or a filter no full list states a number of its entries, neither of the hits nor "x of y", whoever searches it: not on the page, not in a notice, and not to a screen reader (`aria-setsize` is -1 and the spoken range names no total).
+    A filter that stands outside the shell, such as the age of the pull requests, counts as one (`narrowedBy` of `FullListPage`).
+    The browser counts none of its own, also not of a list only the browser can search because its text is sealed: E-58 lets it search and order such a list, not make up a figure of it (KONZEPT E-101).
+    A limit of the page itself ("at most 2,000 pull requests") is no number of its entries either.
+    A number the hub stores and delivers is no such count: a total in the introduction of a page stays under a filter, and "Waiting for your login or check" of the subscriptions (`?waiting=1`) shows the number the hub stores for that set, or none when the hub sends none.
+    The progress of reading (§12.4), for example how many tasks a search has looked through so far, is no number of entries and stays.
+    One polite live region of the page (`ListChange`) says each change of the search, the filters or the order, also when its words are the same as before: "The list was updated." / "Die Liste wurde aktualisiert.", or that no entry matches.
+    Of a list the hub searches it says the answer to what the hub was asked, once, and nothing while a typed text waits, while the hub is asked or when the read fails.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".

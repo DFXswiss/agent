@@ -68,12 +68,15 @@ export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | und
       listId="settings.push"
       title={t('pushview.devices.title')}
       back={{ to: '/settings/preferences', label: t('shell.page.preferences') }}
-      intro={
-        <>
-          <PushNotice notice={notice} />
-          {devices.kind === 'error' && <DevicesFailed code={devices.code} onRetry={reload} />}
-        </>
-      }
+      // nothing to say: no introduction, whose place would stay as a gap above the list
+      {...((notice !== null || devices.kind === 'error') && {
+        intro: (
+          <>
+            <PushNotice notice={notice} />
+            {devices.kind === 'error' && <DevicesFailed code={devices.code} onRetry={reload} />}
+          </>
+        ),
+      })}
       items={items}
       getKey={keyOf}
       Row={DeviceRow}

@@ -303,6 +303,9 @@ describe('the list page', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls/open?age=3d`);
     await screen.findByTestId('pulls.every.row');
     expect(asked.map((query) => query.get('age'))).toEqual(['3d']);
+    // the age alone narrows the list as well: the hub's total stays, no number of the rows stands beside it
+    expect(screen.getByTestId('pulls.open.total')).toHaveTextContent(/^1 open$/);
+    expect(screen.queryByTestId('pulls.open.count')).toBeNull();
   });
 
   it('waits for the signed-in user before it asks for their own pull requests', async () => {

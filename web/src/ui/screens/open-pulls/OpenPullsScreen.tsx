@@ -703,11 +703,12 @@ function All({ org }: { readonly org: string }) {
         </>
       }
       filters={filters}
-      filteredByHub
       // the one number of the page is the hub's, of the pull requests: it counts no rows
       uncounted
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
+      // the age filter stands outside the shell
+      narrowedBy={age ?? ''}
       getKey={(item) => item.repo}
       Row={OpenPullLine}
       rowAttributes={(item) => ({ 'data-repo': item.repo })}

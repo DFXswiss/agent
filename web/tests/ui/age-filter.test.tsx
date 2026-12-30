@@ -330,6 +330,38 @@ describe('the age filter on the list of the open pull requests of one repository
   });
 });
 
+describe('the age filter on the list pages', () => {
+  it.each([
+    ['pulls/repos', 'open-pulls.all', 'open-pulls.all.row'],
+    ['pulls/open', 'pulls.open', 'pulls.open.empty'],
+    ['w/:wg/pulls/all', 'pulls.all', 'pulls.item'],
+    ['w/:wg/pulls/obligations', 'pulls.obligations', 'pulls.empty'],
+    ['w/:wg/pulls/people', 'pulls.people', 'pulls.people.row'],
+  ])('counts no rows on %s, and a screen reader hears each age', async (path, testId, first) => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const at = `/o/${t.org}/${path.replace(':wg', t.wg)}`;
+    const { router } = mount(t, ROUTES, at);
+    expect((await screen.findAllByTestId(first)).length).toBeGreaterThan(0);
+    const said = () => screen.getByTestId(`${testId}.changed`).firstElementChild;
+    const counted = () => screen.queryByTestId(`${testId}.count`);
+    expect([said(), counted()]).toEqual([null, null]);
+    await act(() => router.navigate(`${at}?age=3d`));
+    // the list of the age is there: a screen reader hears it, and the one number is the hub's
+    await waitFor(() => expect(said()).not.toBeNull());
+    const aged = said();
+    expect(counted()).toBeNull();
+    if (testId === 'pulls.all')
+      await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^1 in total$/));
+    // "All" is heard as well
+    await act(() => router.navigate(at));
+    await waitFor(() => expect(said()).not.toBe(aged));
+    expect(said()).not.toBeNull();
+    expect(counted()).toBeNull();
+  });
+});
+
 describe('the age filter (switch off)', () => {
   it('shows and sends nothing of it, also with an age in the address, and the page stays as before', async () => {
     const t = await taskWorld();

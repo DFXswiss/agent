@@ -1025,6 +1025,7 @@ describe('the list pages of a workgroup (switch on)', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Org/' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
     expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']);
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
   it('reads nothing of a workgroup that is being unlocked, and says so on every list', async () => {

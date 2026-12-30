@@ -171,6 +171,8 @@ export function AttentionGroup({
       <WindowedList<AttentionItemProps>
         listId="attention.list"
         items={entries}
+        // the hub's answer names no number of the rows, and a search or a filter narrows them (KONZEPT E-101)
+        uncounted
         getKey={entryKey}
         Row={EntryRow}
         newest="start"

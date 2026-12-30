@@ -187,12 +187,13 @@ function LinkListPage({
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
-      filteredByHub
       // the hub's stored total is the one number of the page
       uncounted
       sorts={sorts}
       listId="pulls"
       items={entries}
+      // the age filter stands outside the shell; the hub's total stays in the introduction
+      narrowedBy={age ?? ''}
       getKey={linkKey}
       Row={LinkRow}
       tableHead={<PullHead />}
@@ -389,6 +390,8 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       uncounted
       listId="pulls.people"
       items={entries}
+      // the age filter stands outside the shell
+      narrowedBy={age ?? ''}
       getKey={(entry) => entry.person}
       Row={PersonRow}
       text={(entry) => entry.name}
