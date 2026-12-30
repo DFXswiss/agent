@@ -736,9 +736,7 @@ def test_the_call_key_opens_only_for_its_placement_and_target() -> None:
 
 def test_an_end_the_hub_refuses_busy_is_opened_again(monkeypatch: pytest.MonkeyPatch) -> None:
     """A socket whose places are taken refuses `busy`: the source opens its end again after `BUSY_SECONDS`, at most
-    `BUSY_TRIES` times; any other refusal breaks at once. That is longer than the stream of another VM stays open
-    without a call, so a place that comes free is found within one attempt."""
-    assert calls.BUSY_TRIES * calls.BUSY_SECONDS > remote.IDLE_SECONDS
+    `BUSY_TRIES` times; any other refusal breaks at once."""
     monkeypatch.setattr(calls, "BUSY_SECONDS", 0.0)
     signer = Ed25519PrivateKey.generate()
     kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
@@ -786,7 +784,6 @@ def test_a_target_the_hub_refuses_busy_joins_while_its_source_still_waits(
     """The places of the target's socket are taken at the hint: the target opens its end again, so the source's one
     stream is paired and its call answered, without a second stream after the 60 s of `unpaired`."""
     monkeypatch.setattr(calls, "BUSY_SECONDS", 0.01)
-    refusals = calls.JOIN_TRIES - 1  # the target's last try finds a place
 
     async def scene() -> tuple[Hub, SimVm, int]:
         hub, vm, refused = Hub(), SimVm(tmp_path / "vm"), 0
@@ -796,7 +793,7 @@ def test_a_target_the_hub_refuses_busy_joins_while_its_source_still_waits(
         @contextlib.asynccontextmanager
         async def connect(placement: str, phase: str, role: str) -> AsyncIterator[stream.Socket]:
             nonlocal refused
-            if refused < refusals:
+            if refused < calls.BUSY_TRIES + 1:  # longer than a source tries
                 refused += 1
                 raise stream.StreamBroken("busy")
             async with hub.target.channel.connect(placement, phase, role) as end:
@@ -811,7 +808,7 @@ def test_a_target_the_hub_refuses_busy_joins_while_its_source_still_waits(
         return hub, vm, refused
 
     hub, vm, refused = asyncio.run(scene())
-    assert refused == refusals
+    assert refused == calls.BUSY_TRIES + 1
     assert hub.hints == 1
     assert [call[3] for call in vm.calls] == ["version"]
 

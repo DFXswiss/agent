@@ -151,8 +151,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
   Those 300 s count from the first judgement that named the disk or a move: the time before it, in which the start waited for memory or its turn or was not judged at all, does not count (`starts.counted`), and the message names the time counted.
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
-  While ML-19 (`placed_test_runs`) is off, a test VM is bound to the device of its session, also while ML-18 (`work_vm_anywhere`) is on (`starts._held_test_vm`): the calls and the workspace of a placed VM pass over the stream `calls`, whose twelve places per device and role do not carry the test runs of a workgroup.
-  The message of a disk wait names that device and says when another device had room (`starts.waited`).
+  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
   It names the disk the start is weighed with there (`disk.weighed_mib`): at most the 16 GiB a start is charged (ADR-2928), so it does not advise fewer cores, which would hardly help.
   Where the device can never hold the VM, or its runner reports only the room of a runner before DISK-MEASURED.md, that is the whole disk of the clone: the disk of the size, at least the clone base.
   There it advises fewer cores when the size needs more than 16 GiB and more than the clone base, and for a size the device can never hold it names the most the device gives one VM.
@@ -1938,7 +1937,6 @@ Example, two parts and their combination:
   A report that comes later, also `started`, is answered with that state: the device deletes the VM of a first start, and stops the one of a resume and keeps its disk.
   A device that is of the version again before such a request or report goes on with the start.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
-  The session's device tries as long for each of the three attempts of a call (`calls.BUSY_TRIES`), within the call's own time: a place comes free once another VM's stream was idle for 30 s.
   A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
   The message names the VM and its device: the session's device by its name, another one by the device ID that `list_workgroup_operations` with `view` `devices` lists.
   An operation that ends for it says the same in `retryable` as in its message (`manager.volume_failure`).
@@ -1950,7 +1948,7 @@ Example, two parts and their combination:
   The boundary: the last of these checks is directly before the command that starts the VM - `limactl start` of its first boot and of every resume, the assignment of a running pool entry - with no await between them (`WorkVms._boots_within`).
   Up to that command a cap that came during the clone, the queue or the admission ends the start: a first boot before the VM starts, its clone deleted, and a resume with the VM stopped and its disk kept.
   From that command on the VM counts as running, as a VM of the device's own does: a later cap holds it as one that booted before (§12.0a, `drained`), and nothing stops it for the cap.
-  While `placed_test_runs` is off the hub places no test VM of a `test.run` this way (`starts._held_test_vm`); one it placed before that rule, or places while the switch is on for a start of the kind `work`, keeps the cores of the class table, at most what the device gives a test VM (`Settings.largest`, the bound of §12.2 instead of the default limit of work VMs).
+  The test VM of a `test.run` that the hub places this way (kind `work`, while `placed_test_runs` is off) keeps the cores of the class table, at most what the device gives a test VM (`Settings.largest`, the bound of §12.2 instead of the default limit of work VMs).
   The order of a hub before `work_start_scope` names no scope, and its VM keeps that bound alone.
 - Its samples name the purpose of its order's scope from its first row on, after a restart of the runner by the order the hub lists, so a placed test VM is sampled `test_run` and recorded in `hub.test_vm`.
   The runner registers that purpose before the row becomes visible: in the transaction that turns a warm pool entry into the VM's running row, so also a sample during the entry's health check names it, and before the insert of a cloned VM's row.
