@@ -22,7 +22,8 @@ changes against the base's tip (`judge`) with the rules of the status - `judged`
 after the other, and the second one is judged again on the base the first one changed (`merging.executor._base_moved`).
 
 - The controller may report the check as a check run of the platform's App instead of a status, or as both; the build
-  hands `state` that run among the `statuses` (`checks.with_own_run`), so "status" below means either.
+  hands `state` that run among the `statuses` (`checks.with_own_run`), so "status" below means either. An unfinished
+  run beside a clearly newer green status of the App is left out (`hubfacts._migration_statuses`).
 - A status that is there and not `success` decides as before: the hub's judgement never lifts it.
 - A head that changes a migration passes only when the hub's judgement passes, also beside a green status, which may
   be older than the base's tip.

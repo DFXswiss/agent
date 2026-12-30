@@ -6,15 +6,18 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import definition, jobs, lead, statuses
+from agent_hub.cicontrol import checkruns, definition, jobs, lead, statuses, texts
 from agent_hub.ciplace import jobs as places
+from agent_hub.dfx_app import ci_checks, display
 from agent_hub.measuring import sources
+from agent_hub.prflow import checkrun, live
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
@@ -24,6 +27,7 @@ from tests.platform.hub.merging.support import HEAD, pull, repo_id
 BACKEND = "dfxswiss/backend"
 NUMBER = 7
 BASE = "e" * 40
+APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
 CHECKS = [
     {"name": "checks", "kind": "light", "command": "make checks", "cpus": 1, "timeout_seconds": 600},
@@ -47,14 +51,39 @@ def document(checks: list[dict[str, Any]] | None = None) -> bytes:
     return json.dumps({"version": 1, "checks": CHECKS if checks is None else checks}).encode()
 
 
+@dataclass
+class CheckRun:
+    """A check run as GitHub shows it."""
+
+    id: int
+    sha: str
+    name: str
+    status: str
+    conclusion: str | None
+    title: str
+    text: str
+    digest: str | None
+
+    @property
+    def shown(self) -> tuple[str, str]:
+        """In the words of a commit status."""
+        state = {None: "pending", "cancelled": "error"}.get(self.conclusion, str(self.conclusion))
+        return state, self.text
+
+
 class GitHub:
-    """What the controller reads and writes at GitHub."""
+    """What the controller reads and writes at GitHub. `answer` stands in for GitHub's to the next writes of a check run:
+    `held:…` and `refused:…` for one that wrote nothing, `unclear:…` for one GitHub carried out all the same while
+    `arrives` is true."""
 
     def __init__(self) -> None:
         self.raw: bytes | None = document()
+        self.runs: dict[int, CheckRun] = {}
+        self.sent: list[tuple[str, str, str, str | None]] = []
         self.posted: list[tuple[str, str, str]] = []
         self.links = 0
         self.fault: Exception | None = None
+        self.answer, self.arrives = checkrun.DONE, True
 
     def available(self) -> bool:
         return True
@@ -74,9 +103,39 @@ class GitHub:
         assert "?tab=ci&run=" in url
         self.posted.append((entry.context, entry.state, entry.description.split("] ", 1)[1]))
 
-    def last(self, context: str = "agent/ci") -> tuple[str, str] | None:
-        """What GitHub shows of the status."""
-        return next(((state, text) for name, state, text in reversed(self.posted) if name == context), None)
+    def send(self, _org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        """A write of a check run; one the App's operation refuses, or GitHub could not carry out, fails the test."""
+        method = "POST" if ident is None else "PATCH"
+        assert repo == BACKEND
+        assert ci_checks.refusal(method, body, APPROVAL) is None, body
+        self.sent.append((method, body["name"], body["status"], body.get("conclusion")))
+        if self.answer != checkrun.DONE and not (self.answer.startswith(checkrun.UNCLEAR) and self.arrives):
+            return self.answer, ident
+        if ident is None:
+            made = max(self.runs, default=1000) + 1
+            self.runs[made] = CheckRun(made, body["head_sha"], body["name"], "", None, "", "", None)
+        else:
+            made = ident
+            if made not in self.runs or self.runs[made].status == "completed":
+                return "refused:http_422", ident
+        run = self.runs[made]
+        assert run.name == body["name"]
+        run.status, run.conclusion = body["status"], body.get("conclusion")
+        run.title, run.text = body["output"]["title"], texts.STAMP.sub("", body["output"]["summary"], count=1)
+        run.digest = body.get("external_id", run.digest)
+        return self.answer, ident if self.answer != checkrun.DONE else made
+
+    def named(self, context: str = "agent/ci", sha: str | None = None) -> list[CheckRun]:
+        """The check runs of the name, oldest first."""
+        return [run for _, run in sorted(self.runs.items()) if run.name == context and sha in (None, run.sha)]
+
+    def last(self, context: str = "agent/ci", sha: str | None = None) -> tuple[str, str] | None:
+        """What the newest check run of the name says."""
+        found = self.named(context, sha)
+        return found[-1].shown if found else None
+
+    def unfinished(self) -> list[tuple[str, str]]:
+        return [(run.name, run.sha) for _, run in sorted(self.runs.items()) if run.status != "completed"]
 
 
 class Scene:
@@ -199,6 +258,46 @@ class Scene:
             self.report(order, "ended", **result)
         return [str(order["check"]["name"]) for order in found]
 
+    def write(self, seconds: int = 0) -> int:
+        """One pass of the reports `seconds` later; the writes GitHub took."""
+        self.hub.clock.advance(seconds)
+        return jobs.write_statuses(self.context)
+
+    def mirror(self, *runs: CheckRun, ago: int = 0) -> None:
+        """GitHub's deliveries of the check runs (every one by default) reached the hub `ago` seconds ago."""
+        owner = BACKEND.split("/")[0]
+        if not self.desk.rows("SELECT 1 FROM hub.gh_repo WHERE full_name = %s", BACKEND):
+            self.desk.execute(
+                "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (7, %s, 70, %s, %s, false, false,"
+                " false, 'develop', sha256('r'), 1, now(), now(), 'delivery')",
+                owner,
+                owner,
+                BACKEND,
+            )
+        for run in runs or tuple(self.github.runs.values()):
+            self.desk.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, status,"
+                " conclusion, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, 3, %s, %s,"
+                " %s, sha256('f'), 1, %s, now(), 'delivery', %s) ON CONFLICT (id, owner) DO UPDATE SET"
+                " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, as_of = EXCLUDED.as_of",
+                run.id,
+                run.sha,
+                run.name,
+                display.app()[0],
+                run.status,
+                run.conclusion,
+                self.hub.clock() - timedelta(seconds=ago),
+                owner,
+            )
+
+    def left(self, name: str, *, ident: int, status: str = "in_progress", sha: str = HEAD, ago: int = 0) -> CheckRun:
+        """A check run a device's controller made, as GitHub and the mirror show it."""
+        run = CheckRun(ident, sha, name, status, None, f"{name}: running", "running", "0123456789ab")
+        self.github.runs[ident] = run
+        self.mirror(run, ago=ago)
+        return run
+
     def checks(self) -> dict[str, tuple[Any, ...]]:
         """The newest run of each check of the newest head: its state, reason and number."""
         rows = self.desk.rows(
@@ -213,6 +312,8 @@ def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     found = GitHub()
     monkeypatch.setattr(definition, "READER", [found])
     monkeypatch.setattr(statuses, "WRITER", [found])
+    monkeypatch.setattr(live, "PACE", [live.Pace(burst=200)])  # `test_checkruns.py` tests the real one
+    monkeypatch.setattr(checkruns, "_TRIED", {})
     monkeypatch.setattr(sources, "SOURCE", [found])
     return found
 

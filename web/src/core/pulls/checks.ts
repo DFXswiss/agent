@@ -110,11 +110,30 @@ const isMigrationCheck = (item: unknown): item is Record<string, unknown> =>
   item.name === MIGRATIONS_CONTEXT &&
   (item.kind === 'status' || (item.kind === 'check_run' && item.workflow === ''));
 
+/** How much later than an unfinished check run a green status must be to count alone (`agent_hub.automerge.hubfacts`,
+ * `APART_S`). */
+const APART_MS = 60_000;
+
+const timeOf = (value: unknown): number => (typeof value === 'string' ? Date.parse(value) : Number.NaN);
+
+/** Whether an unfinished check run was left behind: a green status of the name is clearly newer. A time that is missing
+ * compares as false, so the run counts. */
+const outlived = (item: Record<string, unknown>, all: readonly Record<string, unknown>[]): boolean =>
+  item.kind === 'check_run' &&
+  (item.conclusion ?? null) === null &&
+  all.some(
+    (other) =>
+      other.kind === 'status' &&
+      other.conclusion === 'success' &&
+      timeOf(other.started_at) - timeOf(item.started_at) > APART_MS,
+  );
+
 /** What the check `agent/migrations` among the `checks` of a head says, as a commit status, a check run or both:
  * `failed` when one of them ended without `success`, else `pending` while one has no result, else `passed`; undefined
- * without one. */
+ * without one. An unfinished check run a newer green status outlived does not count (`outlived`). */
 export function migrationStatus(checks: readonly unknown[] | undefined): MigrationStatus | undefined {
-  const found = (checks ?? []).filter(isMigrationCheck).map((item) => item.conclusion ?? null);
+  const named = (checks ?? []).filter(isMigrationCheck);
+  const found = named.filter((item) => !outlived(item, named)).map((item) => item.conclusion ?? null);
   if (found.length === 0) return undefined;
   if (found.some((conclusion) => conclusion !== null && conclusion !== 'success')) return 'failed';
   return found.includes(null) ? 'pending' : 'passed';

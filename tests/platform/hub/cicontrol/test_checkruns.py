@@ -1,0 +1,458 @@
+"""The check runs with which the hub's CI controller reports a head (ADR-4550): their phases, who ends each of them, and
+that none is made twice; real PostgreSQL, GitHub is a double that refuses what the App's operation refuses
+(`support.GitHub`)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.cicontrol import checkruns, jobs, lead, statuses, texts
+from agent_hub.measuring.writer import NotWritten
+from agent_hub.prflow import checkrun, live
+from tests.platform.hub.cicontrol.support import NUMBER, Scene, document, github, scene
+from tests.platform.hub.cistart.support import device_open
+from tests.platform.hub.merging.support import HEAD
+
+__all__ = ["github", "scene"]
+
+NEXT = "d" * 40
+AGAIN_S = int(statuses.AGAIN.total_seconds()) + 1
+SETTLED_S = int(checkruns.SETTLED.total_seconds()) + 1
+SILENT_S = int(lead.SILENT.total_seconds())
+REPLACED = ("error", texts.REPLACED)
+UNFINISHED = {("agent/checks", HEAD), ("agent/format", HEAD), ("agent/ci", HEAD)}
+
+
+def running(scene: Scene) -> dict[str, dict[str, Any]]:
+    """Both checks run on the device, and GitHub was told; the orders by the name of their check."""
+    scene.review()
+    scene.turn()
+    orders = {str(order["check"]["name"]): order for order in scene.orders()}
+    for order in orders.values():
+        scene.report(order, "running")
+    scene.turn()
+    return orders
+
+
+def device_leads(scene: Scene) -> None:
+    assert device_open(scene.checkpoints)[0] == 200
+    assert not jobs.leads(scene.context)
+
+
+# -- the phases --------------------------------------------------------------------------------------------------------
+
+
+def test_a_check_waits_runs_and_ends_as_a_check_run_of_each_phase(scene: Scene) -> None:
+    """The one that says "running" is created `in_progress`, since GitHub sends no delivery for a start, and the one
+    that waited ends right after it, so the newest one of a name always says what holds."""
+    orders = running(scene)
+    waited, runs = scene.github.named("agent/checks")
+    assert (waited.status, waited.conclusion, waited.shown) == ("completed", "cancelled", REPLACED)
+    assert (runs.status, runs.conclusion, runs.title) == ("in_progress", None, "agent/checks: running")
+    assert ("POST", "agent/checks", "in_progress", None) in scene.github.sent
+    assert not [sent for sent in scene.github.sent if sent[0] == "PATCH" and sent[2] == "in_progress"]
+    assert scene.github.named()[-1].title == "agent/ci: running"
+    digest = scene.desk.rows("SELECT digest FROM hub.ci_head")[0][0]
+    assert {run.digest for run in scene.github.runs.values()} == {digest}
+    scene.report(orders["checks"], "ended")
+    scene.report(orders["format"], "ended", state="failed", exit_code=1)
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert scene.github.last("agent/format") == ("failure", "failed in 1m01s: 3 passed")
+    assert scene.github.last() == ("failure", "1 of 2 not passed: format (failed)")
+    assert [run.id for run in scene.github.named("agent/checks")] == [waited.id, runs.id]  # ended, not made anew
+    assert (scene.github.unfinished(), scene.github.posted) == ([], [])
+
+
+def test_the_aggregate_stays_running_between_two_checks(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    first, second = scene.orders()
+    scene.report(first, "running")
+    scene.turn()
+    aggregate = scene.github.named()[-1]
+    scene.report(first, "ended")
+    scene.turn()
+    assert scene.github.last() == ("pending", "0 of 2 running, 1 queued, 1 passed")
+    assert (scene.github.named()[-1].id, aggregate.status) == (aggregate.id, "in_progress")
+    scene.report(second, "running")
+    scene.report(second, "ended")
+    scene.turn()
+    assert (scene.github.named()[-1].id, aggregate.shown) == (aggregate.id, ("success", "2 of 2 passed"))
+
+
+def test_the_writes_of_a_head(scene: Scene) -> None:
+    """Four of each name: it waits, it runs, the one that waited ends, it ends. A commit status had three."""
+    orders = running(scene)
+    for order in orders.values():
+        scene.report(order, "ended")
+    scene.turn()
+    names = [name for _method, name, _status, _conclusion in scene.github.sent]
+    assert {name: names.count(name) for name in set(names)} == {"agent/checks": 4, "agent/format": 4, "agent/ci": 4}
+
+
+# -- who ends a check run ----------------------------------------------------------------------------------------------
+
+
+def test_a_retry_waits_and_runs_under_check_runs_of_its_own(scene: Scene) -> None:
+    orders = running(scene)
+    scene.report(orders["checks"], "ended", state="error", reason="vm_lost", exit_code=None)
+    scene.report(orders["format"], "ended")
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("pending", "retry 2/3 after vm_lost")
+    assert [run.status for run in scene.github.named("agent/checks")] == ["completed", "completed", "queued"]
+    scene.turn(3600)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    scene.silent()
+    scene.turn()
+    assert scene.carry() == ["checks"]
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert scene.github.unfinished() == []
+
+
+def test_a_new_start_of_a_failed_check_is_a_new_check_run(scene: Scene) -> None:
+    """An ended check run never goes back: the red one stays, and the newest one of the name counts."""
+    scene.review()
+    scene.turn()
+    scene.carry(state="failed", exit_code=1)
+    scene.turn()
+    failed = scene.github.named("agent/checks")[-1]
+    assert failed.conclusion == "failure"
+    scene.start("checks", rerun=True)
+    scene.turn()
+    assert scene.github.named("agent/checks")[-1].id > failed.id
+    assert scene.github.named("agent/checks")[-1].status == "queued"
+    assert scene.github.last() == ("failure", "1 of 2 not passed: format (failed)")  # never green meanwhile
+    assert scene.carry() == ["checks"]
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert (failed.conclusion, scene.github.unfinished()) == ("failure", [])
+
+
+def test_a_push_ends_the_check_runs_of_the_head_before(scene: Scene) -> None:
+    running(scene)
+    assert set(scene.github.unfinished()) == UNFINISHED
+    scene.set(head_sha=NEXT)
+    scene.turn()
+    for name in ("agent/checks", "agent/format", "agent/ci"):
+        assert scene.github.last(name, HEAD) == ("error", texts.SUPERSEDED)
+    assert {sha for _name, sha in scene.github.unfinished()} == {NEXT}
+
+
+@pytest.mark.parametrize("state", ["closed", "merged"])
+def test_a_pull_request_that_ends_ends_its_check_runs(scene: Scene, state: str) -> None:
+    running(scene)
+    scene.set(state=state)
+    scene.turn()
+    assert scene.github.last("agent/checks") == ("error", "cancelled (closed)")
+    assert scene.github.last()[0] == "error"  # type: ignore[index]
+    assert scene.github.unfinished() == []
+    before = len(scene.github.sent)
+    scene.turn()
+    assert len(scene.github.sent) == before
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_head WHERE settled_at IS NULL")[0][0] == 0
+
+
+def test_a_head_that_ended_before_it_showed_anything_gets_nothing(scene: Scene) -> None:
+    jobs.plan(scene.context)
+    scene.set(state="closed")
+    scene.turn()
+    assert (scene.github.sent, scene.github.posted) == ([], [])
+
+
+def test_a_new_definition_starts_new_check_runs_and_ends_those_of_the_one_before(scene: Scene) -> None:
+    """The new ones are made first, so the newest one of a name is never the end of an older definition."""
+    running(scene)
+    old = max(scene.github.runs)
+    scene.github.raw = document([{"name": "checks", "kind": "light", "command": "make other", "cpus": 1}])
+    scene.turn()
+    assert scene.github.named("agent/format")[-1].shown == REPLACED
+    for name in ("agent/checks", "agent/ci"):
+        *before, newest = scene.github.named(name)
+        assert (newest.id > old, newest.status) == (True, "queued")
+        assert {run.status for run in before} == {"completed"}
+
+
+# -- nothing is made twice ---------------------------------------------------------------------------------------------
+
+
+def test_a_creation_a_stopped_hub_had_sent_is_found_and_not_made_again(scene: Scene) -> None:
+    """The row is stored before the request, so the next hub knows of it and finds the check run in the deliveries."""
+    jobs.plan(scene.context)
+    real, github = scene.github.send, scene.github
+
+    def dies(*args: Any) -> Any:
+        real(*args)
+        raise SystemExit
+
+    github.send = dies  # type: ignore[method-assign]
+    with pytest.raises(SystemExit):
+        scene.write()
+    github.send = real  # type: ignore[method-assign]
+    [made] = github.runs
+    [row] = scene.desk.rows("SELECT failure, check_run_id FROM hub.ci_report")
+    assert tuple(row) == (checkrun.SENDING, None)
+    assert scene.write(AGAIN_S) == 0  # no delivery yet: nothing is sent
+    assert list(github.runs) == [made]
+    scene.mirror(ago=AGAIN_S)
+    assert scene.write(AGAIN_S) == 2  # the other check and the aggregate
+    assert [run.id for run in github.named("agent/checks")] == [made]
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id IS NULL")[0][0] == 0
+
+
+def test_a_creation_that_never_arrived_is_sent_again(scene: Scene) -> None:
+    jobs.plan(scene.context)
+    scene.github.answer, scene.github.arrives = "unclear:timeout", False
+    assert scene.write() == 0
+    scene.github.answer = checkrun.DONE
+    assert scene.write(AGAIN_S) == 0
+    assert scene.write(SETTLED_S) == 3
+    assert [run.name for run in scene.github.runs.values()] == ["agent/checks", "agent/format", "agent/ci"]
+    assert scene.desk.rows("SELECT max(n) FROM hub.ci_report")[0][0] == 1
+
+
+def test_a_change_without_an_answer_is_sent_again(scene: Scene) -> None:
+    orders = running(scene)
+    scene.report(orders["checks"], "ended")
+    jobs.plan(scene.context)
+    scene.github.answer = "unclear:http_502"
+    scene.github.arrives = False
+    assert scene.write() == 0
+    scene.github.answer = checkrun.DONE
+    assert scene.write(AGAIN_S) == 2
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+
+
+def test_a_check_run_github_ended_itself_is_followed_by_a_new_one(scene: Scene) -> None:
+    """As after 14 days: GitHub refuses its change, and the result still has to show."""
+    orders = running(scene)
+    ended = scene.github.named("agent/checks")[-1]
+    ended.status, ended.conclusion = "completed", "stale"
+    for order in orders.values():
+        scene.report(order, "ended")
+    scene.turn()
+    assert scene.github.named("agent/checks")[-1].id > ended.id
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_check_run_made_after_its_answer_was_given_up_is_ended(scene: Scene) -> None:
+    """Its delivery comes after the hub made another one: no row names it, so `checkruns.close` ends it."""
+    jobs.plan(scene.context)
+    scene.github.answer = "unclear:timeout"
+    scene.write()
+    scene.github.answer = checkrun.DONE
+    [late] = scene.github.runs.values()
+    assert scene.write(SETTLED_S) == 3
+    scene.mirror(ago=SILENT_S)
+    assert scene.write() == 1
+    assert late.shown == ("error", texts.LEFT)
+    assert set(scene.github.unfinished()) == UNFINISHED
+
+
+# -- the takeover ------------------------------------------------------------------------------------------------------
+
+
+def test_the_check_runs_a_devices_controller_left_end_once_the_hub_leads(scene: Scene) -> None:
+    """While the device leads they are its own. The hub ends them after its own aggregate stands on the head."""
+    left = [scene.left(name, ident=index) for index, name in enumerate(("agent/checks", "agent/ci"), 1)]
+    device_leads(scene)
+    scene.turn()
+    scene.wait(SILENT_S - 60)
+    scene.write()
+    assert scene.github.sent == []
+    scene.wait(120)
+    scene.desk.online(scene.checkpoints.outbox.device)
+    assert jobs.leads(scene.context)
+    scene.write()
+    assert [run.shown for run in left] == [("error", texts.LEFT)] * 2
+    assert [name for _method, name, _status, _conclusion in scene.github.sent] == [
+        "agent/checks", "agent/format", "agent/ci", "agent/checks", "agent/ci",
+    ]  # fmt: skip
+    assert set(scene.github.unfinished()) == UNFINISHED
+    assert scene.write(5) == 0  # and none is ended twice before its delivery comes
+
+
+def test_left_check_runs_of_a_head_that_is_over_end_as_well(scene: Scene) -> None:
+    old = scene.left("agent/checks", ident=1, sha="b" * 40, ago=SILENT_S)
+    fresh = scene.left("agent/format", ident=2, sha="b" * 40, ago=SILENT_S - 60)
+    scene.turn(0)
+    assert (old.shown, fresh.status) == (("error", texts.LEFT), "in_progress")
+
+
+def test_on_an_open_head_the_hub_does_not_check_they_end_after_its_patience(scene: Scene) -> None:
+    scene.set(responsible_task=None)
+    patience = int(checkruns.PATIENCE.total_seconds())
+    left = scene.left("agent/checks", ident=1, ago=patience - 60)
+    assert scene.write() == 0
+    assert scene.write(60) == 1
+    assert left.shown == ("error", texts.LEFT)
+
+
+@pytest.mark.parametrize("name", ["agent/light-checks", "agent/migrations", "agent/hub", "agent/approval", "test"])
+def test_the_hub_ends_no_check_run_it_does_not_report(scene: Scene, name: str) -> None:
+    left = scene.left(name, ident=1, sha="b" * 40, ago=10 * SILENT_S)
+    assert scene.write() == 0
+    assert left.status == "in_progress"
+
+
+def test_a_controller_that_comes_back_finds_no_check_run_of_the_hub_unfinished(scene: Scene) -> None:
+    orders = running(scene)
+    theirs = scene.left("agent/checks", ident=1, sha=NEXT, ago=10 * SILENT_S)
+    device_leads(scene)
+    for order in orders.values():
+        scene.report(order, "ended")
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+    assert (scene.github.unfinished(), theirs.status) == ([("agent/checks", NEXT)], "in_progress")
+
+
+# -- the commit statuses that stand already ----------------------------------------------------------------------------
+
+
+def stands(scene: Scene, context: str, status: str = "pending", conclusion: str | None = None) -> None:
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (gen_random_uuid(), %s, %s, %s, 'status', %s, %s, %s, 5, now())",
+        str(scene.desk.org),
+        scene.repo,
+        HEAD,
+        context,
+        status,
+        conclusion,
+    )
+
+
+def test_a_status_from_before_the_check_runs_follows_to_the_end(scene: Scene) -> None:
+    """A status is never deleted: left alone it would stay `pending` for ever, or red beside a green check run."""
+    stands(scene, "agent/checks")
+    stands(scene, "agent/ci")
+    orders = running(scene)
+    assert {name for name, _state, _text in scene.github.posted} == {"agent/checks", "agent/ci"}
+    for order in orders.values():
+        scene.report(order, "ended")
+    scene.turn()
+    said = {name: (state, text) for name, state, text in scene.github.posted}
+    assert said == {
+        "agent/checks": ("success", "passed in 1m01s: 3 passed"),
+        "agent/ci": ("success", "2 of 2 passed"),
+    }
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_head_the_hub_reported_with_statuses_alone_goes_on_with_both(scene: Scene) -> None:
+    """The head was open when the release came: its rows say what was posted, and it has no check run."""
+    scene.review()
+    jobs.plan(scene.context)
+    scene.desk.execute("UPDATE hub.ci_head SET posted = 'pending [0123456789ab] 0 of 2 running, 2 queued'")
+    scene.desk.execute("UPDATE hub.ci_check SET posted = 'pending [0123456789ab] queued'")
+    scene.set(state="closed")
+    scene.turn()
+    ended = ("error", "cancelled (closed)")
+    assert {name: said for name, *said in scene.github.posted}["agent/checks"] == list(ended)
+    assert {name for name, _state, _text in scene.github.posted} == {"agent/checks", "agent/format", "agent/ci"}
+    assert {state for _name, state, _text in scene.github.posted} == {"error"}
+    assert scene.github.runs == {}  # a head that is over gets no new check run
+
+
+def test_a_status_github_refuses_holds_up_no_check_run(scene: Scene) -> None:
+    stands(scene, "agent/checks")
+    jobs.plan(scene.context)
+    scene.github.fault = NotWritten("status_http_422")
+    assert scene.write() == 3
+    assert {run.name for run in scene.github.runs.values()} == {"agent/checks", "agent/format", "agent/ci"}
+    scene.github.fault = None
+    assert scene.write(1) == 0  # the claim still stands
+    assert scene.write(AGAIN_S) == 1
+    assert [name for name, _state, _text in scene.github.posted] == ["agent/checks"]
+
+
+# -- the budget --------------------------------------------------------------------------------------------------------
+
+
+def paced(monkeypatch: pytest.MonkeyPatch, room: int) -> live.Pace:
+    """The real budget with `room` writes left for the check runs."""
+    pace = live.Pace()
+    pace.spend(live.PACE_BURST - live.ENTRY_KEEP - room)
+    monkeypatch.setattr(live, "PACE", [pace])
+    return pace
+
+
+def test_without_room_the_pass_ends_and_the_next_one_goes_on(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs.plan(scene.context)
+    paced(monkeypatch, 2)
+    assert (scene.write(), scene.write()) == (2, 0)
+    assert scene.github.last() is None
+    assert scene.write(int(live.PACE_SECONDS)) == 1  # the head was given free, not held for its claim
+    assert scene.github.last() == ("pending", "waiting for a clean Review 1 record of this head")
+
+
+def test_with_little_room_the_ends_go_first(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The head before was pushed over: its three ends go out before the three check runs of the new head."""
+    running(scene)
+    scene.set(head_sha=NEXT)
+    jobs.plan(scene.context)
+    paced(monkeypatch, 3)
+    before = len(scene.github.sent)
+    assert scene.write() == 3
+    assert {status for _method, _name, status, _conclusion in scene.github.sent[before:]} == {"completed"}
+    assert scene.github.unfinished() == []
+
+
+def test_a_rate_limit_stops_every_write_for_a_minute(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    jobs.plan(scene.context)
+    paced(monkeypatch, 10)
+    scene.github.answer = "rate_limited"
+    assert scene.write() == 0
+    assert len(scene.github.sent) == 1
+    scene.github.answer = checkrun.DONE
+    assert scene.write(int(live.HOLD.total_seconds()) - 1) == 0
+    assert len(scene.github.sent) == 1
+    assert scene.write(2) == 3
+
+
+# -- a head that is over for long --------------------------------------------------------------------------------------
+
+
+def test_an_end_github_does_not_take_is_tried_until_github_forgot_the_check_run(scene: Scene) -> None:
+    running(scene)
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.github.answer = "held:unreachable"
+    scene.write()
+    scene.write(int(statuses.GIVE_UP.total_seconds()))
+    tried = len(scene.github.sent)
+    scene.write(AGAIN_S)
+    assert len(scene.github.sent) == tried  # once an hour from now on
+    scene.github.answer = checkrun.DONE
+    assert scene.write(int(statuses.SELDOM.total_seconds())) == 3
+    assert scene.github.unfinished() == []
+
+
+def test_a_head_nothing_can_end_is_settled_when_github_has_ended_it(scene: Scene) -> None:
+    running(scene)
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.github.answer = "held:unreachable"
+    scene.write()
+    scene.write(int(statuses.FORGOTTEN.total_seconds()))
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_head WHERE settled_at IS NULL")[0][0] == 0
+
+
+def test_every_check_run_the_hub_writes_leads_to_the_page_of_the_head(scene: Scene) -> None:
+    given: list[dict[str, Any]] = []
+    real = scene.github.send
+
+    def seen(org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        given.append(body)
+        return real(org, repo, ident, body)
+
+    scene.github.send = seen  # type: ignore[method-assign]
+    scene.turn()
+    [(head, task)] = scene.desk.rows("SELECT id, task_id FROM hub.ci_head WHERE number = %s", NUMBER)
+    origin = scene.context.config.public.origin
+    assert {body["details_url"] for body in given} == {f"{origin}/o/{scene.desk.org}/t/{task}?tab=ci&run={head}"}
+    assert {body["head_sha"] for body in given} == {HEAD}

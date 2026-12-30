@@ -100,7 +100,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
   is built again at the waits of `told.AGAIN_S`. The controller may report the aggregate as a check run of the
   platform's App instead of a status, or as both (ADR-871 section 10): its newest check run of that name counts under
-  the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts.
+  the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts. Of the
+  check of the migrations a green status counts beside an unfinished check run only where it is clearly the newer one
+  (`_migration_statuses`).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -1656,9 +1658,9 @@ Newest = tuple[dict[str, Any] | None, dict[str, Any] | None]
 """The newest status of the aggregate's context of any account and the newest of the controller (`_newest_own`)."""
 
 
-async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | None:
-    """The newest status of the aggregate's context of any account and the newest one of `login`, from GitHub's list of
-    the head's statuses (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
+async def _newest_own(read: Any, repo: str, head: str, login: str, name: str = platform_light.STATUS) -> Newest | None:
+    """The newest status of the context `name` (the aggregate's, or that of the migrations for `_migration_statuses`)
+    of any account and the newest one of `login`, from GitHub's list of the head's statuses (`GET …/commits/{sha}/statuses`), read page by page and only until the latter is found: a head
     with more statuses than `CHECK_PAGES` pages hold is not held for that while the controller's newest one stands on
     an early page (finding 4 of Review 2 of #3884). GitHub returns the list "in reverse chronological order. The first
     status in the list will be the latest one" (REST API, "List commit statuses for a reference"), and its IDs grow
@@ -1691,7 +1693,7 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
                 return None  # not newest first: nothing of the order is proven
             below = ident
             status = gate.status_of(item)
-            if status.context != platform_light.STATUS:
+            if status.context != name:
                 continue
             creator = status.creator
             if not isinstance(creator, str) or reviews.LOGIN_RE.fullmatch(creator) is None:
@@ -1730,20 +1732,22 @@ APART_S = 60.0
 decide alone (`_deciding`): it posts both of one change within seconds, and either write may be the later one."""
 
 
-async def _own_runs(read: Any, repo: str, head: str) -> dict[int, dict[str, Any]] | None:
-    """The check runs of the aggregate's name the platform's App wrote on the head, every one of them (`filter=all`), by
-    GitHub's ID, from GitHub's list, which alone names the digest in `external_id`: the hub's mirror keeps none, and the
+async def _own_runs(
+    read: Any, repo: str, head: str, name: str = platform_light.STATUS
+) -> dict[int, dict[str, Any]] | None:
+    """The check runs `name` (the aggregate's, or that of the migrations for `_migration_statuses`) the platform's App
+    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the digest in `external_id`: the hub's mirror keeps none, and the
     query with a page keeps it from answering (`heldchecks.Head.answer`). None where an entry of that name has no ID or
     names no App, so its owner is unproven, or the list goes on beyond `CHECK_PAGES` pages."""
     path = f"/repos/{repo}/commits/{head}/check-runs"
     own: dict[int, dict[str, Any]] = {}
     for number in range(1, CHECK_PAGES + 1):
-        query = {"check_name": platform_light.STATUS, "filter": "all", "per_page": PAGE, "page": number}
+        query = {"check_name": name, "filter": "all", "per_page": PAGE, "page": number}
         found = _obj(await read.get(path, query)).get("check_runs")
         if not isinstance(found, list):
             raise GitHubAppError("invalid_answer")
         for item in map(_obj, found):
-            if item.get("name") != platform_light.STATUS:
+            if item.get("name") != name:
                 continue
             ident, app = _github_id(item.get("id")), item.get("app")
             if ident is None or not isinstance(app, Mapping) or type(app.get("id")) is not int:
@@ -1790,6 +1794,46 @@ def _deciding(status: Aggregate, run: Aggregate) -> Aggregate:
     if status.at is not None and run.at is not None and abs((status.at - run.at).total_seconds()) > APART_S:
         return status if status.at > run.at else run
     return status if _rank(status) > _rank(run) else run
+
+
+async def _outlived(read: Any, repo: str, head: str, run: Mapping[str, Any]) -> bool:
+    """Whether the App's own unfinished check run `run` of the migrations was left behind: GitHub's lists name it as the
+    App's newest one of that name, still unfinished, and as the newest status of that context a `success` of the
+    controller's account posted more than `APART_S` after the run began. Whatever does not read, or whose account or
+    time is unknown, proves nothing."""
+    login = platform_light.controller()
+    if login is None:
+        return False
+    try:
+        own = await _own_runs(read, repo, head, MIGRATIONS)
+        listed = await _newest_own(read, repo, head, login, MIGRATIONS)
+    except GitHubAppError as error:
+        _swallow(error)
+        return False
+    if not own or listed is None:
+        return False
+    newest, (status, posted) = own[max(own)], listed
+    if status is None or posted is not status or _word(status.get("state")) != "success":
+        return False
+    began, at = _time(newest.get("started_at")), _time(status.get("created_at"))
+    same = _github_id(newest.get("id")) == run.get("id") and newest.get("status") != "completed"
+    return same and began is not None and at is not None and (at - began).total_seconds() > APART_S
+
+
+async def _migration_statuses(
+    read: Any, repo: str, head: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`statuses` with the App's own check run of the migrations as one of them (`checks.with_own_run`): the worse one
+    where both stand, but for an unfinished run a clearly newer `success` of the App outlived (`_outlived`), as a
+    controller leaves it that stopped before another one took over. A run that ended is never lifted, whatever came
+    after it. The two lists are asked of GitHub only for that pair, so no other head costs a request."""
+    own = [run for run in runs if run["name"] == MIGRATIONS and run.get(checks.OWN)]
+    green = [status for status in statuses if status["context"] == MIGRATIONS and status["state"] == "success"]
+    if own and green:
+        newest = max(own, key=lambda run: run.get("id") or 0)
+        if newest["status"] != "completed" and await _outlived(read, repo, head, newest):
+            return statuses
+    return checks.with_own_run(MIGRATIONS, runs, statuses)
 
 
 async def _aggregate(
@@ -1997,7 +2041,7 @@ async def _check_facts(
             None
             if head_lists is None
             else await rules["migrations"].state(
-                read, repo, base_ref, checks.with_own_run(MIGRATIONS, *head_lists), files
+                read, repo, base_ref, await _migration_statuses(read, repo, head, *head_lists), files
             )
         )
     except GitHubAppError as error:

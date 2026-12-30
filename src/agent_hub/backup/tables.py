@@ -474,6 +474,8 @@ RULES: tuple[TableRule, ...] = (
     # them
     TableRule("ci_head", ORG_ROWS),
     TableRule("ci_check", ORG_ROWS),
+    # the check runs that report those heads (20261230184500_hub_ci_report)
+    TableRule("ci_report", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),

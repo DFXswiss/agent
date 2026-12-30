@@ -145,4 +145,27 @@ describe('fromHub', () => {
     // a job of a GitHub workflow of that name is not the migration check
     expect(migrationStatus([entry('check_run', 'failure', 'CI')])).toBeUndefined();
   });
+
+  it('passes over an unfinished check run a clearly newer green status outlived, never a failed one (ADR-4550)', () => {
+    const entry = (kind: string, conclusion: string | null, started_at: string | null) => ({
+      kind,
+      name: 'agent/migrations',
+      workflow: '',
+      status: conclusion === null ? 'in_progress' : 'completed',
+      conclusion,
+      started_at,
+    });
+    const run = (conclusion: string | null, at: string | null) => entry('check_run', conclusion, at);
+    const status = (conclusion: string, at: string | null) => entry('status', conclusion, at);
+    const began = '2026-12-30T10:00:00.000Z';
+    expect(migrationStatus([run(null, began), status('success', '2026-12-30T10:01:01.000Z')])).toBe('passed');
+    // within a minute, older, or without a time on either side the unfinished run counts
+    expect(migrationStatus([run(null, began), status('success', '2026-12-30T10:01:00.000Z')])).toBe('pending');
+    expect(migrationStatus([run(null, began), status('success', '2026-12-30T09:00:00.000Z')])).toBe('pending');
+    expect(migrationStatus([run(null, null), status('success', '2026-12-30T10:05:00.000Z')])).toBe('pending');
+    expect(migrationStatus([run(null, began), status('success', null)])).toBe('pending');
+    // what failed is never lifted
+    expect(migrationStatus([run('failure', began), status('success', '2026-12-30T10:05:00.000Z')])).toBe('failed');
+    expect(migrationStatus([run(null, began), status('failure', '2026-12-30T10:05:00.000Z')])).toBe('failed');
+  });
 });

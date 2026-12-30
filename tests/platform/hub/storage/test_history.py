@@ -1115,6 +1115,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "ci_controller",
         "ci_head",
         "ci_check",
+        # ADR-4550: the time and the answer of a creation that is only sent again (20261230184500_hub_ci_report)
+        "ci_report",
         # ADR-1660 section 4: a look at a request in the merge queue (20261219035921_merge_request_enqueued)
         "merge_request",
         "personal_rules_use",

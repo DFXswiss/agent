@@ -667,6 +667,8 @@ class Reported(Answers):
         read = listing(with_statuses(finished(), ()), status)
         super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
         self.full, self.asked = full, 0
+        self.migrations: list[dict[str, Any]] | None = None
+        self.asked_migrations = 0
         self.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
         for item in runs:
             self.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
@@ -674,7 +676,11 @@ class Reported(Answers):
     async def get(self, path: str, params: Any = None) -> Any:
         if not path.endswith(f"/commits/{HEAD}/check-runs"):
             return await super().get(path, params)
-        assert (params["check_name"], params["filter"]) == (platform_light.STATUS, "all")
+        assert params["filter"] == "all"
+        if params["check_name"] == hubfacts.MIGRATIONS:
+            self.asked_migrations += 1
+            return await super().get(path, params) if self.migrations is None else {"check_runs": self.migrations}
+        assert params["check_name"] == platform_light.STATUS
         self.asked += 1
         if isinstance(self.full, Exception):
             raise self.full
@@ -852,11 +858,13 @@ def test_a_build_that_read_the_check_runs_is_renewed_only_while_the_mirror_shows
     assert held_with(mirror_run()).digest != held_with(mirror_run(status="in_progress")).digest
 
 
-def test_the_migration_check_counts_as_a_check_run_as_well(
-    rules: JudgedRules, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`rules.migrations.state` gets the App's own run of `agent/migrations` among the statuses, no other App's."""
-    given: list[list[dict[str, Any]]] = []
+Given = list[list[dict[str, Any]]]
+
+
+@pytest.fixture
+def given(rules: JudgedRules, monkeypatch: pytest.MonkeyPatch) -> Given:
+    """The statuses `agent/migrations` each build hands to `rules.migrations.state`."""
+    given: Given = []
 
     async def state(_read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any) -> str:
         given.append([status for status in statuses if status["context"] == hubfacts.MIGRATIONS])
@@ -865,10 +873,67 @@ def test_the_migration_check_counts_as_a_check_run_as_well(
     modules = rules.modules()
     modules["migrations"].state = state
     monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
-    own = {**reported("failure", ident=600), "name": hubfacts.MIGRATIONS}
-    foreign = {**reported("success", ident=601, app=OTHER_APP), "name": hubfacts.MIGRATIONS}
-    build(Reported([reported("success"), own, foreign], []))
+    return given
+
+
+def migration_run(conclusion: str | None, *, ident: int = 600, **named: Any) -> dict[str, Any]:
+    return {**reported(conclusion, ident=ident, **named), "name": hubfacts.MIGRATIONS}
+
+
+def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None:
+    """`rules.migrations.state` gets the App's own run of `agent/migrations` among the statuses, no other App's."""
+    foreign = migration_run("success", ident=601, app=OTHER_APP)
+    build(Reported([reported("success"), migration_run("failure"), foreign], []))
     assert given == [[{"context": hubfacts.MIGRATIONS, "state": "failure", "id": 600}]]
+
+
+@pytest.mark.parametrize(
+    ("run", "state", "at", "login", "full", "counted"),
+    [
+        (migration_run(None), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run(None, status="queued"), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run(None), "success", SOON, LOGIN, None, "pending"),
+        (migration_run(None, at=LONG_AFTER), "success", AT, LOGIN, None, "pending"),
+        (migration_run(None, at=None), "success", LONG_AFTER, LOGIN, None, "pending"),
+        (migration_run(None), "success", None, LOGIN, None, "pending"),
+        (migration_run(None), "success", LONG_AFTER, "someone-else", None, "pending"),
+        (migration_run(None), "success", LONG_AFTER, None, None, "pending"),
+        (migration_run("failure"), "success", LONG_AFTER, LOGIN, None, "failure"),
+        (migration_run("cancelled"), "success", LONG_AFTER, LOGIN, None, "failure"),
+        (migration_run(None), "failure", LONG_AFTER, LOGIN, None, "failure"),
+        (migration_run(None), "pending", LONG_AFTER, LOGIN, None, "pending"),
+        (migration_run(None), "success", LONG_AFTER, LOGIN, [migration_run("failure")], "pending"),
+        (migration_run(None), "success", LONG_AFTER, LOGIN, [migration_run(None, ident=601)], "pending"),
+        (migration_run(None), "success", LONG_AFTER, LOGIN, [], "pending"),
+        (migration_run(None), "success", LONG_AFTER, LOGIN, [migration_run(None, app=None)], "pending"),
+    ],
+    ids=[
+        "a leftover running one", "a leftover queued one", "within a minute", "an older status",
+        "a run without a time", "a status without a time", "another account's status", "a status of nobody",
+        "a failed run is never lifted", "nor one without a result", "a newer failed status", "a newer waiting status",
+        "the run failed meanwhile", "a newer run", "the list names no run", "a run of no App",
+    ],
+)  # fmt: skip
+def test_a_green_status_of_the_migrations_outlives_only_an_unfinished_older_run(
+    given: Given, run: dict[str, Any], state: str, at: str | None, login: Any, full: Any, counted: str
+) -> None:
+    """ADR-4550: a device's controller that stopped may leave its check run unfinished, and the hub then writes the
+    status. Whatever is not proven keeps the worse of the two, so no head passes that did not before."""
+    status = posted_at(state, at, login=login, context=hubfacts.MIGRATIONS, ident=90)
+    read = Reported([reported("success"), run], [])
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [status]
+    combined = read.answers[f"/repos/{JUDGED}/commits/{HEAD}/status"]
+    combined["statuses"].append({"context": hubfacts.MIGRATIONS, "state": state, "id": 90})
+    read.migrations = full
+    build(read)
+    assert [[status["state"] for status in found] for found in given] == [[counted]]
+
+
+def test_only_an_unfinished_run_beside_a_green_status_costs_the_two_lists(given: Given) -> None:
+    for runs in ([], [migration_run("success")], [migration_run(None)]):
+        read = Reported([reported("success"), *runs], [])
+        build(read)
+        assert read.asked_migrations == 0
 
 
 # -- the definition at the base's SHA (finding 2 of Review 2 of #3884) ------------------------------------------------

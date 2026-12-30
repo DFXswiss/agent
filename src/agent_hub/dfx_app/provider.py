@@ -63,7 +63,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
-  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends the text write of `pull.text`
+  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends with `ci.checks` only the check
+  runs the hub's CI controller reports, `agent/ci` and `agent/<check>`, and no other verdict
+  (`agent_hub.dfx_app.ci_checks.refusal`, `verdict_forgery`, ADR-4550), sends the text write of `pull.text`
   with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
@@ -147,7 +149,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, display, release_pull, results
+from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -209,6 +211,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the check runs that only show a run on the page of a pull request (ADR-3794): only the names and the form of
     # `display.refusal`, so never `agent/approval` or another verdict
     "run.display": (
+        ("POST", re.compile(r"check-runs")),
+        ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
+    ),
+    # the check runs of the hub's CI controller (ADR-4550): only the names and the form of `ci_checks.refusal`, so never
+    # `agent/approval`, `agent/light-checks` or another verdict it does not report itself
+    "ci.checks": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
@@ -1850,10 +1858,12 @@ class ScopedClient:
         self._check_named(method, body)
 
     def _check_named(self, method: str, body: Any) -> None:
-        """What the hub shows on a commit carries no name of a verdict."""
+        """What the hub shows on a commit carries no name of a verdict, and what its CI controller reports no name of
+        another one."""
         name = self.operation.name
-        if name == "run.display":
-            refused = display.refusal(method, body, self._provider.approval_names)
+        rule = {"run.display": display.refusal, "ci.checks": ci_checks.refusal}.get(name)
+        if rule is not None:
+            refused = rule(method, body, self._provider.approval_names)
             if refused is not None:
                 raise DfxAppError(refused)
         if name == "status.hub" and isinstance(body, dict):

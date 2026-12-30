@@ -144,7 +144,15 @@ def _texts_hold(body: Mapping[str, Any]) -> bool:
     texts += output.values()
     if not all(isinstance(text, str) and 0 < len(text) <= TEXT_MAX for text in texts):
         return False
-    return str(body["details_url"]).startswith("https://")
+    return "details_url" not in body or str(body["details_url"]).startswith("https://")
+
+
+def form_holds(created: bool, body: Mapping[str, Any]) -> bool:
+    """Whether the state, the texts and the commit of a check run the hub writes hold: a creation (`created`) names a
+    commit, a change none. The caller checked which keys `body` has."""
+    if created != ("head_sha" in body) or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
+        return False
+    return _state_holds(body) and _texts_hold(body)
 
 
 def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None:
@@ -160,8 +168,4 @@ def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None
         return "approval_forgery"
     if reserved(name):
         return "display_forgery"
-    created = method == "POST"
-    on_commit = "head_sha" in body
-    if created != on_commit or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
-        return "body_refused"
-    return None if _state_holds(body) and _texts_hold(body) else "body_refused"
+    return None if form_holds(method == "POST", body) else "body_refused"
