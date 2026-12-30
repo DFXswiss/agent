@@ -1569,7 +1569,7 @@
   },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
-   "MAX_SUITE_CHARS": "size"
+   "MAX_NAME_CHARS": "size"
   },
   "src/agent_hub/pulls/device_reviews.py": {
    "BASE_MAX": "size"
