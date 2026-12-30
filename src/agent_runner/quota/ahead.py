@@ -7,8 +7,9 @@ due (one after a `401` does). Their times stay as they are, so the next regular 
 (`quota.tasks.TICK_S`). A new login therefore waits for at most the one read or renewal that is under way.
 
 Notices that follow each other without a pause cannot hold the other logins up for good: after `MOST_ROUNDS` rounds in a
-row that passed something over, the next one (`begin_round`, `end_round`) passes over nothing, whatever waits. A new
-login is read in that round as well, only not ahead of the others.
+row that passed something over, the next one (`begin_round`, `end_round`) first makes one read or renewal that is due
+(`made`) and only then passes over the others again. The round after it passes over everything, so a login noticed
+during that one read is the next to be read; one whose own round makes up waits for that one read as well.
 """
 
 from __future__ import annotations
@@ -30,7 +31,9 @@ class Pass:
     reading: bool = False
     """The round that reads the owners that waited is under way."""
     whole: bool = False
-    """The round under way passes over nothing."""
+    """The round under way passes over nothing until it `made` something."""
+    made: bool = False
+    """The round under way read a login it had read before, or renewed one that was only due."""
     passed: bool = False
     """The round under way passed something over."""
     rounds: int = 0
@@ -50,23 +53,28 @@ def only_new(context: Any) -> bool:
     """A new login waits for its first reading or gets it now (module docstring); never without the task that serves
     it, so nothing is passed over for a login nobody reads."""
     found = of(context)
-    if found.whole or not (found.running and (found.reading or found.waiting)):
+    if not (found.running and (found.reading or found.waiting)) or (found.whole and not found.made):
         return False
     found.passed = True
     return True
 
 
+def made(context: Any) -> None:
+    """A read of a login that was read before begins, or a renewal that is only due (module docstring)."""
+    of(context).made = True
+
+
 def begin_round(context: Any) -> None:
     """A round of the task `quota` begins (module docstring)."""
     found = of(context)
-    found.whole, found.passed = found.rounds >= MOST_ROUNDS, False
+    found.whole, found.passed, found.made = found.rounds >= MOST_ROUNDS, False, False
 
 
 def end_round(context: Any, *, done: bool) -> None:
     """The round ended; one that failed (not `done`) and passed nothing over makes up for nothing."""
     found = of(context)
     if found.passed:
-        found.rounds += 1
+        found.rounds = 1 if found.whole else found.rounds + 1
     elif done:
         found.rounds = 0
     found.whole = False

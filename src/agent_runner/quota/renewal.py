@@ -110,7 +110,7 @@ from agent_runner.credentials.subscriptions import Login, Subscription
 from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, refusals
+from agent_runner.quota import ahead, claims, refusals
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -628,6 +628,8 @@ class Renewer:
         if grant is None:
             self._hold(current.id, now, current.login)  # a passing failure: nothing is known of the login
             return False
+        if not forced:
+            ahead.made(self.context)
         config = self.context.config
         request = {
             "grant_type": "refresh_token",

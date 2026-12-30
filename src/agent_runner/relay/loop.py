@@ -174,12 +174,17 @@ class Relay:
     """The grants of the placed test runs (ADR-2970); None: this relay serves sessions only."""
     run_entries: placed.Entries = field(default_factory=lambda: ({}, {}))
     desired: Mapping[str, Any] | None = None
-    """The desired state of the last pass: whether the hub takes the copy a reading names."""
+    """The desired state of the last pass."""
+    newest: Callable[[], Mapping[str, Any] | None] | None = None
+    """The desired state the runner holds now; None: the one of the last pass."""
+
+    def state(self) -> Mapping[str, Any] | None:
+        """What the hub takes is asked of this one when an item is written: a pass may wait for the hub for a minute,
+        and the hub may have changed meanwhile."""
+        return self.desired if self.newest is None else self.newest()
 
     async def run_pass(self, desired: Mapping[str, Any] | None) -> None:
         self.desired = desired
-        if self.runs is not None:
-            self.runs.told(desired)
         if not books.present(desired):
             # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
             await self.flush()
@@ -357,7 +362,7 @@ class Relay:
                     )
                     if body is not None:
                         await self.enqueue(conn, "access_observation", body)
-                body, key = quota_body(observation, self.desired), quota_key(observation)
+                body, key = quota_body(observation, self.state()), quota_key(observation)
                 if body is not None and self.clock() - self.windows.get(key, float("-inf")) >= WINDOW_S:
                     await self.enqueue(conn, "quota", body)
                     self.windows[key] = self.clock()

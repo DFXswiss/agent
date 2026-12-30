@@ -376,8 +376,10 @@ class FurtherPoller(OwnLogins):
         state = self.records.setdefault(item.id, OwnerState())
         changed = self.polled.get(item.id) != item.version
         at_once = changed and now >= self.limited.get(item.id, float("-inf"))  # a new version
-        if not at_once and now < state.next_at:
-            return
+        if not at_once:
+            if now < state.next_at:
+                return
+            ahead.made(self.context)
         await self.poll(item, state, now)
 
     async def _token(self, item: subscriptions.Subscription, now: float) -> str | None:

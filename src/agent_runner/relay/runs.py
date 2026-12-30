@@ -512,13 +512,9 @@ class Runs:
     (`end_withdrawn`, `_settle`); None: there was no list since. A stored grant of any other attempt was withdrawn
     meanwhile and ends, also when the newest list names its attempt again. Kept as what stayed, not as what went, so it
     also holds for grants stored before a restart."""
-    names_records: bool = False
-    """The hub of the newest desired state takes the record in `run_usage` (`served.takes_run_records`). Asked when an
-    item is written, not when its access was resolved: the hub may have changed between."""
-
-    def told(self, desired: Mapping[str, Any] | None) -> None:
-        """A pass begins with `desired`, also one without a list of the hub."""
-        self.names_records = takes_run_records(desired)
+    newest: Callable[[], Mapping[str, Any] | None] = lambda: None
+    """The desired state the runner holds now (`loop.Relay.state`): whether its hub takes the record in `run_usage`
+    (`served.takes_run_records`) is asked when an item is written, not when its access was resolved or a pass began."""
 
     def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
         """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
@@ -700,4 +696,6 @@ class Runs:
             "access_origin": access.origin,
             "at": used.at,
         }
-        return {**body, "subscription_id": access.record} if access.record and self.names_records else body
+        if access.record is None or not takes_run_records(self.newest()):
+            return body
+        return {**body, "subscription_id": access.record}
