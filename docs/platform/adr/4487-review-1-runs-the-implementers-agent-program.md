@@ -25,7 +25,8 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
 
 1. The rights profile `review` without a `model_id`.
    Review 2 always names its model (ADR-1882), so the hub needs no new parameter.
-2. A Review 1 may name a model of the implementer's program; the session rules tell a session never to name one of another program.
+2. The session rules tell a session to name no model for a Review 1.
+   A named model is judged like that of any subagent ("What is allowed" below), by the task's program and not by the implementer's.
 
 ### Which program it runs
 
@@ -46,20 +47,27 @@ The coordinator's job `review_1` names no `model_id` for the same reason.
 
 ### What is allowed
 
-Nothing changes here; this is what check H4b does.
+Which models are allowed does not change; this is how check H4b judges a request of a task with a combination of the first or second program.
 
-| Request | Task with a combination | Task without one |
-| --- | --- | --- |
-| no `model_id` | runs | runs |
-| a model the task's program and access kind run | runs | runs when the catalog offers it |
-| a model of the other program, any profile but `review` | `params_invalid` | runs when the catalog offers it |
-| the preferred or base model of Review 2, profile `review` | runs, also on the other program (ADR-1882) | runs when the catalog offers it |
-| a model no access kind of the catalog offers | `params_invalid` | `model_not_allowed` |
+| Request | Answer |
+| --- | --- |
+| no `model_id`, profile `review` (Review 1) | runs; `combination_unavailable` without an access of the implementer's program |
+| no `model_id`, any other profile | runs, on the program ADR-1027 section 5 chooses |
+| a model the task's program and access kind run | runs |
+| a model of the other program | `params_invalid`, with every profile, except the next row |
+| profile `review` with a model of Review 2 | as ADR-1882 decides it, see below |
+| a model no access kind of the catalog offers | `params_invalid` |
+
+ADR-1882 lets the preferred model of Review 2 run on its own program while that model is in effect, and starts the base's model in its place for the reasons that ADR names.
+While the preferred model is not in effect, it is a model of the other program like any other for a task of the first program.
+
+A task without a combination takes every model the catalog offers for some access kind and answers `model_not_allowed` for any other.
 
 ## Limits
 
 - The hub cannot tell which pull request a review is for, because a registration names no parameters.
-  In a task whose implementers run both programs the newest push decides; for another pull request the session names a model of its implementer's program.
+  In a task whose implementers run both programs the newest push decides, so a Review 1 of an earlier pull request can start on the other program.
+  A named model is no way around it, because a model of the other program is refused; a Review 1 ordered before another program pushes runs right.
 - The hub does not refuse a Review 1 that names a Review 2 model of the other program: it reads such a request as a Review 2.
 - A repeated registration answers the code alone; the runner then names the parameter and the reason without the list.
 

@@ -721,8 +721,9 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     judged = plan.combined or plan.keeps
     if fallback is None and judged and waiting_on and not startable(connection, task, plan, now):
         fallback = _fallback(connection, plan, now)
-        # a subagent the hub chose its program for: an ordinary child of its task, whose program some device may run
-        ordinary = plan.reviewer is not None and plan.reviewer.model is None
+        # a subagent the hub chose its program for: an ordinary child of its task, whose program some device may run;
+        # never a Review 1, which keeps its implementer's program (KONZEPT E-104) and waits
+        ordinary = plan.reviewer is not None and plan.reviewer.model is None and not plan.reviewer.review
     # the first program beside a task of another one (`_kept_fallback`): its own combination, stored with the attempt
     first = None if fallback is None else fallback.combination
     if (fallback is not None or ordinary) and not plan.held:

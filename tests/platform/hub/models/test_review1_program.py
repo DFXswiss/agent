@@ -18,7 +18,8 @@ from agent_hub.device.features import CHILD_REFUSAL, SUBAGENT_BESIDE
 from agent_hub.operations import child_refusal
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _settings
-from tests.platform.hub.models.test_pinned import _desk, _order
+from tests.platform.hub.models.test_org_program_records import _mark
+from tests.platform.hub.models.test_pinned import _desk, _order, _record
 from tests.platform.hub.models.test_program_choice import (
     FAMILY,
     FIRST,
@@ -30,12 +31,10 @@ from tests.platform.hub.models.test_program_choice import (
     SECOND,
     _entry,
     _limit_key,
-    _mark,
     _new,
     _no_relay,
     _own,
     _pin,
-    _record,
     _refused,
     _runs,
     _shared,
@@ -238,7 +237,10 @@ def test_the_access_of_a_reviewer_is_one_of_the_named_program_and_kind(keys: Key
     _mark(keys, _limit_key(keys, kind, record, "own"))
     held = found("subscription")
     assert held is not None
-    assert (held.program, held.kind, held.devices) == (PROGRAM[kind], "subscription", frozenset({keys.device.id}))
+    assert (held.program, held.kind) == (PROGRAM[kind], "subscription")
+    # an offline device counts too, for the reviewer waits; only the scene's own device runs the second program
+    both_run = {keys.device.id, keys.issuer.id} if kind == FIRST else {keys.device.id}
+    assert held.devices == frozenset(both_run)
     _record(keys, scene.writer.id, KEYS[kind])
     key = found("api_key")
     assert key is not None

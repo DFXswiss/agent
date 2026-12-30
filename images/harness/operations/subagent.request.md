@@ -3,5 +3,5 @@
   instruction.
   `profile` is a rights profile such as `development`, `review`, `merge`, `security` or `read_only`, never with more
   than you may do yourself.
-  For Review 1 name no `model_id`, or one of the agent program that implemented the pull request (topic `reviews`):
+  For Review 1 name no `model_id`: it runs on the agent program that implemented the pull request (topic `reviews`):
   `{"type": "subagent.request", "params": {"purpose": "Review pull request 42", "prompt": "Review the changes of pull request 42 in example-org/example-repo and list every defect."}}`

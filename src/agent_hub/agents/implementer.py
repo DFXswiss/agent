@@ -11,8 +11,8 @@ which could give it the other one.
   task say it at once, while the involvement of a pull request is reported later. A reviewer never pushes, its rights
   profile refuses it. Without a push among the newest `NEWEST` operations it is the requesting session itself.
 - **The hub cannot tell which pull request a review is for**: a registration names no parameters. In a task whose
-  implementers run both programs, the last push decides for all of them; a session that reviews another one names a
-  model of that one's program.
+  implementers run both programs, the last push decides for all of them. A named model is no way around it: check H4b
+  judges it by the task's program and refuses one of the other.
 - **The child** runs its task's program (`TASKS`) or gets a combination of its own with the other program and the access
   kind of the task (`agent_hub.agents.choice.on_program`). It waits for a device of that program instead of changing to
   the other one, and so does its next attempt (`agent_hub.sessions.child_retry`).

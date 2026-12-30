@@ -27,7 +27,8 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 MAX_MODELS = 64
 REVIEW_2 = (
-    "Only a Review 2 runs another program: profile review with the review2_model of github.get_pull_request as model_id."
+    "Only a Review 2 runs another program: profile review with the review2_model of github.get_pull_request as"
+    " model_id."
 )
 NEUTRAL = (
     "The hub refused the parameter model_id of this subagent.request: the agent program and the model access of the"
