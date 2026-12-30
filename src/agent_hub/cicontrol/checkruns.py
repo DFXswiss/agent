@@ -239,7 +239,7 @@ def _keep(writes: Writes, run: Run, *, failure: str | None = None) -> Run:
     return replace(run, failure=failure)
 
 
-def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, conclusion: str | None) -> bool:
+def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, *, conclusion: str | None) -> bool:
     """Bring the check run to `words`; False where GitHub changes it no more, which ends it for the hub."""
     writes.room()
     body = _body(run.name, words.description, phase, conclusion, now=writes.now, target=target)
@@ -254,7 +254,7 @@ def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, 
 
 
 def _create(
-    writes: Writes, target: Target, words: Words, phase: str, conclusion: str | None, newest: Run | None
+    writes: Writes, target: Target, words: Words, phase: str, *, conclusion: str | None, newest: Run | None
 ) -> None:
     """Ask GitHub for a check run that says `words`; its row is stored before the request."""
     writes.room()
@@ -299,10 +299,10 @@ def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, c
     older = [run for run in runs[1:] if run.owed]
     shown = before is not None and current is not None and (current.phase, current.said) == (phase, words.text)
     if not shown and current is not None and current.open and phase in (current.phase, COMPLETED):
-        shown = _change(writes, target, current, words, phase, conclusion)
+        shown = _change(writes, target, current, words, phase, conclusion=conclusion)
         current = current if shown else replace(current, phase=COMPLETED)
     if not shown and create:
-        _create(writes, target, words, phase, conclusion, current)
+        _create(writes, target, words, phase, conclusion=conclusion, newest=current)
         older = [current, *older] if current is not None and current.open else older
     elif not shown and current is not None and current.ident is None:
         _keep(writes, replace(current, phase=COMPLETED))
@@ -318,7 +318,7 @@ def end(writes: Writes, target: Target, run: Run) -> None:
     if run.ident is None:
         _keep(writes, replace(run, phase=COMPLETED))
     else:
-        _change(writes, target, run, words, COMPLETED, CANCELLED)
+        _change(writes, target, run, words, COMPLETED, conclusion=CANCELLED)
 
 
 def close(writes: Writes) -> None:

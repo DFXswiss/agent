@@ -1773,7 +1773,7 @@ def _runs_agree(own: Mapping[int, Mapping[str, Any]], listed: list[dict[str, Any
     if found is None:
         return False
     ended = found.get("status") == "completed"
-    return ended == (newest["status"] == "completed") and found.get("conclusion") == newest["conclusion"]
+    return bool(ended == (newest["status"] == "completed") and found.get("conclusion") == newest["conclusion"])
 
 
 def _entry(aggregate: Aggregate) -> dict[str, Any] | None:
@@ -1844,6 +1844,7 @@ async def _aggregate(
     head: str,
     definition: str | None,
     combined: list[dict[str, Any]],
+    *,
     runs: Sequence[dict[str, Any]] = (),
 ) -> Aggregate:
     """The aggregate of the head (`Aggregate`) from whichever form the controller reported it in (ADR-871 section 10,
@@ -1956,7 +1957,7 @@ async def _platform_lists(
     unchanged and none (module docstring)."""
     if lists is None or not platform_light.platform_runs(repo):
         return lists, None
-    aggregate = await _aggregate(read, repo, head, definition, lists[1], lists[0])
+    aggregate = await _aggregate(read, repo, head, definition, lists[1], runs=lists[0])
     return (aggregate.others(lists[0]), aggregate.statuses(lists[1])), aggregate
 
 

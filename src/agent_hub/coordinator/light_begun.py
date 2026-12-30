@@ -73,9 +73,7 @@ def begun(records: bool) -> str:
 
     def counts(posted: str, final: str) -> str:
         """The rule of the module docstring for a report posted at `posted` that is `final` or says it runs."""
-        return (
-            f"(({posted} > {review} AND ({final} OR {posted} > %(pending)s)) OR ({final} AND {judged} IS NOT NULL))"
-        )
+        return f"(({posted} > {review} AND ({final} OR {posted} > %(pending)s)) OR ({final} AND {judged} IS NOT NULL))"
 
     # `<> 'pending'` is every final state, also the `error` of a head the controller gave up (module docstring)
     of_status = counts("coalesce(c.started_at, c.read_at)", "c.status <> 'pending'")

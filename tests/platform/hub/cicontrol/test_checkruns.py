@@ -188,7 +188,7 @@ def test_a_creation_a_stopped_hub_had_sent_is_found_and_not_made_again(scene: Sc
         real(*args)
         raise SystemExit
 
-    github.send = dies  # type: ignore[method-assign]
+    github.send = dies  # type: ignore[assignment,method-assign]
     with pytest.raises(SystemExit):
         scene.write()
     github.send = real  # type: ignore[method-assign]
@@ -450,7 +450,7 @@ def test_every_check_run_the_hub_writes_leads_to_the_page_of_the_head(scene: Sce
         given.append(body)
         return real(org, repo, ident, body)
 
-    scene.github.send = seen  # type: ignore[method-assign]
+    scene.github.send = seen  # type: ignore[assignment,method-assign]
     scene.turn()
     [(head, task)] = scene.desk.rows("SELECT id, task_id FROM hub.ci_head WHERE number = %s", NUMBER)
     origin = scene.context.config.public.origin

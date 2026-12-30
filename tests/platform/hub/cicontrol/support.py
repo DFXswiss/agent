@@ -265,7 +265,7 @@ class Scene:
 
     def mirror(self, *runs: CheckRun, ago: int = 0) -> None:
         """GitHub's deliveries of the check runs (every one by default) reached the hub `ago` seconds ago."""
-        owner = BACKEND.split("/")[0]
+        owner = BACKEND.split("/", maxsplit=1)[0]
         if not self.desk.rows("SELECT 1 FROM hub.gh_repo WHERE full_name = %s", BACKEND):
             self.desk.execute(
                 "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"

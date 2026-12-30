@@ -802,7 +802,7 @@ def test_where_status_and_check_run_stand_the_newer_or_the_worse_decides(
     ],
 )  # fmt: skip
 def test_a_list_of_the_check_runs_that_does_not_read_or_agree_passes_no_head(
-    rules: JudgedRules, listed: dict[str, Any], status: list[dict[str, Any]], full: Any, state: str, fault: str
+    rules: JudgedRules, *, listed: dict[str, Any], status: list[dict[str, Any]], full: Any, state: str, fault: str
 ) -> None:
     """The head is held as unread, never better than the worst entry either read named, and built again soon."""
     facts, faults = built_with_faults(Reported([listed], status, full))
@@ -842,7 +842,9 @@ def mirror_run(app: int | None = APP["id"], status: str = "completed") -> ci.Run
 def test_a_build_that_read_the_check_runs_is_renewed_only_while_the_mirror_shows_the_same() -> None:
     """The read of the aggregate's check runs stands on the mirror's digest like that of its statuses (`_stamped`)."""
     path = f"/repos/{JUDGED}/commits/{HEAD}/check-runs"
-    params = {"check_name": platform_light.STATUS, "filter": "all", "per_page": hubfacts.PAGE, "page": 1}
+    params: dict[str, str | int] = {
+        "check_name": platform_light.STATUS, "filter": "all", "per_page": hubfacts.PAGE, "page": 1,
+    }  # fmt: skip
 
     def held_with(*runs: ci.Run, flows: bool = True) -> mirrored.Mirrored:
         checked = ci.HeadChecks("success", runs=runs)
@@ -915,7 +917,7 @@ def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None
     ],
 )  # fmt: skip
 def test_a_green_status_of_the_migrations_outlives_only_an_unfinished_older_run(
-    given: Given, run: dict[str, Any], state: str, at: str | None, login: Any, full: Any, counted: str
+    given: Given, *, run: dict[str, Any], state: str, at: str | None, login: Any, full: Any, counted: str
 ) -> None:
     """ADR-4550: a device's controller that stopped may leave its check run unfinished, and the hub then writes the
     status. Whatever is not proven keeps the worse of the two, so no head passes that did not before."""

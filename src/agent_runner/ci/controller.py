@@ -5354,7 +5354,7 @@ class Controller:
                 continue
             item = Leftover(repository, sha, context, "error", text, None, self.clock())
             reporters = self._reporters(item, None)
-            if any(self._stands(head, run, text) for head, run in reporters) or (
+            if any(self._reports_it(head, run, text) for head, run in reporters) or (
                 reporters and self._ask_again(item, 0)
             ):
                 continue
@@ -5371,7 +5371,7 @@ class Controller:
         await self.runs.tidy_runs(repository, shas)
 
     @staticmethod
-    def _stands(head: Head, run: Run | None, text: str) -> bool:
+    def _reports_it(head: Head, run: Run | None, text: str) -> bool:
         """Whether the text of a check run is what the head reports there (`run`, None: the aggregate), or the head
         still owes a report, which the next tick posts. GitHub's 140 characters may have cut the text."""
         want, posted = (head.summary(), head.summary_posted) if run is None else (run.want, run.posted)

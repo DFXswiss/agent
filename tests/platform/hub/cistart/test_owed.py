@@ -256,7 +256,7 @@ def _run(
         status,
         "success" if status == "completed" else None,
         checkpoints.outbox.hub.clock() - timedelta(seconds=ago),
-        BACKEND.split("/")[0],
+        BACKEND.split("/", maxsplit=1)[0],
     )
 
 

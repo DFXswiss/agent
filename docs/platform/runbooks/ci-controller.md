@@ -723,11 +723,14 @@ The configuration `/var/agent-ci/config.json` exists on the controller's host on
 
 Carry the steps out in this order:
 
-1. **The hub first.** Production runs a release with ADR-4550, whose hub reads the App's check runs beside its statuses.
+1. **The hub first.**
+   Production runs a release with ADR-4550, whose hub reads the App's check runs beside its statuses.
    An older hub reads the start of the light checks from the status `agent/ci` alone and would order them again and again.
-2. **Then the controller.** Install a commit with ADR-4550 (section 6, "Update to the next release") and check it ("Check the running commit").
+2. **Then the controller.**
+   Install a commit with ADR-4550 (section 6, "Update to the next release") and check it ("Check the running commit").
    An older controller leaves unfinished check runs behind at each restart.
-3. **No branch rule requires a status.** A required check `agent/<name>` or `agent/ci` that is bound to the App is met by its check run as well; one that names another source is changed first.
+3. **No branch rule requires a status.**
+   A required check `agent/<name>` or `agent/ci` that is bound to the App is met by its check run as well; one that names another source is changed first.
 4. **Set the key** in each entry of `repositories` of the configuration, as the controller's account, and keep a copy of the file beside it:
 
    ```json
