@@ -1,6 +1,7 @@
 // The maximum response times the volume gate judges by, read from their one place each (owner's rule of 2026-12-30): the
-// default from `scripts/list_entries.py` (`DEFAULT_MAX_MS`), and the maximum of an endpoint from its row in
-// `docs/platform/measurements/response-times.csv` (`max_ms`). No number of them stands in the web tests.
+// default from `scripts/list_entries.py` (`DEFAULT_MAX_MS`), the maximum of an endpoint from its row in
+// `docs/platform/measurements/response-times.csv` and the maximum of a page from its row in `page-times.csv` beside it
+// (`max_ms`). No number of them stands in the web tests.
 import { readFileSync } from 'node:fs';
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -14,7 +15,20 @@ export function defaultMaxMs(source: string = read('scripts/list_entries.py')): 
 }
 
 const HEADER = 'endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason';
-const ROW = /^([A-Z]+) ([^,"]+),[^,]*,[^,]*,[^,]*,([0-9.]+),/;
+const ROW = /^([^,"]+),[^,]*,[^,]*,[^,]*,([0-9.]+),/;
+
+/** The maximum in ms of each row of the list `file` with the text `list`, by the row's name. */
+function maximaIn(list: string, file: string): Map<string, number> {
+  const [header, ...lines] = list.split('\n');
+  if (header !== HEADER) throw new Error(`${file} has another header`);
+  const maxima = new Map<string, number>();
+  for (const line of lines) {
+    const [, name, ms] = ROW.exec(line) ?? [];
+    if (name !== undefined) maxima.set(name, Number(ms));
+  }
+  return maxima;
+}
+
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The addresses of a route template: `{name}` is one segment, `{name:path}` any rest. */
@@ -32,13 +46,9 @@ const addresses = (template: string): RegExp =>
 export function maximaOf(
   list: string = read('docs/platform/measurements/response-times.csv'),
 ): (method: string, pathname: string) => number {
-  const [header, ...lines] = list.split('\n');
-  if (header !== HEADER) throw new Error('response-times.csv has another header');
-  const rows = lines.flatMap((line) => {
-    const found = ROW.exec(line);
-    if (found === null) return [];
-    const [, method = '', template = '', ms = ''] = found;
-    return [{ method, matches: addresses(template), free: template.split('{').length, ms: Number(ms) }];
+  const rows = [...maximaIn(list, 'response-times.csv')].map(([name, ms]) => {
+    const [method = '', template = ''] = name.split(' ');
+    return { method, matches: addresses(template), free: template.split('{').length, ms };
   });
   rows.sort((one, other) => one.free - other.free);
   return (method, pathname) => {
@@ -46,4 +56,15 @@ export function maximaOf(
     if (row === undefined) throw new Error(`no row of ${method} ${pathname} in response-times.csv`);
     return row.ms;
   };
+}
+
+/** The maximum in ms of the in-app visit of a page in a project of the volume gate, by its row `<project> <page> visit`
+ *  in the list of the page times; the default for a page that has no row yet (`scripts/page_times.py --pages` gives it
+ *  one). */
+export function pageMaximaOf(
+  list: string = read('docs/platform/measurements/page-times.csv'),
+  otherwise: number = defaultMaxMs(),
+): (project: string, page: string) => number {
+  const maxima = maximaIn(list, 'page-times.csv');
+  return (project, page) => maxima.get(`${project} ${page} visit`) ?? otherwise;
 }

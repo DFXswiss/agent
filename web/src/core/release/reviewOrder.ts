@@ -37,7 +37,7 @@ const RELEASE_WORK = [
   '- Let review subagents do it (profile `review`), each with a fresh context. None of them wrote any of the changes.',
   '- Conformity: check the rules of docs/a38.md, and CONTRIBUTING.md and REVIEW.md of the reviewed repository where they exist. Check one line per feature switch and environment. Check that staging equals production.',
   '- Logic: check correctness, the interplay of the pull requests and the way back to the previous release.',
-  '- Where the release has them, also check the migrations on the live database and the locks they take, older versions that keep running against the new one, and the time limits the repository sets for calls and database statements (100 ms each in `DFXswiss/agent`).',
+  '- Where the release has them, also check the migrations on the live database and the locks they take, older versions that keep running against the new one, and the time limits the repository sets for calls and database statements (in `DFXswiss/agent` the maximum response time of each endpoint).',
   '- For each feature switch this release turns on in production, judge the feature code that production then starts to run, also when that code is older than the diff.',
   '- Check every reported finding yourself against the code before you count it.',
   `- "Three classes of finding" of REVIEW.md ${PLATFORM}, defines a merge blocker.`,

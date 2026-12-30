@@ -1,8 +1,8 @@
 // ADR-3753: a test of the software never fails because a request, a page or any other work took longer than a time
 // bound. The Playwright suites keep measuring their times: each time over its bound is printed (`TIME-OVER-BOUND …`)
-// and attached to its test as an annotation, and nothing here fails a test. The 100 ms rule is judged by the
-// measurement of the response times alone (`docs/platform/measurements/`, CONTRIBUTING.md "Every hub call within
-// 100 ms"); a wait that only stops a hanging test is no such bound and stays where it is.
+// and attached to its test as an annotation, and nothing here fails a test. Whether an endpoint and a page stay within
+// their maximum response time is judged by the lists of the measured times alone (`docs/platform/measurements/`,
+// CONTRIBUTING.md); a wait that only stops a hanging test is no such bound and stays where it is.
 import { test, type TestInfo } from '@playwright/test';
 
 /** The type of the annotation of a time over its bound. */
