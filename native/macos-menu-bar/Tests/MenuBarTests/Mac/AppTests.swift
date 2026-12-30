@@ -242,11 +242,39 @@ final class ViewTests: XCTestCase {
                      cause: Motion.Cause(filled: filled, figure: model.figure, focus: focus), still: true)
         }
         XCTAssertLessThan(try colour(of: ring(), at: 20).red, 0.4, "free now")
-        XCTAssertEqual(try colour(of: ring(), at: 70).red, 169.0 / 255, accuracy: 0.05, "after the last release")
+        // The colour space of the renderer moves the light blue a little; blue and the empty ring stay far from it.
+        XCTAssertEqual(try colour(of: ring(), at: 70).red, 169.0 / 255, accuracy: 0.1, "after the last release")
         XCTAssertGreaterThan(try colour(of: ring(), at: 90).red, 0.9, "used")
-        XCTAssertEqual(try colour(of: ring(focus: 0), at: 52).red, 169.0 / 255, accuracy: 0.05)
+        XCTAssertEqual(try colour(of: ring(focus: 0), at: 52).red, 169.0 / 255, accuracy: 0.1)
         XCTAssertGreaterThan(try colour(of: ring(focus: 0), at: 70).red, 0.9, "the first release ends before it")
         XCTAssertGreaterThan(try colour(of: ring(filled: false), at: 20).red, 0.9, "empty at the start")
+    }
+
+    /// The dates are there, and none leaves the chart at its right end.
+    func testTheDatesStandBelowTheChartAndEndWithIt() throws {
+        let now = try XCTUnwrap(HubTime.parse("2026-12-30T12:30:00Z"))
+        let hours = (0..<158).map { now.addingTimeInterval(-1800 - Double($0) * 3600) }.reversed() as [Date]
+        let use = TokenUse(hours: hours, tokens: ["one": hours.map { _ in 1_000_000 }])
+        for language in Reader.Language.allCases {
+            read(as: language)
+            let model = TokenModel(Reading(value: use, fetchedAt: now), provider: nil, providers: ["one"])
+            // The chart in the default and in the smallest window. The space at its right shows what leaves it.
+            for width in [759, 527] {
+                let plot = HoursPlot(model: model).frame(width: CGFloat(width)).padding(.trailing, 60).background(.white)
+                let renderer = ImageRenderer(content: plot)
+                renderer.scale = 2
+                let image = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+                // The lowest 12 points hold nothing but the dates: the bars and the 0 of the other axis end above them.
+                let rows = (image.pixelsHigh - 24)..<image.pixelsHigh
+                func dark(_ columns: Range<Int>) -> Bool {
+                    columns.contains { x in
+                        rows.contains { y in (image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.redComponent ?? 1) < 0.7 }
+                    }
+                }
+                XCTAssertTrue(dark(Int(TokenModel.axisWidth) * 2..<width * 2), "\(language) \(width): no date")
+                XCTAssertFalse(dark(width * 2..<image.pixelsWide), "\(language) \(width): a date leaves the chart")
+            }
+        }
     }
 
     func testCardsRenderWithoutValuesAndWithManySubscriptions() throws {

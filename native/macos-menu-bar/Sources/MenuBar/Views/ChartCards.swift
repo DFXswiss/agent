@@ -93,9 +93,9 @@ struct TokenCard: View {
 }
 
 /// The tokens of every hour, a part per provider.
-private struct HoursPlot: View {
+struct HoursPlot: View {
     let model: TokenModel
-    @ViewLocal private var hover: Date?
+    @ViewLocal private var hover: Date? = nil
 
     static func color(_ provider: String, of providers: [String]) -> Color {
         Ink.parts[(providers.firstIndex(of: provider) ?? 0) % Ink.parts.count]
@@ -125,7 +125,11 @@ private struct HoursPlot: View {
         .chartXAxis {
             AxisMarks(values: labels(width).map(\.center)) { value in
                 if let date = value.as(Date.self) {
-                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) { axis(Format.day(date)).fixedSize() }
+                    // Whatever the anchor, the label begins at its time: moved back by half its width it stands centred.
+                    AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
+                        axis(Format.day(date)).frame(width: CGFloat(TokenModel.labelWidth))
+                            .offset(x: -CGFloat(TokenModel.labelWidth) / 2)
+                    }
                 }
             }
         }

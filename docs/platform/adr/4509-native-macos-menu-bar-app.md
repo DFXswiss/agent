@@ -103,13 +103,16 @@ A signed and notarised download, an updater and a release workflow are not part 
 
 ### Measured on a Mac
 
-The head `1148d2753269d66d9279778b06a87e72cea153a8` was checked on a Mac by the person who gave the task:
+The head `4226a89f44c48e31124bb831fc92675b1d024967` was checked on macOS 27.3.1 for the person who gave the task, who accepted the app there:
 
-- `swift test` ran 145 tests with 0 failures.
-- The install worked with only the Command Line Tools.
-- The releases and the use of the people showed real figures of the hub.
+- `swift test` ran 148 tests; one failed, because it expected the light blue of the ring more exactly than the renderer draws it.
+  With that test corrected and a first form of the centred dates below the chart, all 148 passed.
+- Install and uninstall worked with only the Command Line Tools and their Python 3.9.6, and the signature is valid.
+- The app showed real figures of the hub, five releases and the names of the people.
+- The dates below the chart stood too far right.
+  Their correction was rendered in both languages at both window sizes: every date is centred under its day.
 
-Everything after `1148d275…` is not built or seen on a Mac yet: the page My subscriptions after the approved design, with its head card and its motion.
+Not checked: clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
 ## Alternatives considered
 
