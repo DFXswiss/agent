@@ -422,6 +422,7 @@ This part is built and active without a switch.
   Ready and the merge still need fresh facts.
   Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
+  Both hold for the pull request with the results of a measuring run too, which has no record ([ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) point 17): its two minutes run from the end of the run or the last move of its head.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
@@ -607,7 +608,7 @@ A task gets a list of to-dos.
 The list is what "done" means for the task: a task with an open to-do is not finished.
 
 A to-do is neither a sub-task nor a checklist item.
-A sub-task ([work management](adr/906-work-management.md)) is a task with its own assignee, status, sessions and place on the board; a to-do has none of these, is done by a pull request of the same task, and is written by a review from a finding.
+A sub-task ([work management](adr/906-work-management.md)) is a task with its own assignee, status, sessions and place on the board; a to-do has none of these, is done by a pull request of the same task or a merged one of another task, and is written by a review from a finding.
 A checklist item ([milestones](adr/1049-milestones.md)) belongs to a milestone, not to a task.
 
 - A to-do is a row of the hub with the task, its position, its origin, its state and, where it came from a review, the record, the finding and the pull request of origin.
@@ -648,6 +649,11 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
 The details this concept left open, decided in its sense when the list was built (switch `task_todos`):
 
 - A session's to-do takes the ID of its `task.todo_add`, so its text is the sealed parameters of that operation; a person's to-do takes the ID the client sealed its text under, the event `task.todo` of the task's workgroup, stored before the to-do itself.
+- A review's to-do has the words of its finding: `text` of the finding in `record`, 1 to 300 characters, sealed in the parameters of the `review.verdict` and never in the registration.
+  The hub names the verdict by the review record (`review_texts`, #4476): its operation decided at the time of the record in the record's session, so to-dos from before the change are read as well.
+  A finding without `text`, as every verdict before the change has it, shows the verdict's whole summary (`review_summary`).
+  A to-do opened again by a later record keeps its record of origin and its words; the later verdict's summary says why it is not done.
+- `task.todo_list` and `agent-platform todo list` return every to-do with its text and never with null: without readable words the text says why (`agent_runner.queries.todo_words`).
 - A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
 - `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
 - The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.
@@ -661,8 +667,14 @@ The details this concept left open, decided in its sense when the list was built
 - Each of these reads the kept count of the task row, never the rows of the list.
 - No migration: the tables, the kept count and their checks exist.
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
-- A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
-  Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
+- A to-do is done by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
+- A merged pull request of another task does a to-do as well, at the head the hub knows, when it is of the repository of the to-do's pull request of origin; a to-do without a pull request of origin takes one of any repository named above.
+  The work is then on the target branch, whoever did it, and a task no longer stays open for work a sister task has merged.
+  The repository is compared by `owner/name`, so it stays the same one when the organization lists or unlists it.
+  A to-do of another task answers exactly as one that does not exist, whatever repository it came from.
+  An open or closed one of another task does none: nothing says yet that its work arrives.
+  A review that finds the to-do not done opens it again, as before.
+- Any other pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
 - A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
 - A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
   It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
@@ -852,8 +864,8 @@ What the web client decides for the page and for the list of a task (behind `pul
   The record names no operation, so an accepted verdict cannot be told from a refused one of the same session, head and run.
   So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
   An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
-- A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
-- A to-do of a review has no text of its own: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
+- A finding is shown by its position, class, harm and to-do; the web reads no words of a finding, which verdicts before #4476 do not hold.
+- The web shows no text of a to-do of a review: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
   That link is the row's only link to the page of that pull request: the origin then names the pull request without a link.
   The run comes from the hub's answer of the task's list (`review_runs`, by record); without it, from an older hub, the finding is named without the run.
 - The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
@@ -885,6 +897,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   Its counts per class follow from the findings; the hub computes them.
   The auto-merge class is one of `bugfix`, `feature_off` and `tests` (`agent_hub.records.lists.AUTOMERGE_CLASSES`, the classes a pull request declares); the runner names it only toward a hub of `limits.api` 14, so a runner or hub before it stores none, and a class outside the list is a malformed registration.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
+  A Review 1 that names a model neither its session nor a direct subagent of it ran is refused with `review_model`, while the hub knows the model of each that worked ([ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md)).
 - A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
   It also has `local_ci` (null for every other kind) with `base_sha`, `ran_at`, `runner_version`, `private`, `omitted`, `passed`, `counts` by result and the `jobs` in order.
   `passed` is the hub's reading of the report's own check (`agent_cli.local_ci.evaluate`): every job passed with exit code 0 within its limit, or did not apply to an omitted change set.
@@ -895,7 +908,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
-  The answer of the task's list adds `review_runs`: the run of each review record its to-dos came from, by the record's ID (#2413).
+  The answer of the task's list adds `review_runs`: the run of each review record its to-dos came from, by the record's ID (#2413), and `review_texts`: the verdict that holds the words of each, with its workgroup and task (#4476).
 - A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 - The stored decision in an answer (`decision`, built, `contracts/api/pull.response.json`): null without a row, else `head_sha`, `assessed_sha`, `verdict`, `blockers`, `rule_version`, `assessed_at`, `facts_built_at`, `source_changed_at`, `on_head` and `covers`.
@@ -958,7 +971,8 @@ Every switch stays off until the one activation turns them on together; no step 
   From a session of another task than the row's and of no admin it is accepted without a record as `other_task`; while the records decide, no comment takes that record's place.
   At another head than a later read of the hub named it is refused as `stale_head`, at one no read has named as `head_not_seen`, at a head whose last read by the hub found no changed file as `no_change_yet`, and a second one of the same run as `review_recorded`.
   A `task_todo` finding of such a record opens a to-do of the row's task while `finding_classes` and `task_todos` are on (section "What a review does with the list").
-  A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
+  A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row; once the pull request is merged, so is one of another task that came from a pull request of the same repository or from none.
+  It is merged when a read of the hub says so (`hub.pull_record_pull`, or `hub.pr_link_pull` whatever key of the workgroup the link was made with), or when the link of its newest registration has that outcome (`hub.pr_link`) and no member named the link; until one of these is known the to-do of another task stays open.
   The first page of the records of the pull request names the row with its head and counts and the records of that head, wherever they lie in the history, and its findings and to-dos come through the same calls as those of a core repository.
   With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.
 

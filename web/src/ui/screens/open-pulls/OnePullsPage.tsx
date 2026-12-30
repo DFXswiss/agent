@@ -44,7 +44,7 @@ import { formatNumber } from '../../../core/i18n';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { ALL, PERSON_KEY } from '../../../core/pulls/filters';
 import { type LinkQuery, linkSearch, queryKey } from '../../../core/pulls/queries';
-import { linkList, type PullCounts, type StalePerson } from '../../../core/pulls/state';
+import { linkList, type OpenFigure, type PullCounts, type StalePerson } from '../../../core/pulls/state';
 import type { OpenCount } from '../../../core/repos/openCounts';
 import type { StoreState } from '../../../core/store/store';
 import { pullsAgeFilterActive } from '../../../core/work/features';
@@ -106,7 +106,7 @@ const FIGURE_BUTTON =
 const FIGURES = ['open', 'conflict', 'untold', 'waiting', 'stale'] as const;
 const AGED_FIGURES = ['open', 'conflict', 'untold', 'waiting'] as const;
 const TILES: Readonly<
-  Record<Exclude<keyof PullCounts, 'stale'>, Readonly<Partial<Record<(typeof LINK_FILTER_KEYS)[number], string>>>>
+  Record<Exclude<OpenFigure, 'stale'>, Readonly<Partial<Record<(typeof LINK_FILTER_KEYS)[number], string>>>>
 > = {
   open: {},
   conflict: { state: 'conflict' },
@@ -577,7 +577,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { app } = useAppEnv();
   const aged = useStore(pullsAgeFilterActive, app.store);
   const { values, write } = useUrlFilters(LINK_FILTER_KEYS);
-  const figure = (id: keyof PullCounts): Figure => {
+  const figure = (id: OpenFigure): Figure => {
     const sets = id === 'stale' ? null : TILES[id];
     // the address names every key of the filters ('' for one that is not set)
     const pressed = sets !== null && LINK_FILTER_KEYS.every((key) => values[key]! === (sets[key] ?? ''));

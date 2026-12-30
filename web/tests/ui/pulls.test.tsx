@@ -33,6 +33,7 @@ import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
 import { useLinkQuery } from '../../src/ui/pulls/useLinkQuery';
+import { PULL_GRID_MENU } from '../../src/ui/pulls/columns';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
@@ -132,6 +133,16 @@ const item = (ref: PullRef | null) =>
   screen
     .getAllByTestId('pulls.item')
     .find((node) => node.dataset.pull === (ref === null ? '' : `${ref.repo}#${ref.number}`))!;
+
+/** A state word that wraps inside its cell and never runs into the next column (ADR-1516 section 15): neither its text
+ *  nor what holds it keeps the width of the whole sentence. */
+function wraps(label: HTMLElement) {
+  expect(label).toHaveClass('min-w-0', 'max-w-full');
+  expect(label).not.toHaveClass('whitespace-nowrap');
+  expect(label.lastElementChild).toHaveClass('[overflow-wrap:anywhere]');
+  expect(label.parentElement).toHaveClass('min-w-0', 'max-w-full');
+  expect(label.parentElement).not.toHaveClass('shrink-0');
+}
 
 /** Opens the details of a row (calm pages WP-6: who opened it, the migration check in full, "Who worked on it"): the
  *  row's dialog in a list, the disclosure on the deep link. */
@@ -289,25 +300,27 @@ describe('Pull requests screen', () => {
     expect(within(first).getByTestId('pulls.github')).toHaveTextContent('Org/App#7');
     expect(within(first).getByTestId('pulls.github')).toHaveAccessibleName('Org/App#7 on GitHub');
     expect(within(first).getByTestId('pulls.task')).toHaveTextContent('Task: Release notes');
-    // checks, task and author are the kind `extra` of the design's card tables: from 1181 px only (left out on a phone
-    // and up to 1180 px, as the prototype's pull requests at 1100 px); pull request, state and updated always
-    for (const cell of ['pulls.checks', 'pulls.cell.task', 'pulls.cell.author']) {
-      expect(within(first).getByTestId(cell)).toHaveClass('hidden');
-      expect(within(first).getByTestId(cell).className).toMatch(/min-\[1181px\]:(flex|block)/);
-    }
-    const head = screen.getAllByTestId('pulls.head')[0]!;
-    expect([...head.children].map((cell) => [cell.textContent, cell.className.includes('min-[1181px]:block')])).toEqual(
-      [
-        ['Pull request', false],
-        ['State', false],
-        ['Checks', true],
-        ['Task', true],
-        ['Author', true],
-        ['Updated', false],
-        ['Actions', false],
-      ],
+    // author, task and responsible person stand under the title at every width, a failed read's sentence in the cell of
+    // the state, the auto-merge in the one of what happens next: the columns of every list of pull requests
+    const who = within(first).getByTestId('pulls.cell.who');
+    expect(who).toContainElement(within(first).getByTestId('pulls.task'));
+    expect(who).toContainElement(within(first).getByTestId('pulls.person'));
+    expect(within(who).getByTestId('pulls.author')).toHaveTextContent('by acme-bot');
+    expect(who.className).not.toContain('hidden');
+    expect(within(first).getByTestId('pulls.checks').parentElement).toContainElement(
+      within(first).getByTestId('pulls.state'),
     );
-    expect(head.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,1.3fr)_minmax(0,1fr)_2.75rem]');
+    const head = screen.getAllByTestId('pulls.head')[0]!;
+    expect([...head.children].map((cell) => cell.textContent)).toEqual([
+      'Pull request',
+      'State and what blocks it',
+      'What happens next',
+      'Opened',
+      'Actions',
+    ]);
+    // the row stands on the same grid as its head
+    expect(first.className).toContain(PULL_GRID_MENU);
+    expect(head.className).toContain(PULL_GRID_MENU);
     // a device's link cannot be unlinked: the menu holds "Check again" only
     menu(first);
     expect(within(first).getByTestId('pulls.recheck')).toBeInTheDocument();
@@ -599,7 +612,12 @@ describe('row variants', () => {
     // a device without GitHub: the kept state stays, with "Connect GitHub"
     act(() => statuses(t, [[B, { status: 'failed', code: 'github_not_connected' }]]));
     await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
-    expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
+    const failed = within(item(B)).getByTestId('pulls.kept-failed');
+    expect(failed).toHaveAttribute('data-code', 'github_not_connected');
+    // only the newest details are missing: the row never says beside a known state that the state could not be read,
+    // and the sentence breaks inside its own cell
+    expect(failed).toHaveTextContent(/^The newest details could not be read: /);
+    expect(failed).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
     // the read of the hub's row replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
@@ -729,7 +747,8 @@ describe('row variants', () => {
     const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
     expect(summary).toHaveAttribute('data-status', 'failed');
     expect(summary).toHaveTextContent('Not mergeable: the migration check agent/migrations fails');
-    expect(within(summary).getByTestId('pulls.migrations.state')).toBeInTheDocument();
+    // a sentence wider than its cell at every width: it wraps inside it
+    wraps(within(summary).getByTestId('pulls.migrations.state'));
     expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check passed');
     expect(within(item(refs[2]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check running');
     expect(within(item(refs[3]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
@@ -873,6 +892,7 @@ describe('row variants', () => {
     const rejected = await within(item(A)).findByTestId('pulls.verdict');
     expect(rejected).toHaveAttribute('data-applies', 'yes');
     expect(within(rejected).getByTestId('pulls.verdict.state')).toHaveAttribute('data-tone', 'bad');
+    wraps(within(rejected).getByTestId('pulls.verdict.state'));
     cleanup();
     await rows([[A, ready(A)]], (w) => putEvents(w.store, w.wg, verdict('v3', 7, 'rejected', 'b'.repeat(40), 10)));
     const old = await within(item(A)).findByTestId('pulls.verdict');
@@ -1047,7 +1067,7 @@ describe('paste a pull-request address', () => {
 });
 
 describe('task tab', () => {
-  it('waits for the task row, then lists its links and links to the task', async () => {
+  it('waits for the task row, then lists its links without naming the task again', async () => {
     const t = await taskWorld();
     base(t, []);
     const link = await sealedRow(t, { task: TASK, ref: A });
@@ -1061,10 +1081,8 @@ describe('task tab', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]));
     const panel = await screen.findByTestId('task.pulls');
     await waitFor(() => expect(within(panel).getAllByTestId('pulls.item')).toHaveLength(2));
-    // the tab's rows are the prototype's pull request table: its column "Task" names the task itself, every action
-    // ("Fix conflicts" too) stands in the row's menu
-    for (const task of within(panel).getAllByTestId('pulls.task'))
-      expect(task).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    // the tab belongs to the task, so no row names it again; every action ("Fix conflicts" too) stands in the row's menu
+    expect(within(panel).queryByTestId('pulls.task')).toBeNull();
     expect(within(panel).queryByTestId('pulls.link.task')).toBeNull();
     expect(within(panel).queryByTestId('pulls.fix')).toBeNull();
     const fixable = within(panel)
@@ -1072,6 +1090,19 @@ describe('task tab', () => {
       .find((row) => within(row).queryByTestId('pulls.actions.more') !== null)!;
     menu(fixable);
     expect(within(fixable).getByTestId('pulls.fix')).toBeInTheDocument();
+  });
+
+  it('shows an ended link by its stored state, without a time the hub does not name', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const ended = { state: 'ended', state_reason: 'merged', opened_at: null };
+    const link = { ...(await sealedRow(t, { task: TASK, ref: A })), ...ended };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    const state = within(await screen.findByTestId('pulls.item')).getByTestId('pulls.state');
+    expect(state).toHaveAttribute('data-state', 'merged');
+    expect(state).not.toHaveAttribute('data-at');
   });
 
   it('shows the empty text of a task and no form to a reader', async () => {
@@ -1138,6 +1169,7 @@ describe('situation view line', () => {
     ]);
     expect(words[0]).toHaveTextContent('Merged, review pending');
     expect(words[1]).toHaveTextContent('Merged, fix pending');
+    for (const word of [...words, ...screen.getAllByTestId('pulls.state.label')]) wraps(word);
   });
 
   it('names the linked pull requests of the entry and fixes a conflict from there', async () => {
@@ -2122,7 +2154,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const items = await twelve(t);
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
     const { router } = mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
-    expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('All pull requests of');
+    expect(await screen.findByTestId('pulls.all.title')).toHaveTextContent('Open pull requests linked to tasks of');
     await waitFor(() => expect(shown()).toHaveLength(12));
     // the default order is the landing page's: what needs a person first
     expect(shown().slice(0, 5)).toEqual(['o/r#2', 'o/r#4', 'o/r#5', 'o/r#3', 'o/r#1']);
@@ -2466,15 +2498,39 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const own = await sealedRow(t, { task: TASK, ref: A });
     // a link of an older runner: the hub holds no body of it
     const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), tag: 'legacy-tag', sealed: null };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], next_cursor: null, total: 2 }));
+    let answer: Record<string, unknown> = { next_cursor: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], ...answer }));
     mount(
       t,
       [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
       `/o/${t.org}/t/${TASK}/pulls/linked`,
     );
     await waitFor(() => expect(shown()).toHaveLength(2));
+    // without a stored total of the hub there is no number, and never that of the rows it holds
+    expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
+    expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
+    expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    // the stored total stands as the hub sent it; one that is behind the rows, or equal to them while there are more, not
+    for (const [total, next, said] of [
+      [2, null, '2 in total'],
+      [7, 'c', '7 in total'],
+      [1, null, null],
+      [2, 'c', null],
+    ] as const) {
+      cleanup();
+      answer = { next_cursor: next, total };
+      mount(
+        t,
+        [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+        `/o/${t.org}/t/${TASK}/pulls/linked`,
+      );
+      await waitFor(() => expect(shown()).toHaveLength(2));
+      if (said === null) await waitFor(() => expect(screen.queryByTestId('task.pulls.page.total')).toBeNull());
+      else await waitFor(() => expect(screen.getByTestId('task.pulls.page.total')).toHaveTextContent(said));
+      expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    }
   });
 
   it('reads every page for "Oldest first"', async () => {
@@ -2707,7 +2763,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
   it('shows the age and the responsible person of a row, and a writer changes the person by hand', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK, assignee_id: t.me.id }) as TaskRow]);
-    const own = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, assignee_id: null };
+    const own = { ...(await sealedRow(t, { task: TASK, ref: A })), stale: true, assignee_id: null, opened_known: true };
     const linked = {
       ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
       stale: false,
@@ -2719,13 +2775,12 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(item(A)).toBeDefined());
     const row = item(A);
-    // the age: opened by a session, older than 24 hours in the warning tone; a person's link says "Linked"
+    // the age: "Opened" where the hub knows the opening, else "Linked". The time alone says how old it is: no badge repeats
+    // the filter "Age"
     const age = within(row).getByTestId('pulls.age');
-    expect(age).toHaveAttribute('data-stale', 'yes');
     expect(age).toHaveTextContent(/^Opened/);
-    expect(within(age).getByTestId('pulls.age.stale')).toHaveAttribute('data-tone', 'warn');
+    expect(row).not.toHaveTextContent('Older than');
     expect(within(item(B)).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
-    expect(within(item(B)).getByTestId('pulls.age')).toHaveAttribute('data-stale', 'no');
     // a person set by hand who is no member any more is still named and stays the chosen value
     expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-person', SOMEONE);
     expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-own', 'yes');

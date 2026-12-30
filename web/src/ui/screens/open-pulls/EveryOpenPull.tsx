@@ -18,8 +18,9 @@
 //   age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
-//   and changed last, its state in words with its tone, what blocks it in plain words, who acts next, and what happens
-//   next on it: the step, who has it, since when and until when, or that nothing works on it (ADR-3368).
+//   and changed last, its state in words with its tone, what else blocks it in plain words, who acts next, and what
+//   happens next on it: the step, who has it, since when and until when, or that nothing is running (ADR-3368). Each is
+//   the hub's stored word; the row says each fact once and combines none.
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
 import { useCallback, useId, useMemo } from 'react';
@@ -31,7 +32,9 @@ import { PERSON_KEY } from '../../../core/pulls/filters';
 import {
   AGES,
   type Blocker,
+  KINDS,
   loadOpenAll,
+  NEXT,
   NO_TASK,
   type OpenAll,
   type OpenAllPull,
@@ -60,17 +63,27 @@ import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
+import { PULL_GRID, PullColumns } from '../../pulls/columns';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useNamedChoices, useWgChoice } from './filters';
-import { TASK_KEY, WG_KEY } from './onePage';
+import { REPO_KEY, TASK_KEY, WG_KEY } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment); on the list page the order has the key of
- *  every list page (`SORT_KEY`). */
-export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: TASK_KEY, sort: 'osort' } as const;
+ *  every list page (`SORT_KEY`), and only the list page has the filter "Who acts next" (`next`). */
+export const EVERY_KEYS = {
+  repo: REPO_KEY,
+  state: 'ostate',
+  next: 'onext',
+  age: 'oage',
+  task: TASK_KEY,
+  sort: 'osort',
+} as const;
 export const EVERY_FILTER_KEYS = [EVERY_KEYS.repo, EVERY_KEYS.state, EVERY_KEYS.age, EVERY_KEYS.task];
-/** The key of the kind in the address of the list page (`release`; absent: the feature pull requests). */
+/** The key of the kind in the address of the list page (`feature`, `release`; absent: every pull request). */
 export const KIND_KEY = 'kind';
+/** The keys of the filters of the list page. */
+export const OPEN_FILTER_KEYS = [KIND_KEY, EVERY_KEYS.next, ...EVERY_FILTER_KEYS];
 
 /** The tone of each state: what needs a person is bad, what waits is quiet, what is through is good. */
 export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
@@ -82,6 +95,13 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   review: 'warn',
   waiting: 'busy',
   ready: 'good',
+};
+
+/** The blockers a state's own word says already: the row names each fact once. */
+const SAID: Readonly<Partial<Record<OpenState, Blocker>>> = {
+  draft: 'draft',
+  conflict: 'conflict',
+  red: 'checks_red',
 };
 
 /** The tone of each kind of next step: a pull request nothing works on is bad, one that waits for the owner a warning. */
@@ -99,8 +119,6 @@ const H3 = 'min-w-0 text-base font-semibold text-gray-900';
 const LINK =
   'font-medium tabular-nums text-blue-800 hover:underline focus-visible:outline focus-visible:outline-2 ' +
   'focus-visible:outline-blue-700';
-/** The columns of a row from `md`: the pull request, its state and blockers, who acts next, the times. */
-const GRID = 'md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_minmax(0,0.9fr)] md:gap-x-4';
 
 /** The address of the list page of `org`. */
 export const everyOpenPath = (org: string): string => `/o/${encodeURIComponent(org)}/pulls/open`;
@@ -111,7 +129,8 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
- *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). */
+ *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). A state or next step
+ *  the filters do not know (an older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
@@ -124,7 +143,8 @@ export function queryOf(
     kind,
     wg,
     repo: values[EVERY_KEYS.repo] ?? '',
-    state: values[EVERY_KEYS.state] ?? '',
+    state: [...STATES, REVIEW].find((state) => state === values[EVERY_KEYS.state]) ?? '',
+    next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,
     // the person at the top of the page wins over "No task", which the bar offers only without a person
@@ -134,32 +154,52 @@ export function queryOf(
 
 /** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are
  *  every one the hub counts (`loadOpenCounts` without a limit), a searched field above ten; `own` adds the lists' own
- *  age, `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is chosen (`state`),
- *  by a kept address. */
+ *  age, `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is chosen
+ *  (`chosen`), by a kept address. `whole` (the list page) adds the kind and who acts next. */
 export function useEveryFilters(
   org: string,
   person: string | null,
   own: boolean,
-  state: string | undefined,
+  chosen: string | undefined,
+  whole = false,
 ): readonly FilterDef[] {
   const { t } = useI18n();
   const load = useCallback((tasks: TasksContext) => loadOpenCounts(tasks, org), [org]);
   const counted = useOrgRead<OpenCounts>(org, 'every repository', load).answer;
-  const former = state === REVIEW;
+  const former = chosen === REVIEW;
   return useMemo((): FilterDef[] => {
-    const states = former ? [...STATES, REVIEW] : STATES;
-    const found: FilterDef[] = [
-      {
-        key: EVERY_KEYS.state,
-        label: t('pulls.every.filter.state'),
-        options: states.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
-      },
-      {
-        key: EVERY_KEYS.repo,
-        label: t('pulls.every.filter.repo'),
-        options: (counted?.repos ?? []).map(({ repo }) => ({ value: repo, label: repo })),
-      },
-    ];
+    const state: FilterDef = {
+      key: EVERY_KEYS.state,
+      label: t('pulls.every.filter.state'),
+      options: (former ? [...STATES, REVIEW] : STATES).map((value) => ({
+        value,
+        label: t(`pulls.every.state.${value}`),
+      })),
+    };
+    const repo: FilterDef = {
+      key: EVERY_KEYS.repo,
+      label: t('pulls.every.filter.repo'),
+      options: (counted?.repos ?? []).map((one) => ({ value: one.repo, label: one.repo })),
+    };
+    const found: FilterDef[] = whole
+      ? [
+          state,
+          {
+            key: EVERY_KEYS.next,
+            label: t('pulls.every.filter.next'),
+            options: NEXT.map((value) => ({ value, label: t(`pulls.every.filter.next.${value}`) })),
+          },
+          {
+            key: KIND_KEY,
+            label: t('pulls.every.filter.kind'),
+            options: KINDS.filter((value) => value !== 'all').map((value) => ({
+              value,
+              label: t(`pulls.every.${value}.title`),
+            })),
+          },
+          repo,
+        ]
+      : [state, repo];
     if (own) {
       found.push({
         key: EVERY_KEYS.age,
@@ -175,7 +215,7 @@ export function useEveryFilters(
       });
     }
     return found;
-  }, [t, counted, person, own, former]);
+  }, [t, counted, person, own, former, whole]);
 }
 
 /** The section `#open` (module comment). `person` is the user ID of the filter at the top of the page (null: everyone),
@@ -319,7 +359,7 @@ function Preview({
           allTo={everyOpenPath(org)}
           filters={{
             ...values,
-            [KIND_KEY]: release ? 'release' : null,
+            [KIND_KEY]: query.kind,
             [SORT_KEY]: query.sort === SORTS[0] ? null : query.sort,
             [PERSON_KEY]: named.person,
             [AGE_KEY]: named.age,
@@ -355,21 +395,9 @@ function Preview({
   );
 }
 
-/** The head of the columns from `md`. */
+/** The head of the columns from `md` (`ui/pulls/columns.tsx`: every list of pull requests has the same). */
 export function Head() {
-  const { t } = useI18n();
-  return (
-    <div
-      className={`hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${GRID}`}
-      aria-hidden="true"
-      data-testid="pulls.every.head"
-    >
-      <span>{t('pulls.every.col.pull')}</span>
-      <span>{t('pulls.every.col.state')}</span>
-      <span>{t('pulls.every.col.next')}</span>
-      <span>{t('pulls.every.col.times')}</span>
-    </div>
-  );
+  return <PullColumns testId="pulls.every.head" />;
 }
 
 /** The responsible task and person of a row in words: the task with the person by name (`person`), "No task", or a
@@ -407,15 +435,12 @@ function Responsible({
   );
 }
 
-/** Who acts next in words (module comment); `person` the responsible person by name. */
-function NextActor({ item, person }: { readonly item: OpenAllPull; readonly person: string | null }) {
+/** Who acts next in words, as the hub names it (module comment): `person` is any person who may go on, never the
+ *  responsible one by name, whom the row names with the task. */
+function NextActor({ item }: { readonly item: OpenAllPull }) {
   const { t } = useI18n();
   const text =
-    item.next === 'person' && person !== null
-      ? person
-      : item.next === 'author'
-        ? t('pulls.every.next.author', { author: item.author })
-        : t(`pulls.every.next.${item.next}`);
+    item.next === 'author' ? t('pulls.every.next.author', { author: item.author }) : t(`pulls.every.next.${item.next}`);
   return (
     <span
       className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]"
@@ -428,7 +453,9 @@ function NextActor({ item, person }: { readonly item: OpenAllPull; readonly pers
 }
 
 /** What happens next on the pull request, as the hub stored it (ADR-3368): the kind of its state, the step, who has it,
- *  since when and until when. A time the hub does not know is not shown; without an answer yet the row says so. The ID
+ *  since when and until when. Who has it stands here only as a session, a review, an operation or a test run with its
+ *  ID; every other actor is said above it (`NextActor`). A time the hub does not know is not shown; without an answer
+ *  yet the row says so. The ID
  *  of the session or operation and the hub's word for a step this page does not know are there on demand only, behind
  *  a copy control (ADR-796, C8 and C9). */
 function Work({ work }: { readonly work: OpenWork | null }) {
@@ -466,13 +493,9 @@ function Work({ work }: { readonly work: OpenWork | null }) {
           )}
         </span>
       )}
-      {by !== null && (
+      {by !== null && by.id !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
-          {by.id === null ? (
-            t(`pulls.every.work.by.${by.kind}`)
-          ) : (
-            <NameWithId name={t(`pulls.every.work.by.${by.kind}`)} id={by.id} testId="pulls.every.work.by.name" />
-          )}
+          <NameWithId name={t(`pulls.every.work.by.${by.kind}`)} id={by.id} testId="pulls.every.work.by.name" />
         </span>
       )}
       {work.since !== null && (
@@ -500,16 +523,11 @@ function Work({ work }: { readonly work: OpenWork | null }) {
   );
 }
 
-/** What blocks the pull request, in plain words, one after the other. */
-function Blockers({ blockers }: { readonly blockers: readonly Blocker[] }) {
+/** What else blocks the pull request beside what its state says (`SAID`), in plain words, one after the other. */
+function Blockers({ item }: { readonly item: OpenAllPull }) {
   const { t } = useI18n();
-  if (blockers.length === 0) {
-    return (
-      <span className="text-xs text-gray-600" data-testid="pulls.every.blockers.none">
-        {t('pulls.every.blockers.none')}
-      </span>
-    );
-  }
+  const blockers = item.blockers.filter((blocker) => blocker !== SAID[item.state]);
+  if (blockers.length === 0) return null;
   // a few chips of one row, a labelled group rather than a list of its own (the shared list rule of calm pages)
   return (
     <span
@@ -540,7 +558,7 @@ export function OpenRow({ item }: RowProps<OpenAllPull>) {
   const directory = useDirectory(org, state !== null);
   const person = item.personId === null ? null : personName(t, directory, item.personId);
   return (
-    <div className={`flex min-w-0 flex-col gap-2 ${GRID}`} data-testid="pulls.every.row">
+    <div className={`flex min-w-0 flex-col gap-2 ${PULL_GRID}`} data-testid="pulls.every.row">
       <div className="flex min-w-0 flex-col gap-1">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           <a
@@ -576,11 +594,11 @@ export function OpenRow({ item }: RowProps<OpenAllPull>) {
           wrap
           testId="pulls.every.state"
         />
-        <Blockers blockers={item.blockers} />
+        <Blockers item={item} />
       </div>
       <div className="flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-gray-600 md:hidden">{t('pulls.every.col.next')}</span>
-        <NextActor item={item} person={person} />
+        <span className="text-xs text-gray-600 md:hidden">{t('pulls.col.next')}</span>
+        <NextActor item={item} />
         <Work work={item.work} />
       </div>
       <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-gray-600 md:flex-col">

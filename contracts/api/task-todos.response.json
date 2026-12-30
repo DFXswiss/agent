@@ -44,6 +44,10 @@
       },
       "maxProperties": 50
     },
+    "review_texts": {
+      "$ref": "../ops/objects.json#/$defs/todo_review_texts",
+      "description": "Where the words of each review to-do on this page stand, by the ID of its review record. Absent from a hub before #4476; the result of task.todo_list never carries it."
+    },
     "total": {
       "$ref": "../common.json#/$defs/count",
       "description": "The number of to-dos of the task over all pages - open, done and dropped -, the same on every page. Absent from a hub before #2825; the result of task.todo_list never carries it."

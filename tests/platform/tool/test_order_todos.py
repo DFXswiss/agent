@@ -20,6 +20,7 @@ from agent_platform import ordertodos, todos
 from agent_platform.errors import NEXT_FOR_REASON
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.queries import todo_words
 
 from .conftest import Tool
 from .hubfake import HubFake, Json, Request, User
@@ -322,21 +323,22 @@ def test_list_reads_a_todo_of_an_order_only_from_the_event_its_creation_stored(m
 
     row = {"org_id": org, "wg_id": wg, "task_id": task}
     order = [
-        {"id": ref, "origin": todos.ORDER, "created_by": creator, "text_event_id": event}
-        for ref, event in named.items()
+        {"id": ref, "origin": "order", "created_by": creator, "text_event_id": event} for ref, event in named.items()
     ]
-    without = {"id": unnamed, "origin": todos.ORDER, "created_by": creator}  # a hub before the field
+    without = {"id": unnamed, "origin": "order", "created_by": creator}  # a hub before the field
     listed = [*order, without, {"id": person, "origin": "person", "created_by": other, "text_event_id": None}]
     found = todos._texts(Account(), row, listed)  # type: ignore[arg-type]
+    none = todo_words.shown("none")
     assert found == {
         first: {"text": "the creation's", "text_state": "available"},
-        forged: {"text": None, "text_state": "none"},
-        locked: {"text": None, "text_state": "locked"},
-        empty: {"text": None, "text_state": "none"},
-        unread: {"text": None, "text_state": "none"},
+        forged: none,
+        locked: todo_words.shown("locked"),
+        empty: none,
+        unread: none,
+        unnamed: none,
         person: {"text": "newer", "text_state": "available"},
     }
     # a to-do of an order without its creator reads no text, also from the named event
-    unknown = [{"id": first, "origin": todos.ORDER, "created_by": None, "text_event_id": named[first]}]
+    unknown = [{"id": first, "origin": "order", "created_by": None, "text_event_id": named[first]}]
     without_creator = todos._texts(Account(), row, unknown)  # type: ignore[arg-type]
-    assert without_creator == {first: {"text": None, "text_state": "none"}}
+    assert without_creator == {first: none}

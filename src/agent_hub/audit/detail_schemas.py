@@ -1511,7 +1511,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "measuring_run.start": {"properties": {}, "required": []},
     "measuring_run.stop": {"properties": {}, "required": []},
     "measuring_setting.set": {
-        "properties": {"free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}]},
+        "properties": {
+            "device_cores": [{"type": "integer", "minimum": 1, "maximum": 6}],
+            "device_vms": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}],
+            "total_cores": [{"type": "integer", "minimum": 1, "maximum": 64}],
+            "total_vms": [{"type": "integer", "minimum": 1, "maximum": 32}],
+        },
         "required": ["free_percent"],
     },
     "milestone.cancel": {
@@ -2545,6 +2551,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "findings_limit",
                         "harm_missing",
                         "finding",
+                        "review_model",
                         "visual_facts",
                         "stale_head",
                         "head_not_seen",

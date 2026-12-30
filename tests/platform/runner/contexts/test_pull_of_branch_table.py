@@ -1,35 +1,89 @@
-"""Generated cases of `agent_runner.contexts.store.pull_of_branch` (Review 2 of #4448): two repositories that hold the
-same commits - the repository itself `REPO` and a member's fork of it -, the fork also renamed since, or replaced by a
-new fork of the same name with another ID. Each case is one write - a push to the repository itself, a push to the
-fork or a rebase of it, a push to the renamed fork, a push to the replacement - with its ID missing, given by GitHub now
-(`fresh`) or kept by the response cache (`kept`; for the replacement the kept ID is still the old fork's), and the
-rows of the pull request whose head lies in the write's repository (`RIGHT`) and of one with the same branch name whose
-head lies in another one (`WRONG`): a creation, a read or a merge preparation, each with and without its head's ID,
-alone and together in both orders. Every case is seeded three times with the same commits in both repositories: none,
-the task's commit pushed to the repository itself and the fork fast-forwarded to it, and the reverse; every read saw
-that commit, and the write found it. Each seeding is a task and a branch of its own in one store.
+"""`agent_runner.contexts.store.pull_of_branch` against simulated worlds (Review 2 of #4454, Review 1 of #4461): the
+answer is judged by what is true in the world, never by a restated table of the rule.
 
-Judged from what each case's world is, independently of the table of `pull_of_branch`:
+Each of `WORLDS` seeds makes one world of repositories and pull requests of one branch name:
 
-- the answer is the same with and without `timed` and for each of the three seedings: a commit decides nothing;
-- never a pull request of a repository known to be another one: a row whose ID differs from the write's fresh ID, or
-  from its kept one for a write to the repository itself (Review 1 of #4454), or a creation whose head repository has
-  another name where the IDs are not equal;
-- never worse than before #4403, which named the task's newest candidate: where that was `RIGHT` and its row names the
-  write's repository (equal IDs, a creation by the moved repository's name, or a row without the head's repository for
-  a write to the repository itself), the answer is `RIGHT` - except where the write's kept ID is the replaced fork's
-  (`stale`): rule (a) lets an equal ID outrank a row whose ID differs from it;
-- and the answer the table gives (`expected`)."""
+- the repository itself (`REPO`, GitHub's ID 1001), sometimes deleted and made anew under its name (ID 1002) - the pull
+  requests into the deleted one close with it, and the new one numbers its pull requests from 1 again;
+- a member's fork (`FORK`, ID 3001), sometimes renamed (`RENAMED`) and sometimes deleted - its open pull requests close
+  with it -, and sometimes a new fork (ID 3002) made under the old name once that is free;
+- one to four pull requests, each with its head in one of them, most of the branch, some of another branch of the same
+  head; opened, closed, reopened, merged (never opened again), the branch used again after one was closed - at most one
+  open per head and branch, as GitHub keeps it; the same commits are in every repository, so no commit tells them apart
+  (none is stored);
+- three writes (a push) into a repository that exists at the time, each with the ID GitHub gave now (`fresh`), the one
+  the response cache kept for the name some minutes before (`kept`: a repository that bore the name then, which may be
+  another one) or none.
+
+Two kinds of worlds are drawn on purpose besides (`_reopened_world`, `_adoption_world`): two pull requests of one head
+and branch, closed and opened again around the write (the one closed before the write and opened again after the other
+was opened and closed, or both closed before it and opened again after it, in either order); and a repository made
+anew whose new #1 the device read before it adopted it (a creation that found it open), while the old #1 is known
+from its creation; in half of these the new #1 is closed (when of the branch) and #2 of the branch is opened after the
+writes (`Tally.reached`: a closing after an adoption, a creation under a number used again, a second pull request of
+the branch).
+
+What the device got to know of a world is drawn anew for each write: its creations of the pull requests (with and
+without the head's ID and the pull request's own ID, also one that found the pull request open already) and their
+outcome `merged` or `closed` (`runner.pr_outcome`), reads (with and without the head's ID and the state, some answered
+from the cache with the state of minutes before), merge preparations (which prove it open), the closings and reopenings
+it made itself, each by the task that works the pull request or another one - and of all that only what it stored
+before the write was registered (at once, after seconds, minutes or long after). Each write gets a task, a branch and
+pull request numbers of its own in one store.
+
+True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
+the write, else the first one of that head opened (or reopened) after it, else none. The rule's answer is the pull
+request whose rows it judged (`store.proof_of_branch`): right only where every one of those rows is of the truth; rows
+of two pull requests are a wrong answer, named `number_reused` only where two histories fit the device's rows.
+Judged (`excuses`): the answer is the truth or no pull request; a wrong one only where the device cannot tell it from
+its knowledge, each such case named, and never one the device knows over at the write (`_over`: a newer pull request
+of its number proven by then):
+
+- `head_unknown`: nothing the device knows names the wrong pull request's head repository - no name of it, and no ID
+  of it where the write names one - the write went to the repository itself, and no candidate of the device fits by an
+  ID or a name (or the right one is known as little, for a write to a fork);
+- `same_name_other_repository`: the wrong pull request's head bore the written repository's name (a repository made
+  anew under its name, a fork renamed and its name taken again), and no fresh ID on both sides tells them apart;
+- `stale_cached_id`: the write's kept ID is that of another repository that bore the name when it was cached, and
+  names the wrong pull request (or excludes the right one, known by its ID alone);
+- `renamed_unseen`: the right pull request is known only by an older name of its repository, and no ID ties it to the
+  written one;
+- `closed_unseen`: the wrong pull request was closed at the write, and the device knows no closing, merge or outcome
+  of it by then;
+- `cached_state`: as `closed_unseen`, but a read answered from the cache said it was open;
+- `opened_unseen`: the wrong pull request was opened only after the write, and the device knows no creation of it; or
+  the right one was, and the device knows no creation of it, so a later one it opened itself comes first;
+- `truth_unknown`: the device stored no row that names the right pull request with the branch (a creation, read or
+  merge preparation) before the registration - a closing or reopening alone names no branch;
+- `reopened_unseen`: the right pull request was reopened - before the write, unseen, or only after it -, the device
+  knows it closed at the write, and stored no reopening of its own after it;
+- `number_reused`: the pull request's number belongs to another one the device knows as well (a repository made anew),
+  the two follow each other, and two histories fit every row the device stored of them and give different answers:
+  no stored opening tells when the newer one began, and between the older one's last row that contradicts the newer
+  one and the newer one's first row that contradicts the older one (`_conflict`) lies the write, or a row that states
+  a state or names a branch (`_undecided`).
+
+Liveness: a write whose truth the device created with the head's ID, to a world of that pull request alone, with the
+write's fresh ID, gets it; and most writes whose truth a row of the device names with the branch get it (`FLOOR`).
+Reach: the drawn worlds hold writes of both kinds above (`Tally.reached`).
+
+Develop's rule (`_develop`, the statement of 042cda88 with `open_only`, `timed` as outside the core repositories while
+the hub keeps them and without it as for a core repository) answers the same writes, its number read as the truth
+wherever the truth bears it: every write it links rightly and the rule does not fails the test unless a named case
+holds for that write; each such write is printed with its world and the device's rows."""
 
 from __future__ import annotations
 
 import asyncio
-import itertools
+import math
+import random
 import uuid
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import store
@@ -40,352 +94,936 @@ from ..sessions.kit import ORG, TASK, WG, session_id
 from .kit import ckit
 
 REPO = "Owner/Repo"
-
-
-@dataclass(frozen=True)
-class Repository:
-    key: str
-    id: int
-    named: str
-    """The name its rows carry: the name it had when they were made."""
-
-
-UP = Repository("up", 1001, REPO)
-FORK = Repository("fork", 3003, "member/fork")
-NEW = Repository("new", 3004, "member/fork")
-"""The fork made anew under the old fork's name after that was deleted: another ID."""
-
-
-@dataclass(frozen=True)
-class Write:
-    label: str
-    kind: str
-    repository: Repository
-    moved: str
-    """The name of the repository the write moved, as the write names it now."""
-
-
-WRITES = (
-    Write("push", "github.push", UP, REPO),
-    Write("fork push", "github.push", FORK, FORK.named),
-    Write("fork rebase", "github.rebase", FORK, FORK.named),
-    Write("renamed fork push", "github.push", FORK, "member/renamed"),
-    Write("replacement push", "github.push", NEW, NEW.named),
-)
-WRONG_OF = {"up": (FORK, NEW), "fork": (UP,), "new": (UP, FORK)}
-"""The other repositories whose pull request of the branch may be known at a write to one."""
-WRITE_IDS = ("none", "fresh", "kept")
-KINDS = ("creation", "read", "merge_base")
-SEEDINGS = ("none", "up first", "fork first")
-"""The task's commit `SHARED` pushed to one repository, the other fast-forwarded to it (pushed without a commit)."""
-SHARED = "5" * 40
-WRITTEN = "b" * 40
+FORK = "member/fork"
+RENAMED = "member/renamed"
+WORLDS = 500
+"""The seeds of one run, each one world with `WRITES` writes."""
+PURPOSED = 200
+"""The seeds after `WORLDS`, each a world drawn on purpose (module docstring), half of each kind."""
+WRITES = 3
+END = 1000.0
+"""The seconds of a world."""
+FLOOR = 0.8
+"""The share of the writes whose truth a row of the device names with the branch at the registration that must get
+it."""
 INSERT = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
-    " VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)"
+    " VALUES (%s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)"
 )
+OUTCOME = "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at) VALUES (%s, %s, %s, %s)"
+CATEGORIES = (
+    "head_unknown",
+    "same_name_other_repository",
+    "stale_cached_id",
+    "renamed_unseen",
+    "closed_unseen",
+    "cached_state",
+    "opened_unseen",
+    "truth_unknown",
+    "reopened_unseen",
+    "number_reused",
+)
+"""The cases the device cannot tell apart from its knowledge (module docstring)."""
+NAMING = frozenset({"github.create_pull_request", "github.get_pull_request", "github.merge_base"})
+"""The rows that name a pull request with its branch; a closing or reopening (`github.update_issue`) names none."""
 
 
-@dataclass(frozen=True)
+@dataclass
+class Repository:
+    id: int
+    born: float
+    died: float = math.inf
+    names: list[tuple[float, str]] = field(default_factory=list)
+    upstream: bool = False
+
+    def alive(self, at: float) -> bool:
+        return self.born <= at < self.died
+
+    def name_at(self, at: float) -> str | None:
+        if not self.alive(at):
+            return None
+        return [name for since, name in self.names if since <= at][-1]
+
+
+@dataclass
+class Pull:
+    number: int
+    head: Repository
+    base: Repository
+    spans: list[tuple[float, float]]
+    """The times it was open, `[start, end)`; an end of `math.inf` is open at the end of the world."""
+    shut_by_hand: list[float] = field(default_factory=list)
+    """The closings a person made (the others came with a deleted repository)."""
+    merged: bool = False
+    """Its last closing was a merge: never opened again."""
+    other_branch: bool = False
+    """Its head is another branch of the same repository."""
+    uid: int = 0
+    """GitHub's immutable ID of the pull request."""
+
+    @property
+    def opened(self) -> float:
+        return self.spans[0][0]
+
+    @property
+    def ended(self) -> float:
+        return self.spans[-1][1]
+
+    def open_at(self, at: float) -> bool:
+        return any(start <= at < end for start, end in self.spans)
+
+
+@dataclass
+class World:
+    repositories: list[Repository]
+    pulls: list[Pull]
+    focus: tuple[float, float] | None = None
+    """Where most writes of a world drawn on purpose fall."""
+    adopted: bool = False
+    """The device mostly adopts the new repository's pull request (`_adoption_world`)."""
+
+
+def _upstream_at(world: World, at: float) -> Repository | None:
+    return next((r for r in world.repositories if r.upstream and r.alive(at)), None)
+
+
+def _place(rng: random.Random, world: World, number: int) -> Pull | None:
+    """A pull request with its head in a repository of the world, or None where the draw fits none."""
+    head = rng.choice(world.repositories)
+    last = min(head.died, END) - 2
+    if last <= head.born:
+        return None
+    opened = rng.uniform(head.born, last)
+    base = _upstream_at(world, opened)
+    if base is None or (head.upstream and head is not base) or (not head.upstream and head.born < base.born):
+        return None  # a fork opens pull requests only into the repository it was forked from
+    ends = min(head.died, base.died)
+    spans, shut = [], []
+    start, merged = opened, False
+    while True:
+        end = rng.uniform(start + 1, END) if rng.random() < 0.6 else math.inf
+        if end < ends:
+            shut.append(end)
+            merged = rng.random() < 0.3
+        end = min(end, ends)
+        spans.append((start, end))
+        if merged or end >= ends or end >= END - 3 or rng.random() >= 0.3:
+            break
+        start = rng.uniform(end + 1, END - 1)  # reopened
+    pull = Pull(number, head, base, spans, shut, merged, rng.random() < 0.2)
+    for other in world.pulls:
+        if (
+            other.head is head
+            and other.other_branch == pull.other_branch
+            and any(a < d and c < b for a, b in pull.spans for c, d in other.spans)
+        ):  # one open pull request per head and branch
+            return None
+    return pull
+
+
+def _numbered(pulls: list[Pull], base: Repository) -> None:
+    for index, pull in enumerate(sorted(pulls, key=lambda pull: pull.opened), start=1):
+        pull.number, pull.uid = index, base.id * 100 + index
+
+
+def _reopened_world(rng: random.Random) -> World:
+    """Two pull requests of the repository's own head and one branch, closed and opened again around the write (module
+    docstring), never open at the same time."""
+    up = Repository(1001, 0.0, names=[(0.0, REPO)], upstream=True)
+    times = sorted(rng.uniform(5, END - 5) for _ in range(8))
+    if rng.random() < 0.5:  # A closed, the write, B opened and closed, A opened again
+        spans = [[(times[0], times[1]), (times[4], math.inf)], [(times[2], times[3])]]
+        focus = (times[1], times[2])
+    else:  # both closed before the write and opened again after it, in either order
+        again = [[(times[4], times[5])], [(times[6], math.inf)]]
+        rng.shuffle(again)
+        spans = [[(times[0], times[1]), *again[0]], [(times[2], times[3]), *again[1]]]
+        focus = (times[3], times[4])
+    pulls = [Pull(0, up, up, span, [end for _, end in span if end < math.inf]) for span in spans]
+    _numbered(pulls, up)
+    return World([up], pulls, focus)
+
+
+def _adoption_world(rng: random.Random) -> World:
+    """The repository made anew; its new #1, mostly of another branch, which the device mostly adopts (module
+    docstring), and the old #1, closed by hand or with the old repository. In half of them the new #1 is closed (when
+    of the branch) and the new #2 of the branch is opened after the writes: a closing after an adoption, a second pull
+    request of the branch, a creation under a number used again."""
+    gone = rng.uniform(200, 500)
+    old = Repository(1001, 0.0, gone, names=[(0.0, REPO)], upstream=True)
+    new = Repository(1002, gone + 1, names=[(gone + 1, REPO)], upstream=True)
+    opened_old = rng.uniform(5, gone - 50)
+    shut_old = rng.uniform(opened_old + 1, gone) if rng.random() < 0.4 else gone
+    first = Pull(1, old, old, [(opened_old, shut_old)], [shut_old] if shut_old < gone else [], uid=100101)
+    opened = rng.uniform(gone + 2, gone + 200)
+    other = rng.random() < 0.7
+    if rng.random() < 0.5:
+        second = Pull(1, new, new, [(opened, math.inf)], other_branch=other, uid=100201)
+        return World([old, new], [first, second], (opened + 1, END - 5), adopted=True)
+    shut = rng.uniform(opened + 1, opened + 150)
+    later = rng.uniform(shut + 20, END - 20)
+    spans = [(opened, math.inf if other and rng.random() < 0.5 else shut)]
+    second = Pull(1, new, new, spans, [shut] if spans[0][1] == shut else [], other_branch=other, uid=100201)
+    third = Pull(2, new, new, [(later, math.inf)], uid=100202)
+    return World([old, new], [first, second, third], (shut + 1, later - 1), adopted=True)
+
+
+def make_world(rng: random.Random) -> World:
+    first = Repository(1001, 0.0, names=[(0.0, REPO)], upstream=True)
+    world = World([first], [])
+    if rng.random() < 0.25:
+        anew = rng.uniform(200, 700)
+        first.died = anew
+        world.repositories.append(Repository(1002, anew + 1, names=[(anew + 1, REPO)], upstream=True))
+    if rng.random() < 0.75:
+        born = rng.uniform(0, 300)
+        fork = Repository(3001, born, names=[(born, FORK)])
+        world.repositories.append(fork)
+        free = None
+        if rng.random() < 0.35:
+            free = rng.uniform(born + 1, 800)
+            fork.names.append((free, RENAMED))
+        if rng.random() < 0.35:
+            fork.died = rng.uniform((free or born) + 1, 900)
+            free = fork.died if free is None else free
+        if free is not None and rng.random() < 0.8:
+            again = rng.uniform(free + 1, 950)
+            world.repositories.append(Repository(3002, again, names=[(again, FORK)]))
+    wanted = rng.randint(1, 4)
+    for _try in range(40):
+        if len(world.pulls) == wanted:
+            break
+        pull = _place(rng, world, len(world.pulls) + 1)
+        if pull is not None:
+            world.pulls.append(pull)
+    for base in world.repositories:  # each repository numbers its pull requests from 1, in the order they were opened
+        _numbered([pull for pull in world.pulls if pull.base is base], base)
+    return world
+
+
+def truth(world: World, written: Repository, at: float) -> Pull | None:
+    """The pull request the write belongs to (module docstring)."""
+    mine = [pull for pull in world.pulls if pull.head is written and not pull.other_branch]
+    for pull in mine:
+        if pull.open_at(at):
+            return pull
+    later = [(start, pull.uid, pull) for pull in mine for start, _ in pull.spans if start > at]
+    return min(later, key=lambda item: (item[0], item[1]))[2] if later else None
+
+
+@dataclass
 class Row:
     kind: str
-    identified: bool
+    pull: Pull
+    at: float
+    task: str
+    params: dict[str, Any]
+    result: dict[str, Any]
+    state: str | None = None
+    """The state it observed: `open`, `closed` or none."""
+    cached: bool = False
+    head_id: int | None = None
+    name: str | None = None
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    outcome_of: str | None = None
+    """For the `outcome` of a creation (`runner.pr_outcome`, no operation): the creation's operation."""
 
 
-ROWS = tuple(Row(kind, identified) for kind in KINDS for identified in (True, False))
+@dataclass
+class Write:
+    world: World
+    written: Repository
+    at: float
+    moved: str
+    write_id: int | None
+    kept: bool
+    registered: float
+    task: str
+    other: str
+    branch: str
+    offset: int
+    rows: list[Row]
+
+    def number(self, pull: Pull) -> int:
+        return self.offset + pull.number
+
+    def pulls(self, number: int) -> list[Pull]:
+        return [pull for pull in self.world.pulls if self.number(pull) == number]
+
+    def pull(self, number: int) -> Pull:
+        """The pull request develop's answer names (develop's rule tells no rows): the right one where it bears the
+        number, else the one of the repository alive at the write, else the older - so develop is read at its best."""
+        found = self.pulls(number)
+        right = truth(self.world, self.written, self.at)
+        if right is not None and any(pull is right for pull in found):
+            return right
+        alive = [pull for pull in found if pull.base.alive(self.at)]
+        return (alive or sorted(found, key=lambda pull: pull.opened))[0]
 
 
-@dataclass(frozen=True)
-class Case:
-    write: Write
-    write_id: str
-    wrong_repository: Repository
-    right: Row | None
-    wrong: Row | None
-    right_first: bool
+def _identified(rng: random.Random, pull: Pull, at: float, chance: float) -> dict[str, Any]:
+    return {"head_repo_id": pull.head.id} if pull.head.alive(at) and rng.random() < chance else {}
 
 
-def cases() -> list[Case]:
-    found = []
-    for write, write_id in itertools.product(WRITES, WRITE_IDS):
-        for wrong_repository in WRONG_OF[write.repository.key]:
-            for right, wrong, right_first in itertools.product((None, *ROWS), (None, *ROWS), (True, False)):
-                if right is None and wrong is None:
-                    continue
-                if (right is None or wrong is None) and not right_first:
-                    continue  # a single row has one order
-                found.append(Case(write, write_id, wrong_repository, right, wrong, right_first))
+def knowledge(rng: random.Random, write: Write, workers: dict[int, str]) -> list[Row]:
+    """What the device stored of the world's pull requests before the write was registered (module docstring)."""
+    rows: list[Row] = []
+    for pull in write.world.pulls:
+        task = workers[pull.uid]
+        number = write.number(pull)
+        named = {"repo": REPO, "number": number}
+        branch = write.branch + "/other" if pull.other_branch else write.branch
+
+        def creation(
+            at: float,
+            existing: bool,
+            *,
+            pull: Pull = pull,
+            task: str = task,
+            number: int = number,
+            branch: str = branch,
+        ) -> Row:
+            name = pull.head.name_at(at)
+            fork = {} if pull.head.upstream or name is None else {"fork": name}
+            made = {"number": number, **fork, **_identified(rng, pull, at, 0.7)}
+            if rng.random() < 0.8:
+                made["id"] = pull.uid
+            if existing:
+                made["existing"] = True
+            params = {"repo": REPO, "head": branch, "base": "develop"}
+            row = Row(
+                "github.create_pull_request", pull, at, task, params, made, "open", False, made.get("head_repo_id")
+            )
+            row.name = (name or REPO).lower() if not pull.head.upstream else REPO.lower()
+            rows.append(row)
+            return row
+
+        if rng.random() < 0.6:
+            made = creation(pull.opened + 0.001, False)
+            if pull.ended < END and rng.random() < 0.8:
+                outcome = "merged" if pull.merged else "closed"
+                rows.append(
+                    Row("outcome", pull, pull.ended, task, {"outcome": outcome}, {}, "closed", outcome_of=made.id)
+                )
+        if rng.random() < (0.8 if write.world.adopted and pull.base.id == 1002 else 0.15):
+            start, end = rng.choice(pull.spans)
+            creation(rng.uniform(start, min(end, END)), True)
+        for _read in range(rng.randint(0, 3)):
+            at = rng.uniform(pull.opened, min(END, pull.base.died - 0.001))
+            cached = rng.random() < 0.15
+            seen = max(pull.opened, at - rng.uniform(0, 120)) if cached else at
+            state = "open" if pull.open_at(seen) else "closed"
+            answer: dict[str, Any] = {"head": {"ref": branch}, **_identified(rng, pull, at, 0.5)}
+            stated = rng.random() < 0.75
+            if stated:
+                answer["state"] = state
+            rows.append(
+                Row(
+                    "github.get_pull_request",
+                    pull,
+                    at,
+                    task,
+                    named,
+                    answer,
+                    state if stated else None,
+                    cached,
+                    answer.get("head_repo_id"),
+                )
+            )
+        if rng.random() < 0.25:
+            start, end = rng.choice(pull.spans)
+            at = rng.uniform(start, min(end, END))
+            prepared = {"branch": branch, "up_to_date": rng.random() < 0.3, **_identified(rng, pull, at, 0.6)}
+            rows.append(
+                Row("github.merge_base", pull, at, task, named, prepared, "open", False, prepared.get("head_repo_id"))
+            )
+        changes = [(end, "closed") for end in pull.shut_by_hand[: len(pull.shut_by_hand) - pull.merged]]
+        changes += [(start, "open") for start, _ in pull.spans[1:]]
+        for at, state in changes:
+            if rng.random() < 0.4:
+                rows.append(Row("github.update_issue", pull, at, task, {**named, "state": state}, {}, state))
+    return [row for row in rows if row.at <= write.registered]
+
+
+def draw_write(rng: random.Random, world: World, index: int) -> Write | None:
+    at = rng.uniform(*world.focus) if world.focus is not None and rng.random() < 0.8 else rng.uniform(5, END - 5)
+    alive = [r for r in world.repositories if r.alive(at)]
+    heads = [r for r in alive if any(p.head is r for p in world.pulls)]
+    if not alive:
+        return None
+    written = rng.choice(heads) if heads and rng.random() < 0.85 else rng.choice(alive)
+    moved = cast(str, written.name_at(at))
+    kind = rng.choices(("none", "fresh", "kept"), (0.3, 0.4, 0.3))[0]
+    write_id, kept = (None, False) if kind == "none" else (written.id, False)
+    if kind == "kept":
+        cached = at - rng.uniform(0, 600)
+        holder = next((r for r in world.repositories if (r.name_at(cached) or "").lower() == moved.lower()), None)
+        if holder is not None:  # else GitHub was asked: the ID is fresh
+            write_id, kept = holder.id, True
+    task, other = (str(uuid.uuid5(uuid.UUID(TASK), f"world/{index}/{who}")) for who in ("own", "other"))
+    write = Write(
+        world,
+        written,
+        at,
+        moved,
+        write_id,
+        kept,
+        at + rng.choice((0.5, 30.0, 300.0, 5000.0)),
+        task,
+        other,
+        f"world/{index}",
+        500_000 + 10 * index,
+        [],
+    )
+    right = truth(world, written, at)
+    workers = {p.uid: (task if p is right or rng.random() < 0.5 else other) for p in world.pulls}
+    write.rows = knowledge(rng, write, workers)
+    return write
+
+
+def _of(write: Write, pull: Pull) -> list[Row]:
+    return [row for row in write.rows if row.pull is pull]
+
+
+def _ids(write: Write, pull: Pull) -> set[int]:
+    return {row.head_id for row in _of(write, pull) if row.head_id is not None}
+
+
+def _names(write: Write, pull: Pull) -> set[str]:
+    return {row.name for row in _of(write, pull) if row.name is not None}
+
+
+def _newest_state(write: Write, pull: Pull) -> Row | None:
+    stated = [row for row in _of(write, pull) if row.state is not None and row.at <= write.at]
+    return max(stated, key=lambda row: (row.at, row.state == "open")) if stated else None
+
+
+def _branched(write: Write, pull: Pull) -> bool:
+    """Whether a stored row names `pull` with the branch (`NAMING`): only such a row makes it a candidate."""
+    return not pull.other_branch and any(row.kind in NAMING for row in _of(write, pull))
+
+
+def _unknown_head(write: Write, pull: Pull) -> bool:
+    return not _names(write, pull) and (write.write_id is None or not _ids(write, pull))
+
+
+def _positive(write: Write, pull: Pull) -> bool:
+    """Whether the device knows `pull`'s head to fit the write by an ID or a name (`store._fits` True)."""
+    ids, names, moved = _ids(write, pull), _names(write, pull), write.moved.lower()
+    if write.write_id is not None and write.write_id in ids:
+        return True
+    if write.write_id is not None and ids and not write.kept:
+        return False
+    return moved in names
+
+
+def _facts(row: Row) -> tuple[Any, Any, Any]:
+    """What a stored row names that never changes for one pull request: GitHub's ID of it (a creation's), its head
+    branch and the ID of its head's repository."""
+    if row.kind == "github.create_pull_request":
+        return row.result.get("id"), row.params.get("head"), row.head_id
+    if row.kind == "github.get_pull_request":
+        return None, row.result["head"]["ref"], row.head_id
+    if row.kind == "github.merge_base":
+        return None, row.result.get("branch"), row.head_id
+    return None, None, None
+
+
+def _conflict(row: Row, other: Row) -> bool:
+    """Whether two stored rows name two values of one fact (`_facts`): they are never of one pull request."""
+    return any(a is not None and b is not None and a != b for a, b in zip(_facts(row), _facts(other), strict=True))
+
+
+def _number_rows(write: Write, number: int) -> list[Row]:
+    """The stored operations of every pull request of `number`."""
+    return [row for row in write.rows if row.kind != "outcome" and write.number(row.pull) == number]
+
+
+def _operations(write: Write, pull: Pull) -> list[Row]:
+    """The stored operations of `pull` (an outcome is a part of its creation)."""
+    return [row for row in _of(write, pull) if row.kind != "outcome"]
+
+
+def _split(write: Write, pull: Pull) -> tuple[Pull, float, float] | None:
+    """The older of the two pull requests of `pull`'s number (one per repository that bore the name, which follow each
+    other in time) and the time `(low, high)` in which the device's rows leave open when the newer one began: after
+    every stored row of the older one that contradicts a stored row of the newer one (`_conflict`), before every row of
+    the newer one that contradicts the older one; at its opening exactly where the device stored a creation of it that
+    did not find it open. None where the device stored rows of one of them only."""
+    pulls = sorted((other for other in write.pulls(write.number(pull)) if _operations(write, other)), key=_born)
+    if len(pulls) < 2:
+        return None
+    older, newer = _operations(write, pulls[0]), _operations(write, pulls[1])
+    opened = [row.at for row in newer if row.kind == "github.create_pull_request" and "existing" not in row.result]
+    if opened:
+        return pulls[0], min(opened), min(opened)
+    low = max((row.at for row in older if any(_conflict(row, other) for other in newer)), default=-math.inf)
+    high = min((row.at for row in newer if any(_conflict(row, other) for other in older)), default=math.inf)
+    return pulls[0], low, high
+
+
+def _born(pull: Pull) -> float:
+    return pull.base.born
+
+
+def _undecided(write: Write, pull: Pull) -> bool:
+    """`number_reused` (module docstring): two histories fit every row the device stored of `pull`'s number and give
+    different answers - the newer pull request of the number may have begun before or after the write, or before or
+    after a stored row that states a state or names a branch (`_split`)."""
+    split = _split(write, pull)
+    if split is None or split[1] >= split[2]:
+        return False
+    _older, low, high = split
+    return low < write.at < high or any(
+        low < row.at < high and (row.state is not None or row.kind in NAMING)
+        for row in _number_rows(write, write.number(pull))
+    )
+
+
+def _over(write: Write, pull: Pull) -> bool:
+    """Whether the device knows `pull` over at the write: it is the older of its number, and a row of the newer one
+    that contradicts it, or the newer one's opening, came at or before the write (`_split`)."""
+    split = _split(write, pull)
+    return split is not None and split[0] is pull and split[2] <= write.at
+
+
+def _right_missed(write: Write, right: Pull) -> set[str]:
+    """Why the device may not take the truth `right`."""
+    found: set[str] = set()
+    newest = _newest_state(write, right)
+    right_ids, right_names, moved = _ids(write, right), _names(write, right), write.moved.lower()
+    if not _branched(write, right):
+        found.add("truth_unknown")
+    if newest is not None and newest.state == "closed":
+        if right.open_at(write.at):
+            found.add("cached_state" if newest.cached else "reopened_unseen")
+        else:  # opened again after the write: told only by the device's own reopening at that moment
+            again = min(start for start, _ in right.spans if start > write.at)
+            if not any(row.kind == "github.update_issue" and row.at == again for row in _of(write, right)):
+                found.add("reopened_unseen")
+    if write.kept and write.write_id not in right_ids and right_ids and not right_names:
+        found.add("stale_cached_id")
+    if right_names and moved not in right_names and (write.write_id not in right_ids):
+        found.add("renamed_unseen")
+    if _unknown_head(write, right) and moved != REPO.lower():
+        found.add("head_unknown")
+    if right.opened > write.at and not any(
+        row.kind == "github.create_pull_request" and "existing" not in row.result for row in _of(write, right)
+    ):
+        found.add("opened_unseen")
+    if _undecided(write, right):
+        found.add("number_reused")
     return found
 
 
-def write_id(case: Case) -> int | None:
-    """The ID the write names: none, its repository's own, or the kept one - the old fork's for the replacement."""
-    if case.write_id == "none":
-        return None
-    if case.write_id == "kept" and case.write.repository is NEW:
-        return FORK.id
-    return case.write.repository.id
-
-
-def stale(case: Case) -> bool:
-    return case.write_id == "kept" and case.write.repository is NEW
-
-
-def known_other(case: Case, repository: Repository, row: Row) -> bool:
-    """What the write and the row name tells that the row's head lies in another repository than the write's."""
-    named = write_id(case)
-    if row.identified and named is not None:
-        if repository.id == named:
-            return False
-        if case.write_id == "fresh" or case.write.moved == REPO:
-            return True  # the repository itself is not made anew within the cache's minutes (Review 1 of #4454)
-    return row.kind == "creation" and repository.named.lower() != case.write.moved.lower()
-
-
-def identifies(case: Case, row: Row) -> bool:
-    """`RIGHT`'s row names the write's repository: equal IDs, a creation by the moved name, or for a write to the
-    repository itself a row that names no repository of its head."""
-    named = write_id(case)
-    if row.identified and named is not None:
-        return named == case.write.repository.id
-    if row.kind == "creation":
-        return case.write.repository.named.lower() == case.write.moved.lower()
-    return case.write.moved == REPO
-
-
-def newest(case: Case) -> str:
-    if case.right is None:
-        return "WRONG"
-    if case.wrong is None:
-        return "RIGHT"
-    return "WRONG" if case.right_first else "RIGHT"
-
-
-def rank(case: Case, repository: Repository, row: Row) -> int | None:
-    """The table of `pull_of_branch` (its docstring), restated."""
-    named = write_id(case)
-    both = row.identified and named is not None
-    if both and repository.id == named:
-        return 0
-    if both and (case.write_id != "kept" or case.write.moved == REPO):
-        return None
-    by_name = repository.named.lower() == case.write.moved.lower()
-    fits = by_name if row.kind == "creation" else case.write.moved == REPO
-    if not fits:
-        return None
-    return 3 if both else 1 if row.kind == "creation" else 2
-
-
-def expected(case: Case) -> str | None:
-    """The lowest rank, then the newest row."""
-    ranked = []
-    for name, repository, row in (
-        ("RIGHT", case.write.repository, case.right),
-        ("WRONG", case.wrong_repository, case.wrong),
+def _other_repository(write: Write, answer: Pull, right: Pull | None) -> set[str]:
+    """Why the device may take `answer`, whose head lies in another repository than the written one."""
+    found: set[str] = set()
+    ids, names, moved = _ids(write, answer), _names(write, answer), write.moved.lower()
+    if (
+        _unknown_head(write, answer)
+        and moved == REPO.lower()
+        and (right is None or not _positive(write, right) or _right_missed(write, right))
     ):
-        found = None if row is None else rank(case, repository, row)
-        if found is not None:
-            ranked.append((found, 0 if newest(case) == name else 1, name))
-    return min(ranked)[2] if ranked else None
+        found.add("head_unknown")
+    if moved in names and (write.write_id is None or not ids or write.kept):
+        found.add("same_name_other_repository")
+    if write.kept and write.write_id in ids:
+        found.add("stale_cached_id")
+    return found
 
 
-def judged(case: Case, answers: list[str | None]) -> list[str]:
-    """The broken invariants of the module docstring for one case's answers (each seeding, untimed and timed)."""
-    broken = []
-    answer = answers[0]
-    if len(set(answers)) != 1:
-        broken.append("depends on the commits or on timed")
-    if answer == "WRONG" and case.wrong is not None and known_other(case, case.wrong_repository, case.wrong):
-        broken.append("a repository known to be another one")
-    right = case.right
-    named = right is not None and identifies(case, right) and not stale(case)
-    if newest(case) == "RIGHT" and named and answer != "RIGHT":
-        broken.append("worse than before #4403")
-    if answer != expected(case):
-        broken.append("not the table's answer")
-    return broken
+def _meant(proof: list[Row]) -> list[Pull]:
+    """The pull requests whose rows the rule judged, each once."""
+    pulls: list[Pull] = []
+    for row in proof:
+        if not any(pull is row.pull for pull in pulls):
+            pulls.append(row.pull)
+    return pulls
 
 
-def fork_of(name: str) -> dict[str, str]:
-    return {} if name == REPO else {"fork": name}
+def excuses(write: Write, proof: list[Row], right: Pull | None) -> set[str]:
+    """The named cases (module docstring) that explain a wrong answer, judged by the rows `proof`, from the device's
+    knowledge: rows of two pull requests only as `number_reused`, and only where two histories fit the device's rows
+    (`_undecided`); none for a pull request the device knows over at the write (`_over`)."""
+    meant = _meant(proof)
+    if len(meant) > 1:
+        return {"number_reused"} if _undecided(write, meant[0]) else set()
+    return _excused(write, meant[0], right)
 
 
-def head_id(case: Case) -> dict[str, Any]:
-    """The write's ID as its plain result keeps it (`operations.records.DEVICE_ONLY`)."""
-    named = write_id(case)
-    found: dict[str, Any] = {} if named is None else {"head_repo_id": named}
-    return {**found, "head_repo_id_kept": True} if case.write_id == "kept" and named is not None else found
+def _excused(write: Write, answer: Pull, right: Pull | None) -> set[str]:
+    found: set[str] = set()
+    if _over(write, answer):
+        return found
+    if _undecided(write, answer):
+        found.add("number_reused")
+    if answer.head is not write.written:
+        return found | _other_repository(write, answer, right)
+    found |= set() if right is None else _right_missed(write, right)
+    if answer.opened <= write.at and not answer.open_at(write.at):
+        newest = _newest_state(write, answer)
+        if newest is None or newest.state != "closed":
+            found.add("cached_state" if newest is not None and newest.cached else "closed_unseen")
+    if answer.opened > write.at and not any(
+        row.kind == "github.create_pull_request" and "existing" not in row.result for row in _of(write, answer)
+    ):
+        found.add("opened_unseen")
+    return found
 
 
-def history(case: Case, seeding: str, branch: str, base: datetime) -> list[tuple[str, Any, Any, datetime]]:
-    """The task's commit `SHARED`, pushed to one repository, and the other fast-forwarded to it (module docstring)."""
-    if seeding == "none":
-        return []
-    names = [case.write.moved, case.wrong_repository.named]
-    first, second = names if (seeding == "up first") == (case.write.moved == REPO) else names[::-1]
-    committed = ("github.commit", {"repo": REPO, "branch": branch, "message": "m"}, {"commit_sha": SHARED}, base)
-    pushed = [
-        (
-            "github.push",
-            {"repo": REPO, "branch": branch, "commit_sha": SHARED},
-            {"sha": SHARED, **fork_of(name)},
-            base + timedelta(milliseconds=step),
+def clear(write: Write, right: Pull | None) -> bool:
+    """A case the device must get (module docstring, liveness)."""
+    return (
+        right is not None
+        and len(write.world.pulls) == 1
+        and right.open_at(write.at)
+        and len(right.spans) == 1
+        and write.write_id == write.written.id
+        and not write.kept
+        and any(
+            row.kind == "github.create_pull_request" and row.head_id == right.head.id and row.at <= write.at
+            for row in write.rows
         )
-        for step, name in ((10, first), (20, second))
-    ]
-    return [committed, *pushed]
-
-
-def the_write(case: Case, seeding: str, branch: str, at: datetime) -> tuple[str, Any, Any, datetime]:
-    """The write at `at`: it found the branch at `SHARED` where the seeding put it there."""
-    if case.write.kind == "github.rebase":
-        rebased = {"upstream": REPO, "new_sha": WRITTEN, "commits": 1, **head_id(case)}
-        if seeding != "none":
-            rebased["old_sha"] = SHARED
-        return "github.rebase", {"repo": case.write.moved, "branch": branch, "onto": "develop"}, rebased, at
-    pushed = {"sha": WRITTEN, **fork_of(case.write.moved), **head_id(case)}
-    if seeding != "none":
-        pushed["before"] = SHARED
-    return "github.push", {"repo": REPO, "branch": branch, "commit_sha": WRITTEN}, pushed, at
-
-
-def candidate(row: Row, repository: Repository, branch: str, number: int) -> tuple[str, Any, Any]:
-    """A row of the pull request `number` whose head lies in `repository`."""
-    named = {"head_repo_id": repository.id} if row.identified else {}
-    if row.kind == "creation":
-        made = {"number": number, **fork_of(repository.named), **named}
-        return "github.create_pull_request", {"repo": REPO, "head": branch, "base": "develop"}, made
-    if row.kind == "read":
-        read = {"head": {"ref": branch, "sha": SHARED}, "state": "open", **named}
-        return "github.get_pull_request", {"repo": REPO, "number": number}, read
-    return "github.merge_base", {"repo": REPO, "number": number}, {"branch": branch, **named}
-
-
-@dataclass(frozen=True)
-class Seeded:
-    task: str
-    branch: str
-    at: datetime
-    names: dict[int, str]
-
-
-def seeded(case: Case, seeding: str, index: int, start: datetime) -> tuple[list[tuple[Any, ...]], Seeded]:
-    """The rows of one case in one seeding and what to ask of it; a task of its own keeps every probe short."""
-    task = str(uuid.uuid5(uuid.UUID(TASK), f"generated/{index}"))
-    branch, right, wrong = f"generated/{index}", 200_000 + 2 * index, 200_001 + 2 * index
-    base = start + timedelta(seconds=10 * index)
-    at = base + timedelta(seconds=5)
-    sid = session_id(1)
-    made = [*history(case, seeding, branch, base)]
-    ordered = [(case.right, case.write.repository, right), (case.wrong, case.wrong_repository, wrong)]
-    for step, (row, repository, number) in enumerate(ordered if case.right_first else ordered[::-1], start=1):
-        if row is not None:
-            made.append((*candidate(row, repository, branch, number), base + timedelta(seconds=step)))
-    made.append(the_write(case, seeding, branch, at))
-    inserts = [(sid, task, WG, ORG, kind, Jsonb(params), Jsonb(result), when) for kind, params, result, when in made]
-    return inserts, Seeded(task, branch, at, {right: "RIGHT", wrong: "WRONG"})
-
-
-async def ask(conn: Any, case: Case, one: Seeded, *, timed: bool) -> str | None:
-    named = write_id(case)
-    number = await store.pull_of_branch(
-        conn,
-        one.task,
-        REPO,
-        one.branch,
-        at=one.at,
-        others=False,
-        timed=timed,
-        open_only=True,
-        head_repo=case.write.moved,
-        head_repo_id=named,
-        head_repo_kept=case.write_id == "kept" and named is not None,
     )
-    return None if number is None else one.names[number]
 
 
-def test_every_generated_case(rig: Rig) -> None:
+def described(write: Write, answer: Pull | list[Pull] | None, right: Pull | None) -> str:
+    """A wrong answer with its world and the device's knowledge, for the failure message."""
+
+    def pull(item: Pull | list[Pull] | None) -> str:
+        if item is None:
+            return "none"
+        if isinstance(item, list):
+            return " and ".join(map(pull, item))
+        spans = [(round(start, 1), round(end, 1)) for start, end in item.spans]
+        return f"#{item.number} uid {item.uid} head {item.head.id} other {item.other_branch} spans {spans}"
+
+    rows = [
+        f"{row.kind.split('.')[-1]} #{row.pull.number}/{row.pull.uid} at {row.at:.1f} state {row.state}"
+        f" id {row.head_id} name {row.name} {'own' if row.task == write.task else 'other'}"
+        f"{' cached' if row.cached else ''}"
+        for row in sorted(write.rows, key=lambda row: row.at)
+    ]
+    return (
+        f"{write.branch}: write to {write.written.id} as {write.moved} at {write.at:.1f} id {write.write_id}"
+        f" kept {write.kept}"
+        f" registered {write.registered:.1f}; right {pull(right)}; answer {pull(answer)}; rows {rows}"
+    )
+
+
+_DEV_STATED = (
+    "(SELECT {shut} AS shut, created_at AS stated_at FROM runner.operation WHERE type = '{type}'"
+    " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = found.number::text"
+    " AND jsonb_typeof(params->'number') = 'number' AND {seen} AND created_at <= %(at)s"
+    " ORDER BY created_at DESC LIMIT 1)"
+)
+_DEV_CREATED = (
+    "(SELECT {shut} AS shut, {stated} AS stated_at FROM runner.operation o{join}"
+    " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND lower(o.params->>'repo') = lower(%(repo)s) AND o.result->>'number' = found.number::text"
+    " AND jsonb_typeof(o.result->'number') = 'number'"
+    " AND {stated} <= %(at)s{seen} ORDER BY {stated} DESC LIMIT 1)"
+)
+_DEV_OPEN_NOW = (
+    "NOT COALESCE((SELECT shut FROM ("
+    + " UNION ALL ".join(
+        (
+            _DEV_STATED.format(
+                type="github.update_issue",
+                shut="params->>'state' = 'closed'",
+                seen="params->>'state' IN ('open', 'closed')",
+            ),
+            _DEV_STATED.format(
+                type="github.get_pull_request",
+                shut="result->>'state' = 'closed'",
+                seen="result->>'state' IN ('open', 'closed')",
+            ),
+            _DEV_STATED.format(
+                type="github.get_issue",
+                shut="result->>'state' = 'closed'",
+                seen="result->>'state' IN ('open', 'closed') AND result->>'pull_request' = 'true'",
+            ),
+            _DEV_CREATED.format(shut="false", stated="o.created_at", join="", seen=""),
+            _DEV_CREATED.format(
+                shut="true",
+                stated="p.outcome_at",
+                join=" JOIN runner.pr_outcome p ON p.operation_id = o.id",
+                seen=" AND p.outcome IN ('merged', 'closed')",
+            ),
+        )
+    )
+    + ") stated ORDER BY stated_at DESC LIMIT 1), false)"
+)
+_DEV_BOTH = "%(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
+_DEV_HEAD_RULE = (
+    f"CASE WHEN {_DEV_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0"
+    f" WHEN {_DEV_BOTH} AND (%(own)s OR NOT %(kept)s) THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_DEV_BOTH} THEN 3"
+    f" ELSE {{named}} END"
+)
+_DEV_KINDS = [
+    (kind, number, head, typed, _DEV_HEAD_RULE.format(fits=fits, named=named))
+    for kind, number, head, typed, fits, named in (
+        (
+            "github.create_pull_request",
+            "result->>'number'",
+            "params->>'head'",
+            "result->'number'",
+            "lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)",
+            1,
+        ),
+        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'", "%(own)s", 2),
+        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'", "%(own)s", 2),
+    )
+]
+_DEV_NAMED = (
+    "SELECT ({number})::bigint AS number, task_id, created_at, {rank} AS rank FROM runner.operation"
+    " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+    " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
+)
+
+
+async def _develop(
+    conn: AsyncConnection[Any], task_id: str, branch: str, asked: dict[str, Any], *, others: bool, timed: bool
+) -> int | None:
+    """`store.pull_of_branch` of develop (042cda88) with `open_only`, as its `contexts.involvement` called it."""
+    union = " UNION ALL ".join(
+        _DEV_NAMED.format(number=number, type=kind, branch=head, typed=typed, rank=rank)
+        for kind, number, head, typed, rank in _DEV_KINDS
+    )
+    if others:
+        where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
+    elif timed:
+        where = "task_id = %(task)s"
+        order = "created_at > %(at)s, CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at"
+    else:
+        where, order = "task_id = %(task)s", "created_at DESC"
+    where += " AND rank IS NOT NULL"
+    statement = (
+        f"WITH named AS MATERIALIZED (SELECT number, task_id, created_at, rank FROM ({union}) found WHERE {where}),"
+        f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {_DEV_OPEN_NOW})"
+        f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY rank, {order} LIMIT 1"
+    )
+    head_id = asked["head_repo_id"]
+    values = {
+        "branch": branch,
+        "repo": REPO,
+        "task": task_id,
+        "at": asked["at"],
+        "head": asked["head_repo"],
+        "head_id": None if head_id is None else str(head_id),
+        "kept": asked["head_repo_kept"],
+        "own": asked["head_repo"].lower() == REPO.lower(),
+    }
+    cur = await conn.execute(statement, values)
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+def _reaches(write: Write) -> list[str]:
+    """Which of the worlds drawn on purpose (module docstring) the write reaches with what the device stored: a pull
+    request the device opened again after the write while another of the head was opened between; a read of a
+    repository's new pull request before the device adopted it, while the old one of the number is known; a closing of
+    the device after an adoption before the write, while the other one of the number is known; a creation that did not
+    find its pull request open under a number whose older one is known; the write's pull request opened after it while
+    another one of its head and branch was opened before it."""
+    found = []
+    right = truth(write.world, write.written, write.at)
+    before = [pull for pull in write.world.pulls if pull.opened < write.at and not pull.other_branch]
+    if right is not None and right.opened > write.at and any(pull.head is right.head for pull in before):
+        found.append("second")
+    for pull in write.world.pulls:
+        rows = _of(write, pull)
+        split = _split(write, pull)
+        if split is not None and split[0] is not pull and split[1] == split[2]:
+            found.append("reused_opening")
+        took = [row.at for row in rows if row.kind == "github.create_pull_request" and "existing" in row.result]
+        if split is not None and any(
+            row.kind == "github.update_issue" and row.state == "closed" and min(took, default=math.inf) < row.at
+            for row in rows
+            if row.at <= write.at
+        ):
+            found.append("closed_after_adoption")
+        again = [
+            row.at for row in rows if row.kind == "github.update_issue" and row.state == "open" and row.at > write.at
+        ]
+        if again and any(
+            other is not pull and other.head is pull.head and write.at < other.opened < min(again)
+            for other in write.world.pulls
+        ):
+            found.append("reopened")
+        adopted = [row.at for row in rows if row.kind == "github.create_pull_request" and "existing" in row.result]
+        if (
+            adopted
+            and any(row.kind == "github.get_pull_request" and row.at < min(adopted) for row in rows)
+            and any(other is not pull and _operations(write, other) for other in write.pulls(write.number(pull)))
+        ):
+            found.append("adopted")
+    return found
+
+
+@dataclass
+class Tally:
+    """What the run found: the wrong answers, the named cases, the liveness counts and develop's comparison."""
+
+    wrong: list[str] = field(default_factory=list)
+    seen: Counter[str] = field(default_factory=Counter)
+    lost: dict[str, Counter[str]] = field(default_factory=lambda: {"timed": Counter(), "core": Counter()})
+    """Per mode of develop: the named cases of the writes develop links rightly and the rule does not."""
+    lost_writes: Counter[str] = field(default_factory=Counter)
+    """Per mode of develop: how many writes develop links rightly and the rule does not."""
+    develop_only: list[str] = field(default_factory=list)
+    develop_right: Counter[str] = field(default_factory=Counter)
+    unexplained: list[str] = field(default_factory=list)
+    reached: Counter[str] = field(default_factory=Counter)
+    right_ones: int = 0
+    with_truth: int = 0
+    cleared: int = 0
+
+    def judge(self, write: Write, proof: list[Row] | None) -> None:
+        """The rule's answer for `write`, judged by the rows `proof` it took it from and by the truth (module
+        docstring)."""
+        right = truth(write.world, write.written, write.at)
+        meant = None if proof is None else _meant(proof)
+        hit = meant is not None and len(meant) == 1 and meant[0] is right
+        self.reached.update(set(_reaches(write)))
+        if right is not None and _branched(write, right):
+            self.with_truth += 1
+            self.right_ones += hit
+        if clear(write, right):
+            self.cleared += 1
+            if not hit:
+                self.wrong.append("clear: " + described(write, meant, right))
+        if proof is None or hit:
+            return
+        excused = excuses(write, proof, right)
+        self.seen.update(excused)
+        if not excused:
+            self.wrong.append(described(write, meant, right))
+
+    def compare(self, write: Write, proof: list[Row] | None, mode: str, old: Pull | None) -> None:
+        """Develop's answer `old` in `mode`: a write it links rightly and the rule does not, with its named case; one
+        without fails the test."""
+        right = truth(write.world, write.written, write.at)
+        if right is None or old is not right:
+            return
+        self.develop_right[mode] += 1
+        meant = None if proof is None else _meant(proof)
+        if meant is not None and len(meant) == 1 and meant[0] is right:
+            return
+        named = _right_missed(write, right) if proof is None else excuses(write, proof, right)
+        self.lost[mode].update(named)
+        self.lost_writes[mode] += 1
+        line = f"{mode} {sorted(named) or 'UNEXPLAINED'}: " + described(write, meant, right)
+        self.develop_only.append(line)
+        if not named:
+            self.unexplained.append(line)
+
+
+def _writes() -> list[Write]:
+    writes: list[Write] = []
+    for seed in range(WORLDS + PURPOSED):
+        rng = random.Random(seed)
+        purposed = _reopened_world if seed % 2 else _adoption_world
+        world = make_world(rng) if seed < WORLDS else purposed(rng)
+        for _write in range(WRITES):
+            write = draw_write(rng, world, len(writes))
+            if write is not None:
+                writes.append(write)
+    return writes
+
+
+async def _stored(ck: Any, writes: list[Write], start: datetime) -> None:
+    """Every row the device knows of each write's world, with the outcomes of its creations."""
+    rows = [row for write in writes for row in write.rows]
+    inserts = [
+        (
+            row.id,
+            session_id(1),
+            row.task,
+            WG,
+            ORG,
+            row.kind,
+            Jsonb(row.params),
+            Jsonb(row.result),
+            start + timedelta(seconds=row.at),
+        )
+        for row in rows
+        if row.kind != "outcome"
+    ]
+    outcomes = [
+        (row.outcome_of, row.params["outcome"], *[start + timedelta(seconds=row.at)] * 2)
+        for row in rows
+        if row.kind == "outcome"
+    ]
+    async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+        await cur.executemany(INSERT, inserts)
+        await cur.executemany(OUTCOME, outcomes)
+
+
+async def _answers(
+    conn: AsyncConnection[Any], write: Write, asked: dict[str, Any]
+) -> tuple[list[Row] | None, dict[str, Pull | None]]:
+    """The rows of the rule's answer (`store.proof_of_branch`) and develop's answer in both modes, each first by the
+    task's rows, then by the others'."""
+    found = await store.proof_of_branch(conn, write.task, REPO, write.branch, others=False, **asked)
+    if found is None:
+        found = await store.proof_of_branch(conn, write.task, REPO, write.branch, others=True, **asked)
+    proof = None
+    if found is not None:
+        by_id = {row.id: row for row in write.rows if row.kind != "outcome"}
+        proof = [by_id[operation] for operation in found[1]]
+        assert {write.number(row.pull) for row in proof} == {found[0]}
+    old: dict[str, Pull | None] = {}
+    for mode, timed in (("timed", True), ("core", False)):
+        number = await _develop(conn, write.task, write.branch, asked, others=False, timed=timed)
+        if number is None:
+            number = await _develop(conn, write.task, write.branch, asked, others=True, timed=timed)
+        old[mode] = None if number is None else write.pull(number)
+    return proof, old
+
+
+def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apart(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)
         start = ck.contexts.now() - timedelta(days=1)
-        planned: list[tuple[Case, list[Seeded]]] = []
-        inserts: list[tuple[Any, ...]] = []
-        index = 0
-        for case in cases():
-            asked: list[Seeded] = []
-            for seeding in SEEDINGS:
-                made, one = seeded(case, seeding, index, start)
-                inserts.extend(made)
-                asked.append(one)
-                index += 1
-            planned.append((case, asked))
-        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
-            await cur.executemany(INSERT, inserts)
-        failed = []
+        writes = _writes()
+        await _stored(ck, writes, start)
+        tally = Tally()
         async with ck.contexts.sessions.transaction() as conn:
-            for case, asked in planned:
-                answers = [await ask(conn, case, one, timed=timed) for one in asked for timed in (False, True)]
-                if broken := judged(case, answers):
-                    failed.append((case, answers, broken))
-        assert failed[:20] == []
-        assert len(planned) == len(cases()) > 1500
-        assert sum(stale(case) for case in cases()) > 0
-
-    run(rig, body)
-
-
-def test_a_repository_made_anew_under_its_name_never_outranks_the_equal_id(rig: Rig) -> None:
-    """Rule (a) of Review 2 of #4448: the pull request of a fork deleted since (its creation names the old ID, the
-    store does not know it closed) and a newer one of the fork made anew under the same name (the new ID). A write whose
-    ID the cache kept from the old fork confirms the old one by its equal ID, and the new one, whose ID differs from it,
-    never outranks that; with the old ID fresh from GitHub the new one counts for none. Alone, the new one takes the
-    fork's write with the kept ID (finding 3 of Review 2 of #4448). A write to the repository itself, which is not made
-    anew within the cache's minutes, never takes a row of another known ID, kept or fresh (Review 1 of #4454)."""
-
-    async def body(env: Any) -> None:
-        ck = await ckit(env)
-        at = ck.contexts.now()
-        found = {}
-        async with ck.contexts.sessions.transaction() as conn:
-            for moved in (FORK.named, REPO):
-                task, alone = (str(uuid.uuid5(uuid.UUID(TASK), f"{name}/{moved}")) for name in ("anew", "alone"))
-                branch = f"made/anew/{moved}"
-                opened = Jsonb({"repo": REPO, "head": branch, "base": "develop"})
-                creations = [
-                    (task, 71, 5, at - timedelta(minutes=3)),
-                    (task, 72, 6, at - timedelta(minutes=2)),
-                    (alone, 73, 6, at - timedelta(minutes=2)),
-                ]
-                create = "github.create_pull_request"
-                rows = []
-                for owner, number, named, when in creations:
-                    made = Jsonb({"number": number, "head_repo_id": named, **fork_of(moved)})
-                    rows.append((session_id(1), owner, WG, ORG, create, opened, made, when))
-                async with conn.cursor() as cur:
-                    await cur.executemany(INSERT, rows)
-                for owner, kept in ((task, True), (task, False), (alone, True), (alone, False)):
-                    found[moved == REPO, owner == alone, kept] = await store.pull_of_branch(
-                        conn,
-                        owner,
-                        REPO,
-                        branch,
-                        at=at,
-                        others=False,
-                        open_only=True,
-                        head_repo=moved,
-                        head_repo_id=5,
-                        head_repo_kept=kept,
-                    )
-        assert found == {
-            (False, False, True): 71,
-            (False, False, False): 71,
-            (False, True, True): 73,
-            (False, True, False): None,
-            (True, False, True): 71,
-            (True, False, False): 71,
-            (True, True, True): None,
-            (True, True, False): None,
-        }
+            for write in writes:
+                asked: dict[str, Any] = {
+                    "at": start + timedelta(seconds=write.at),
+                    "head_repo": write.moved,
+                    "head_repo_id": write.write_id,
+                    "head_repo_kept": write.kept,
+                }
+                proof, old = await _answers(conn, write, asked)
+                tally.judge(write, proof)
+                for mode in ("timed", "core"):
+                    tally.compare(write, proof, mode, old[mode])
+        stats = (
+            f"{len(writes)} writes, {tally.with_truth} with a known truth, {tally.right_ones} right,"
+            f" {tally.cleared} clear, reached {dict(tally.reached)}; {tally.seen}"
+        )
+        print(stats)
+        for item in tally.develop_only:
+            print("develop only:", item)
+        for item in tally.wrong[:5]:
+            print("wrong:", item)
+        for mode in ("timed", "core"):
+            right, lost = tally.develop_right[mode], tally.lost_writes[mode]
+            print(f"develop {mode}: {right} right, {lost} of them not right now, cases {dict(tally.lost[mode])}")
+        assert len(tally.wrong) == 0, stats
+        assert len(writes) > 1000, stats
+        assert tally.cleared > 5, stats
+        assert tally.right_ones >= FLOOR * tally.with_truth, stats
+        assert set(tally.seen) <= set(CATEGORIES), stats
+        assert tally.reached["reopened"] >= 5, stats
+        assert tally.reached["adopted"] >= 5, stats
+        for reached in ("second", "reused_opening", "closed_after_adoption"):
+            assert tally.reached[reached] >= 5, stats
+        assert tally.unexplained == [], tally.unexplained[:3]
 
     run(rig, body)
 
@@ -400,16 +1038,17 @@ class Recording:
         self.statements.append(query)
         return self
 
-    async def fetchone(self) -> None:
-        return None
+    async def fetchall(self) -> list[Any]:
+        return []
 
 
 def test_the_rule_reads_no_history_of_the_tasks_writes() -> None:
     """Red at fd2daf35 (Review 2 of #4448, finding 4, LOW): the statement read the whole history of the task's pushes,
     rebases and commits of the branch for every write (`WRITTEN`, without a bound of rows). A commit decides nothing
-    now, so the statement reads the candidate rows and their observations alone, each by its index."""
+    now, so the rule reads the candidates of the branch and the rows of their numbers alone, each by its index: one
+    statement where the branch names no candidate."""
     recording = Recording()
-    for others, timed, open_only in itertools.product((False, True), (False, True), (False, True)):
+    for others in (False, True):
         found = asyncio.run(
             store.pull_of_branch(
                 cast(Any, recording),
@@ -418,14 +1057,12 @@ def test_the_rule_reads_no_history_of_the_tasks_writes() -> None:
                 "a/branch",
                 at=datetime(2026, 12, 30, tzinfo=UTC),
                 others=others,
-                timed=timed,
-                open_only=open_only,
-                head_repo=FORK.named,
-                head_repo_id=FORK.id,
+                head_repo=FORK,
+                head_repo_id=3001,
                 head_repo_kept=True,
             )
         )
         assert found is None
-    assert len(recording.statements) == 8
+    assert len(recording.statements) == 2
     for statement in recording.statements:
         assert [kind for kind in ("github.push", "github.rebase", "github.commit") if kind in statement] == []

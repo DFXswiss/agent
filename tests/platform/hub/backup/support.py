@@ -574,9 +574,9 @@ class Estate:
             ),
             # a night of the repository without a run (ADR-2852)
             (
-                "INSERT INTO hub.measuring_night (id, org_id, repo_id, night, waits, reason, closed_at)"
-                " VALUES (%s, %s, %s, '2026-12-28', 'not_read', 'not_read', %s)",
-                (new_id(), org, core_repo, now),
+                "INSERT INTO hub.measuring_night (id, org_id, repo_id, night, waits, reason, closed_at, left_at)"
+                " VALUES (%s, %s, %s, '2026-12-28', 'not_read', 'not_read', %s, %s)",
+                (new_id(), org, core_repo, now, now),
             ),
             # a note about a pull request of that repository (ADR-2925)
             (

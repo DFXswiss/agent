@@ -445,7 +445,8 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
     assert review1 == review1_before
     assert (
         "Request subagent.request with no model_id (Review 1 runs on the implementer's agent program), the profile"
-        ' "review", the purpose' in review1
+        f' "review", the pull_request {{"repo": "{REPO}", "number": 7}} (only where the platform refuses that'
+        " parameter: without it), the purpose" in review1
     )
     assert texts.REVIEW2_ANSWER.format(run=1) in review1
     assert texts.REVIEW2_LOOP[-1] in review1

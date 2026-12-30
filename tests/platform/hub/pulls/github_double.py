@@ -166,8 +166,16 @@ class FakeRepo:
     private: bool = False
     default_branch: str | None = "main"
     open_issues: int = 3
-    pushed_at: datetime | None = None
-    """`pushedAt` of the repository; None answers null."""
+    default_tip: str | None = None
+    """The tip of the default branch (`defaultBranchRef.target.oid`); None answers no target."""
+    contained: set[str] = field(default_factory=set)
+    """The commits contained in the default branch besides its tip: GitHub's `compare` of the default branch with one
+    of them answers `BEHIND`, with any other commit `DIVERGED` (ADR-695 addendum of 2026-12-30)."""
+    commit_heads: bool = True
+    """Whether GitHub takes a commit as `headRef` of `Ref.compare`; False answers every comparison null with an error
+    on its path, while the REST compare still answers (`GitHub.rest`)."""
+    unknown: set[str] = field(default_factory=set)
+    """The commits GitHub does not know: every comparison with one is null, the REST compare answers 404."""
     guard: str | None = json.dumps({"one_review_authors": ["dev-one"]})
     branches: dict[str, FakeBranch] = field(default_factory=dict)
     pulls: dict[int, FakePull] = field(default_factory=dict)
@@ -201,16 +209,51 @@ class GitHub:
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
+    compare_breaks: bool = False
+    """Whether a first page that asks comparisons fails as a whole (502), as a query GitHub could not finish would."""
+    rest: list[str] = field(default_factory=list)
+    """The paths of the REST compares asked, in order."""
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def _compare(self, request: httpx.Request) -> httpx.Response:
+        """GitHub's REST compare `/repos/{owner}/{name}/compare/{tip}...{commit}` of `FakeRepo`'s default branch."""
+        self.rest.append(request.url.path)
+        owner, name, _, spec = request.url.path.removeprefix("/repos/").split("/", 3)
+        repo = self.repos.get(f"{owner}/{name}".lower())
+        base, _, head = spec.partition("...")
+        if repo is None or repo.default_tip is None or base != repo.default_tip or head in repo.unknown:
+            return httpx.Response(404, json={"message": "Not Found"})
+        inside = head == base or head in repo.contained
+        status = "identical" if head == base else "behind" if inside else "diverged"
+        commit = {"sha": base}
+        answer: dict[str, Any] = {"status": status, "ahead_by": 0 if inside else 1, "base_commit": commit}
+        # the merge base: the commit itself when the tip contains it, else a commit below both
+        answer["merge_base_commit"] = {"sha": head if inside else "0f" * 20}
+        answer["commits"] = []
+        return httpx.Response(200, json=answer)
+
+    def _aside(self, request: httpx.Request) -> httpx.Response | None:
+        """The answers beside the GraphQL queries: the installation token, the REST compare, and the first page that
+        fails as a whole while `compare_breaks`; None for every other request."""
         if request.url.path == f"/app/installations/{INSTALLATION}/access_tokens":
             asked = json.loads(request.content) if request.content else {}
             if "permissions" in asked:  # narrowed to the asked permissions, as GitHub echoes them (ADR-1778)
                 return token_answer(expires_at="2026-11-30T13:00:00Z", permissions=asked["permissions"])
             return token_answer(expires_at="2026-11-30T13:00:00Z")
+        if request.method == "GET" and "/compare/" in request.url.path:
+            return self._compare(request)
+        variables = json.loads(request.content)["variables"]
+        if self.compare_breaks and variables.get("first") and "base0" in variables:
+            self.queries.append(("reconcile", variables))
+            return httpx.Response(502, json={"message": "Server Error"})
+        return None
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        aside = self._aside(request)
+        if aside is not None:
+            return aside
         body = json.loads(request.content)
         operation = body["query"].removeprefix("query ").partition("(")[0].lower()
         self.queries.append((operation, body["variables"]))
@@ -266,8 +309,7 @@ class GitHub:
             "pullRequests": {"pageInfo": info, "nodes": [pull.listed() for pull in nodes]},
         }
         if variables["first"]:
-            data["defaultBranchRef"] = None if repo.default_branch is None else {"name": repo.default_branch}
-            data["pushedAt"] = None if repo.pushed_at is None else iso(repo.pushed_at)
+            data["defaultBranchRef"] = None if repo.default_branch is None else self._default(repo, variables)
             data["issues"] = {"totalCount": repo.open_issues}
             index = 0
             while f"branch{index}" in variables:
@@ -292,6 +334,32 @@ class GitHub:
             assert variables["guardPath"] == "HEAD:.github/pr-guard.json"
             data["guardFile"] = None if repo.guard is None else {"text": repo.guard}
         return data
+
+    @staticmethod
+    def _default(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        """`defaultBranchRef`: the name, the tip and GitHub's `compare` with each asked `base<i>`
+        (`FakeRepo.contained`)."""
+        found: dict[str, Any] = {"name": repo.default_branch}
+        if repo.default_tip is None:
+            return found
+        found["target"] = {"oid": repo.default_tip}
+        index = 0
+        while f"base{index}" in variables:
+            base = variables[f"base{index}"]
+            if not repo.commit_heads or base in repo.unknown:
+                found[f"base{index}"] = None  # GitHub resolves no ref of that name: null, with an error on the path
+                index += 1
+                continue
+            inside = base == repo.default_tip or base in repo.contained
+            status = "IDENTICAL" if base == repo.default_tip else "BEHIND" if inside else "DIVERGED"
+            found[f"base{index}"] = {
+                "status": status,
+                "aheadBy": 0 if inside else 1,
+                "baseTarget": {"oid": repo.default_tip},
+                "headTarget": {"oid": base},
+            }
+            index += 1
+        return found
 
     @staticmethod
     def _lists(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:

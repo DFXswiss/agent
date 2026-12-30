@@ -744,6 +744,13 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_involvement",),
         ("pr_link",),
         ("pr_link_auto_merge",),
+        # figures per workgroup, person and age bound, and per task, worked out from the links (migration
+        # `20261229143000_pr_link_state`): counts alone
+        ("pr_link_figure",),
+        ("pr_link_task_total",),
+        # the stored state of each link by its opaque tag; `repo_id` and `number` name only a pull request the hub's
+        # own reader keeps (ADR-1137), by which the job finds a closed one that was opened again
+        ("pr_link_state",),
         ("pr_link_notice",),
         ("pr_link_outcome_booking",),
         ("pr_link_outcome_compare",),

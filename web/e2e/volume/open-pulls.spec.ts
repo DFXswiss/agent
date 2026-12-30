@@ -4,9 +4,8 @@
 // GitHub reader, so most counts are a dash: the landing page is measured as a calm page with no exception to C2 or C3
 // (owner decision of 2026-12-18) - the chart of the open pull requests over time at its top under its one exception to
 // C6 and C14 (ADR-1516 section 8, ADR-796 section 10), its summary, the filter and the first ten rows -, the sub-page
-// with the whole table, the page of the
-// first repository (the core repository, whose read the seed keeps current: its open pull requests in two pages), the
-// former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
+// with the whole table, the open pull requests of the first repository (the core repository, whose read the seed keeps
+// current: more than one page), the former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
 // devices at volume.
 // The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one page of ADR-1516 section 12
 // (the feature `pulls_one_page`): each of its lists shows the first ten entries and leads to its list page, every
@@ -23,7 +22,6 @@ export const COVERS = [
   'route:/o/:org/pulls/repos',
   'list:open-pulls.all',
   'route:/o/:org/pulls/repos/:owner/:name',
-  'list:open-pulls.repo',
   'list:open-pulls.every',
   'list:open-pulls.every.release',
   'route:/o/:org/open-pulls',
@@ -93,14 +91,14 @@ test('route:/o/:org/pulls/repos', async ({ volume }, info) => {
   });
 });
 
+// the former page of one repository leads to the list of the open pull requests with the repository as its filter
 test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/repos/:owner/:name',
     path: orgPath(volume.data, '/pulls/repos/DFXswiss/agent'),
-    primary: (page) => page.getByTestId('open-pulls.repo.back'),
+    primary: (page) => page.getByTestId('pulls.open.back'),
     // its open pull requests: the list must show rows (the seed keeps the repository's read current)
-    ready: (page) => page.getByTestId('open-pulls.repo.row').first(),
-    also: ['list:open-pulls.repo'],
+    ready: (page) => page.getByTestId('pulls.every.row').first(),
   });
   // the hub's count and the newest open pull request first: of the seed's `core_pulls` every third one is merged, and
   // the seed's two open release pull requests after them (`develop` -> `staging` and `staging` -> `main`, numbered
@@ -108,12 +106,12 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
   const page = volume.page;
   const pulls = volume.data.counts.core_pulls ?? 0;
   const open = pulls - Math.floor(pulls / 3) + 2;
-  await expect(page.getByTestId('open-pulls.repo.open')).toContainText(String(open));
-  await expect(page.getByTestId('open-pulls.repo.row').first()).toHaveAttribute('data-number', String(pulls + 2));
-  await expect(page.getByTestId('open-pulls.repo.row').first().getByTestId('open-pulls.repo.pull-title')).toHaveText(
+  await expect(page).toHaveURL(/\/pulls\/open\?.*orepo=DFXswiss%2Fagent/);
+  await expect(page.getByTestId('pulls.open.total')).toHaveAttribute('data-total', String(open));
+  await expect(page.getByTestId('pulls.every.row').first().getByTestId('pulls.every.pull-title')).toHaveText(
     'Release: staging -> main',
   );
-  await expect(page.getByTestId('open-pulls.repo.empty')).toHaveCount(0);
+  await expect(page.getByTestId('pulls.open.empty')).toHaveCount(0);
 });
 
 // the former addresses are replaced by the ones above

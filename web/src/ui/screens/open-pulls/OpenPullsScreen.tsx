@@ -10,8 +10,8 @@
 //   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
 //   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
-//   "Organization" / "Repository" / "Open PRs" in the hub's order (C3) and "Show all {n}" to the sub-page when there are
-//   more. The search stays on the sub-page; the setting is reached from the navigation of the
+//   "Organization" / "Repository" / "Open pull requests" in the hub's order (C3) and "Show all {n}" to the sub-page when
+//   there are more. The search stays on the sub-page; the setting is reached from the navigation of the
 //   organization.
 // - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository in the shared
 //   sub-page shell, with its search, each row with the same three parts.
@@ -33,7 +33,7 @@
 // The page computes nothing and keeps nothing across loads (owner rule 2026-12-10). Before the first answer it says
 // that it reads; after a failed read it shows the failure with "Reload" and no row, never a stale or false figure.
 //
-// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with
+// The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open pull requests" with
 // "Agent API · HH:MM:SS · every 20 s" beside it - the time the page last read the hub, never a claim on how fresh
 // GitHub's figures are -, the hub's summary in one line, and the three-column table in its card, at most 680 px wide
 // in the middle of the shared page (`Page`), with rows of 52 px from `md`. The heading and the chart of the history
@@ -48,6 +48,7 @@
 import '../../../core/i18n/lazy/repos';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { addressWith } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { loadOpenCounts, type OpenCount, type OpenCounts } from '../../../core/repos/openCounts';
 import { selectDirectory } from '../../../core/tasks/directory';
@@ -79,7 +80,7 @@ import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { AgeFilter } from './age';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
-import { WG_KEY } from './onePage';
+import { REPO_KEY, WG_KEY } from './onePage';
 
 /** `path` with the chosen person's query, the chosen age (ADR-1516 section 11) and the chosen workgroup as
  *  `useNamedChoices` names them, so a link keeps the choices ('' adds nothing). */
@@ -99,11 +100,22 @@ export const openPullsPath = (org: string, person = '', age = '', wg = ''): stri
 export const allReposPath = (org: string, person = '', age = '', wg = ''): string =>
   withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age, wg);
 
-/** The address of the open pull requests of one counted repository (`owner/name` as the hub answers it); an
- *  identifier without an owner has no page. */
-export function repoPullsPath(org: string, repo: string, person: string, age: string, wg: string): string | null {
+/** The address of the open pull requests of one counted repository (`owner/name` as the hub answers it): with the
+ *  one page on the list of every open pull request with the repository as its filter (`listed`), else the repository's
+ *  own page. An identifier without an owner has no page. */
+export function repoPullsPath(
+  org: string,
+  repo: string,
+  person: string,
+  age: string,
+  wg: string,
+  listed = false,
+): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
+  if (listed) {
+    return addressWith(withPerson(`/o/${encodeURIComponent(org)}/pulls/open`, person, age, wg), { [REPO_KEY]: repo });
+  }
   return withPerson(
     `/o/${encodeURIComponent(org)}/pulls/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
     person,
@@ -376,8 +388,8 @@ function Count({ open }: { readonly open: number | null }) {
   );
 }
 
-/** The heading: the organization's name as the verified directory in the store already names it, then "Open PRs";
- *  without a name "Open PRs" alone. The page fetches no profile for it. Beside it the (i) with what the page counts. */
+/** The heading: the organization's name as the verified directory in the store already names it, then "Open pull requests";
+ *  without a name "Open pull requests" alone. The page fetches no profile for it. Beside it the (i) with what the page counts. */
 export function Heading({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -473,8 +485,10 @@ const REPO_LINK =
  *  link names the whole `owner/name` for a screen reader. */
 function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
   const { t } = useI18n();
+  const { app } = useAppEnv();
+  const listed = useStore(pullsOnePageOn, app.store);
   const { person, age, wg } = useNamedChoices();
-  const to = repoPullsPath(org, repo, person, age, wg);
+  const to = repoPullsPath(org, repo, person, age, wg, listed);
   const { name } = splitRepo(repo);
   if (to === null) {
     return (
@@ -726,7 +740,7 @@ function OpenPullLine({ item }: RowProps<RepoLine>) {
 }
 
 function All({ org }: { readonly org: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const named = useNamedChoices();
@@ -734,6 +748,7 @@ function All({ org }: { readonly org: string }) {
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const answer = read.answer;
+  const total = answer?.total ?? null;
   const items = useMemo(() => (answer === null ? [] : repoLines(answer)), [answer]);
   return (
     <FullListPage<RepoLine>
@@ -742,11 +757,18 @@ function All({ org }: { readonly org: string }) {
       intro={
         <>
           <AgeFilter />
+          {total !== null && (
+            <p className="text-sm text-gray-700" data-testid="open-pulls.all.total" data-total={total}>
+              {t('repos.open.figure.total')}: <span className="tabular-nums">{formatNumber(total, locale)}</span>
+            </p>
+          )}
           {answer !== null && <Unreadable counts={answer} />}
         </>
       }
       filters={filters}
       filteredByHub
+      // the one number of the page is the hub's, of the pull requests: it counts no rows
+      uncounted
       listId="open-pulls.all"
       items={items}
       getKey={(item) => item.repo}

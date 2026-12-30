@@ -383,7 +383,7 @@ Amended on 2026-12-30 (#4451): the state `ci.head_checks` names for a commit is 
 - A run whose delivery was lost is in no row, and a newer pass of its name hides it in the reader's state and counts too, so only the ledger shows the loss.
   Until this amendment the build of the facts did not ask for it at the head; now it reads the head's checks at GitHub once a delivery of checks was given up (`losses.lost`), as the other two did.
   It looks from three days before the oldest stored row on, or before the opening where that is older, since the lost run may be older than every row; it asks also where the ledger proves the whole life of the pull request, which says nothing of the time before.
-  Every stored row counts for that time, also a status a newer one replaced and a display (`ci.HeadChecks.since`, corrected by #4477).
+  Every stored row counts for that time, also a status a newer one replaced and a display (`ci.HeadChecks.since`, corrected by #4477), and every attempt of a workflow run, one without a creation time with its last change (corrected by #4514).
 - The build then judges the mirror's rows of the check runs and statuses beside GitHub's lists of them (`hubfacts.check_lists`, `Mirrored.beside`), because those lists are read by other rules (next point).
   So in those two lists a row that holds the head still holds it, and the same trusted configuration leaves out the runs of ignored workflows in both, such as the canceller's skipped run on every head of a branch.
   Only a check run or status the rows lack altogether can turn up there as passed.

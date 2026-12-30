@@ -686,14 +686,11 @@ def test_a_record_stored_just_before_the_order_is_taken(tmp_path: Path, monkeypa
     assert _reported(hub)[-1] == (builds.HEAD_MOVED, None)  # the record was taken and the head read with it
 
 
-def test_a_device_with_a_ci_area_builds_central_images(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-538 section 4c point 3: the device announces `ci.central_build` with its CI area (its end of the archive
-    channel is built, D-538-6); the hub places a build only for a root-signed rule and a provisioned executor."""
+def test_every_runner_device_builds_central_images(tmp_path: Path) -> None:
+    """ADR-538 section 4c point 3: every runner device announces `ci.central_build`, without a CI area (its end of the
+    archive channel is built, D-538-6); the hub places a build only for a root-signed rule and a provisioned
+    executor."""
     context = daemon(SimpleNamespace(config=SimpleNamespace(home=tmp_path)))
-    monkeypatch.setattr(ws, "_ci_area", lambda home: False)
-    assert ws.CENTRAL_BUILD not in ws.features(context)
-    monkeypatch.setattr(ws, "_ci_area", lambda home: True)
     found = ws.features(context)
-    assert ws.CI_CHECKS in found
     assert ws.CENTRAL_BUILD in found
     assert builds.FEATURE not in found  # the executor's feature needs the setting and the channel

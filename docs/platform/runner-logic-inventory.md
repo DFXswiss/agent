@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 93 | 24 | 93 | 210 |
 | total | 425 | 69 | 111 | 605 |
 
-605 items in 1068 modules; 548 modules decide nothing (their line in the module table names why).
+605 items in 1070 modules; 550 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -120,6 +120,8 @@ On 2026-12-29 the module line of `src/agent_runner/operations/ci_rerun.py`, whic
 On 2026-12-29 #4265 added the module lines of `src/agent_runner/quota/reading.py` and `src/agent_runner/quota/replaced.py`, neither of which names an item, and counted the module table again, with one line no count above included: 605 items, 1066 module lines, of which 546 name no item.
 On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_check.py` (ADR-3819), which names no item: 605 items, 1067 module lines, of which 547 name no item.
 On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
+On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
+On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1759,7 +1761,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, choose, schedule, retry-policy
   - Where: `src/agent_runner/contexts/involvement.py` `target` (92), `core_repos` (136), `register` (152), `_post` (167), `_retry` (219), `round` (229); `src/agent_runner/contexts/store.py` `involvement_work` (786), `pull_of_branch` (804), `read_before` (841)
-  - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session and outside the core repositories every one that showed a head, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
+  - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session and outside the core repositories every one that showed a head, ...), which pull request a push or rebase of a branch belongs to (the one of the push's own time: the task's own, after 2 days another task's by the same rule), and when to give up as `skipped`.
     It also decides that a round sends nothing while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list: one log line, and every due row takes the backoff of `_retry`.
     It adds `pull` only for a row whose operation's organization is the core organization the hub answers, never for another organization's row.
   - Package: WP-28
@@ -2479,7 +2481,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart every check is gone and ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by its part `heavy` (once, after a runner restart) or by a person's new command.
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by its part `heavy` (after a runner restart) or by a person's new command.
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -2956,7 +2958,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
-  - Decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
+  - Decides: after a restart, task and session VMs are taken up again; browser and login VMs are deleted, and so are CI VMs but those of a check whose job still runs (ADR-1929); a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
   - Package: WP-03
 - ID: WV-24
   - Risk: medium
@@ -5350,6 +5352,8 @@ covers that.
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
+- Module: `src/agent_runner/ci/keep.py`
+  - Items: none - the form of the sealed record a CI check goes on with after a restart of the runner (ADR-1929); its limits and its VM's life are those fixed when it began (format)
 - Module: `src/agent_runner/ci/light.py`
   - Items: EE-01
 - Module: `src/agent_runner/ci/link.py`
@@ -6375,6 +6379,10 @@ covers that.
   - Items: CT-39
 - Module: `src/agent_runner/queries/rights.py`
   - Items: CT-38
+- Module: `src/agent_runner/queries/todo_words.py`
+  - Items: none - names the sealed event that holds a to-do's words and reads them from its opened body (format)
+- Module: `src/agent_runner/queries/todos.py`
+  - Items: none - fetches, verifies and opens the texts of the to-dos the hub lists, only within the reach of the session (crypto, transport)
 - Module: `src/agent_runner/queries/tools/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/queries/tools/get_context.py`
@@ -6933,6 +6941,8 @@ covers that.
   - `BUSY_SECONDS` (transport): how long the source waits before it opens an end again that the hub refused `busy` (the socket's places were taken); the hub decides the places, the source only asks again
 - Module: `src/agent_runner/workvm/capacity.py`
   - Items: RV-02, WV-13, WV-14
+- Module: `src/agent_runner/workvm/checkkeep.py`
+  - Items: none - spares the VMs of the CI checks that go on over a restart of the runner (ADR-1929) and deletes one nobody took up at the end of the time fixed when it was allocated
 - Module: `src/agent_runner/workvm/cli.py`
   - Items: WV-28, WV-29
 - Module: `src/agent_runner/workvm/executors.py`

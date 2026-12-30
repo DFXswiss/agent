@@ -213,6 +213,9 @@ FEATURES = (
     "login.program_options",
     "subscriptions.own_words",
     "child.refusal",
+    "ci.central_build",
+    "ci.placed_check",
+    "ci.measuring",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -339,33 +342,26 @@ that record its first name or note only while every device of the owner announce
 a device;
 `child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
 contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
-only to such a device."""
+only to such a device; `ci.central_build`, `ci.placed_check` and `ci.measuring` - the CI VMs the hub places
+(`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
 CODEX_APP_SERVER = "agent.codex-app-server"
 ANTIGRAVITY_CLI = "agent.antigravity-cli"
 
-CI_CHECKS = "ci.checks"
-
-
-def _ci_area(home: Any) -> bool:
-    """The device runs CI checks: its `ci/area.json` fits and names a spool (`agent_runner.ci.tasks.settings`)."""
-    from agent_runner.ci.tasks import settings  # noqa: PLC0415 - the CI area imports the session service
-
-    found = settings(home)
-    return found is not None and found.spool is not None
-
-
 CENTRAL_BUILD = "ci.central_build"
-"""Announced by a device with a CI area: it builds the central images the hub places on it (`features`;
-`agent_runner.ci.central_build.FEATURE`)."""
+"""It builds the central images the hub places on it, in its CI VMs and with the device's end of the archive channel
+(ADR-538 section 4c point 3, D-538-6; `agent_runner.ci.central_build.FEATURE`)."""
 PLACED_CHECK = "ci.placed_check"
-"""Announced by a device with a CI area: it runs the CI checks the hub places on it (ML-20, `features`;
-`agent_runner.ci.placed.FEATURE`)."""
+"""It runs the CI checks the hub places on it in its CI VMs (ML-20, `agent_runner.ci.placed.FEATURE`)."""
 MEASURING = "ci.measuring"
-"""Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
-`features`; `agent_runner.ci.measuring.FEATURE`)."""
+"""It hosts the VMs of the measuring runs the hub places on it (ADR-2852, `agent_runner.ci.measuring.FEATURE`)."""
+DEVICE_WORK = (CENTRAL_BUILD, PLACED_CHECK, MEASURING)
+"""The CI VMs a device hosts for the hub. Every runner device of the release announces them: none needs a CI area or a
+setting of its own (ADR-1316 P11b, KONZEPT E-78). The hub chooses the device by its room; one without work VMs, or
+without the workgroup key a placed check is sealed under, refuses the check and the hub takes the next. Only the central
+executor's Linux host leaves them out (`features`): it runs no VM."""
 CENTRAL_FEATURES = (
     "central.requests",
     "central.measurement",
@@ -466,16 +462,14 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (a fact of the device; no choice of the hub
-    reads it - the hub places a CI check on another device by `ci.placed_check` alone, ML-20, spec 16 section 18.1a,
-    `agent_hub.ciplace`). While the login program is missing
+    flow, ADR-053). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
     `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
-    device list. `RELAY_FEATURES` follow while the
-    installation can serve the relay
+    device list, and `DEVICE_WORK` is left out there: it runs no VM (ADR-538 sections 1 and 4c). `RELAY_FEATURES` follow
+    while the installation can serve the relay
     (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
     functions only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
@@ -491,23 +485,8 @@ def features(context: Any) -> tuple[str, ...]:
         found.append(OAUTH_APP)
     if getattr(config, "operator_github_token_file", None) is not None:
         found.append(OPERATOR_GITHUB)
-    home = getattr(config, "home", None)
-    central_host = bool(getattr(config, "container_host", False))
-    if central_host:
-        found.append(CENTRAL_HOST)  # never a runner device: the hub lists it in no device list
-    # the central executor's Linux host runs no CI VM, so it never announces CI checks or the device's part of an image
-    # build, whatever lies in its home (ADR-538 sections 1 and 4c)
-    if home is not None and not central_host and _ci_area(home):
-        found.append(CI_CHECKS)
-        # ADR-538 section 4c point 3: the device carries out the central image builds the hub places on it (its CI
-        # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root
-        # signed and an executor that announced `central.builds`
-        found.append(CENTRAL_BUILD)
-        # ML-20: it runs the CI checks the hub places on it from another device's controller (`ci.placed`), in its CI
-        # VMs as its own; the hub places one only while the switch `ci_check_anywhere` is on
-        found.append(PLACED_CHECK)
-        # ADR-2852: it hosts the VMs of the measuring runs (`ci.measuring`), which the hub places and orders alone
-        found.append(MEASURING)
+    if getattr(config, "container_host", False):  # never a runner device: the hub lists it in no device list
+        found = [name for name in found if name not in DEVICE_WORK] + [CENTRAL_HOST]
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):

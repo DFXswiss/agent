@@ -148,13 +148,13 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
   a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
   merge executor names (ADR-1688, `_REQUESTED`), or the release pull request `staging` -> `main` of DFXswiss/agent
-  (ADR-1821, `_RELEASE`), or, while `records_decide` is on, one whose current head has a review
-  record (`_RECORDED`: the orchestration assesses every open pull request on these facts, also one no task link
-  names), when it has no row yet,
-  its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
-  request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
-  webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
-  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
+  (ADR-1821, `_RELEASE`), or the one a measuring run wrote (ADR-2852, `_MEASURED`), or, while `records_decide` is on,
+  one whose current head has a review record (`_RECORDED`: the orchestration assesses every open pull request on these
+  facts, also one no task link names), when it has no row yet, its head moved, the reader recorded
+  a change since the build (`hub.core_pull.changed_at` - a change of the pull request's row, of a check run or status of
+  its head or of an A38 review comment, by the reconciliation, a read or a webhook delivery, or a delivered
+  GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a reconciliation that changes nothing is none),
+  or the build is older than `REBUILD_S` (GitHub's merge commit and the
   workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs or no
   evidence of the current version (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
@@ -2756,6 +2756,15 @@ it and no task names it, and the approval of a person waits for these facts alon
 the hub builds and renews them by itself like those of a live merge request. GitHub keeps one open pull request per
 pair of branches. One from a fork's branch of the same name counts only until its first build says `fork`: the hub
 releases none of those, so it takes no further build and no place before the others."""
+_MEASURED = (
+    "EXISTS (SELECT 1 FROM hub.measuring_run mr WHERE mr.repo_id = p.repo_id AND mr.number = p.number"
+    " AND mr.state = 'done')"
+)
+"""A finished measuring run wrote the pull request (ADR-2852): no task links it, no review is ordered for it and a
+person merges it, but the hub starts its light checks on these facts (`agent_hub.prflow.measured`). Before, they were
+never due, so no light check ever started (DFXswiss/wallet-api#398, 2026-12-30). By its number, whatever its head: the
+light checks of a head somebody made with "Update branch" start on these facts as well (`agent_hub.prflow.unled`). Read
+by the index `measuring_run_pull`."""
 _RECORDED = review_columns.RECORDED
 """A review record of the pull request's current head exists (`review_columns.RECORDED`), only while the switch
 `records_decide` is on (`due`; with it off nothing but the storage reads the records): the hub's pull request
@@ -2937,7 +2946,7 @@ _DUE_SET = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND r.read_error IS NULL"
-    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_RECORDED})"
+    f" AND ({_RELEASE} OR {_CANDIDATE} OR {_COORDINATED} OR {_REQUESTED} OR {_MEASURED} OR {_RECORDED})"
     " AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     f" OR f.source_read_at < p.changed_at OR {_AGED})"
 )

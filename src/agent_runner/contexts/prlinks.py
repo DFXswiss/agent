@@ -19,10 +19,10 @@ unknown field (`request_invalid` whose pointers name `/sealed`); the registratio
 so the link exists ("details unavailable") instead of failing.
 
 Every registration also names `aliases` (contracts/changes/PR-LINK-SAME.md): the tag of the pull request under every
-other epoch of the workgroup the device holds a key of (`aliases`, at most `ALIASES_MAX`), so the hub marks a link
-stored under an older epoch and this one as one pull request and counts it once. The involvement rows send them too
-(`contexts.involvement`). An older hub refuses the field (`request_invalid` at the body's pointer `""`); the request
-is then sent once more without it (`send`).
+other epoch of the workgroup the device holds a key of (`aliases`, at most `orgs.pull_tags.OTHERS_MAX`), so the hub
+marks a link stored under an older epoch and this one as one pull request and counts it once. The involvement rows send
+them too (`contexts.involvement`). An older hub refuses the field (`request_invalid` at the body's pointer
+`""`); the request is then sent once more without it (`send`).
 
 The operations are read from `runner.operation` (`store.pr_link_work`), not from the single `op_finished` notifier of
 RUN-14 (which pings sessions and is only called for answers that came after the MCP call returned `pending`): every
@@ -42,32 +42,19 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import PullRequest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.orgs.keys import load_scope_key
+from agent_runner.orgs import pull_tags
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/pr-links"
-ALIASES_MAX = 64
-"""The other epochs a registration names at most (`aliases` of the request, `pr_link_aliases` of
-contracts/api/objects.json): the newest ones."""
-_OTHER_EPOCHS = (
-    "SELECT epoch FROM runner.scope_key WHERE scope = 'wg' AND scope_id = %s AND epoch <> %s ORDER BY epoch DESC"
-    f" LIMIT {ALIASES_MAX:d}"
-)
 
 
 async def aliases(env: ContextEnv, wg_id: str, epoch: int, repo: str, number: int) -> list[dict[str, object]]:
     """`aliases` of a registration (contracts/changes/PR-LINK-SAME.md): the tag of the pull request under every other
-    epoch of the workgroup this device holds a key of, newest first, at most `ALIASES_MAX`, as `contexts.outcomes`
+    epoch of the workgroup this device holds a key of (`agent_runner.orgs.pull_tags.others`), as `contexts.outcomes`
     names a link under every epoch. The hub marks the links of one pull request with the oldest one, so its open list
     counts the pull request once after a rotation of the workgroup key; this device only computes the tags."""
-    found: list[dict[str, object]] = []
     async with env.sessions.transaction() as conn:
-        cur = await conn.execute(_OTHER_EPOCHS, (wg_id, epoch))
-        for (other,) in await cur.fetchall():
-            key = await load_scope_key(conn, env.sessions.storage_key, "wg", wg_id, int(other))
-            if key is not None:
-                found.append({"epoch": int(other), "tag": crypto.pr_link_tag(crypto.pr_link_key(key), repo, number)})
-    return found
+        return await pull_tags.others(conn, env.sessions.storage_key, wg_id, epoch, repo=repo, number=number)
 
 
 async def send(env: ContextEnv, target: str, body: dict[str, object]) -> None:

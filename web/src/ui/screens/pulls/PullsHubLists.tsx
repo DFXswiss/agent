@@ -2,25 +2,31 @@
 // the pages "Show all {n}" of the one page `/o/:org/pulls` leads to, each with one list as its single purpose.
 //
 // - `HubAll` (`/o/:org/w/:wg/pulls/all`): the open pull requests linked to tasks of the workgroup, with the filters
-//   "Responsible person" and "Age" of the one page, "State" and "Auto-merge", and the orders.
+//   "Responsible person" and "Age" of the one page, "State" and "Auto-merge", and the orders. With `?held=unknown` it
+//   lists the linked ones whose state the hub does not know, which stand in no open list and no open figure
+//   (contracts/changes/PULLS-LINK-STATES.md), with the filter "Why" (`reason`); the open list names their number and
+//   leads there.
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
 //   newest first or the oldest first.
-// - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each.
+// - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each, in the hub's
+//   order (the most first), the only one it has.
 //
-// The hub filters, orders and counts (`core/pulls/queries.ts`); the total stands in the introduction, and further rows
-// come while scrolling. Search text never leaves the browser (D-796-4), so the search takes the rows that are read and
-// reads on. These pages have no defaults: a filter the address does not name is "All", and every link names both
-// (`useNamedChoices`). With the feature off the pages stay as they were (`PullsAllScreen`, `PullsObligationsScreen`,
-// `PullsPeopleScreen`).
+// The hub filters, orders and counts (`core/pulls/queries.ts`). The one number of a list is the total the hub stored for
+// exactly its filters, in the introduction; where it stores none the page shows no number, and it never counts its
+// rows. Further rows come while scrolling. Search text never leaves the browser (D-796-4), so the search takes the rows
+// that are read and reads on. These pages have no defaults: a filter the address does not name is "All", and every link
+// names both (`useNamedChoices`). With the feature off the pages stay as they were (`PullsAllScreen`,
+// `PullsObligationsScreen`, `PullsPeopleScreen`).
 import { type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { SORT_KEY, withAddress } from '../../../core/calm/query';
+import { addressWith, SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { PERSON_KEY } from '../../../core/pulls/filters';
 import { LINK_PAGE, LINK_SORTS, type LinkQuery, type LinkSort, linkSort } from '../../../core/pulls/queries';
 import type { StalePerson } from '../../../core/pulls/state';
+import { UNKNOWN_REASONS } from '../../../core/store/slices/pulls';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -62,10 +68,19 @@ function useBack(scope: PullsScope, section: Section) {
   };
 }
 
+/** The key of the address that names what the hub holds of the listed pull requests, and its one value: absent, the list
+ *  holds the open ones. */
+export const HELD_KEY = 'held';
+export const UNKNOWN = 'unknown';
+/** The key of the filter why the state is unknown. */
+const REASON_KEY = 'reason';
+
 /** The scope whose level bar leads to the same list of another workgroup with the chosen person and age. */
 function useListScope(scope: PullsScope): PullsScope {
   const named = useNamedChoices();
-  return { ...scope, path: (wg, page) => withPerson(scope.path(wg, page), named.person, named.age) };
+  const [held] = useQueryParam(HELD_KEY);
+  const kept = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [HELD_KEY]: held };
+  return { ...scope, path: (wg, page) => addressWith(scope.path(wg, page), kept) };
 }
 
 /** What stands above every list: the workgroups, the age filter, the hub's total, and a failure after rows were read. */
@@ -100,8 +115,9 @@ function Intro({
 }
 
 const NO_FILTERS: readonly FilterDef[] = [];
-/** The orders of the merged ones: the hub knows no need of them. */
-const OWED_SORTS = ['newest', 'oldest'] as const satisfies readonly LinkSort[];
+/** The orders of the merged ones and of those of an unknown state: the hub knows no need of them. */
+const TIME_SORTS = ['newest', 'oldest'] as const satisfies readonly LinkSort[];
+const timeSort = (value: string): LinkSort => TIME_SORTS.find((sort) => sort === value) ?? TIME_SORTS[0];
 
 /** These orders of the hub, which the page keeps as they come. */
 function useHubSorts(ids: readonly LinkSort[]): readonly SortDef<LinkEntry>[] {
@@ -126,7 +142,7 @@ function LinkListPage({
   readonly scope: PullsScope;
   readonly page: 'all' | 'obligations';
   /** The list's own part of the query; the person, the age and the page's size are added here. */
-  readonly query: Pick<LinkQuery, 'obligations' | 'sort' | 'kept' | 'auto'>;
+  readonly query: Pick<LinkQuery, 'obligations' | 'unknown' | 'sort' | 'kept' | 'auto'>;
   readonly title: string;
   readonly info?: string;
   readonly empty: string;
@@ -163,11 +179,17 @@ function LinkListPage({
         ),
       })}
       back={back}
-      intro={<Intro scope={scope} page={page} links={links} locked={locked} />}
+      intro={
+        <Intro scope={scope} page={page} links={links} locked={locked}>
+          <UnknownLink scope={scope} count={list.counts?.unknown ?? 0} />
+        </Intro>
+      }
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
       filteredByHub
+      // the hub's stored total is the one number of the page
+      uncounted
       sorts={sorts}
       listId="pulls"
       items={entries}
@@ -188,7 +210,67 @@ function LinkListPage({
   );
 }
 
+/** The hub's number of the linked pull requests of an unknown state with the chosen person and age, the way to their
+ *  list; nothing without any. Only the answer of the open list names it. */
+function UnknownLink({ scope, count }: { readonly scope: PullsScope; readonly count: number }) {
+  const { t, locale } = useI18n();
+  const named = useNamedChoices();
+  if (count === 0) return null;
+  const to = addressWith(scope.path(scope.wg, 'all'), {
+    [PERSON_KEY]: named.person,
+    [AGE_KEY]: named.age,
+    [HELD_KEY]: UNKNOWN,
+  });
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+      to={to}
+      data-testid="pulls.unknown.link"
+      data-count={count}
+    >
+      {t('pulls.unknown.link', { count: formatNumber(count, locale) })}
+    </Link>
+  );
+}
+
+/** The linked pull requests: the open ones, or with `?held=unknown` those whose state the hub does not know. */
 export function HubAll({ scope }: { readonly scope: PullsScope }) {
+  const [held] = useQueryParam(HELD_KEY);
+  return held === UNKNOWN ? <HubUnknown scope={scope} /> : <HubOpen scope={scope} />;
+}
+
+function HubUnknown({ scope }: { readonly scope: PullsScope }) {
+  const { t } = useI18n();
+  const [sortValue] = useQueryParam(SORT_KEY);
+  const [named] = useQueryParam(REASON_KEY);
+  // a reason the filter does not know counts as not chosen: the hub refuses it
+  const reason = UNKNOWN_REASONS.find((value) => value === named) ?? '';
+  const sorts = useHubSorts(TIME_SORTS);
+  const own = useMemo(
+    (): FilterDef[] => [
+      {
+        key: REASON_KEY,
+        label: t('pulls.unknown.filter'),
+        options: UNKNOWN_REASONS.map((value) => ({ value, label: t(`pulls.unknown.reason.${value}`) })),
+      },
+    ],
+    [t],
+  );
+  return (
+    <LinkListPage
+      scope={scope}
+      page="all"
+      query={{ unknown: { reason }, sort: timeSort(sortValue) }}
+      title={t('pulls.unknown.title', { wg: scope.wgName(scope.wg) })}
+      info={t('pulls.unknown.intro')}
+      empty={t('pulls.unknown.empty')}
+      own={own}
+      sorts={sorts}
+    />
+  );
+}
+
+function HubOpen({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
   const [kept] = useQueryParam('state');
@@ -211,12 +293,12 @@ export function HubAll({ scope }: { readonly scope: PullsScope }) {
 export function HubObligations({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
-  const sorts = useHubSorts(OWED_SORTS);
+  const sorts = useHubSorts(TIME_SORTS);
   return (
     <LinkListPage
       scope={scope}
       page="obligations"
-      query={{ obligations: true, sort: OWED_SORTS.find((sort) => sort === sortValue) ?? OWED_SORTS[0] }}
+      query={{ obligations: true, sort: timeSort(sortValue) }}
       title={t('pulls.obligations.title', { wg: scope.wgName(scope.wg) })}
       info={t('pulls.obligations.intro')}
       empty={t('pulls.obligations.empty')}
@@ -229,10 +311,6 @@ export function HubObligations({ scope }: { readonly scope: PullsScope }) {
 interface PersonEntry extends StalePerson {
   readonly name: string;
   readonly to: string;
-  /** The ones older than 24 hours, 0 for a person without any. */
-  readonly stale: number;
-  /** False with the age filter: the numbers follow the chosen age, and "older than 24 h" is no number of its own. */
-  readonly old: boolean;
 }
 
 function PersonRow({ item }: RowProps<PersonEntry>) {
@@ -254,13 +332,9 @@ function PersonRow({ item }: RowProps<PersonEntry>) {
       <span className="shrink-0 text-sm tabular-nums" data-testid="pulls.people.number">
         {t('pulls.one.people.open', { count: formatNumber(item.count, locale) })}
       </span>
-      {item.old && (
-        <span
-          className={`shrink-0 text-sm tabular-nums ${stale > 0 ? 'text-red-800' : 'text-gray-600'}`}
-          data-testid="pulls.people.stale"
-        >
-          {t('pulls.one.people.stale', { count: formatNumber(stale, locale) })}
-          {stale > 0 && ` · ${t('pulls.one.people.goal')}`}
+      {stale !== undefined && (
+        <span className="shrink-0 text-sm tabular-nums text-red-800" data-testid="pulls.people.stale">
+          {t('pulls.one.people.stale', { count: formatNumber(stale, locale) })} · {t('pulls.one.people.goal')}
         </span>
       )}
     </div>
@@ -268,7 +342,7 @@ function PersonRow({ item }: RowProps<PersonEntry>) {
 }
 
 export function HubPeople({ scope }: { readonly scope: PullsScope }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { app } = useAppEnv();
   const { org, wg } = scope;
   const locked = useLocked(org, wg);
@@ -283,27 +357,22 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
   const directory = useDirectory(org, state !== null);
   const all = scope.path(wg, 'all');
   const entries = useMemo(() => {
-    // the whole list of persons brings the older ones as a list of its own (`stale_people`)
-    const stale = new Map((list.stalePeople ?? []).map((entry) => [entry.person, entry.count]));
+    // the whole list of persons brings the older ones as a list of its own (`stale_people`), which names only persons
+    // that have any: nobody else gets a number. With the age filter the numbers follow the chosen age, and "older than
+    // 24 h" is no number of its own
+    const old = new Map((aged ? [] : (list.stalePeople ?? [])).map((entry) => [entry.person, entry.count]));
     return (list.openPeople ?? []).map((entry): PersonEntry => {
       const to = withAddress({ search: '', hash: '' }, { [PERSON_KEY]: entry.person, [AGE_KEY]: named.age });
+      const stale = old.get(entry.person);
       return {
-        ...entry,
-        stale: stale.get(entry.person) ?? 0,
+        person: entry.person,
+        count: entry.count,
+        ...(stale !== undefined && { stale }),
         name: personName(t, directory, entry.person),
         to: `${all}${to.search}`,
-        old: !aged && list.stalePeople !== undefined,
       };
     });
   }, [list.openPeople, list.stalePeople, t, directory, all, named.age, aged]);
-  const sorts = useMemo(
-    (): SortDef<PersonEntry>[] => [
-      // the hub's order, the most first: a stable sort that compares nothing keeps it
-      { id: 'count', label: t('pulls.people.sort.count'), compare: () => 0 },
-      { id: 'name', label: t('pulls.people.sort.name'), compare: (a, b) => a.name.localeCompare(b.name, locale) },
-    ],
-    [t, locale],
-  );
   return (
     <FullListPage<PersonEntry>
       title={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
@@ -316,7 +385,8 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       }
       searchLabel={t('pulls.people.search')}
       searchPlaceholder={t('pulls.people.search')}
-      sorts={sorts}
+      // the hub names no number of the persons, and its order (the most first) is the only one it has: the page offers none
+      uncounted
       listId="pulls.people"
       items={entries}
       getKey={(entry) => entry.person}

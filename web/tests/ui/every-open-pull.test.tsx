@@ -11,8 +11,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
+import {
+  BLOCKERS,
+  KINDS,
+  NEXT,
+  REVIEW,
+  STATES,
+  WORK_ACTORS,
+  WORK_KINDS,
+  WORK_STEPS,
+} from '../../src/core/repos/openAll';
 import { FORM } from '../../src/core/repos/openCounts';
-import { NEXT, REVIEW, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -176,24 +185,28 @@ describe('every open pull request on the one page', () => {
     expect(within(first).getByTestId('pulls.every.number')).toHaveTextContent('Example-Org/App#1');
     expect(within(first).getByTestId('pulls.every.state')).toHaveTextContent('Conflict');
     expect(within(first).getByTestId('pulls.every.state')).toHaveAttribute('data-state', 'conflict');
-    expect(
-      within(first)
-        .getAllByTestId('pulls.every.blocker')
-        .map((item) => item.textContent),
-    ).toEqual(['Conflict with its base', 'Checks failed']);
+    // the state says the conflict already: the row names only what else blocks it
+    const blockers = (of: HTMLElement) =>
+      within(of)
+        .queryAllByTestId('pulls.every.blocker')
+        .map((item) => item.textContent);
+    expect(blockers(first)).toEqual(['Checks failed']);
     expect(within(first).getByTestId('pulls.every.task')).toHaveTextContent('Task 12');
     expect(within(first).getByTestId('pulls.every.task')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
     expect(within(first).getByTestId('pulls.every.person')).toBeInTheDocument();
+    // any person may go on: never the responsible one by name
     expect(within(first).getByTestId('pulls.every.next')).toHaveAttribute('data-next', 'person');
+    expect(within(first).getByTestId('pulls.every.next')).toHaveTextContent(/^A person$/);
     expect(within(second).getByTestId('pulls.every.state')).toHaveTextContent('Ready, waits for the merge');
-    expect(within(second).getByTestId('pulls.every.blockers.none')).toHaveTextContent('Nothing blocks it');
+    expect(within(second).queryByTestId('pulls.every.blockers')).toBeNull();
     expect(within(second).getByTestId('pulls.every.task')).toHaveTextContent('Task');
     expect(within(second).getByTestId('pulls.every.next')).toHaveTextContent('Merge: the hub or a person');
     expect(within(third).getByTestId('pulls.every.task.none')).toHaveTextContent('Task of another workgroup');
-    expect(within(third).getByTestId('pulls.every.next')).toHaveTextContent('Nobody: the checks run');
+    expect(within(third).getByTestId('pulls.every.next')).toHaveTextContent(/^GitHub$/);
     expect(within(fourth).getByTestId('pulls.every.task.none')).toHaveTextContent('No task');
     expect(within(fourth).getByTestId('pulls.every.next')).toHaveTextContent('someone (author)');
     expect(within(fourth).getByTestId('pulls.every.state')).toHaveTextContent('Draft');
+    expect(blockers(fourth)).toEqual(['Merge state not computed yet', 'No checks yet']);
     // the release pull requests apart, below, with their own total
     const release = within(section).getByTestId('pulls.every.release');
     await waitFor(() => expect(within(release).getAllByTestId('pulls.every.row')).toHaveLength(1));
@@ -263,9 +276,10 @@ describe('every open pull request on the one page', () => {
     expect(within(late).getByTestId('pulls.every.work.until')).toHaveTextContent('Should have ended');
     expect(within(late).queryByTestId('pulls.every.work.since')).toBeNull();
     expect(within(owner).getByTestId('pulls.every.work.kind')).toHaveTextContent('The merge lies with the owner');
-    expect(within(owner).getByTestId('pulls.every.work.by')).toHaveTextContent(/^The owner$/);
+    // the kind says who has it: not said a second time
+    expect(within(owner).queryByTestId('pulls.every.work.by')).toBeNull();
     expect(within(owner).queryByTestId('pulls.every.work.until')).toBeNull();
-    expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveTextContent('Nothing works on it');
+    expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveTextContent('Nothing is running');
     expect(within(idle).getByTestId('pulls.every.work.kind')).toHaveAttribute('data-tone', 'bad');
     expect(within(idle).queryByTestId('pulls.every.work.by')).toBeNull();
     expect(within(idle).getByTestId('pulls.every.work.until')).toHaveTextContent('The hub acts again at the latest');
@@ -290,17 +304,19 @@ describe('every open pull request on the one page', () => {
     );
   });
 
-  it('has a text for every state, step and actor in every language', async () => {
+  it('has a text for every state, blocker, step and actor in every language', async () => {
     const [en, de] = await Promise.all([
       import('../../src/core/i18n/lazy/pulls.en.json'),
       import('../../src/core/i18n/lazy/pulls.de.json'),
     ]);
     const keys = [
       ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
-      ...NEXT.map((next) => `every.next.${next}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
+      ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),
+      ...NEXT.flatMap((next) => [`every.next.${next}`, `every.filter.next.${next}`]),
+      ...KINDS.map((kind) => `every.${kind}.title`),
     ];
     for (const texts of [en.default, de.default] as Record<string, string>[]) {
       expect(keys.filter((key) => !texts[key])).toEqual([]);
@@ -361,7 +377,12 @@ describe('every open pull request on the one page', () => {
     expect(all).toHaveTextContent('137');
     const address = new URL(all.getAttribute('href')!, 'https://hub.example');
     expect(address.pathname).toBe(`/o/${t.org}/pulls/open`);
-    expect(Object.fromEntries(address.searchParams)).toEqual({ person: OTHER, ostate: 'red', sort: 'oldest' });
+    expect(Object.fromEntries(address.searchParams)).toEqual({
+      person: OTHER,
+      ostate: 'red',
+      kind: 'feature',
+      sort: 'oldest',
+    });
     // a list of exactly ten is whole: no link
     const release = screen.getByTestId('pulls.every.release');
     await waitFor(() => expect(within(release).getAllByTestId('pulls.every.row')).toHaveLength(10));
@@ -453,7 +474,7 @@ describe('every open pull request on the one page', () => {
     const t = await taskWorld();
     switches(t);
     const served = serve(t, () => ({
-      total: 2,
+      total: 7,
       uncounted: 0,
       pulls: [row(1, { state: 'review_defects' }), row(2, { state: 'review_missing' })],
       more: false,
@@ -462,6 +483,8 @@ describe('every open pull request on the one page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=review`);
     const feature = await screen.findByTestId('pulls.every.feature');
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    // the hub's one stored figure of the union, not a sum of its rows
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('7 open');
     expect(reads(served).at(-1)!.get('state')).toBe('review');
     const section = screen.getByTestId('pulls.every');
     const chip = within(section).getByTestId('pulls.every.filter.chip');
@@ -562,10 +585,25 @@ describe('the parts of the list', () => {
       wg: null,
       repo: '',
       state: '',
+      next: '',
       age: '',
       sort: 'newest',
       person: null,
     });
+    // the workgroup of the address goes along; `openAllQuery` names it only with a person
+    expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all', undefined, 'a-wg')).toMatchObject({
+      next: 'hub',
+      wg: 'a-wg',
+      person: OTHER,
+    });
+    // a value of an older link the hub knows no more is never asked for: the hub refuses it
+    expect(queryOf({ ostate: 'merged', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
+      state: '',
+      next: '',
+    });
+    expect(queryOf({ ostate: 'red' }, 'newest', null, 'all').state).toBe('red');
+    // both states of a review in one, which the hub filters by and stores a figure for
+    expect(queryOf({ ostate: 'review' }, 'newest', null, 'all').state).toBe('review');
     expect(queryOf({ otask: 'none' }, 'state', null, 'release').person).toBe('none');
     expect(queryOf({ otask: 'none' }, 'state', OTHER, 'release').person).toBe(OTHER);
     expect(Object.keys(STATE_TONE).sort()).toEqual([...STATES, REVIEW].sort());

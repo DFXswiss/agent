@@ -33,7 +33,7 @@ from tests.platform.hub.tasks.support import Desk
 Connection = psycopg.Connection[Any]
 
 RUNNER = [*ws.FEATURES]
-CENTRAL = [*ws.FEATURES, *ws.CENTRAL_FEATURES, *ws.RELAY_FEATURES, "ci.checks"]
+CENTRAL = [*ws.FEATURES, *ws.CENTRAL_FEATURES, *ws.RELAY_FEATURES]
 _CREDENTIAL = (
     "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
     " is_primary, owner_kind) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, now(), now(), %s, %s)"
