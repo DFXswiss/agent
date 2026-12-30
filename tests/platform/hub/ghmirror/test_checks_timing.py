@@ -39,7 +39,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.dfx_app import display
 from agent_hub.ghmirror import checkstore, ci, projector, rebuild, runs, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
@@ -131,9 +130,9 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
         owner.execute(
             "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
             " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 15000000 + n, 1, %s,"
-            " 'shown-' || n, n, %s, %s, 'completed', 'success', sha256(n::text::bytea), 1, %s, %s,"
+            " 'shown-' || n, n, 6080269, 'dfx-agent', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s,"
             " 'delivery', %s FROM generate_series(1, %s) n",
-            (worst, *display.app(), NOW, NOW, login, volume.worst_rows),
+            (worst, NOW, NOW, login, volume.worst_rows),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
