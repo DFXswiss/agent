@@ -5,17 +5,18 @@ either program and only where a device of the workgroup takes such records."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.agents import choice, combinations, review2_fallback, review_child
-from agent_hub.device.features import OWN_RECORDS
-from agent_hub.models import limits
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_RECORDS
+from agent_hub.log.platform import PlatformState
+from agent_hub.log.state import OrgState
+from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import load, settings
 from agent_hub.subscriptions import shared, verdict
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _account, _further, _settings
@@ -267,12 +268,11 @@ def test_a_used_up_own_record_bars_only_the_devices_it_verifies_on(
 
 def _reviewer(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, Any]:
     """A task of the first program and its session, on a hub that prefers the second program for Review 2, whose other
-    device takes the records of the own sessions."""
+    device takes the records of the own sessions and the organization's further ones."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
-    keys.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", OWN_RECORDS, keys.issuer.id
-    )
+    opens = [OWN_RECORDS, PROGRAM_RECORDS]
+    keys.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", opens, keys.issuer.id)
     return task, session, ops
 
 
@@ -310,6 +310,31 @@ def test_the_reviewer_runs_on_a_further_own_record_once_a_device_takes_it(
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)
 
 
+class _NobodyExcluded(PlatformState):
+    """A platform state without entries that keeps every platform device as a reader."""
+
+    def excluded(self, org: OrgState) -> frozenset[str]:
+        return frozenset()
+
+
+def _judged_with_the_platform_state(monkeypatch: pytest.MonkeyPatch, record: str) -> None:
+    """The hub has a platform state - for the reviewer's request, the placement and the access decision -, and with it
+    `record` does not verify."""
+    judge = verdict.of_records
+    state = _NobodyExcluded(root="", seq=1, head="h")
+
+    def judged(connection: Any, held: Any, platform: Any, **options: Any) -> dict[UUID, str]:
+        found = judge(connection, held, None if platform is state else platform, **options)
+        if platform is state and UUID(record) in found:
+            found = {**found, UUID(record): verdict.UNVERIFIABLE}
+        return found
+
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
+    monkeypatch.setattr(load, "platform_state", lambda *_asked: state)
+    monkeypatch.setattr(access, "platform_state", lambda *_asked: state)
+    monkeypatch.setattr(verdict, "of_records", judged)
+
+
 def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platform_devices(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -318,17 +343,30 @@ def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platfo
     keys.bill.platform(keys.device)
     keys.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", keys.org, keys.issuer.id)
     own = _used(keys, SECOND, 0)
-    judge, state = verdict.of_records, SimpleNamespace(operator_subscribed=lambda _org: False)
-
-    def judged(connection: Any, held: Any, platform: Any, **options: Any) -> dict[UUID, str]:
-        found = judge(connection, held, None if platform is state else platform, **options)
-        return found if platform is not state else {**found, UUID(own): verdict.UNVERIFIABLE}
-
-    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
-    monkeypatch.setattr(verdict, "of_records", judged)
+    _judged_with_the_platform_state(monkeypatch, own)
     child = _child(keys, ops, session)
     assert _model(keys, child) == ASTRA
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)
+
+
+def test_a_used_up_own_record_leaves_the_reviewer_the_platform_devices_it_does_not_verify_on(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4450: both devices take own records, so the kind of the device alone tells them apart. On the
+    platform device the used-up record is no own access, and the organization's serves there."""
+    _task, session, ops = _reviewer(keys, monkeypatch)
+    keys.bill.platform(keys.issuer)
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", OWN_RECORDS, keys.device.id
+    )
+    own, shared_one = _used(keys, SECOND, 0), _shared(keys, SECOND, 0)
+    _mark(keys, own)
+    assert _model(keys, _child(keys, ops, session)) == FABLE
+    _judged_with_the_platform_state(monkeypatch, own)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == ASTRA
+    assert _runs(keys, child)[2] == keys.issuer.id
+    assert _order(keys, child)[:3] == ("subscription", SHARED, shared_one)
 
 
 def test_the_further_own_record_of_another_person_starts_no_reviewer(
