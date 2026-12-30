@@ -172,7 +172,8 @@ _OPEN = (
 )
 """The bases without a valid answer, never asked first, then asked longest ago (`core_default_answer_asked`)."""
 _RENEW = (
-    "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.contained_at > " + _SINCE
+    "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.contained_at > "
+    + _SINCE
     + " ORDER BY a.asked_at NULLS FIRST, a.wanted_at, a.base LIMIT %(n)s"
 )
 """The bases with a valid answer, asked longest ago (`core_default_answer_asked`)."""

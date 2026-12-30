@@ -938,7 +938,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "core_default_answer": (
         "GitHub's answers of the default branches' ancestry per base (migration 20261230100000_core_default_ancestry),"
-        " derived: the restored hub's reads ask GitHub again, and until then no merge owner's proof counts (fail closed)"
+        " derived: the restored hub's reads ask GitHub again, and until then no merge owner's proof counts (fail"
+        " closed)"
     ),
     "fleet_platform_step": (
         "the load and the work of the whole platform per step of the fleet's charts (migration"

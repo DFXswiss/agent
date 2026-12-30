@@ -228,10 +228,13 @@ class GitHub:
         inside = head == base or head in repo.contained
         status = "identical" if head == base else "behind" if inside else "diverged"
         commit = {"sha": base}
-        answer = {"status": status, "ahead_by": 0 if inside else 1, "base_commit": commit, "commits": []}
+        answer: dict[str, Any] = {"status": status, "ahead_by": 0 if inside else 1, "base_commit": commit}
+        answer["commits"] = []
         return httpx.Response(200, json=answer)
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def _aside(self, request: httpx.Request) -> httpx.Response | None:
+        """The answers beside the GraphQL queries: the installation token, the REST compare, and the first page that
+        fails as a whole while `compare_breaks`; None for every other request."""
         if request.url.path == f"/app/installations/{INSTALLATION}/access_tokens":
             asked = json.loads(request.content) if request.content else {}
             if "permissions" in asked:  # narrowed to the asked permissions, as GitHub echoes them (ADR-1778)
@@ -239,10 +242,17 @@ class GitHub:
             return token_answer(expires_at="2026-11-30T13:00:00Z")
         if request.method == "GET" and "/compare/" in request.url.path:
             return self._compare(request)
-        body = json.loads(request.content)
-        if self.compare_breaks and body["variables"].get("first") and "base0" in body["variables"]:
-            self.queries.append(("reconcile", body["variables"]))
+        variables = json.loads(request.content)["variables"]
+        if self.compare_breaks and variables.get("first") and "base0" in variables:
+            self.queries.append(("reconcile", variables))
             return httpx.Response(502, json={"message": "Server Error"})
+        return None
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        aside = self._aside(request)
+        if aside is not None:
+            return aside
+        body = json.loads(request.content)
         operation = body["query"].removeprefix("query ").partition("(")[0].lower()
         self.queries.append((operation, body["variables"]))
         if self.answers:

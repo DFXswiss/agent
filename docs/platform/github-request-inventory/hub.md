@@ -291,7 +291,7 @@ One row per distinct call site: one endpoint in one function.
 | H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, named accounts only (ADR-3726) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
 | H-117 | src/agent_hub/personacts/outside.py | `read` | REST, GraphQL | `GET …/pulls/{n}`, the list of H-116, the merge methods (`hubfacts.merge_methods`) | `personacts.pulls` 3 s, only named pull requests (ADR-3819, note 25) | Per named read or write (note 25), ≤ `PER_PASS` 10 per pass | Reader, core bucket | The facts, the methods and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
 | H-118 | src/agent_hub/prflow/checkrun.py | `CheckWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `prflow.run_checks` 15 s, a dispatched run that started or ended (ADR-3794) | Two per run, one for a run first seen after its end; within the shared budget (note 11) | WRITE; DFX Agent App `run.display` | The check run that shows the run | Not replaceable |
-| H-119 | src/agent_hub/pulls/reader.py | `Reader._ancestry` | REST | `GET …/compare/{tip}...{commit}?per_page=1` without ETag | A reconciliation (H-10), only once GitHub's answer showed that it takes no commit as `headRef` (ADR-695 addendum of 2026-12-30) | ≤ `heads.REST_MAX` 4 per read; 0 while GitHub takes a commit | Reader, core bucket, always counted (note 1) | Whether the bases of the merge owners' proofs are in the default branch (`hub.core_default_answer`) | Until the next sign of a step back |
+| H-119 | src/agent_hub/pulls/reader.py | `Reader._ancestry` | REST | `GET …/compare/{tip}...{commit}?per_page=1` | H-10, once GitHub took no commit as `headRef` (ADR-695) | ≤ `heads.REST_MAX` 4 per read | Reader, core bucket (note 1) | Bases in the default branch (`hub.core_default_answer`) | Until a step back |
 
 Notes:
 
@@ -614,7 +614,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
-| H-119 | 0 while GitHub takes a commit as `headRef`; else ≤ 4 per reconciliation of a repository whose tip moved or whose bases wait for an answer |
+| H-119 | 0 while GitHub takes a commit as `headRef`; else ≤ 4 per reconciliation whose tip moved or bases wait |
 
 Notes to the formulas:
 

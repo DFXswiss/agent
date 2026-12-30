@@ -119,8 +119,8 @@ def proof(scene: Scene, base: str, owned: str = OWNED) -> Any:
 
 
 def answer(scene: Scene) -> Any:
-    """What the hub keeps of the newest kept read: its start, the GitHub ID, the branch, the tip, and the bases an answer
-    found contained (`hub.core_default_answer`)."""
+    """What the hub keeps of the newest kept read: its start, the GitHub ID, the branch, the tip, and the bases an
+    answer found contained (`hub.core_default_answer`)."""
     return scene.one(
         "SELECT r.ancestry_read_at, r.ancestry_github_id, r.ancestry_branch, r.ancestry_tip, ARRAY(SELECT a.base FROM"
         " hub.core_default_answer a WHERE a.repo_id = r.id AND a.contained_at IS NOT NULL ORDER BY a.base)"
@@ -320,9 +320,9 @@ def test_point_1_more_bases_than_a_read_asks_are_all_answered_through_the_reader
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
     """Second analysis of #4457, point 1 (HIGH, liveness), through the reader: 60 bases the owner's pushes named
-    (`heads.published` keeps each as wanted), more than one read asks (`heads.BASES_PER_READ`). On e237e300 the newest 50
-    were asked every time and the oldest never; now every base gets its answer within a bounded number of reads, the
-    oldest first, and keeps it while no sign comes."""
+    (`heads.published` keeps each as wanted), more than one read asks (`heads.BASES_PER_READ`). On e237e300 the newest
+    50 were asked every time and the oldest never; now every base gets its answer within a bounded number of reads,
+    the oldest first, and keeps it while no sign comes."""
     ASKED.clear()
     bases = [format(0xBA5E0000 + number, "040x") for number in range(60)]
     scene = Scene(writer, pool, key, github(B, A, *bases))
@@ -401,7 +401,8 @@ def test_point_4_a_first_page_that_fails_with_comparisons_is_asked_again_without
     scene.github.compare_breaks = True
     read(scene)
     first = [variables for name, variables in scene.github.queries if name == "reconcile" and variables["first"]]
-    assert compared(first[0]) and not compared(first[-1])
+    assert compared(first[0])
+    assert not compared(first[-1])
     assert scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0] == "develop"
     assert answer(scene)[0] is None, "a read that asked no comparison kept answers"
     assert proof(scene, A) is None

@@ -143,6 +143,14 @@ def _owner_name(repo: store.Repo) -> tuple[str, str]:
     return owner, name
 
 
+def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
+    """The variables of the listed branches and list files the first page reads (`reconcile_query`)."""
+    branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
+    branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
+    branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+    return branches
+
+
 @dataclass
 class Reader:
     """The reader of one hub process (module docstring)."""
@@ -349,10 +357,33 @@ class Reader:
             store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
-    async def reconcile(self, context: Any, repo: store.Repo) -> bool:
-        """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
+    def _stored(self, context: Any, repo: store.Repo, *, records: bool) -> tuple[dict[int, store.Stored], Any]:
+        """The stored rows of the repository's pull requests, and what the first page asks GitHub about the default
+        branch: the kept tip and the heads the merge owner's proofs rest on (`heads.wanted`, ADR-695 addendum of
+        2026-12-30), read before the reconciliation asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
+        with transaction(context.pool) as connection:
+            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id)
+
+    async def _page(
+        self, repo: store.Repo, request: Any, *, first: bool, bases: tuple[str, ...]
+    ) -> tuple[Any, tuple[str, ...]]:
+        """GitHub's answer of one page of `request` (`first` with the comparisons of `bases`), and the commits it
+        compared. The comparisons are not measured at GitHub: a first page that fails as a whole with them is asked
+        once more without them, and the bases stay unanswered (ADR-695 addendum of 2026-12-30)."""
+        try:
+            return await request(first, bases), bases
+        except GitHubAppError as failure:
+            if not first or not bases or failure.code in HOLDING:
+                raise
+            LOG.warning(
+                "pulls.read repo=%s first page failed with %d comparisons: %s", repo.id, len(bases), failure.code
+            )
+        return await request(first, ()), ()
+
+    async def reconcile(self, context: Any, repo: store.Repo) -> bool:
+        """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
         assert self.app is not None
         owner, name = _owner_name(repo)
         now = context.clock()
@@ -362,17 +393,10 @@ class Reader:
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
-        with transaction(context.pool) as connection:
-            stored = store.stored_pulls(connection, repo, records=records)
-            # the kept tip and the heads of the default branch the merge owner's proofs rest on, which the first page
-            # asks GitHub to compare with the default branch (`heads.wanted`, ADR-695 addendum of 2026-12-30); `now` is
-            # before it asks
-            ask = heads.wanted(connection, repo.id)
+        stored, ask = self._stored(context, repo, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
-        branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
-        branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
-        branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+        branches = _listed(repo, files)
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -405,21 +429,8 @@ class Reader:
 
         while True:
             first = cursor is None
-            try:
-                answer = await ask_page(first, bases)
-            except GitHubAppError as error:
-                # the comparisons are not measured at GitHub: a first page that fails as a whole with them is asked
-                # once more without them, and the bases stay unanswered (ADR-695 addendum of 2026-12-30)
-                if not first or not bases or error.code in HOLDING:
-                    raise
-                LOG.warning(
-                    "pulls.read repo=%s first page failed with %d comparisons: %s", repo.id, len(bases), error.code
-                )
-                bases = ()
-                answer = await ask_page(first, bases)
-                asked_none = True
-            else:
-                asked_none = False
+            answer, compared = await self._page(repo, ask_page, first=first, bases=bases)
+            asked_none, bases = compared != bases, compared
             error = repository_error(answer)
             if error is not None:
                 with transaction(context.pool) as connection:
@@ -429,7 +440,7 @@ class Reader:
             )
             if first:
                 answers = None if asked_none else await self._ancestry(repo, ask, page)
-                changed = self._write_first(context, repo, page, now, ask, answers) or changed
+                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -501,6 +512,7 @@ class Reader:
         repo: store.Repo,
         page: Page,
         now: datetime,
+        *,
         ask: Any,
         answers: Mapping[str, bool | None] | None,
     ) -> bool:

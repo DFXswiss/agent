@@ -136,8 +136,8 @@ BASE = "b" * 40
 def on_line(checkpoints: Checkpoints, *, number: int = NUMBER, sha: str = BASE, rewritten: bool = False) -> str:
     """The scene's repository has a default branch (`main` unless it names one) and GitHub's answer of the hub's newest
     read, begun at the hub's clock, named `sha` its tip and contained in it (`hub.core_repo.ancestry_*` and
-    `hub.core_default_answer`, ADR-695 addendum of 2026-12-30), with the heads an answer before named, unless the default
-    branch was `rewritten`; `sha`."""
+    `hub.core_default_answer`, ADR-695 addendum of 2026-12-30), with the heads an answer before named, unless the
+    default branch was `rewritten`; `sha`."""
     desk = checkpoints.outbox.desk
     repo = "(SELECT repo_id FROM hub.core_pull WHERE number = %s)"
     desk.execute(

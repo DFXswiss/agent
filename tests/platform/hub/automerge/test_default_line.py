@@ -141,8 +141,8 @@ class Hub:
             commit: True if commit in state.contained else False if known is None or commit in known else None
             for commit in asked.asked
         }
-        self.answered(began, state.github_id, state.branch, state.tip, answers, asked)
-        return self.doubt() != before
+        self.answered(began, state.github_id, state.branch, state.tip, answers, ask=asked)
+        return bool(self.doubt() != before)
 
     def doubted(self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int) -> None:
         """The new hub's hand-off of a push delivery (`handoff._push`: plain is `forced` false with both heads)."""
@@ -185,6 +185,7 @@ class Hub:
         branch: str,
         tip: str,
         answers: dict[str, bool | None] | list[str],
+        *,
         ask: heads.Ask | None = None,
     ) -> bool:
         """The reader kept a read that began at `began` (`reader._write_first`: `heads.answered` at the hub's time now,
@@ -697,15 +698,17 @@ def test_point_1_a_proof_of_more_bases_than_a_read_asks_counts_and_the_oldest_is
         assert not hub.read(hub.now(), world.state(), ask=ask)
         reads += 1
         assert hub.proves() == (set(bases) <= asked)
-    assert bases[-1] in asked and bases[0] in asked
+    assert bases[-1] in asked
+    assert bases[0] in asked
     assert reads > 120 // heads.BASES_PER_READ
 
 
 def test_point_1_a_lost_forced_push_is_a_sign_of_the_next_read(checkpoints: Checkpoints) -> None:
-    """Second analysis of #4457, point 1, the guard that makes keeping the answers safe: GitHub forces the default branch
-    back, and neither the delivery nor a gap ever reaches the hub. The proof may count only in the window, until the
-    first read that began a minute after the step back: the tip it asks (the one the read before found) is not in the
-    current tip, so that read voids every answer kept before, its own too; the read after it gives the proof back."""
+    """Second analysis of #4457, point 1, the guard that makes keeping the answers safe: GitHub forces the default
+    branch back, and neither the delivery nor a gap ever reaches the hub. The proof may count only in the window, until
+    the first read that began a minute after the step back: the tip it asks (the one the read before found) is not in
+    the current tip, so that read voids every answer kept before, its own too; the read after it gives the proof
+    back."""
     hub, world = scene(checkpoints), World()
     world.tip = world.commit(None)
     world.tip = world.commit(world.tip)

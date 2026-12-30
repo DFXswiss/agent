@@ -270,7 +270,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # a row in doubt the hub of before writes ends the answer of the default branch's ancestry (migration
             # 20261230100000_core_default_ancestry)
             ("core_default_doubted",),
-            # from when an answer of the default branch's ancestry counts (migration 20261230100000_core_default_ancestry)
+            # from when an answer of the default branch's ancestry counts (migration
+            # 20261230100000_core_default_ancestry)
             ("core_default_since",),
             ("core_head_chain",),
             ("core_pull_changed",),

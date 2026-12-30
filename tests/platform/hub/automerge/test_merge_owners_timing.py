@@ -313,7 +313,8 @@ def default_line_of(
     ).fetchall()
     assert kept == heads.ANSWERS_MAX
     ask = heads.wanted(connection, repo)
-    assert len(ask.bases) == heads.BASES_PER_READ and ask.tip is not None
+    assert len(ask.bases) == heads.BASES_PER_READ
+    assert ask.tip is not None
     measured["heads.wanted, the kept answers of a repository"] = every_call(lambda: heads.wanted(connection, repo))
 
     def answered(began: Any, stored: bool) -> None:
@@ -654,12 +655,12 @@ def test_the_walk_of_the_open_pull_requests_is_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """Second analysis of #4457, point 5: `heads.wanted` walked the whole write graph of every open pull request before
-    its limit. Now it walks `heads.PULLS_PER_READ` open pull requests after the cursor, at most `heads.DEPTH` + 1 rows of
-    each, before it gathers the bases (`WALKED`: `WALK_PULLS` open pull requests with ways back of `WALK_DEPTH` heads
-    each, every head measured against another base, and `heads.ANSWERS_MAX` answers kept). Measured: the walk from the
-    start and going round past the last pull request, and the read's `heads.answered` of what that walk found, in a
-    transaction that is rolled back. The first figure is reported before anything of the new form is asked, so the same
-    test measures e237e300's whole walk."""
+    its limit. Now it walks `heads.PULLS_PER_READ` open pull requests after the cursor, at most `heads.DEPTH` + 1 rows
+    of each, before it gathers the bases (`WALKED`: `WALK_PULLS` open pull requests with ways back of `WALK_DEPTH`
+    heads each, every head measured against another base, and `heads.ANSWERS_MAX` answers kept). Measured: the walk
+    from the start and going round past the last pull request, and the read's `heads.answered` of what that walk found,
+    in a transaction that is rolled back. The first figure is reported before anything of the new form is asked, so the
+    same test measures e237e300's whole walk."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
     # the repository's ID as the text the seed derives its heads from, apart from the ID itself: one parameter of two
