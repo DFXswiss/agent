@@ -1,7 +1,7 @@
 """The merge gate of agent CI for auto-merge (ADR-1316 P5): copies of the gate part of
 `agent_runner.github.merge._decide` with the functions it calls (`Status`, `app_runs_of` and `statuses_of` as
-`app_run_of` and `status_of`, `required_checks` as `required_checks_of`, `ran_of`, `green_of`, `earlier_of`,
-`own_states`, `failed_earlier`, `AGGREGATE` and the sentences `GATE`, `GATE_UNDEFINED`, `GATE_NO_APP`) and of the
+`app_run_of` and `status_of`, `required_checks` as `required_checks_of`, `green_of`, `earlier_of`,
+`own_states`, `AGGREGATE` and the sentences `GATE`, `GATE_UNDEFINED`, `GATE_NO_APP`) and of the
 reading of `.agent/ci.json` it needs (`agent_runner.ci.definition`: `version_of`, `version_in`, `parse` as
 `definition_of`, which reads the contexts of the checks and whether each is heavy), the device's words kept, compared
 with them by `tests/platform/hub/automerge/rules/test_gate_parity.py`.
@@ -232,13 +232,6 @@ def _newest(statuses: tuple[Status, ...], login: str, keep: Any = None) -> dict[
     return newest
 
 
-def ran_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts `login` posted any status for under `version` (`merge.ran_of`)."""
-    return frozenset(
-        status.context for status in statuses if status.creator == login and version_in(status.description) == version
-    )
-
-
 def green_of(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
     """The contexts whose newest status of `login` is `success` under `version` (`merge.green_of`)."""
     return frozenset(
@@ -263,16 +256,6 @@ def own_states(statuses: tuple[Status, ...], login: str, contexts: frozenset[str
     return [{"context": context, "state": status.state} for context, status in sorted(newest.items())]
 
 
-def failed_earlier(statuses: tuple[Status, ...], login: str, version: str) -> frozenset[str]:
-    """The contexts whose newest result of `login` is `failure` under another definition (`merge.failed_earlier`)."""
-    newest = _newest(statuses, login, lambda status: status.state in ("success", "failure"))
-    return frozenset(
-        context
-        for context, status in newest.items()
-        if status.state == "failure" and version_in(status.description) not in (None, version)
-    )
-
-
 # -- the gate --------------------------------------------------------------------------------------------------------
 
 
@@ -287,9 +270,8 @@ def refusal(
     if login is None:
         return GATE_NO_APP
     defined, heavy, version = required_checks_of(raw)
-    failed = heavy & failed_earlier(found, login, version)
-    required = (defined - heavy) | (heavy & ran_of(found, login, version)) | failed
-    earlier = earlier_of(found, login, version) - failed
+    required = defined - heavy
+    earlier = earlier_of(found, login, version) | heavy
     own = defined | {AGGREGATE}
     state = checks_state(
         [run for run in runs if run["name"] not in earlier],

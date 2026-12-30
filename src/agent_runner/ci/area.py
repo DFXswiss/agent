@@ -491,8 +491,8 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
     bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
     **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's. The
-    reasons whose runs do not count (`uncounted`) and the schedule of a heavy check (`heavy`) are handed on only when
-    the hub sent them."""
+    reasons whose runs do not count (`uncounted`) are handed on only when the hub sent them; the schedule of a heavy
+    check an older hub sends (`heavy`) is read past, since none runs in the CI (ADR-4552)."""
     if not isinstance(value, Mapping):
         return None
     waits = value.get("backoff_s")
@@ -510,10 +510,7 @@ def schedule_of(value: object) -> dict[str, Any] | None:
         if not _reasons(value["uncounted"]):
             return None
         found["uncounted"] = list(value["uncounted"])
-    if "heavy" not in value:
-        return found
-    heavy = _runs_of(value["heavy"])
-    return None if heavy is None else {**found, "heavy": heavy}
+    return found
 
 
 def _runs_of(value: object) -> dict[str, Any] | None:
