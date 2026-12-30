@@ -4,7 +4,8 @@ read of a program that follows pull requests (`agent-platform pr list`), beside 
 It answers rows as the reader stored them and works out nothing: those of the listed core repositories and those of the
 other repositories of the GitHub owners with an active webhook into the hub (`agent_hub.pulls.covered`), in the order
 of the repository's ID and the number. A repository that is archived or closed to the hub's App has no row here,
-since nobody keeps its rows current. An ended pull request has none either, though the hub keeps its row: the links that
+since nobody keeps its rows current, and one the hub never read completely has none yet, since its rows would look
+like all of them. An ended pull request has none either, though the hub keeps its row: the links that
 name one without an outcome only grow in number, so a read of them had no bound (ADR-1191).
 
 A repository stands here once: from the moment it is a listed core repository its rows are the core ones, also while
@@ -16,7 +17,11 @@ the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pu
   starts nothing on it.
 - `task`: the responsible task, for a caller who reads its workgroup; `task_hidden` says that there is another one.
 - `repos`, on the first page alone: each repository with the state of its read, so the caller knows how old the rows are
-  and that a repository without one was read. One the App cannot reach is named to an admin only (ADR-3765).
+  and that a repository without one was read. The reader of a covered repository is `failing` while its newest read
+  failed for another reason than GitHub's rate limit: the rows are those of the read before. One the App cannot reach
+  is named to an admin only (ADR-3765).
+- `unreadable_total`, `unreadable`, `pending_total` and `pending`, on the first page alone: what `open-counts` says of
+  the repositories outside its totals (`agent_hub.pulls.shown.outside`), the names to an admin only.
 
 `GET .../pulls/summary` stays the list of the core repositories: its readers take it as that.
 """
@@ -48,8 +53,16 @@ _ROWS: LiteralString = (
     " p WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.repo_id, p.number) > (%(repo)s, %(number)s)"
 )
 _PAGE: LiteralString = " ORDER BY p.repo_id, p.number LIMIT %(limit)s) p"
+_COLUMNS: LiteralString = (
+    "s.id, s.repo_id, s.number, s.full_name, s.title, s.author, s.draft, s.base, s.head, s.head_sha, s.mergeable,"
+    " s.mergeable_current, s.ci, s.read_at, s.responsible_task, s.display_only, s.result1, s.on_head1, s.result2,"
+    " s.on_head2"
+)
+"""The columns of the answer in the order `_row` takes them."""
 STATES: LiteralString = (
-    "SELECT s.*, t.number, t.wg_id FROM ((SELECT "
+    "SELECT "
+    + _COLUMNS
+    + ", t.number, t.wg_id FROM ((SELECT "
     + _FIELDS
     + ", NOT r.coordinated AS display_only, "
     + _SHOWN["review1_result"]
@@ -71,7 +84,8 @@ STATES: LiteralString = (
     + ", true, p.review1_result, p.review1_on_head, p.review2_result, p.review2_on_head FROM (SELECT p.*"
     " FROM hub.covered_pull"
     + _ROWS
-    + " AND EXISTS (SELECT 1 FROM hub.covered_repo c WHERE c.id = p.repo_id AND c.state = 'covered' AND "
+    + " AND EXISTS (SELECT 1 FROM hub.covered_repo c WHERE c.id = p.repo_id AND c.state = 'covered'"
+    " AND c.reconciled_at IS NOT NULL AND "
     + UNLISTED
     + ")"
     + _PAGE
@@ -85,14 +99,18 @@ PLACE: LiteralString = " UNION ALL ".join(
     for source in shown.SOURCES
 )
 REPOS: LiteralString = (
-    "SELECT r.full_name, r.reader, r.read_error, r.read_at FROM hub.core_repo r WHERE r.org_id = %(org)s"
-    " AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL SELECT c.full_name,"
-    " CASE WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' ELSE 'ok' END,"
+    "SELECT r.full_name, NOT r.coordinated, r.reader, r.read_error, r.read_at FROM hub.core_repo r"
+    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL"
+    " SELECT c.full_name, true,"
+    " CASE WHEN c.read_failure IS NULL THEN 'ok' WHEN c.read_failure = ANY(%(held)s) THEN 'throttled'"
+    " ELSE 'failing' END,"
     " CASE WHEN c.state = 'covered' THEN NULL ELSE c.state END, c.read_at FROM hub.covered_repo c"
-    " WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND " + UNLISTED + " ORDER BY full_name"
+    " WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s)"
+    " AND (c.state <> 'covered' OR c.reconciled_at IS NOT NULL) AND " + UNLISTED + " ORDER BY full_name"
 )
-"""The repositories of an organization with the state of their read; a covered one that lost its App has that as its
-state."""
+"""The repositories of an organization with whether they are display-only and the state of their read; a covered one
+that lost its App has that as its read error. A listed core repository the hub reads only for the overview
+(`coordinated` false) is one of them, as its rows are in `STATES`."""
 
 
 def _review(result: str | None, on_head: bool) -> dict[str, Any]:
@@ -132,8 +150,14 @@ def _repos(connection: Connection, org_id: UUID, names: bool) -> list[dict[str, 
     states = ["covered", *(["not_installed", "forbidden"] if names else [])]
     rows = connection.execute(REPOS, {"org": org_id, "held": list(HELD), "states": states}).fetchall()
     return [
-        {"repo": name, "reader": reader, "read_error": error, "read_at": overview.time_of(read_at)}
-        for name, reader, error, read_at in rows
+        {
+            "repo": name,
+            "display_only": display_only,
+            "reader": reader,
+            "read_error": error,
+            "read_at": overview.time_of(read_at),
+        }
+        for name, display_only, reader, error, read_at in rows
     ]
 
 
@@ -155,9 +179,11 @@ def states(
     rows = connection.execute(STATES, {**asked, **review_source.params(records)}, prepare=False).fetchall()
     page = [_row(row, wgs) for row in rows[:STATES_MAX]]
     more = len(rows) > STATES_MAX
+    left = shown.outside(connection, org_id, names) if after is None else dict.fromkeys(shown.OUTSIDE)
     return {
         "pulls": page,
         "repos": _repos(connection, org_id, names) if after is None else [],
+        **left,
         "next": page[-1]["id"] if more else None,
         "more": more,
     }

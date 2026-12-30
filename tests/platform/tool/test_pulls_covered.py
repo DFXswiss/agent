@@ -14,7 +14,16 @@ from agent_runner.crypto.ids import uuid7
 from tests.platform.contracts.harness import Contracts
 
 from .conftest import Tool
-from .fakes.pulls import READ_AT, core_pull, covered_pull, device_link, index, keep_core, keep_covered
+from .fakes.pulls import (
+    NOTHING_OUTSIDE,
+    READ_AT,
+    core_pull,
+    covered_pull,
+    device_link,
+    index,
+    keep_core,
+    keep_covered,
+)
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task
 
@@ -90,6 +99,7 @@ def test_the_double_answers_as_the_contract(tool: Tool, hub: HubFake, account: U
         Contracts.load().validate("api/pulls-states.response.json", page)
     assert (len(first["repos"]), second["repos"]) == (len(CORE) + 1, [])
     assert (first["more"], second["more"]) == (True, False)
+    assert (first["unreadable_total"], second["unreadable_total"]) == (0, None)
 
 
 def test_a_core_pull_request_alone_reads_no_states(tool: Tool, hub: HubFake, account: User) -> None:
@@ -160,6 +170,48 @@ def test_a_repository_the_hub_cannot_read_names_its_reason(tool: Tool, hub: HubF
     assert "named to an admin only" in refused["state_line"]
 
 
+def test_what_the_hub_cannot_read_or_has_not_read_yet_is_said_to_everybody(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Review 1 of #4518: an archived repository was in no answer, and a member learned nothing of any of them."""
+    org, _wg, task = place(tool, hub, account)
+    keep_covered(hub, org, "Else/Broken", reader="failing")
+    covered_pull(hub, org, "Else/Broken", 3)
+    for number, name in enumerate(("Old", "New", "Broken", "Broken"), start=1):
+        device_link(hub, account, task, f"Else/{name}", number)
+    totals = {"unreadable_total": 1, "pending_total": 2}
+    index(hub).outside[org] = {
+        **totals,
+        "unreadable": [{"name": "Else/Old", "reason": "archived"}],
+        "pending": [{"name": "Else/New", "reason": "budget_pause"}, {"name": "Else/Next", "reason": "not_read_yet"}],
+    }
+    path = f"/v1/orgs/{org}/pulls/states"
+    Contracts.load().validate("api/pulls-states.response.json", Account.open(Home.from_env(tool.env)).call("GET", path))
+    admin = tool.run("pr", "list", "--org", org)[1]
+    assert [(one["repo"], one["read_error"], one["read_at"]) for one in admin["unread"]] == [
+        ("else/broken", "read_failing", READ_AT),
+        ("else/old", "archived", None),
+        ("else/new", "budget_pause", None),
+        ("else/next", "not_read_yet", None),
+    ]
+    assert {key: admin[key] for key in totals} == totals
+    found = {link["number"]: link for link in admin["links"]}
+    assert {number: (link["merge_state"], link["status_error"]) for number, link in found.items()} == {
+        1: (None, "archived"),
+        2: (None, "budget_pause"),
+        3: ("conflict", "failing"),  # as the hub last read it
+        4: (None, "no_row"),
+    }
+    assert "not read: archived (it is archived on GitHub)" in found[1]["state_line"]
+    assert "reader: failing (the hub's newest read of the repository failed)" in found[3]["state_line"]
+    # a member gets the numbers alone
+    index(hub).outside[org] = {**totals, "unreadable": None, "pending": None}
+    member = tool.run("pr", "list", "--org", org)[1]
+    assert [one["repo"] for one in member["unread"]] == ["else/broken"]
+    assert {key: member[key] for key in totals} == totals
+    assert {link["number"]: link["status_error"] for link in member["links"]}[1] == "not_kept"
+
+
 def test_a_hub_without_the_route_and_answers_of_another_form(tool: Tool, hub: HubFake, account: User) -> None:
     org, _wg, task = place(tool, hub, account)
     device_link(hub, account, task, "Else/Where", 1)
@@ -167,8 +219,9 @@ def test_a_hub_without_the_route_and_answers_of_another_form(tool: Tool, hub: Hu
     index(hub).older_covered = True
     older = tool.run("pr", "list", "--org", org)[1]
     assert (older["links"][0]["status_error"], older["without_task"], older["unread"]) == ("not_kept", [], [])
+    assert (older["unreadable_total"], older["pending_total"]) == (None, None)
     index(hub).older_covered = False
-    whole = {"pulls": [row], "repos": [], "more": False, "next": None}
+    whole = {"pulls": [row], "repos": [], **NOTHING_OUTSIDE, "more": False, "next": None}
     path = ("GET", f"/v1/orgs/{org}/pulls/states")
     for wrong in (
         {**whole, "pulls": None},
@@ -176,6 +229,10 @@ def test_a_hub_without_the_route_and_answers_of_another_form(tool: Tool, hub: Hu
         {**whole, "pulls": [{"number": 1}]},
         {**whole, "repos": ["x"]},
         {**whole, "repos": [{"repo": "else/where", "reader": "busy", "read_error": None, "read_at": None}]},
+        {**whole, "unreadable_total": None},
+        {**whole, "pending_total": -1},
+        {**whole, "unreadable": "x"},
+        {**whole, "pending": [{"name": "else/new", "reason": "archived"}]},
         {**whole, "more": True},  # more without the next page would be a list cut in silence
     ):
         hub.hooks[path] = answering(wrong)

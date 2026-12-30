@@ -446,26 +446,35 @@ export function Empty() {
 
 /** How many repositories stand outside every figure because the hub cannot read them or they are archived; nothing
  *  without one. An admin of the organization, whom the hub tells their names, gets the way to the page that lists each
- *  with its reason (`to`); any other member reads the number alone. */
+ *  with its reason (`to`); any other member reads the number alone. A second sentence says how many the hub has not read
+ *  completely yet. */
 export function Unreadable({ counts, to }: { readonly counts: OpenCounts; readonly to?: string }) {
   const { t, locale } = useI18n();
-  if (counts.unreadableTotal === 0) return null;
   return (
-    <p className="text-sm text-yellow-800" data-testid="open-pulls.unreadable" data-total={counts.unreadableTotal}>
-      {t('repos.open.unreadable', { count: formatNumber(counts.unreadableTotal, locale) })}
-      {to !== undefined && counts.unreadable.length > 0 && (
-        <>
-          {' '}
-          <Link
-            to={to}
-            className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
-            data-testid="open-pulls.unreadable.link"
-          >
-            {t('repos.open.unreadable.link')}
-          </Link>
-        </>
+    <>
+      {counts.unreadableTotal > 0 && (
+        <p className="text-sm text-yellow-800" data-testid="open-pulls.unreadable" data-total={counts.unreadableTotal}>
+          {t('repos.open.unreadable', { count: formatNumber(counts.unreadableTotal, locale) })}
+          {to !== undefined && counts.unreadable.length > 0 && (
+            <>
+              {' '}
+              <Link
+                to={to}
+                className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
+                data-testid="open-pulls.unreadable.link"
+              >
+                {t('repos.open.unreadable.link')}
+              </Link>
+            </>
+          )}
+        </p>
       )}
-    </p>
+      {counts.pendingTotal > 0 && (
+        <p className="text-sm text-gray-600" data-testid="open-pulls.pending" data-total={counts.pendingTotal}>
+          {t('repos.open.pending', { count: formatNumber(counts.pendingTotal, locale) })}
+        </p>
+      )}
+    </>
   );
 }
 

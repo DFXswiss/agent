@@ -125,8 +125,8 @@ function unlisted(repo: Record<string, unknown> | null): string {
   if (typeof repo.read_error === 'string') return `${READ_ERROR}${repo.read_error}`;
   const reader = readerOf({ state: repo.reader });
   if (reader !== null) return `${NO_ROW}_${reader.state}`;
-  // a repository the hub never read has no row yet; in one it read, the pull request is not open
-  return repo.read_at === null ? NO_ROW : NOT_OPEN;
+  // one the hub never read, or whose newest read failed, may lack the row; in one it read, the pull request is not open
+  return repo.read_at === null || repo.reader === 'failing' ? NO_ROW : NOT_OPEN;
 }
 
 /** A row of the states in the view's form; one of a pull request the platform only shows names no head repository

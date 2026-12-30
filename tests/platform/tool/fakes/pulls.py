@@ -102,6 +102,9 @@ class Index:
     """Rows the caller ignores: the list leaves them out, the single read answers them (ADR-1035 amendment 1)."""
     covered: dict[str, list[Json]] = field(default_factory=dict)
     """The covered, non-core repositories per organization (`keep_covered`), as `repos` of the states route."""
+    outside: dict[str, Json] = field(default_factory=dict)
+    """What the states route says per organization of the repositories outside its rows (`unreadable_total`,
+    `unreadable`, `pending_total`, `pending`); absent: `NOTHING_OUTSIDE`."""
     covered_pulls: dict[tuple[str, str, int], Json] = field(default_factory=dict)
     """Their stored rows by `(org, owner/name in lower case, number)` (`covered_pull`)."""
     older_covered: bool = False
@@ -442,10 +445,15 @@ STATE_KEYS = frozenset(
 """The keys of a pull request of the states route (contracts/api/pulls-states.response.json)."""
 
 
+NOTHING_OUTSIDE: Json = {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
+"""The answer to a member of an organization whose every repository the hub reads."""
+
+
 def keep_covered(hub: HubFake, org: str, repo: str, *, reader: str = "ok", read_error: str | None = None) -> Json:
     """A covered repository of `org`: no core one, of a GitHub owner whose webhook reaches the hub."""
     entry: Json = {
         "repo": repo.lower(),
+        "display_only": True,
         "reader": reader,
         "read_error": read_error,
         "read_at": READ_AT,
@@ -471,7 +479,8 @@ def install_states(
     """`GET /v1/orgs/{org}/pulls/states?after=` for a member of the organization (`404 not_found` otherwise, and with
     `Index.older_covered`): `{pulls, repos, next, more}`, the open rows of the core and covered repositories,
     `Index.states_page` per page, each with the keys of `STATE_KEYS`, `display_only` true for a covered one; `repos` on
-    the first page alone (contracts/api/pulls-states.response.json)."""
+    the first page alone, as what `Index.outside` holds (null on every later one)
+    (contracts/api/pulls-states.response.json)."""
     found = index(hub)
     review = {"result": None, "on_head": False}
 
@@ -493,12 +502,20 @@ def install_states(
         page = rows[start : start + found.states_page]
         more = len(rows) > start + found.states_page
         repos = [
-            {"repo": r["repo"], "reader": r["reader"]["state"], "read_error": r["read_error"], "read_at": r["read_at"]}
+            {
+                "repo": r["repo"],
+                "display_only": False,
+                "reader": r["reader"]["state"],
+                "read_error": r["read_error"],
+                "read_at": r["read_at"],
+            }
             for r in found.core.get(org, [])
             if isinstance(r["reader"], dict)
         ]
         repos = [] if after is not None else [*repos, *found.covered.get(org, [])]
-        return 200, {"pulls": page, "repos": repos, "more": more, "next": page[-1]["id"] if more else None}
+        outside = found.outside.get(org, NOTHING_OUTSIDE) if after is None else dict.fromkeys(NOTHING_OUTSIDE)
+        following = page[-1]["id"] if more else None
+        return 200, {"pulls": page, "repos": repos, **outside, "more": more, "next": following}
 
     hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/states", states)
 

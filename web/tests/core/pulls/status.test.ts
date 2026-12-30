@@ -276,6 +276,7 @@ describe('readStatuses of a repository outside the core ones', () => {
           { repo: null },
           named('x/read'),
           named('x/unread', { read_at: null }),
+          named('x/failing', { reader: 'failing' }),
           named('x/refused', { read_error: 'not_installed' }),
           named('x/late', { reader: 'throttled' }),
           named('x/throttled', { reader: 'throttled' }),
@@ -285,7 +286,7 @@ describe('readStatuses of a repository outside the core ones', () => {
         ],
       ),
     );
-    const names = ['read', 'unread', 'refused', 'late', 'throttled', 'off', 'form', 'flag', 'nowhere'];
+    const names = ['read', 'unread', 'failing', 'refused', 'late', 'throttled', 'off', 'form', 'flag', 'nowhere'];
     const states = await readStatuses(
       w.context,
       target(w),
@@ -296,6 +297,7 @@ describe('readStatuses of a repository outside the core ones', () => {
     expect(Object.fromEntries(states)).toEqual({
       'x/read#1': 'not_open',
       'x/unread#1': 'no_row',
+      'x/failing#1': 'no_row',
       'x/refused#1': 'read_not_installed',
       'x/throttled#1': 'no_row_throttled',
       'x/off#1': 'no_row_not_configured',

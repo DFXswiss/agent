@@ -6676,12 +6676,15 @@
    "/properties/repos/maxItems": "setting"
   },
   "contracts/api/pulls-open-counts.response.json": {
+   "/properties/pending/anyOf/0/maxItems": "open",
    "/properties/repos/maxItems": "setting",
    "/properties/unreadable/anyOf/0/maxItems": "open"
   },
   "contracts/api/pulls-states.response.json": {
+   "/properties/pending/anyOf/0/maxItems": "open",
    "/properties/pulls/maxItems": "page",
-   "/properties/repos/maxItems": "open"
+   "/properties/repos/maxItems": "open",
+   "/properties/unreadable/anyOf/0/maxItems": "open"
   },
   "contracts/api/pulls-open-list.response.json": {
    "/properties/pulls/maxItems": "answer"

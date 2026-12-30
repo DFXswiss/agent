@@ -38,7 +38,9 @@ some of them.
 
 The repositories (`setting`) are those of the overview setting in its order, then every core repository it does not
 name, then every other repository of a GitHub owner with an active webhook into the hub (`agent_hub.pulls.covered`),
-each of these two kinds once it is reconciled and while the hub can read it (`unreadable` names the others). The pull
+each of these two kinds once it is reconciled and while the hub can read it. The others are in no figure and are said
+beside them (`outside`): `unreadable` the ones the hub cannot read, `pending` the covered ones it has not read
+completely yet. The pull
 requests of the last ones lie in tables of their own (`COVERED` beside `CORE`), because no rule of a core repository
 holds for them: their rows are `hub.covered_pull_shown`, their next step is always `not_core`
 (`agent_hub.coordinator.nextstore`), and everything above holds for both. There is one state of the repositories and one
@@ -515,8 +517,8 @@ REFUSED: LiteralString = (
 """The core repositories GitHub refuses to the hub that the setting does not name, each with the reason. One it names
 keeps its place there, without a count."""
 RECONCILED: LiteralString = "SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %s AND c.reconciled_at IS NOT NULL"
-"""The covered repositories of which the hub once read every open pull request. One before that is not on the page yet:
-as a repository without a current count it would make each total and each slot of the history incomplete meanwhile."""
+"""The covered repositories of which the hub once read every open pull request. One before that is in no figure: as a
+repository without a current count it would make each total incomplete meanwhile. `outside` names it as `pending`."""
 
 
 def _out(source: Source) -> LiteralString:
@@ -633,6 +635,25 @@ def unreadable(connection: Connection, org_id: UUID) -> list[tuple[str, str]]:
 
     refused = connection.execute(REFUSED, {"org": org_id}).fetchall()
     return sorted([*((name, reason) for name, reason in refused), *covered_repos.unreadable(connection, org_id)])
+
+
+OUTSIDE = ("unreadable_total", "unreadable", "pending_total", "pending")
+"""The fields of `outside`."""
+
+
+def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]:
+    """What an answer says of the repositories that are in none of its figures: how many the hub cannot read
+    (`unreadable`), how many covered ones it has not read completely yet (`covered.repos.pending`: the first read runs,
+    fails or waits for GitHub's budget), and with `names`, for an admin of the organization only (ADR-3765), each with
+    its reason; null for every other member."""
+    from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
+
+    found: dict[str, Any] = {}
+    parts = (("unreadable", unreadable(connection, org_id)), ("pending", covered_repos.pending(connection, org_id)))
+    for part, repos in parts:
+        found[f"{part}_total"] = len(repos)
+        found[part] = [{"name": name, "reason": reason} for name, reason in repos] if names else None
+    return found
 
 
 def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:

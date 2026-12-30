@@ -100,6 +100,7 @@
   "open.loading": "Die offenen Pull Requests werden gelesen…",
   "open.failed": "Die offenen Pull Requests konnten nicht gelesen werden: {reason}",
   "open.empty": "Für diese Übersicht ist noch kein Repository eingetragen, und kein GitHub-Inhaber mit aktivem Webhook bringt eines ein.",
+  "open.pending": "Repositories, die noch in keiner Zahl stehen, weil der Hub sie noch nicht vollständig gelesen hat: {count}.",
   "open.unreadable": "Repositories, die hier in keiner Zahl stehen, weil der Hub sie nicht lesen kann oder sie archiviert sind: {count}.",
   "open.unreadable.link": "Jedes mit seinem Grund anzeigen",
   "open.figure.total": "Offene Pull Requests",

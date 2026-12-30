@@ -3978,6 +3978,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A pull request of a repository neither read names fails with `not_kept`, one of a repository the hub cannot read with
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
+  One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads
   `not_kept` for its pull requests.
   Rows show open /

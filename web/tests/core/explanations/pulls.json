@@ -201,6 +201,7 @@
     "repos.open.repo.capped": "state",
     "repos.open.repo.none": "empty",
     "repos.open.repo.uncounted": "state",
+    "repos.open.pending": "state",
     "repos.open.unreadable": "state",
     "repos.open.workgroup": "label",
     "repos.read.error.alias_unmapped": "error",

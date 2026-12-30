@@ -17,8 +17,9 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   work out again. So a changed person, a crossed age or such a pull request makes no point wrong, and a later change
   never rewrites one. The person is a user; a row from before migration `20261229140500_pull_figures` may name one of
   the user's agents. The pull requests without a responsible task are `unattributed`. A row is `complete` when at that
-  moment the read of every repository of the setting is current (`shown.setting`), the condition of the page's count.
-  Else the job looks again until the last minutes of the slot (`LAST_TRY_SECONDS`) and keeps a partial row then.
+  moment the read of every repository it counts is current (`shown.setting`), the condition of the page's count.
+  Else the job looks again until the last minutes of the slot (`LAST_TRY_SECONDS`). Then a core repository without a
+  current read makes the row partial, and a covered one leaves the counted ones of this slot (`counted_of`).
 - `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
   slot up to the newest settled one as `complete`, `partial` or `missing`, and as the age filter shows it, which has no
   figures of an older snapshot (`absent`; `hub.core_pull_open_slot`), the points of a complete slot per scope
@@ -47,10 +48,11 @@ point is `absent`, and `age_since` names the first slot that holds them.
 
 The coverage: the repositories of a snapshot are those of the page at its time (`shown.setting`), so a repository of an
 owner with a webhook counts from its first reconciliation on, one the hub can no longer read or that is archived ends
-with that, and one whose read only failed for a while makes the slot partial as any other. No row is written again when
-they change. `coverage` of the stored window says how many repositories its line counts: one entry `{slot, repos}` at
-its begin and one at each slot whose snapshot counts another number (`_coverage`), so the chart can mark that a step
-of the line came with more or fewer repositories.
+with that, and a covered one whose read is not current at the end of the slot is not counted in that slot. A core
+repository without a current read makes the slot partial. No row is written again when they change. `coverage` of the
+stored window says how many repositories its line counts: one entry `{slot, repos}` at its begin and one at each slot
+whose snapshot counts another number (`_coverage`), so the chart can mark that a step of the line came with more or
+fewer repositories.
 """
 
 from __future__ import annotations
@@ -150,6 +152,16 @@ def _open(
         after = found[-1][0] if more else after
 
 
+def counted_of(setting: Sequence[shown.Listed]) -> list[shown.Listed]:
+    """The repositories a snapshot counts: those of the page without the covered ones whose read is not current. The
+    hub covers hundreds of them, so with each held to the rule of a core repository one failed read would take the
+    slot from all others; that it is not counted is what `repos` of the row, and so `coverage`, says. While no
+    repository at all has a current read nothing is left out, and the row holds no count."""
+    if not any(one.repo is not None and one.current for one in setting):
+        return list(setting)
+    return [one for one in setting if one.current or one.source is not shown.COVERED]
+
+
 def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Write the row of the organization's slot of `now` (module docstring) in the caller's transaction of REPEATABLE
     READ, which holds `lock`; False when the slot has its row already, the setting names no repository, or a later pass
@@ -164,10 +176,11 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     if not setting:
         return False
     fresh = [(one.repo, one.source) for one in setting if one.repo is not None and one.current]
-    uncounted = len(setting) - len(fresh)
+    if len(fresh) < len(setting) and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
+        return False  # a read may come back within the slot: a row without it only from its last passes
+    counted = counted_of(setting)
+    uncounted = len(counted) - len(fresh)
     complete = uncounted == 0
-    if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
-        return False  # a count may come back within the slot: a partial row only from its last passes
     # all open ones, then those older than each bound of `age.AGES`: of the whole setting and of each person
     every = [0] * (1 + len(age.AGES))
     people: dict[tuple[UUID, UUID], list[int]] = {}
@@ -190,7 +203,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
             org_id,
             slot,
             now,
-            [one.name for one in setting],
+            [one.name for one in counted],
             total if fresh else None,
             uncounted,
             complete,

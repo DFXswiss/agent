@@ -18,10 +18,12 @@ for the core repositories of its organization and keeps every pull request of th
   the hub's stored states (`GET /v1/orgs/{org}/pulls/states`, page by page), whose rows of covered repositories are
   `display_only`: they are shown, and no merge, CI or conflict path takes such a repository for a core one (those ask
   `Hub` alone). `ShownStates.without_task` names the open pull requests no task is recorded for, and
-  `ShownStates.unread` the repositories GitHub does not let the hub read. That route holds open pull requests alone, so
-  an ended one of a covered repository is `no_row` unless its link has an `outcome`. `not_kept` is left for a repository
-  that is neither; the hub names an unreadable covered one, with its `read_error`, to an admin of the organization
-  only, so for anybody else it is `not_kept` too.
+  `ShownStates.unread` the repositories the hub cannot read (GitHub refuses it, or the repository is archived), whose
+  newest read failed (the reader `failing`) or that it has not read completely yet (`READ_ERROR_WORDS`). That route
+  holds open pull requests alone, so an ended one of a covered repository is `no_row` unless its link has an
+  `outcome`. `not_kept` is left for a repository that is neither; the hub names a covered one it cannot read, or not
+  yet, to an admin of the organization only, so for anybody else it is `not_kept` too, and `ShownStates.totals` says
+  how many there are.
 - A read the hub cannot answer fully is loud, never an opaque error: `status_error` names it and `state_line` its reason
   - `not_kept` (the hub keeps no row behind `merge_state` for such a repository: `Hub` reads only the core
   repositories; of a closed task's link of any other repository its installation reaches it reads only whether the pull
@@ -59,12 +61,29 @@ PULL_STATES = "/v1/orgs/{org}/pulls/states"
 PULLS_PAGE = 1000
 """The most pull requests a page of `GET /v1/orgs/{org}/pulls` holds (`agent_hub.pulls.read.PULLS_MAX`)."""
 READERS = ("ok", "throttled", "not_configured")
+FAILING = "failing"
+"""The reader's state of a covered repository whose newest read failed for another reason than GitHub's rate limit."""
 READ_ERRORS = ("alias_unmapped", "not_installed", "forbidden")
+READ_FAILING = "read_failing"
+OUTSIDE = {
+    "unreadable": ("archived", "not_installed", "forbidden"),
+    "pending": ("not_read_yet", READ_FAILING, "budget_pause"),
+}
+"""The lists of the states route with the covered repositories outside its rows, each with its reasons."""
 STATES = ("open", "merged", "closed")
 MERGEABLE = (None, "clean", "conflict")
 MERGE_STATES = ("merged", "closed", "checking", "conflict", "clean")
 NOT_KEPT, NO_ROW = "not_kept", "no_row"
-STATUS_ERRORS = (NOT_KEPT, NO_ROW, *READ_ERRORS, "throttled", "not_configured")
+STATUS_ERRORS = (
+    NOT_KEPT,
+    NO_ROW,
+    *READ_ERRORS,
+    "archived",
+    *OUTSIDE["pending"],
+    "throttled",
+    "not_configured",
+    FAILING,
+)
 """The codes of `status_error` (module docstring)."""
 FRESH_NOTE = (
     "the hub reads GitHub itself: every webhook at once and every repository every 60 s (300 s while its budget runs"
@@ -76,10 +95,15 @@ READ_ERROR_WORDS = {
     "not_installed": "the hub's GitHub App is not installed on it",
     "forbidden": "GitHub refuses the hub's GitHub App",
     "alias_unmapped": "the hub cannot map its alias to a repository",
+    "archived": "it is archived on GitHub",
+    "not_read_yet": "the hub has not read it completely yet",
+    READ_FAILING: "the hub's newest read of it failed",
+    "budget_pause": "the hub waits for GitHub's rate limit before it reads it",
 }
 NOT_COVERED_LINE = (
     "state_source: hub, the hub keeps no state row of {name}: it is neither a core repository of this organization nor"
-    " one the hub reads through the webhook of its GitHub owner (one it cannot read is named to an admin only)"
+    " one the hub reads through the webhook of its GitHub owner (one it cannot read, or not yet, is named to an admin"
+    " only)"
 )
 """The `state_line` of `not_kept` where covered repositories are shown too (`ShownStates`)."""
 Repo = dict[str, Any]
@@ -90,7 +114,7 @@ def _text(value: object) -> bool:
     return value is None or isinstance(value, str)
 
 
-def _repo(item: object) -> tuple[str, Repo] | None:
+def _repo(item: object, readers: tuple[str, ...] = READERS) -> tuple[str, Repo] | None:
     """`(full name in lower case, Repo)` of a repository of the summary, None for one without a name (an alias the hub
     could not map names no pull request) or of another form."""
     if not isinstance(item, dict) or not isinstance(item.get("reader"), dict):
@@ -99,7 +123,7 @@ def _repo(item: object) -> tuple[str, Repo] | None:
     seconds = reader.get("reconcile_seconds")
     if (
         not isinstance(name, str)
-        or reader.get("state") not in READERS
+        or reader.get("state") not in readers
         or not _text(reader.get("reset_at"))
         or not (seconds is None or (isinstance(seconds, int) and not isinstance(seconds, bool)))
         or not (item.get("read_error") is None or item.get("read_error") in READ_ERRORS)
@@ -118,10 +142,34 @@ def _repo(item: object) -> tuple[str, Repo] | None:
 def _states_repo(item: object) -> tuple[str, Repo]:
     """`_repo` of a repository of the states route, which names the reader's state alone (`reset_at` and
     `reconcile_seconds` null); one of another form is `response_invalid`."""
-    pair = _repo({**item, "reader": {"state": item.get("reader")}}) if isinstance(item, dict) else None
+    named = {**item, "reader": {"state": item.get("reader")}} if isinstance(item, dict) else None
+    pair = _repo(named, (*READERS, FAILING))
     if pair is None:
         raise unverified("response_invalid")
     return pair
+
+
+def _outside_repos(page: dict[str, Any], part: str) -> dict[str, Repo]:
+    """The repositories of the list `part` of `OUTSIDE` of the first page, each with its reason as `read_error`; none
+    where the hub names them to an admin only (null)."""
+    named = page.get(part)
+    if named is None:
+        return {}
+    if not isinstance(named, list) or not all(
+        isinstance(item, dict) and isinstance(item.get("name"), str) and item.get("reason") in OUTSIDE[part]
+        for item in named
+    ):
+        raise unverified("response_invalid")
+    unread: Repo = {"reader": "ok", "reset_at": None, "reconcile_seconds": None, "read_at": None}
+    return {str(item["name"]).lower(): {**unread, "read_error": item["reason"]} for item in named}
+
+
+def _outside_total(page: dict[str, Any], part: str) -> int:
+    """How many repositories the list `part` of `OUTSIDE` holds, which the hub says to every member."""
+    total = page.get(f"{part}_total")
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+        raise unverified("response_invalid")
+    return total
 
 
 def valid_pull(value: object) -> bool:
@@ -165,6 +213,8 @@ def _reader_words(repo: Repo) -> str:
         return "reader: throttled" + ("" if repo["reset_at"] is None else f" until {repo['reset_at']}")
     if repo["reader"] == "not_configured":
         return "reader: not_configured (the hub has no GitHub App to read with)"
+    if repo["reader"] == FAILING:
+        return "reader: failing (the hub's newest read of the repository failed)"
     seconds = repo["reconcile_seconds"]
     return "reader: ok" if seconds is None else f"reader: ok (every {seconds} s)"
 
@@ -178,7 +228,8 @@ def state_line(name: str, number: int, repo: Repo | None, pull: dict[str, Any] |
         )
     words = f"state_source: hub, {_reader_words(repo)}"
     if repo["read_error"] is not None:
-        words += f", GitHub error: {repo['read_error']} ({READ_ERROR_WORDS[repo['read_error']]})"
+        kind = "GitHub error" if repo["read_error"] in READ_ERRORS else "not read"
+        words += f", {kind}: {repo['read_error']} ({READ_ERROR_WORDS[repo['read_error']]})"
     if pull is None:
         return f"{words}, the hub holds no row of {name}#{number} (no such pull request, or not read yet)"
     return f"{words}, read at {pull.get('read_at')}" + ("" if code is None else " (the hub's last read)")
@@ -290,6 +341,8 @@ class _States:
 
     repos: dict[str, Repo]
     pulls: dict[tuple[str, int], dict[str, Any]]
+    totals: dict[str, int]
+    """The numbers of `OUTSIDE` by the name of their field; empty from a hub without the route."""
 
 
 class ShownStates:
@@ -307,7 +360,7 @@ class ShownStates:
         it does not show the caller (`404 not_found` of the first page). A cut or malformed answer is
         `response_invalid`, never a shorter list."""
         if org not in self.read_states:
-            found = _States({}, {})
+            found = _States({}, {}, {})
             after: str | None = None
             while True:
                 query = "" if after is None else f"?{urlencode({'after': after})}"
@@ -320,7 +373,12 @@ class ShownStates:
                 repos, pulls = page.get("repos"), page.get("pulls")
                 if not isinstance(repos, list) or not isinstance(pulls, list) or not all(map(valid_pull, pulls)):
                     raise unverified("response_invalid")
-                found.repos.update(map(_states_repo, repos))  # the first page alone names them
+                if after is None:  # the first page alone names the repositories
+                    found.repos.update(map(_states_repo, repos))
+                    for part in OUTSIDE:
+                        found.totals[f"{part}_total"] = _outside_total(page, part)
+                        for name, repo in _outside_repos(page, part).items():
+                            found.repos.setdefault(name, repo)  # `repos` says more of one it names
                 found.pulls.update({(str(pull["repo"]).lower(), int(pull["number"])): pull for pull in pulls})
                 if page.get("more") is not True:
                     break
@@ -363,13 +421,25 @@ class ShownStates:
         ]
 
     def unread(self, org: str) -> list[dict[str, Any]]:
-        """The kept repositories GitHub does not let the hub read, each with the reason (`read_error`): their pull
-        requests may be missing or old. The hub names a covered one of them to an admin of the organization only."""
-        return [
-            {"repo": repo, "read_error": kept["read_error"], "read_at": kept["read_at"]}
+        """The repositories whose pull requests may be missing or old, each with the reason (`read_error`, one of
+        `READ_ERROR_WORDS`): the hub cannot read it, its newest read failed, or the hub has not read it completely
+        yet. The hub names a covered one it cannot read, or not yet, to an admin of the organization only; `totals`
+        counts them for everybody."""
+        reasons = {
+            repo: kept["read_error"] or (READ_FAILING if kept["reader"] == FAILING else None)
             for repo, kept in self.states(org).repos.items()
-            if kept["read_error"] is not None
+        }
+        return [
+            {"repo": repo, "read_error": reason, "read_at": self.states(org).repos[repo]["read_at"]}
+            for repo, reason in reasons.items()
+            if reason is not None
         ]
+
+    def totals(self, org: str) -> dict[str, int | None]:
+        """`unreadable_total`, the repositories the hub cannot read, and `pending_total`, the covered ones it has not
+        read completely yet, as the hub counts them for every member; null from a hub without the route."""
+        found = self.states(org).totals
+        return {f"{part}_total": found.get(f"{part}_total") for part in OUTSIDE}
 
     def _covered(self, org: str, repo: str, number: int) -> dict[str, Any]:
         """The state of a pull request outside the core repositories of the summary. A core row (`display_only` not

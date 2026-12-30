@@ -5,8 +5,8 @@ Checked here: every open pull request of such a repository, also one without a t
 a total is the number of the rows of both tables, and the pages run over both; a repository that becomes a core one
 counts once; the machine is never asked for one, and its row is worked out again only when it is due; the history counts
 such a repository from its time on, leaves every older snapshot as it is and says how many repositories the line counts;
-what the hub cannot read is outside the totals and named to an admin only; and the list of the core repositories,
-`/pulls/summary`, names the same ones as before."""
+what the hub cannot read or has not read completely yet is outside the totals and named to an admin only; and the list
+of the core repositories, `/pulls/summary`, names the same ones as before."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get, open_list, put
 
 Json = dict[str, Any]
+NOBODY = {"unreadable_total": 0, "pending_total": 0}
 NOT_CORE = {"kind": "idle", "step": "not_core", "unknown": None, "by": None, "since": None, "until": None}
 
 
@@ -325,9 +326,15 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
         {"name": "example-org/refused", "reason": "forbidden"},
         {"name": "example-org/secret", "reason": "forbidden"},
     ]
-    left = ("unreadable",)
+    left = ("unreadable", "pending")
     assert {k: v for k, v in member.items() if k not in left} == {k: v for k, v in admin.items() if k not in left}
     assert every_row(desk)[1] == 1
+    # the states route says the same of them, on its first page
+    for actor, counts in ((desk.scene.reader, member), (desk.scene.admin, admin)):
+        said = ask(desk, "states", actor)
+        assert {field: said[field] for field in shown.OUTSIDE} == {field: counts[field] for field in shown.OUTSIDE}
+        assert [row["repo"] for row in said["pulls"]].count("example-org/tool") == 1
+        assert not {"example-org/old", "example-org/closed"} & {row["repo"] for row in said["pulls"]}
     # a member reads the core repositories in the summary, too
     core = {"example-org/refused": "forbidden", "example-org/starting": None}
     found = {one["repo"]: one["read_error"] for one in ask(desk, "states")["repos"]}
@@ -339,6 +346,49 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
         "example-org/closed": "not_installed",
         "example-org/secret": "forbidden",
     }
+
+
+def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(
+    desk: Desk, seed: CoveredSeed
+) -> None:
+    """Its first complete read runs, fails or waits for GitHub's budget: it is in no figure, no list and no page, and
+    never silently so. Nobody but an admin gets the name, everybody the number."""
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    started: Json = {"reconciled_at": None}
+    failed = {**started, "read_failure": "unavailable"}
+    for name, values in (("new", started), ("broken", failed), ("held", {**started, "read_failure": "rate_limited"})):
+        seed.covered_pull(seed.covered(f"example-org/{name}", **values), 1)
+    count(desk)
+    reasons = [
+        {"name": "example-org/broken", "reason": "read_failing"},
+        {"name": "example-org/held", "reason": "budget_pause"},
+        {"name": "example-org/new", "reason": "not_read_yet"},
+    ]
+    for actor, expected in ((desk.scene.reader, None), (desk.scene.admin, reasons)):
+        for found in (get(desk, counts_path(desk), actor=actor), ask(desk, "states", actor)):
+            assert (found["pending_total"], found["pending"]) == (3, expected)
+            assert found["unreadable_total"] == 0
+            assert [one["repo"] for one in found["repos"]] == ["example-org/tool"]
+        assert names(ask(desk, "states", actor)["pulls"]) == [("example-org/tool", 1)]
+    found = get(desk, counts_path(desk))
+    assert (found["total"], found["uncounted"], every_row(desk)[1]) == (1, 0, 1)
+    # read completely, it counts, and nothing is pending any more
+    seed.run("UPDATE hub.covered_repo SET reconciled_at = %(at)s, read_failure = NULL", {"at": seed.now})
+    count(desk)
+    found = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (found["total"], found["pending_total"], found["pending"]) == (4, 0, [])
+
+
+def test_a_failed_read_of_a_covered_repository_is_said_by_its_reader(desk: Desk, seed: CoveredSeed) -> None:
+    for name, failure in (("fine", None), ("broken", "invalid_answer"), ("held", "rate_limited")):
+        seed.covered_pull(seed.covered(f"example-org/{name}", read_failure=failure), 1)
+    answer = ask(desk, "states")
+    assert {one["repo"]: (one["reader"], one["read_error"], one["display_only"]) for one in answer["repos"]} == {
+        "example-org/fine": ("ok", None, True),
+        "example-org/broken": ("failing", None, True),
+        "example-org/held": ("throttled", None, True),
+    }
+    assert len(answer["pulls"]) == 3  # each row as the hub last read it
 
 
 def test_the_core_repositories_stay_the_ones_of_the_summary(desk: Desk, seed: CoveredSeed) -> None:
@@ -366,6 +416,14 @@ def next_slot(desk: Desk, seed: CoveredSeed) -> None:
     """The hub's clock into the next slot, every repository read there."""
     target = history.slot_of(desk.hub.clock()) + history.SLOT + timedelta(seconds=5)
     desk.hub.clock.advance((target - desk.hub.clock()).total_seconds())
+    for table in ("core_repo", "covered_repo"):
+        seed.run(f"UPDATE hub.{table} SET read_at = %(at)s", {"at": desk.hub.clock()})
+
+
+def last_minutes(desk: Desk, seed: CoveredSeed) -> None:
+    """The hub's clock into the last minutes of the next slot, every repository read there."""
+    next_slot(desk, seed)
+    desk.hub.clock.advance(history.SLOT_SECONDS - history.LAST_TRY_SECONDS + 60)
     for table in ("core_repo", "covered_repo"):
         seed.run(f"UPDATE hub.{table} SET read_at = %(at)s", {"at": desk.hub.clock()})
 
@@ -409,7 +467,11 @@ def test_the_history_counts_a_repository_from_its_time_on_and_marks_it(desk: Des
     assert kept(desk)[:2] == old
 
 
-def test_a_failed_read_leaves_a_gap_and_a_lost_repository_a_mark(desk: Desk, seed: CoveredSeed) -> None:
+def test_a_covered_repository_without_a_current_read_leaves_a_slot_and_a_lost_one_every_later_one(
+    desk: Desk, seed: CoveredSeed
+) -> None:
+    """One failed read among hundreds of repositories takes no slot from the others: the slot counts them, and its
+    coverage says so."""
     core = seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now)
     seed.pull(core, 1)
     tool = seed.covered("example-org/tool")
@@ -425,7 +487,35 @@ def test_a_failed_read_leaves_a_gap_and_a_lost_repository_a_mark(desk: Desk, see
     next_slot(desk, seed)
     seed.run("UPDATE hub.covered_repo SET read_failure = NULL, state = 'not_installed' WHERE id = %(id)s", {"id": tool})
     assert pass_of(desk) == 1
-    assert drawn(desk) == ([(2, "complete"), (None, "partial"), (1, "complete")], [(0, 2), (2, 1)])
+    assert drawn(desk) == ([(2, "complete"), (1, "complete"), (1, "complete")], [(0, 2), (1, 1)])
+    [first, second, _third] = desk.fleet.rows(
+        "SELECT repos, uncounted FROM hub.core_pull_open_snapshot ORDER BY slot",
+    )
+    assert (list(first[0]), first[1]) == (["example-org/core", "example-org/tool"], 0)
+    assert (list(second[0]), second[1]) == (["example-org/core"], 0)
+
+
+@pytest.mark.parametrize("covered", [False, True])
+def test_a_core_repository_without_a_current_read_leaves_a_gap_as_before(
+    desk: Desk, seed: CoveredSeed, covered: bool
+) -> None:
+    seed.pull(seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now), 1)
+    seed.repo("example-org/other", read_at=seed.now, reconciled_at=seed.now, read_failure="unavailable")
+    if covered:
+        seed.covered_pull(seed.covered("example-org/tool", read_failure="unavailable"), 1)
+    put(desk, ["example-org/core", "example-org/other"])
+    last_minutes(desk, seed)
+    assert pass_of(desk) == 1
+    [row] = desk.fleet.rows("SELECT total, uncounted, complete FROM hub.core_pull_open_snapshot")
+    assert tuple(row) == (1, 1, False)
+
+
+def test_no_current_read_at_all_is_no_count_of_zero(desk: Desk, seed: CoveredSeed) -> None:
+    seed.covered_pull(seed.covered("example-org/tool", read_failure="unavailable"), 1)
+    last_minutes(desk, seed)
+    assert pass_of(desk) == 1
+    [row] = desk.fleet.rows("SELECT total, uncounted, complete FROM hub.core_pull_open_snapshot")
+    assert tuple(row) == (None, 1, False)
 
 
 # -------------------------------------------------------------------------------------------------------- the states
@@ -445,19 +535,21 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     # only a core repository's pull request is one the platform works on
     works = {repo for repo, _number in names([row for row in whole["pulls"] if not row["display_only"]])}
     assert works == {"example-org/core", "example-org/other"}
-    assert [(one["repo"], one["reader"], one["read_error"]) for one in whole["repos"]] == [
-        ("example-org/core", "not_configured", None),
-        ("example-org/extra", "not_configured", None),
-        ("example-org/other", "not_configured", None),
-        ("example-org/tool", "ok", None),
-        ("second-org/zoo", "ok", None),
+    assert [(one["repo"], one["reader"], one["read_error"], one["display_only"]) for one in whole["repos"]] == [
+        ("example-org/core", "not_configured", None, False),
+        ("example-org/extra", "not_configured", None, True),
+        ("example-org/other", "not_configured", None, False),
+        ("example-org/tool", "ok", None, True),
+        ("second-org/zoo", "ok", None, True),
     ]
+    assert {field: whole[field] for field in shown.OUTSIDE} == {**NOBODY, "unreadable": None, "pending": None}
     monkeypatch.setattr(states, "STATES_MAX", 3)
     rows: list[Json] = []
     after: str | None = None
     while True:
         page = ask(desk, "states", None, 200, **({} if after is None else {"after": after}))
         assert page["repos"] == (whole["repos"] if after is None else [])
+        assert page["unreadable_total"] == page["pending_total"] == (0 if after is None else None)
         assert len(page["pulls"]) <= 3
         rows += page["pulls"]
         # the last one of a page ends before the next page is asked for: its place stays
@@ -470,7 +562,9 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
 
 
 def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: CoveredSeed) -> None:
-    assert ask(desk, "states") == {"pulls": [], "repos": [], "next": None, "more": False}
+    nothing = {"pulls": [], "repos": [], "next": None, "more": False, **NOBODY}
+    assert ask(desk, "states") == {**nothing, "unreadable": None, "pending": None}
+    assert ask(desk, "states", desk.scene.admin) == {**nothing, "unreadable": [], "pending": []}
     refused = {"error": "request_invalid", "detail": {"pointers": ["/after"]}}
     for after in (seed.id(), "x"):
         assert ask(desk, "states", status=400, after=after) == refused

@@ -39,7 +39,8 @@ The repositories of both reads are more than the setting's (`shown.setting`): af
 repositories it does not name and then every other repository of a GitHub owner with an active webhook into the hub.
 `MAX_REPOS` bounds the setting an admin saves, not the answers. Those the hub cannot count at all - archived,
 or closed to its App - are in no total: `unreadable_total` says how many they are and `unreadable` names each
-with its reason, to an admin of the organization only (ADR-3765); every other member gets null there.
+with its reason, to an admin of the organization only (ADR-3765); every other member gets null there. The same holds
+for `pending_total` and `pending`, the covered ones the hub has not read completely yet (`shown.outside`).
 
 The scope (`scope`, `shown.Scope`): both reads, the full list and the history take an optional `wg` and `person`. A pull
 request belongs to the workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person -
@@ -231,7 +232,7 @@ def counts(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) for the pull requests of `scope`, with
     `older` (one of `age.AGES`) only those older than it; with `limit` only the first repositories of the page beside
-    `repos_total`, the figures still over all of them; with `names` also the names of the unreadable repositories."""
+    `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them."""
     counted = shown.counted(connection, org_id)
     figures = shown.read_figures(connection, org_id, scope, older or shown.ALL) if counted.known else {}
     repos = [
@@ -242,7 +243,6 @@ def counts(
         for repo in counted.repos
     ]
     split = {kind: _split(figures, kind) for kind in (shown.ALL, *shown.KINDS)} if counted.known else None
-    unreadable = shown.unreadable(connection, org_id)
     return {
         "repos": repos if limit is None else repos[:limit],
         **({} if limit is None else {"repos_total": counted.size}),
@@ -250,8 +250,7 @@ def counts(
         "uncounted": counted.uncounted,
         "figures": split,
         "counted_at": time_of(counted.counted_at),
-        "unreadable_total": len(unreadable),
-        "unreadable": [{"name": name, "reason": reason} for name, reason in unreadable] if names else None,
+        **shown.outside(connection, org_id, names),
     }
 
 

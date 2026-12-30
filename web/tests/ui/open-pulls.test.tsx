@@ -491,6 +491,25 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3);
   });
 
+  it('says how many repositories the hub has not read completely yet, beside the ones it cannot read', async () => {
+    const t = await taskWorld();
+    let more: Record<string, unknown> = { unreadable_total: 1, unreadable: null, pending_total: 3, pending: null };
+    serveCounts(t, () => ({ ...COUNTS, ...more }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('open-pulls.pending')).toHaveTextContent(
+      'Repositories in no figure yet, because the hub has not read them completely: 3.',
+    );
+    expect(screen.getByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '1');
+    // it stands alone as well, and a hub from before the field says nothing
+    more = { unreadable_total: 0, unreadable: null, pending_total: 2, pending: null };
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(screen.queryByTestId('open-pulls.unreadable')).toBeNull());
+    expect(screen.getByTestId('open-pulls.pending')).toHaveAttribute('data-total', '2');
+    more = {};
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(screen.queryByTestId('open-pulls.pending')).toBeNull());
+  });
+
   it('shows the organization and the repository apart for mixed owners, keeping the full identifier', async () => {
     const t = await taskWorld();
     const mixed = {
@@ -837,6 +856,7 @@ describe('the core reads of the overview', () => {
       { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: ['a/b'] },
       { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 1, reason: 'archived' }] },
       { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 'a/b' }] },
+      { repos: [], total: null, uncounted: 0, pending_total: -1 },
     ];
     for (const answer of answers) {
       t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => answer);
@@ -844,7 +864,11 @@ describe('the core reads of the overview', () => {
     }
     // a hub from before these fields names none
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ repos: [], total: null, uncounted: 0 }));
-    expect(await loadOpenCounts(t.context, t.org)).toMatchObject({ unreadableTotal: 0, unreadable: [] });
+    expect(await loadOpenCounts(t.context, t.org)).toMatchObject({
+      unreadableTotal: 0,
+      unreadable: [],
+      pendingTotal: 0,
+    });
     for (const answer of [null, { repos: [1], set_at: null }, { repos: [], set_at: 1 }, { set_at: null }]) {
       t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => answer);
       await expect(loadOverviewSetting(t.context, t.org)).rejects.toThrow('response_invalid');
