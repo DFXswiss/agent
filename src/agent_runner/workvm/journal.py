@@ -16,6 +16,9 @@ A session whose rights profile does not allow the type or right a tool stands fo
 tools, `browser.open` for the browser tools that open and read a page, the right `browser.input` for those that act in
 a page; ADR-094 section 3, ADR-912) gets the tool error `forbidden` with the profile's sentence before anything starts.
 
+`workvm_sync` with direction `from_run` uses no machine: the kept result files of a test run come from this device
+(`workvm.runfiles`, ADR-4574).
+
 A move of the task (ADR-631, `sessions.moving`): while a cut decision has closed the task's gate, while the session
 leaves with a released or cut main session, or while the session or its main session was released or cut here and is
 stored `stopping` (its mark, which a restart of the daemon keeps, `moving.session_moving`), a call gets the tool error
@@ -63,13 +66,16 @@ from agent_runner.sessions.journal import JournalRecordInvalid
 from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_moving, watch
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
+from agent_runner.workvm import runfiles
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.manager import GUEST_MARGIN, GUEST_MAX, NOT_ENABLED, CallFailed, WorkVms
-from agent_runner.workvm.service import browsers_for, workvms_for
+from agent_runner.workvm.resultfiles import Kept
+from agent_runner.workvm.service import browsers_for, runs_of, workvms_for
 
 KIND = "workvm.call"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _JOB_RE = re.compile(r"^j-[0-9a-f]{12}$")
+_RUN_RE = re.compile(r"^tr-[0-9a-f]{12}$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _CWD_RE = re.compile(r"^/[^\x00-\x1f\x7f]*$")
 _REL_RE = re.compile(r"^[^/\x00-\x1f\x7f][^\x00-\x1f\x7f]*$")
@@ -221,8 +227,9 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
     "workvm_sync": (
         {
             "target": _machine,
-            "direction": lambda v: v in ("to_vm", "from_vm"),
+            "direction": lambda v: v in ("to_vm", "from_vm", "from_run"),
             "path": _rel_path,
+            "run_id": lambda v: isinstance(v, str) and _RUN_RE.fullmatch(v) is not None,
         },
         frozenset({"direction"}),
     ),
@@ -373,10 +380,18 @@ class Calls:
     """The background answering of work VM and browser calls of one daemon; without `WorkVms` (no work VMs on this
     device) every call is answered `unavailable` at once."""
 
-    def __init__(self, workvms: WorkVms | None, browsers: Browsers | None = None, macs: Macs | None = None) -> None:
+    def __init__(
+        self,
+        workvms: WorkVms | None,
+        browsers: Browsers | None = None,
+        macs: Macs | None = None,
+        files: Callable[[], Kept | None] | None = None,
+    ) -> None:
         self.workvms = workvms
         self.browsers = browsers
         self.macs = macs
+        self.files = files
+        """The kept result files of the device's test runs, asked for at a call that names a run (`runfiles`)."""
         self.answered: dict[str, None] = {}
         self.running: dict[str, int] = {}
         self.tasks: set[asyncio.Task[Any]] = set()
@@ -540,7 +555,8 @@ class Calls:
             elif crowded:
                 answer = _error("unavailable", "Too many work VM calls of this session run at once. Try again.")
             else:
-                on_mac = machine(tool, arguments) == "mac"
+                # the files of a test run lie on this device: no machine is asked, whatever `target` says
+                on_mac = machine(tool, arguments) == "mac" and not runfiles.asked(tool, arguments)
                 rest = (
                     dict(arguments)
                     if tool in BROWSER_RULES
@@ -566,6 +582,12 @@ class Calls:
                 if self.browsers is None:
                     return _error("unavailable", NOT_ENABLED)
                 return {"status": "ok", "result": await self.browsers.call(env, session, tool, arguments)}
+            if runfiles.asked(tool, arguments):
+                files = None if self.files is None else self.files()
+                if files is None:
+                    return _error("unavailable", NOT_ENABLED)
+                result = await runfiles.bring(self.workvms.deps, files, env, session, arguments)
+                return {"status": "ok", "result": result}
             return {"status": "ok", "result": await self.workvms.call(env, session, tool, arguments)}
         except CallFailed as failed:
             return _error(failed.error, failed.message)
@@ -607,7 +629,9 @@ def calls_for(context: Any) -> Calls:
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, Calls):
         return found
-    calls = Calls(workvms_for(context), browsers_for(context), macs_for(context))
+    workvms = workvms_for(context)
+    files = None if workvms is None else lambda: runs_of(context, workvms).files
+    calls = Calls(workvms, browsers_for(context), macs_for(context), files)
     setattr(context, ATTRIBUTE, calls)
     return calls
 

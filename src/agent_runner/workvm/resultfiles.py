@@ -31,6 +31,9 @@ its time.
 `FOLDER`: `<run>/<path>` for every file and `runs.json` for every named run, also one that is not here (`present`
 false). So a run on another device gets them on the path of the workspace itself. The folder is the platform's: what the
 workspace holds there is left out, so an old copy never passes for a result.
+
+**Into the workspace** (`pack_below`, ADR-4574). `workvm_sync` `from_run` (`workvm.runfiles`) brings the files below one
+folder back to the paths they had in the run.
 """
 
 from __future__ import annotations
@@ -366,6 +369,42 @@ def merge(export: Path, runs: Sequence[tuple[str, Path | None]], out: Path) -> l
     pieces.append(sync.piece(f"{FOLDER}/{RUNS_FILE}", runs_file, mode=mode))
     sync.write_export(out, pieces, skipped=workspace.skipped, excluded=workspace.excluded)
     return given
+
+
+# -- into the workspace ----------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Below:
+    """What a run kept below one folder (`pack_below`)."""
+
+    count: int
+    missing: list[str]
+    """What is missing below the folder, or a missing folder that holds it."""
+    reason: str | None
+    is_file: bool
+    """The path is itself a kept file and no folder."""
+
+    def answer(self) -> dict[str, Any]:
+        """The fields of the tool's answer: the first missing paths (`_bounded`) and the count of all."""
+        return {"missing": _bounded(self.missing), "missing_count": len(self.missing)}
+
+
+def pack_below(archive: Path, root: str, out: Path) -> Below:
+    """Write the files an archive holds below the folder `root`, relative to it, as a pack (`sync.write_pack`) to `out`;
+    nothing is written when there is none. `RunnerError` for an archive that breaks the form. File work."""
+    run = read(archive)
+    held, at = sync.scan_export(archive)
+    head = f"{FILES}{root}/"
+    pieces = [
+        sync.Piece(path.removeprefix(head), entry, archive, at[path])
+        for path, entry in held.manifest.items()
+        if path.startswith(head)
+    ]
+    if pieces:
+        sync.write_pack(out, pieces)
+    missing = [str(path) for path in run["missing"] if _covers(root, str(path)) or _covers(str(path), root)]
+    return Below(len(pieces), missing, run["reason"], FILES + root in held.manifest)
 
 
 # -- kept on the device ----------------------------------------------------------------------------------------------

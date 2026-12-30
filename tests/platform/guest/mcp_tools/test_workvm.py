@@ -137,6 +137,7 @@ def test_every_work_vm_tool_is_registered_with_a_description() -> None:
     assert "workvm.request" in tools["workvm_exec"].description
     assert "workvm_output" in tools["workvm_exec"].description
     assert "from_vm" in tools["workvm_sync"].description
+    assert "from_run" in tools["workvm_sync"].description  # the kept files of a test run (ADR-4574)
     assert "automatically" in tools["workvm_exec"].description
     assert "The command is not logged" in tools["workvm_exec"].description  # ADR-3022
     assert "the output itself reaches only you" in tools["workvm_exec"].description  # never stored (2026-12-12)
@@ -175,6 +176,7 @@ def test_job_tools_wait_for_wait_seconds_plus_the_margin(
         ("workvm_kill", {"job_id": JOB_ID, "signal": "KILL"}),
         ("workvm_status", {}),
         ("workvm_sync", {"direction": "from_vm", "path": "out"}),
+        ("workvm_sync", {"direction": "from_run", "run_id": "tr-0123456789ab", "path": "out"}),
         ("workvm_browse", {"url": "https://example.com/", "action": "screenshot"}),
     ],
 )
