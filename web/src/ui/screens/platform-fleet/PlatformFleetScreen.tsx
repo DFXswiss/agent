@@ -2377,7 +2377,6 @@ export function PlatformFleetVmsScreen() {
       searchLabel={t('platform-fleet.vms.search')}
       text={text}
       filters={filters}
-      filteredByHub
       items={items}
       getKey={vmKey}
       Row={VmRow}

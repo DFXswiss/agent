@@ -33,6 +33,9 @@ if TYPE_CHECKING:
 
 HANDED = ""
 """The link of a check taken up again that the area had handed to the hub (`Check.url`)."""
+QUEUED = "hub:"
+"""What the `order` of a check of the hub's own queue begins with (`agent_runner.ci.hub_checks`), before the placement:
+its area takes up these alone, and the area of the checks other controllers placed here none of them."""
 SCALARS = ("placement", "order", "nonce", "cancel", "ready_ms", "started", "workvm_id")
 """The fields of a check that its record holds as they are."""
 END = ("state", "reason", "exit_code", "duration_ms", "output_bytes", "summary", "log", "tail", "job_id")

@@ -18,8 +18,8 @@ import psycopg
 import pytest
 
 from agent_runner.admission import CI
-from agent_runner.ci import placed
-from agent_runner.ci.area import Area
+from agent_runner.ci import keep, placed
+from agent_runner.ci.area import Area, Spec, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.workvm import checkkeep, lifetime, records, runkeep
 from agent_runner.workvm.jobs import ShellResult
@@ -1004,6 +1004,28 @@ def test_a_placed_check_whose_task_fails_in_a_runner_that_goes_on_is_reported(
     assert any(line.startswith("runner.ci check_failed") for line in world.logs)
 
 
+def test_a_check_of_the_hub_s_own_queue_goes_on_and_is_taken_up_by_its_own_area_alone(world: World) -> None:
+    world.browser.codeload[URL] = head_archive()
+    asked = request()
+    world.scripts[PASSING] = (b"collected 3 items\n", "running", None)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, None)
+        owner = owner_of(asked["owner"])
+        old.placed_check(owner, "k", Spec("checks", PASSING, ".", 1, 600), URL, None, order=keep.QUEUED + "p1")
+        await _until(lambda: any(command == "wait" for _vm, command in world.shell_calls))
+        new = await _next(world, old)  # as this device's controller: it takes none up
+        assert new.checks == {}
+        assert await new.take_up(placed=True) == []
+        [found] = await new.take_up(queued=True)
+        assert found.order == keep.QUEUED + "p1"
+        _ends(world)
+        return await _ended(new, found.check_id)
+
+    assert world.run(body)["state"] == "passed"
+    assert len(world.started) == 1
+
+
 Step = Callable[[Area, placed.TargetState], Awaitable[Any]]
 
 
@@ -1029,6 +1051,7 @@ def test_the_target_of_a_placed_check_goes_on_with_it(world: World, listed: bool
         await checkkeep.spare(new.workvms, new.keep)
         await new.workvms.reconcile()
         assert await new.take_up() == []  # none of this device's controller
+        assert await new.take_up(queued=True) == []  # nor of the hub's own queue
         found = await new.take_up(placed=True)
         assert [check.order for check in found] == ["p1"]
         state = placed.TargetState(area=new, keys=_keys, resumed={"p1": found[0]})

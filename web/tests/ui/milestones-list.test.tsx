@@ -327,7 +327,9 @@ describe('every milestone', () => {
     const state = screen.getAllByTestId('calm.filter.select').find((select) => select.dataset.key === 'state')!;
     expect(state).toHaveValue('at_risk');
     fireEvent.change(state, { target: { value: 'overdue' } });
-    expect(await screen.findByText('No entry matches this selection.')).toBeInTheDocument();
+    expect(await screen.findByTestId('milestones.all.empty')).toHaveTextContent('No entry matches this selection.');
+    // a screen reader hears it as well
+    expect(screen.getByTestId('milestones.all.changed')).toHaveTextContent('No entry matches this selection.');
     expect(lastList(t)).toBe(`${listPath(t)}?state=open&status=overdue&wg=${t.wg}&limit=50`);
   });
 
@@ -403,6 +405,8 @@ describe('every milestone', () => {
     open(t, `/o/${t.org}/milestones/all?task=${TASK}`);
     expect(await screen.findByTestId('milestones.all.empty')).toBeInTheDocument();
     expect(lastList(t)).toBe(`${listPath(t)}?state=open&task=${TASK}&limit=50`);
+    // the task narrows the list outside the shell: no number of its rows
+    expect(screen.queryByTestId('milestones.all.count')).toBeNull();
     expect(screen.getByTestId('milestones.all.task')).toHaveTextContent('Only the milestones of one task.');
     expect(screen.getByTestId('milestones.all.task.reset')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
   });

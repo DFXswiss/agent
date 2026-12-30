@@ -328,6 +328,8 @@ function GroupedRows({
         listId={listId}
         items={entries}
         loaded={items.length}
+        // the rows of the filters: the hub names no number of them (KONZEPT E-101)
+        uncounted
         getKey={entryKey}
         newest="start"
         page={PAGE_SIZE}
@@ -774,6 +776,7 @@ export function TaskBoard({
         listId={listId}
         items={rows}
         loaded={items.length}
+        uncounted
         getKey={taskKey}
         Row={TaskItem}
         same={sameTaskItem}

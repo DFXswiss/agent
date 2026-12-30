@@ -818,9 +818,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_default_answer": (
             "entity",
-            "at most heads.ANSWERS_MAX (4,000) per listed core repository at every commit: GitHub's answer per head of"
-            " its default branch a merge owner's proof rests on; every read and every push that adds one removes all"
-            " beyond (ADR-695)",
+            "at most heads.ANSWERS_MAX (4,000) per listed core repository after every trim, plus the rows of the"
+            " transactions open beside it (one read's heads.FOUND_MAX, 1,005, and one per push): GitHub's answer per"
+            " head of its default branch a merge owner's proof rests on; every read and every push that adds one"
+            " removes all beyond, the next trim also those (ADR-695)",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
@@ -1574,6 +1575,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
             " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_controller": (
+            "latest",
+            "one row: when a device's CI controller last asked for its starts (20261230133000_hub_ci_controller)",
+        ),
+        "ci_head": (
+            "record",
+            "one per pull request head the hub checks and definition (20261230133000_hub_ci_controller);"
+            " metadata only, ended, never deleted (KONZEPT E-66)",
+        ),
+        "ci_check": (
+            "record",
+            "one per run of a check of such a head (20261230133000_hub_ci_controller): the command of the"
+            " base branch and metadata, never code of the head; ended, never deleted (KONZEPT E-66)",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

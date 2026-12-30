@@ -945,17 +945,21 @@ class Area:
             found.kept = False
             await self.keep.forget(found.owner.task_id, found.check_id, runkeep.CHECK)
 
-    async def take_up(self, *, placed: bool = False) -> list[Check]:
+    async def take_up(self, *, placed: bool = False, queued: bool = False) -> list[Check]:
         """The checks the runner before this one kept, under their IDs and keys (module docstring, **A restart of the
-        runner**): those of this device's controller, or with `placed` those the hub placed here. Called once, before
-        the area answers anything. A record that cannot be read, that names another check or task than its file, or that
-        shares its VM or its placement with one taken up already is forgotten: its check is `not_found`."""
+        runner**): those of this device's controller, with `placed` those of other controllers the hub placed here, or
+        with `queued` those of the hub's own queue. Called once, before the area answers anything. A record that cannot
+        be read, that names another check or task than its file, or that shares its VM or its placement with one taken up
+        already is forgotten: its check is `not_found`."""
+        wanted = (placed, queued)
         taken: list[Check] = []
         held: set[str] = set()
         for task_id, check_id in [] if self.keep is None else await self.keep.checks():
             assert self.keep is not None
             kept = await self.keep.get(runkeep.CHECK, task_id, check_id)
-            if kept is not None and (kept.get("order") is not None) != placed:
+            order = None if kept is None else kept.get("order")
+            own = str(order).startswith(ci_keep.QUEUED)
+            if kept is not None and (order is not None and not own, own) != wanted:
                 continue
             try:
                 if kept is None:
@@ -963,10 +967,10 @@ class Area:
                 found = ci_keep.check_of(kept, self.spool, self.workvms.deps.now(), self.clock())
                 if (found.owner.task_id, found.check_id) != (task_id, check_id):
                     raise ValueError("name")
-                own = {it for it in (found.workvm_id, found.placement, found.order) if it is not None}
-                if held & own:
+                holds = {it for it in (found.workvm_id, found.placement, found.order) if it is not None}
+                if held & holds:
                     raise ValueError("duplicate")
-                held |= own
+                held |= holds
             except (KeyError, TypeError, ValueError, LinkRefused) as error:
                 self.log(f"runner.ci check_unreadable check_id={check_id} error={type(error).__name__}")
                 await self.keep.forget(task_id, check_id, runkeep.CHECK)

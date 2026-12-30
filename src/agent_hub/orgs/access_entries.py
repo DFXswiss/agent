@@ -13,10 +13,11 @@ first. Both are the places of the kind forwards or backwards, which every admin 
 and agents, and the order of the sessions. There is no order by a last use or an end: these times are withheld of other
 members, and an order would tell of them.
 
-Cursor: a place in the list and, for another order than the kind's own, the name of that order; nothing else, since the
-answer must identify no credential and withholds the times. The places of every kind count from the oldest entry, so one
-that is new between two pages moves no other. When one goes away meanwhile, the places behind it move up: the next page
-may then repeat an entry of the newest first, and miss one of the oldest first, whose list is then read again.
+Cursor: a place in the list and, for another order than the kind's own, the names of the kind and of that order, so it
+is refused for any other; nothing else, since the answer must identify no credential and withholds the times. The cursor
+of a kind's own order is the one of before `sort`: a place alone. The places of every kind count from the oldest entry,
+so one that is new between two pages moves no other. When one goes away meanwhile, the places behind it move up: the
+next page may then repeat an entry of the newest first, and miss one of the oldest first, whose list is then read again.
 
 Every read is bounded by the credentials of the one account and served by the indexes on `user_id`.
 """
@@ -130,8 +131,13 @@ def order_of(sort: str | None, kind: str) -> str:
     return views.order(sort if sort is not None else _OWN_ORDER[kind])
 
 
+def _mark(kind: str, sort: str) -> str:
+    """What a cursor of `kind` in another order than its own names beside its place."""
+    return f"{kind} {sort}"
+
+
 def _cursor(place: int, kind: str, sort: str) -> str:
-    return ordered.cursor((place,) if sort == _OWN_ORDER[kind] else (place, sort))
+    return ordered.cursor((place,) if sort == _OWN_ORDER[kind] else (place, _mark(kind, sort)))
 
 
 def place_of(before: str | None, kind: str, sort: str) -> int | None:
@@ -139,7 +145,7 @@ def place_of(before: str | None, kind: str, sort: str) -> int | None:
     if before is None:
         return None
     place, *named = ordered.parsed(before, (int,) if sort == _OWN_ORDER[kind] else (int, str))
-    if not 0 < int(place) < 2**53 or named not in ([], [sort]):
+    if not 0 < int(place) < 2**53 or named not in ([], [_mark(kind, sort)]):
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return int(place)
 

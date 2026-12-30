@@ -898,9 +898,9 @@ describe('the lists', () => {
     expect(screen.queryByRole('button', { name: /more/i })).toBeNull();
     toEnd();
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
-    // the whole list is there: it names its number itself, and the page does not say it a second time
-    expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
-    expect(screen.getByTestId('github-owner.entries.count')).toHaveAttribute('data-count', '2');
+    // under a filter the number stays the hub's: the browser counts no rows of its own (E-101)
+    expect(screen.getByTestId('github-owner.entries.total')).toHaveAttribute('data-total', '2');
+    expect(screen.queryByTestId('github-owner.entries.count')).toBeNull();
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
   });
 
@@ -1217,7 +1217,7 @@ describe('the lists', () => {
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('time lies in the future');
   });
 
-  it('keeps the filters for a repository the hub does not know, and names the number of filtered rows alone', async () => {
+  it('keeps the filters for a repository the hub does not know, and takes the number of the filtered rows from the hub', async () => {
     const t = await world();
     t.client.on(rows(t), (_body, target) => {
       if (target.includes('repo=gone')) throw new HubError('not_found', 404);
@@ -1229,7 +1229,12 @@ describe('the lists', () => {
     expect(filter).toHaveValue('gone');
     fireEvent.change(filter, { target: { value: '' } });
     expect(await screen.findByTestId('github-owner.entry')).toBeInTheDocument();
-    expect(screen.getByTestId('github-owner.entries.count')).toHaveTextContent(/^1 entry$/);
+    expect(screen.getByTestId('github-owner.entries.total')).toHaveTextContent(/^1 entry on develop$/);
+    expect(screen.queryByTestId('github-owner.entries.count')).toBeNull();
+    // without a filter the list names its number itself, and the page does not say it a second time
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getByTestId('github-owner.entries.count')).toHaveTextContent(/^1 entry$/));
+    expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
   });
 
   it('names the repositories whose list is absent or not up to date', async () => {

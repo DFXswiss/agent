@@ -1,5 +1,5 @@
-// A list of linked pull requests as the hub orders, filters and counts it (`core/pulls/queries.ts`), for the previews of
-// the one page "Pull Requests" and their list pages (ADR-1516 section 12). The first page is read when the list is shown,
+// A list of linked pull requests as the hub orders, filters and counts it (`core/pulls/queries.ts`), for its list pages
+// and for the figures of the page "Pull Requests" (ADR-1516 sections 12 and 15). The first page is read when the list is shown,
 // the further ones by the list page while scrolling (`more`); after a link, an unlink or a change of a link's person as
 // many pages are read again as the list holds, so a reader further down keeps the place.
 import { useCallback, useEffect, useMemo } from 'react';

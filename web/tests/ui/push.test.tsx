@@ -249,6 +249,8 @@ describe('settings section "Push notifications"', () => {
     const items = await screen.findAllByTestId('push.devices.item');
     expect(items.map((item) => item.getAttribute('data-id'))).toEqual(newest);
     expect(screen.getAllByTestId('push.devices.own')).toHaveLength(1);
+    // with nothing to say there is no introduction, whose place would stay as a gap above the list
+    expect(screen.queryByTestId('push.all.intro')).toBeNull();
     expect(screen.getByTestId('push.all.back')).toHaveAttribute('href', '/settings/preferences');
     const ids = () => screen.getAllByTestId('push.devices.item').map((item) => item.getAttribute('data-id'));
     const order = screen.getByTestId('push.all.sort');

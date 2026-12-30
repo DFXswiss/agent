@@ -18,11 +18,12 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
   check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4463)
   come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
-  before it never takes one and then holds its checks. The other starts the hub refused before ADR-4463 come in a
-  sixth one (`poll_only`) of the same form and in no other list: those of pull requests outside the core repositories,
-  whose workgroup the controller compares with the one that bears the head's run, and those an admin gave in a workgroup
-  they hold no grant in (`by_admin`); a rerun among them says so (`rerun`). A controller that does not know the list
-  never takes one: it would read GitHub for it (KONZEPT E-93).
+  before it never takes one and then holds its checks; each names when the hub took it (`created_at`).
+  The other starts the hub refused before ADR-4463 come in a sixth one (`poll_only`) of the same form and in no other
+  list: those of pull requests outside the core repositories, whose workgroup the controller compares with the one that
+  bears the head's run (`outside`, whoever gave them), and those an admin gave for a core repository in a workgroup they
+  hold no grant in (`by_admin`); a rerun among them says so (`rerun`). A controller that does not know the list never
+  takes one: it would read GitHub for it (KONZEPT E-93).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` with one of `REASONS`; the hub ends an
   open start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -72,8 +73,9 @@ STARTS_MAX = 20
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
 `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
-quotes and the comma) = 1110 bytes of values, 36 more for the workgroup of a start that names it, plus about 100 bytes
-of keys and punctuation, so 20 starts are at most 25000 bytes and the envelope
+quotes and the comma) = 1110 bytes of values, 36 more for the workgroup of a start that names it, 24 for the time of one
+past the review rule, plus about 100 bytes of keys and punctuation, so 20 starts are at most 26000 bytes and the
+envelope
 (`{"starts":[...],"id":...,"ok":true}`) adds less than 100 - well within the line. A start that does not fit these
 bounds is dropped (`_start`), and starts beyond `STARTS_MAX` wait for a later read."""
 REPO_MAX = 140
@@ -83,6 +85,8 @@ NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 """A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`), at most `NAME_MAX` long."""
 NAME_MAX = 40
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+"""The time the hub took a start, as its API writes every time."""
 
 
 class Hub(Protocol):
@@ -135,6 +139,20 @@ def _of_wg(found: object) -> list[dict[str, Any]]:
     return [start for start in (_scoped(item) for item in items) if start is not None]
 
 
+def _past(found: object) -> list[dict[str, Any]]:
+    """The starts of the list `past_review` that fit (`_scoped`), each with the time the hub took it (`created_at`, None
+    from a hub that does not say one): the controller compares it with when the pull request last left its head
+    (`Controller._stands`); none for an answer without the list."""
+    kept: list[dict[str, Any]] = []
+    for item in found if isinstance(found, list) else []:
+        start = _scoped(item)
+        if start is not None:
+            created = item.get("created_at")
+            fits = isinstance(created, str) and CREATED_AT.fullmatch(created) is not None
+            kept.append({**start, "created_at": created if fits else None})
+    return kept
+
+
 def _reruns(found: object) -> list[dict[str, Any]]:
     """The reruns of one list of the hub's answer that fit (`_scoped`) and name their checks; none for an answer
     without the list."""
@@ -143,12 +161,15 @@ def _reruns(found: object) -> list[dict[str, Any]]:
 
 def _polled(found: object) -> list[dict[str, Any]]:
     """The starts of the list `poll_only` that fit (`_scoped`), each with whether it is a rerun, which names its checks,
-    and whether an admin gave it without a grant; none for an answer without the list."""
+    whether an admin gave it without a grant, and whether its pull request is outside the core repositories (None from a
+    hub that does not say so: then the controller compares the workgroup); none for an answer without the list."""
     kept: list[dict[str, Any]] = []
     for item in found if isinstance(found, list) else []:
         start = _scoped(item)
         if start is not None and (start["checks"] or item.get("rerun") is not True):
-            kept.append({**start, "rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True})
+            outside = item.get("outside")
+            marks = {"rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True}
+            kept.append({**start, **marks, "outside": outside if isinstance(outside, bool) else None})
     return kept
 
 
@@ -211,7 +232,7 @@ class HubStarts:
         self.reruns = _reruns(answer.get("reruns"))[:left]
         self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
         left -= len(self.reruns) + len(self.session_reruns)
-        self.past_review = _of_wg(answer.get("past_review"))[:left]
+        self.past_review = _past(answer.get("past_review"))[:left]
         self.poll_only = _polled(answer.get("poll_only"))[: left - len(self.past_review)]
         return starts
 
