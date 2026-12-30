@@ -37,10 +37,6 @@ FULL = (
     runner_ws.DEVICE_FLOW,
     runner_ws.OAUTH_APP,
     runner_ws.OPERATOR_GITHUB,
-    runner_ws.CI_CHECKS,
-    runner_ws.CENTRAL_BUILD,
-    runner_ws.PLACED_CHECK,
-    runner_ws.MEASURING,
     runner_ws.PROGRAM_LOGIN,
     *runner_ws.RELAY_FEATURES,
     *runner_ws.CENTRAL_FEATURES,
@@ -48,16 +44,17 @@ FULL = (
     "central.builds",
     "central.builds.socket",
 )
-"""The largest valid announcement of a runner of this release: a central executor with every GitHub way, a CI area, the
-relay, both attested programs and the second program's login. The tests count it and name no figure of their own, so a
-further feature needs a change here only when it sorts into `LAST` or the bound has no room for it."""
+"""The largest valid announcement of a runner of this release: a central executor with every GitHub way, the
+relay, both attested programs and the second program's login, on a host with work VMs. The tests count it and name no
+figure of their own, so a further feature needs a change here only when it sorts into `LAST` or the bound has no room
+for it."""
 
 
 def test_every_token_of_a_fully_configured_runner_fits() -> None:
     """None of the tokens of the largest announcement is cut off by the bound, and the bound has room left."""
     assert len(set(FULL)) == len(FULL) < features.MAX_FEATURES
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))
-    assert {features.CI_CHECKS, features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE} <= set(FULL)
+    assert {features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE} <= set(FULL)
     assert {features.REVIEW_ENDED, features.RELEASE_REVIEW, features.PROGRAM_RECORDS} <= set(FULL)
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.CHILD_REFUSAL in FULL  # ADR-4487

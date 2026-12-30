@@ -22,6 +22,16 @@ export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring',
 /** Free memory of every device while nobody chose another share, as in the agent tool. */
 export const FREE_PERCENT = 30;
 export const FREE_PERCENT_MAX = 90;
+/** How many of the runs' VMs run at the same time, and with how many cores: by the hub's name of each bound the value it
+ *  begins with, as the hub sets it by itself, and the largest one it takes. */
+export const BOUNDS = {
+  device_vms: { first: 2, max: 4 },
+  device_cores: { first: 4, max: 6 },
+  total_vms: { first: 8, max: 32 },
+  total_cores: { first: 24, max: 64 },
+} as const;
+export type Bound = keyof typeof BOUNDS;
+export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
 
 /** A repository by its name, or by its alias while the hub knows no more; one of both is there. */
 export interface Measured {
@@ -62,6 +72,7 @@ export interface NightPage {
 export interface Setting {
   readonly taskId: string;
   readonly freePercent: number;
+  readonly bounds: Readonly<Record<Bound, number>>;
 }
 
 export interface RunPage {
@@ -138,7 +149,7 @@ function run(value: unknown): Run {
 
 function setting(value: unknown): Setting {
   const found = record(value);
-  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent) };
+  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
 }
 
 /** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
@@ -227,10 +238,10 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** Names the task the runs' VMs belong to and the share of each device's VM memory they leave free. */
+/** Names the task the runs' VMs belong to, the share of each device's VM memory they leave free and their bounds. */
 export async function saveSetting(context: TasksContext, org: string, chosen: Setting): Promise<void> {
   await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`, {
-    body: { task_id: chosen.taskId, free_percent: chosen.freePercent },
+    body: { task_id: chosen.taskId, free_percent: chosen.freePercent, ...chosen.bounds },
   });
 }
 

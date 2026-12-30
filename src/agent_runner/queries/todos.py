@@ -3,9 +3,9 @@ task").
 
 The hub answers the clear facts of the to-dos and, in `review_texts`, the verdicts that hold the words of its review
 to-dos; the words stay sealed. This device fetches each event once (`GET /v1/device/pull?cursor=<workgroup>:0
-&kinds=<kind>&ref=<ref>&limit=`, a key probe at the hub), verifies it like a pulled one (`refetch.verified`) and opens
-it with the workgroup key; which event holds the words, and what a to-do without readable ones shows, is
-`agent_runner.queries.todo_words`.
+&kinds=<kind>&ref=<ref>&limit=`, a key probe at the hub, page by page to the newest one), verifies it like a pulled one
+(`refetch.verified`) and opens it with the workgroup key; which event holds the words, and what a to-do without readable
+ones shows, is `agent_runner.queries.todo_words`.
 
 A session reads its own workgroup only, and with a profile that reads only its own task (`own`) that task only: the
 words of another one are `unreadable`, and their event is not fetched. A hub that cannot be reached, or answers out of
@@ -29,7 +29,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 EVENTS = 20
-"""The events of one `ref` a read asks for; a to-do has one."""
+"""The events of one `ref` a page of the read asks for; a to-do has one."""
 PAGE_BYTES = 60_000
 """The most a page of to-dos with their words holds, so a session's program shows it whole."""
 
@@ -39,9 +39,18 @@ async def _events(context: Any, org_id: str, place: todo_words.Place) -> list[pr
     sync = runtime(context)
     if sync is None:
         raise HUB_UNAVAILABLE
-    query = f"cursor={place.wg_id}:0&kinds={place.kind}&ref={place.ref}&limit={EVENTS}"
+    query = f"&kinds={place.kind}&ref={place.ref}&limit={EVENTS}"
+    items: list[Any] = []
+    after, more = 0, True
     try:
-        items, _more = parse_page(await sync.client.request("GET", f"{TARGET}?{query}"))
+        while more:
+            answer = await sync.client.request("GET", f"{TARGET}?cursor={place.wg_id}:{after}{query}")
+            found_items, more = parse_page(answer)
+            reached = max((item.scope_seq for item in found_items), default=after)
+            if more and reached <= after:
+                raise ResponseInvalid("more")
+            items += found_items
+            after = reached
     except (HubRefusal, HubTransportError, ResponseInvalid) as failed:
         context.log.write(f"runner.queries todo_failed ref={place.ref} error={type(failed).__name__}\n")
         context.log.flush()

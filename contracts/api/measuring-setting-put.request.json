@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-setting-put.request.json",
   "title": "PUT /v1/orgs/{org}/measuring-setting request",
-  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the task of the organization the VMs of its measuring runs belong to and are billed to, and the percentage of every device's VM memory they leave free for other work",
+  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the task of the organization the VMs of its measuring runs belong to and are billed to, the percentage of every device's VM memory they leave free for other work, and the most VMs and cores that run at the same time, on one device and in all; a bound that is absent keeps its value, or gets the default of a first setting",
   "type": "object",
   "properties": {
     "task_id": {
@@ -12,6 +12,26 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 90
+    },
+    "device_vms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "device_cores": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "total_vms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "total_cores": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
     }
   },
   "required": [

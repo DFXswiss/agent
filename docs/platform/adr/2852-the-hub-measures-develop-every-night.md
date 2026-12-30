@@ -5,6 +5,7 @@ It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-h
 Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start, the entries of repositories and the page are there.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-07 on, a member reads only the runs of repositories they reach, and an admin of the organization all of them (point 11).
+Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), the hub resolves a conflict of its open pull request itself (point 15), it builds the facts its light checks start on (point 17), and an entry can name the fewest cores of some test runs (point 10).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -62,12 +63,28 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.
 10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
     A repository is entered once its develop says how it is measured (`.agent/measuring.json`), so that no run starts that cannot end.
+    The VM of a test run has the cores of the row's last run, but never fewer than the entry names for the repository (`least_cores`) or for the runs whose name begins with a text (`least_cores_of`).
+    A row may come from a run on GitHub, where 4 cores have 16 GB, while a VM of 4 cores has 8 GiB: without the least a run that needs more memory would fail there every night and its row would never be renewed (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)).
 11. An administrator of the organization starts a run for one repository or for all, and stops one; every member reads the runs.
     A run whose results are entered cannot be stopped any more: the hub writes its pull request outside of any transaction, and a stop in between would leave one without its run.
     A start writes only the run and answers at once, and a job of the hub plans the VMs.
 12. The VMs belong to a fixed task the administrator names, as the scheduled runs have one (D-12 of [16-ci-runners.md](../spec/16-ci-runners.md)), and run on the platform's runner devices that serve its workgroup.
     People come first: a share of every device's VM memory the administrator sets stays free.
-    A VM that takes the whole memory of its device goes only to a device without any VM, at most one at a time.
+    A VM that takes the whole memory of its device goes only to a device without any VM.
+    A run never takes the capacity of the CI: the setting also bounds how many measuring VMs are placed at the same time and how many cores they have together (`agent_hub.measuring.settings.Bounds`).
+    One device holds at most 2 of them with 4 cores, a third of the cores of the smallest device class, whichever organization they belong to; an organization has at most 8 with 24 cores in all, as many cores as two such devices have.
+    These defaults hold for every setting that names no other bound; an administrator can set others, for one device at most 4 VMs and 6 cores, half of that class, and in all at most 32 VMs and 64 cores.
+    The bounds count every kind of measuring VM, and they are the same by day and by night: a run the night did not finish goes on as slowly as before.
+    A VM with more cores than one device may give is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most two devices of the platform at a time, and counted in full in all.
+    A second one is placed only while a further online device that serves the workgroup and takes CI checks and test runs hosts no such VM.
+    The same holds for every VM of the largest size of its device's class, which leaves nothing of the device to others, and at most one of these runs at a time: a run never takes the only device of the CI whole.
+    One with more cores than the organization may have in all goes only while it has no other VM.
+    A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
+    CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
+    A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
+    A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
+    A run always ends: a VM that measures and still waits 20 hours after the start of its run stays not finished, whatever else goes on, and one that enters the results after 24 hours.
+    The job keeps the reason, `no_room` or `too_late`, and the pull request names it beside each row that was not finished.
     A placement holds the task and session it was made for; when the task changes before the device starts the VM, the VM is placed again.
 13. A device only hosts a VM: the hub chooses it, names the commit and the rows, and judges every end (E-76).
     The order carries no command; the repository describes at the commit how a row is measured and entered.
@@ -79,15 +96,23 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
     The hub keeps the ID of its commit before the branch moves there, so a repeated pass takes up only a commit the hub wrote and never one that looks like it.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
+    When GitHub reports the open pull request in conflict, because somebody renewed one of its rows on develop, the hub writes its commit anew on the newest develop, where develop's row stays (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): else nobody could merge it before the next night.
+    It does so for 72 hours after the run, at most every ten minutes, and only while its own commit is the head, never onto a commit of somebody else.
+    It keeps the ID of that commit before the branch moves too: when a pass breaks off in between, the head is the commit the kept one follows, and a later pass takes it up.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
     It knows the pull request by its own row of the finished run alone: repository, number and head.
     No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
+    The hub builds the facts the dispatch decides on for every pull request a measuring run wrote (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): before, only a task, a review, a merge request or a release made them due, so no check ever started.
+    A start that has not left the hub two minutes after it became possible is an error the hub logs and records as `light_not_started` (`agent_hub.prflow.start`), as for a head with a clean Review 1: before, nothing said that it was missing.
     That holds for checks that are workflows on GitHub.
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
 18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+    It stays only while its row holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
+    After that the script enters the VM's value (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): merging the pull request has to be enough, and no run and no person renewed a kept row, so it would have turned develop and the release red for good.
+    The value of production is not lost: `production-values.csv` keeps it, and the check of the response times names it.
 19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.
     Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
     The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.
@@ -99,10 +124,32 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 
 - A night adds one row per test run and endpoint of every repository, about 1,900 at the five repositories of today; no row is deleted (E-66).
 - A run whose results cannot be entered fails, although its results are kept.
+- A run of many VMs takes hours, and longer while CI checks wait.
+  The figures below come from the lists of four of the five repositories on 2026-12-30: per row its newest duration and cores with its entries, the cores rounded up to a size of VM and half an hour for a row without a duration, as the hub plans them; the VMs then start longest first under the default bounds.
+  The set-up of a VM stands in no list, so 5 minutes for each are an assumption, and devices without room or with waiting checks are left out.
+
+  | Lists | VMs | Core hours | VMs with more than 4 cores | These one after the other |
+  |---|---|---|---|---|
+  | this repository | 278 | 84.1 | 71 | 5.2 h |
+  | all four | 413 | 132.3 | 139 | 10.3 h |
+
+  | Devices with a VM of more than 4 cores | This repository | with set-up | All four | with set-up |
+  |---|---|---|---|---|
+  | 1 | 5.2 h | 11.1 h | 10.3 h | 21.8 h |
+  | 2 | 3.9 h | 9.0 h | 6.6 h | 15.0 h |
+  | 3 | 3.6 h | 8.5 h | 5.7 h | 13.4 h |
+
+  With one such device the four alone would reach the last limit and leave no time for the fifth repository, so there are two; a third one would save little and take one more device.
+- The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
+  The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
+- With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
+  A repeated VM waits again, so this holds for it as well.
 
 ## Alternatives considered
 
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
+- **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.
+- **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

@@ -39,7 +39,9 @@ may have been sent, and a run that never comes is the planner's `ci_recover`. On
 `stale` was not carried out; one that surely never left the hub is planned again, and so is, a few times, one GitHub
 refused for its rate limit before it accepted any request of it (`dispatch`, "A lost start is planned again"). Once
 every attempt was lost, the question `ci_lost` follows on the kept facts too (`plan.record_dispatch`), also for a head
-without a record.
+without a record. The pull request with the results of a measuring run has no record: its time runs from the end of the
+run or the last move of its head (`_MEASURED`). Before, a start of it that never came was reported nowhere
+(DFXswiss/wallet-api#398, 2026-12-30).
 """
 
 from __future__ import annotations
@@ -69,12 +71,12 @@ BLOCKED: dict[tuple[UUID, int, str], datetime] = {}
 (`forget`). It lives in this process: after a restart the time runs from the hub's rows alone."""
 _COLUMNS = slice(13, 13 + review_columns.COUNT)
 """The review columns in a row of `facts._FACTS_RECORDED`."""
-_STARTED = (
+_MOMENT = (
     "SELECT GREATEST(x.at, s.planned_at, (SELECT max(c.at) FROM hub.core_pull_change c WHERE c.repo_id = x.repo_id"
     " AND c.number = x.number AND c.kind = 'reopened')), COALESCE(s.sent, false),"
     " (SELECT (f.facts ->> 'fork')::boolean FROM hub.core_pull_facts f WHERE f.repo_id = x.repo_id"
     " AND f.number = x.number)"
-    " FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id CROSS JOIN LATERAL ("
+    " {since} CROSS JOIN LATERAL ("
     "SELECT max(i.recorded_at) FILTER (WHERE i.kind = 'ci_dispatch') AS planned_at, bool_or("
     "EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
@@ -82,12 +84,28 @@ _STARTED = (
     " FROM hub.core_pull_intent i WHERE i.repo_id = x.repo_id AND i.number = x.number AND i.head_sha = x.head_sha"
     " AND i.kind IN ('ci_dispatch', 'ci_recover') AND (i.detail ->> 'records') = 'true'"
     " AND COALESCE(i.detail ->> 'cycle', '0') = %s) s"
-    " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s AND x.run = 1 AND v.result = 'no_defect'"
-    " AND " + DECIDING
+    " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
 )
-"""When a start of the head with a clean Review 1 record became possible by the hub's rows, whether the hub carried one
-out in the open cycle, and whether the pull request is a fork's (module docstring): at most one record, the review of
-the head or the one carried over to it (`records.lists.DECIDING`), each part by its key."""
+"""When a start of a head became possible by the hub's rows, whether the hub carried one out in the open cycle, and
+whether the pull request is a fork's (module docstring). `since` is the FROM clause of the head and of the time `at` it
+runs from."""
+_STARTED = (
+    _MOMENT.format(since="FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id")
+    + " AND x.run = 1 AND v.result = 'no_defect' AND "
+    + DECIDING
+)
+"""`_MOMENT` of the clean Review 1 record of the head: at most one, the review of the head or the one carried over to it
+(`records.lists.DECIDING`), each part by its key."""
+_MEASURED = _MOMENT.format(
+    since="FROM (SELECT p.repo_id, p.number, p.head_sha, GREATEST("
+    "(SELECT max(m.ended_at) FROM hub.measuring_run m WHERE m.repo_id = p.repo_id AND m.number = p.number"
+    " AND m.commit_sha = p.head_sha),"
+    " (SELECT max(h.at) FROM hub.core_pull_change h WHERE h.repo_id = p.repo_id AND h.number = p.number"
+    " AND h.kind = 'head')) AS at FROM hub.core_pull p) x"
+)
+"""`_MOMENT` of a pull request with the results of a measuring run, which has no record (`measured`): from the end of
+the run, or from the last move of the head, since the hub writes a newer commit into it when it conflicts. By the
+indexes `measuring_run_pull` and `core_pull_change_head`."""
 
 
 def _light(row: Any, found: Mapping[str, Any], pull: Pull) -> LightState:
@@ -191,14 +209,14 @@ def _belongs(pull: Pull, chain: routes.Chain, found: Assessment | None) -> bool:
 
 
 def overdue(connection: Any, pull: Pull, chain: routes.Chain, found: Assessment | None, now: datetime) -> Intent | None:
-    """The question of a head whose clean Review 1 record brought no start in time (module docstring); None where no
-    start belongs (`_belongs`), which is kept in `BLOCKED`, and for a fork's head."""
+    """The question of a head whose clean Review 1 record, or whose measuring run, brought no start in time (module
+    docstring); None where no start belongs (`_belongs`), which is kept in `BLOCKED`, and for a fork's head."""
     view = pull.view
     head = (pull.repo_id, view.number, view.head_sha)
     if not _belongs(pull, chain, found):
         BLOCKED[head] = now
         return None
-    row = connection.execute(_STARTED, (str(view.cycle), *head)).fetchone()
+    row = connection.execute(_MEASURED if pull.measured else _STARTED, (str(view.cycle), *head)).fetchone()
     if row is None or row[1] or row[2] is True:
         return None
     possible = max(row[0], BLOCKED.get(head, row[0]))

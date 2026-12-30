@@ -111,6 +111,11 @@ class Repository:
         found = self._ask("commit", "GET", f"git/commits/{commit}")
         return bool(found["tree"]["sha"] == tree and [parent["sha"] for parent in found["parents"]][-1:] == [base])
 
+    def follows(self, commit: str, head: str) -> bool:
+        """Whether the commit the hub wrote is the one it made to follow this head of the branch (`_commit`)."""
+        found = self._ask("commit", "GET", f"git/commits/{commit}")
+        return [parent["sha"] for parent in found["parents"]][:-1] == [head]
+
     def _list(self, path: str, ref: str) -> tuple[str, bool]:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
         names them in one request."""

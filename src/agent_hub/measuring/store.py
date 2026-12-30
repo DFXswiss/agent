@@ -32,6 +32,15 @@ LOCK = 2852
 """The key space of the lock of a repository's starts (`start`)."""
 SMALL_CORES = 2
 """The cores of the VM that enters the results: it runs no test."""
+_LEFT = (
+    "left_devices = CASE WHEN started_at IS NULL THEN left_devices ELSE array_prepend(device_id, left_devices) END,"
+    " left_placements = CASE WHEN started_at IS NULL THEN left_placements"
+    " ELSE array_prepend(attempts, left_placements) END,"
+    " left_starts = CASE WHEN started_at IS NULL THEN left_starts ELSE array_prepend(started_at, left_starts) END"
+)
+"""What an update sets when the hub gives up a VM its device started and may still run: it stays counted until the
+device has ended it (`agent_hub.measuring.place`). It joins those the job gave up before, the newest first: the first
+may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
 
 
 @dataclass(frozen=True)
@@ -179,7 +188,7 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
     if run[2] == rules.PUBLISHING:
         raise Publishing
     ended = connection.execute(
-        "UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s"
+        f"UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s, {_LEFT}"
         " WHERE run_id = %s AND ended_at IS NULL RETURNING device_id",
         (rules.UNFINISHED, now, run_id),
     ).fetchall()
@@ -274,12 +283,23 @@ def finished(
     return True
 
 
-def lost(connection: Connection, placement: Placement, reason: str, now: datetime, rows: Sequence[Report] = ()) -> bool:
+def lost(
+    connection: Connection,
+    placement: Placement,
+    reason: str,
+    now: datetime,
+    rows: Sequence[Report] = (),
+    *,
+    left: bool = False,
+) -> bool:
     """The platform lost the VM of a job, after it finished `rows`: the job is done when every row has its report, else
-    it waits for its one repetition or ends `unfinished` (`rules.after_loss`). False as for `finished`."""
+    it waits for its one repetition or ends `unfinished` (`rules.after_loss`). False as for `finished`. `left` when the
+    hub gives the VM up without a word of its device, which may still run it (`_LEFT`)."""
     held = _held(connection, placement)
     if held is None or held.claim is None:
         return False
+    if left:
+        connection.execute(f"UPDATE hub.measuring_job SET {_LEFT} WHERE id = %s", (placement.job_id,))
     _keep(connection, placement.job_id, rows, now)
     _lose(connection, placement, held.losses, reason, now)
     return True
@@ -311,13 +331,28 @@ def watched(connection: Connection) -> list[Placed]:
 
 
 def give_up(connection: Connection, now: datetime) -> int:
-    """End the jobs no device had room for within `rules.NO_ROOM`; their number. A job another transaction holds is
-    left to the next pass."""
+    """End the waiting jobs whose run is past its last limit (`rules.MEASURED_WITHIN`, `rules.ENTERED_WITHIN`), and
+    those that waited `rules.NO_ROOM` without a VM of their organization started meanwhile; their number. A placement
+    nobody started, or a device refused, is no such VM. A job another transaction holds is left to the next pass."""
+    late = "r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END"
     done = connection.execute(
-        "UPDATE hub.measuring_job SET state = %s, reason = 'no_room', ended_at = %s"
-        " WHERE id IN (SELECT id FROM hub.measuring_job WHERE state = 'waiting' AND waits_since <= %s"
-        " FOR UPDATE SKIP LOCKED)",
-        (rules.UNFINISHED, now, now - rules.NO_ROOM),
+        f"WITH given_up AS (SELECT j.id, CASE WHEN {late} THEN %(too_late)s ELSE %(no_device)s END AS reason"
+        " FROM hub.measuring_job j JOIN hub.measuring_run r ON r.id = j.run_id"
+        f" WHERE j.state = 'waiting' AND ({late} OR (j.waits_since <= %(since)s AND NOT EXISTS"
+        " (SELECT FROM hub.measuring_job p WHERE p.org_id = j.org_id AND p.started_at > %(since)s)))"
+        " FOR UPDATE OF j SKIP LOCKED)"
+        " UPDATE hub.measuring_job j SET state = %(state)s, reason = g.reason, ended_at = %(now)s"
+        " FROM given_up g WHERE j.id = g.id",
+        {
+            "enter": rules.ENTER,
+            "entered": now - rules.ENTERED_WITHIN,
+            "measured": now - rules.MEASURED_WITHIN,
+            "too_late": rules.TOO_LATE,
+            "no_device": rules.NO_DEVICE,
+            "since": now - rules.NO_ROOM,
+            "state": rules.UNFINISHED,
+            "now": now,
+        },
     )
     return done.rowcount
 
@@ -352,6 +387,14 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
         (rules.DONE, commit_sha, number, now, run_id),
     )
     return done.rowcount == 1
+
+
+def refreshed(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+    """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
+    it the pull request stays the hub's own (`agent_hub.prflow.measured`)."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'done'", (commit_sha, run_id)
+    )
 
 
 def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime) -> bool:

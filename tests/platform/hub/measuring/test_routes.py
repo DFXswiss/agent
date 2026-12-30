@@ -241,9 +241,13 @@ def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -
     assert desk.fleet.rows("SELECT cores, seconds FROM hub.measuring_job") == [(1, 0.0)]
 
 
-def setting(desk: Desk, task: str, free: int = 40, status: int = 200, actor: Any = None) -> Json:
+BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24}
+"""The bounds of a setting nobody gave other ones."""
+
+
+def setting(desk: Desk, task: str, free: int = 40, status: int = 200, actor: Any = None, **bounds: int) -> Json:
     path = f"/v1/orgs/{desk.scene.org}/measuring-setting"
-    body = {"task_id": task, "free_percent": free}
+    body = {"task_id": task, "free_percent": free, **bounds}
     extensions = NOT_CONTRACT if status == 400 else {}
     answer = (actor or desk.scene.admin).browser.put(path, json=body, extensions=extensions)
     assert answer.status_code == status, answer.text
@@ -256,7 +260,7 @@ def test_no_run_starts_without_a_task_for_its_vms(desk: Desk, seed: Seed) -> Non
     assert {run["reason"] for run in start(desk, None)["runs"]} == {"no_task"}
     assert listed(desk)["runs"] == audit(desk, "measuring_run.start") == []
     task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
-    assert setting(desk, task) == {"task_id": task, "free_percent": 40}
+    assert setting(desk, task) == {"task_id": task, "free_percent": 40, **BOUNDS}
     assert start(desk, CORE)["runs"][0]["reason"] is None
 
 
@@ -265,14 +269,41 @@ def test_an_admin_sets_the_task_and_the_free_share(desk: Desk, seed: Seed) -> No
     assert setting(desk, task) == setting(desk, task) == listed(desk)["setting"]
     kept = "SELECT actor_id, task_id, detail FROM hub.audit WHERE action = 'measuring_setting.set'"
     [(actor, about, detail)] = desk.fleet.rows(kept)  # the same setting again leaves no row
-    assert (str(actor), str(about), detail) == (str(desk.scene.admin.id), task, {"free_percent": 40})
+    assert (str(actor), str(about), detail) == (str(desk.scene.admin.id), task, {"free_percent": 40, **BOUNDS})
     for unknown in (seed.id(), seed.task(desk.scene.wg, str(desk.scene.writer.id), session=None)):
         assert setting(desk, unknown, status=404)["error"] == "not_found"
     for actor in (desk.scene.writer, desk.scene.stranger):
         assert setting(desk, task, status=403, actor=actor)["error"] == "forbidden"
     for free in (-1, 91):
         setting(desk, task, free, status=400)
-    assert listed(desk)["setting"] == {"task_id": task, "free_percent": 40}
+    assert listed(desk)["setting"] == {"task_id": task, "free_percent": 40, **BOUNDS}
+
+
+def test_the_bounds_have_a_default_and_keep_what_is_not_named(desk: Desk, seed: Seed) -> None:
+    """The row of the scene was written without a bound, as one from before the migration."""
+    kept = listed(desk)["setting"]
+    assert {name: kept[name] for name in BOUNDS} == BOUNDS
+    task = kept["task_id"]
+    assert setting(desk, task, total_cores=8, device_vms=1) == {
+        "task_id": task,
+        "free_percent": 40,
+        **BOUNDS,
+        "total_cores": 8,
+        "device_vms": 1,
+    }
+    assert setting(desk, task, free=20) == {
+        "task_id": task,
+        "free_percent": 20,
+        **BOUNDS,
+        "total_cores": 8,
+        "device_vms": 1,
+    }
+    for name, over in (("device_vms", 5), ("device_cores", 7), ("total_vms", 33), ("total_cores", 65)):
+        for value in (0, over):
+            setting(desk, task, status=400, **{name: value})
+    assert listed(desk)["setting"]["total_cores"] == 8
+    old = "SELECT 1 FROM hub.row_history WHERE table_name = 'measuring_setting' AND old_values->>'total_cores' = '24'"
+    assert desk.fleet.rows(old)  # the overwritten bound is kept
 
 
 def test_an_admin_stops_a_run_once(desk: Desk, seed: Seed) -> None:
