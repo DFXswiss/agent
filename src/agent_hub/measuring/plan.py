@@ -3,6 +3,7 @@ head of develop whose lists it knows (`hub.core_branch.lists_sha`, ADR-1137) and
 (`hub.core_list_row`, ADR-2784).
 
 - `repositories`: the measured repositories (`agent_hub.measuring.repositories`) an organization lists.
+- `measured`: those of all organizations, for the job of the night.
 - `start`: starts a run of one of them by hand or for a night (`agent_hub.measuring.night`), or joins the one under way;
   `begin` does it by hand for one of them or for all.
 - `vms`: one VM per test run with the cores and the time of its last run, one per batch of endpoints.
@@ -110,6 +111,18 @@ def repositories(connection: store.Connection, org_id: UUID, name: str | None = 
     rows = connection.execute(_REPOSITORIES, (list(LISTS), org_id, keys, keys)).fetchall()
     found = [Listed(*row) for row in rows]
     return found if name is None else [repo for repo in found if name.lower() in (repo.full_name, repo.alias)]
+
+
+def measured(connection: store.Connection) -> list[tuple[UUID, UUID]]:
+    """Every measured repository `(organization, repository)` of all organizations that list one, also of those without
+    a setting."""
+    keys = [repo.key for repo in config.measured()]
+    rows = connection.execute(
+        "SELECT r.org_id, r.id FROM hub.core_repo r WHERE r.unlisted_at IS NULL AND r.coordinated"
+        " AND (r.full_name = ANY(%s) OR 'alias:' || r.alias = ANY(%s)) ORDER BY r.org_id, r.listed_at, r.id",
+        (keys, keys),
+    ).fetchall()
+    return [(row[0], row[1]) for row in rows]
 
 
 def _configured(full_name: str | None, alias: str | None) -> config.Repository | None:

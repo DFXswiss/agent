@@ -882,6 +882,7 @@ mailbox_write: credentials | credential_id:uuid owner_id:uuid business:flag conf
 measuring_job: measuring | id:uuid org_id:uuid run_id:uuid kind:code state:code attempts:number cores:number
   seconds:number device_id:uuid reason:code placed_at:time ended_at:time losses:number refused:uuids refused_at:time
   claim:uuid started_at:time session_id:uuid waits_since:time
+measuring_night: measuring | id:uuid org_id:uuid repo_id:uuid night:time waits:code reason:code closed_at:time
 measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:uuid report:clear verdict:code at:time
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code

@@ -3,7 +3,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/measuring-runs?before` | `org:member`: read resource `org.measuring_runs` |
+| `GET /v1/orgs/{org}/measuring-runs?before&nights_before` | `org:member`: read resource `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
 | `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
@@ -133,24 +133,37 @@ def _audit(connection: Any, *, user: UUID, action: str, org: UUID, run: UUID, no
     )
 
 
-@router.get("/v1/orgs/{org}/measuring-runs", auth="browser", right="org:member", read_resource="org.measuring_runs")
+def _cursor(name: str, value: str | None) -> UUID | None:
+    """The place a page begins after; the refusal of any other text names the parameter."""
+    try:
+        return None if value is None else path_id(value)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
+
+
+@router.get("/v1/orgs/{org}/measuring-runs",auth="browser", right="org:member", read_resource="org.measuring_runs")
 async def get_runs(
-    context: Context, principal: CurrentPrincipal, org: str, *, before: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    before: str | None = None,
+    nights_before: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
-    try:
-        cursor = None if before is None else path_id(before)
-    except HubError:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    run, night = _cursor("before", before), _cursor("nights_before", nights_before)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
-        runs, following = read.runs(connection, org_id, cursor)
+        runs, following = read.runs(connection, org_id, run)
+        nights, earlier = read.nights(connection, org_id, night)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
         return {
             "runs": runs,
             "next_before": following,
+            "nights": nights,
+            "next_nights_before": earlier,
             "repositories": measured,
             "setting": None if setting is None else setting.described,
         }

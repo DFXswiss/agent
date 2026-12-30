@@ -2,8 +2,11 @@
 
 - `measure start --org ORG [--repo <owner/name>|<alias>]`: an org admin starts a run of one repository or of every
   measured one; `joined` true names the run that was under way already.
-- `measure list --org ORG [--before RUN]`: the newest runs with their state and the counts of their VMs and rows, and
-  the repositories a run can be started for; `next_before` is the `--before` of the next page.
+- `measure list --org ORG [--before RUN] [--nights-before NIGHT]`: the newest runs with their state and the counts of
+  their VMs and rows, and the repositories a run can be started for; `next_before` is the `--before` of the next page.
+  `nights` are the nights in which a measured repository got no run, the newest first, each with its `reason`;
+  `next_nights_before` is the `--nights-before` of their next page. `note` says that no run starts while the
+  organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
@@ -21,6 +24,12 @@ from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.repos import ALIAS_RE, REPO_RE
 from agent_runner.crypto.ids import is_uuid7
+
+
+NO_SETTING = (
+    "No measuring run of these repositories starts, neither at night nor by hand: an organization admin has to name the"
+    " task its VMs belong to first (agent-platform measure setting --org <org_id> --task <task_id>)."
+)
 
 
 def _run(argument: str, value: str) -> str:
@@ -47,12 +56,19 @@ def start(account: Account, org: str, repo: str | None) -> dict[str, Any]:
     return {"runs": answer["runs"]}
 
 
-def runs(account: Account, org: str, before: str | None) -> dict[str, Any]:
-    """`measure list` (module docstring)."""
-    query = "" if before is None else "?" + urlencode({"before": _run("before", before)})
+def runs(account: Account, org: str, before: str | None, nights_before: str | None) -> dict[str, Any]:
+    """`measure list` (module docstring). A hub from before the nights answers without them."""
+    asked = {"before": before, "nights_before": nights_before}
+    places = {name: _run(name, value) for name, value in asked.items() if value is not None}
+    query = "?" + urlencode(places) if places else ""
     org = member_org(account, org)
-    answer = _rows(account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}"), "runs", "repositories")
-    return {name: answer.get(name) for name in ("runs", "next_before", "repositories", "setting")}
+    answer = {"nights": [], **account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}")}
+    _rows(answer, "runs", "nights", "repositories")
+    names = ("runs", "next_before", "nights", "next_nights_before", "repositories", "setting")
+    shown = {name: answer.get(name) for name in names}
+    if answer["repositories"] and answer.get("setting") is None:
+        shown["note"] = NO_SETTING
+    return shown
 
 
 def stop(account: Account, org: str, run: str) -> dict[str, Any]:
@@ -91,14 +107,15 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        lambda account, args, context: runs(account, args.org, args.before),
-        "the measuring runs, the newest first, with state and counts, and the repositories that can be measured",
+        lambda account, args, context: runs(account, args.org, args.before, args.nights_before),
+        "the measuring runs with state and counts, the nights without one, and the repositories that can be measured",
         example="agent-platform measure list --org <org_id>",
-        words="messläufe messlauf stand fortschritt ergebnis measuring runs progress result",
+        words="messläufe messlauf stand fortschritt ergebnis nacht ohne grund measuring runs progress result night",
         then="agent-platform measure stop --org <org_id> <run_id>",
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--before", help="the next_before of the page before")
+    sub.add_argument("--nights-before", help="the next_nights_before of the page before")
     sub = tree.command(
         group,
         "stop",

@@ -1,0 +1,217 @@
+"""The nights a measured repository got no measuring run (`agent_hub.measuring.nights`, ADR-2852 point 2): each reason
+by the path of the code that finds it, the nights the hub was down, and what is no silent night. The answer of the hub
+names them page by page."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.measuring import night, nights, plan, repositories
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measuring.test_night import NIGHT, begun
+from tests.platform.hub.measuring.test_routes import CORE, listed, seed, start, stop
+from tests.platform.hub.pulls.routes.support import Seed
+
+__all__ = ["seed"]
+EVENING = datetime(2027, 1, 13, 19, 0, tzinfo=UTC)
+"""The evening before `NIGHT`: the hub opens the night."""
+MORNING = datetime(2027, 1, 14, 4, 0, tzinfo=UTC)
+"""05:00 in Zurich, when the window has passed."""
+DAY = "2027-01-14"
+NO_HEAD = "UPDATE hub.core_branch SET head_sha = NULL, lists_sha = NULL"
+NO_SETTING = "UPDATE hub.measuring_setting SET org_id = gen_random_uuid()"
+
+
+@pytest.fixture(autouse=True)
+def only_core(seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    measure(monkeypatch, CORE)
+
+
+def measure(monkeypatch: pytest.MonkeyPatch, *keys: str) -> None:
+    """These repositories are the measured ones from now on."""
+    found = tuple(repositories.Repository(key, 2, 30) for key in keys)
+    monkeypatch.setattr(repositories, "measured", lambda: found)
+
+
+def silent(desk: Desk, **params: str) -> list[tuple[str, str, str]]:
+    return [(row["repo"] or row["alias"], row["night"], row["reason"]) for row in listed(desk, **params)["nights"]]
+
+
+def kept(desk: Desk) -> list[tuple[Any, ...]]:
+    return desk.fleet.rows("SELECT night, waits, reason, closed_at IS NULL FROM hub.measuring_night ORDER BY night")
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        ("2027-01-14T03:59:59", date(2027, 1, 13)),
+        ("2027-01-14T04:00:00", date(2027, 1, 14)),
+        ("2027-01-14T23:30:00", date(2027, 1, 14)),  # after midnight in Zurich, before the next window
+        ("2027-07-14T03:00:00", date(2027, 7, 14)),
+    ],
+)
+def test_a_night_is_over_at_five(moment: str, expected: date) -> None:
+    assert night.over(datetime.fromisoformat(moment).replace(tzinfo=UTC)) == expected
+
+
+@pytest.mark.parametrize(
+    ("gap", "reason"),
+    [
+        (NO_SETTING, plan.NO_TASK),
+        (NO_HEAD, plan.NOT_READ),
+        ("UPDATE hub.core_list SET blob_sha = NULL, written_at = NULL", plan.LISTS_NOT_READ),
+        ("UPDATE hub.core_list SET failed_at = seen_at", plan.LISTS_MOVED),
+    ],
+)
+def test_a_night_without_a_run_names_what_the_last_pass_found(desk: Desk, seed: Seed, gap: str, reason: str) -> None:
+    begun(desk, EVENING)
+    seed.run(gap, {})
+    assert begun(desk) == 0
+    assert silent(desk) == []  # the window has not passed
+    assert begun(desk, MORNING) == 0
+    assert silent(desk) == [(CORE, DAY, reason)]
+
+
+def test_a_run_by_hand_that_held_the_whole_night(desk: Desk, seed: Seed) -> None:
+    start(desk, CORE)
+    assert begun(desk) == 0
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, nights.RUN_UNDER_WAY)]
+
+
+def test_a_run_by_hand_that_came_first(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plan, "held", lambda *_: start(desk, CORE) and None)
+    assert begun(desk) == 0
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, nights.RUN_UNDER_WAY)]
+
+
+def test_a_start_that_failed(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    def held(*_: Any) -> None:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(plan, "held", held)
+    assert begun(desk) == 0
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, nights.START_FAILED)]
+
+
+def test_the_last_pass_counts(desk: Desk, seed: Seed) -> None:
+    seed.run(NO_HEAD, {})
+    begun(desk)
+    seed.run(NO_SETTING, {})
+    begun(desk, NIGHT.replace(minute=1))
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+
+
+def test_every_night_the_hub_was_down_is_named_when_it_is_back(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    assert silent(desk) == []
+    begun(desk, datetime(2027, 1, 16, 9, 0, tzinfo=UTC))
+    days = ["2027-01-16", "2027-01-15", DAY]
+    assert silent(desk) == [(CORE, day, nights.NO_PASS) for day in days]
+    assert kept(desk)[-1] == (date(2027, 1, 17), None, None, True)
+
+
+def test_a_long_outage_names_a_bounded_number_of_nights_page_by_page(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    begun(desk, datetime(2027, 3, 20, 12, 0, tzinfo=UTC))
+    found, page = [], listed(desk)
+    while True:
+        assert len(page["nights"]) <= 10
+        found += [row["night"] for row in page["nights"]]
+        if page["next_nights_before"] is None:
+            break
+        page = listed(desk, nights_before=page["next_nights_before"])
+    last = [(date(2027, 3, 20) - timedelta(days=n)).isoformat() for n in range(nights.LOOK_BACK)]
+    assert found == [*last, DAY]
+
+
+def test_a_night_with_a_run_is_none_whatever_became_of_it(desk: Desk, seed: Seed) -> None:
+    assert begun(desk) == 1
+    stop(desk, listed(desk)["runs"][0]["id"])
+    begun(desk, MORNING)
+    assert silent(desk) == []
+    assert kept(desk)[0] == (date(2027, 1, 14), None, None, False)
+
+
+def test_a_run_that_started_after_all_leaves_no_silent_night(desk: Desk, seed: Seed) -> None:
+    start(desk, CORE)
+    assert begun(desk) == 0
+    stop(desk, listed(desk)["runs"][0]["id"])
+    assert begun(desk, NIGHT.replace(minute=1)) == 1
+    begun(desk, MORNING)
+    assert silent(desk) == []
+
+
+@pytest.mark.parametrize("environment", ["dev", "stg", "local"])
+def test_an_environment_without_a_night_keeps_none(desk: Desk, seed: Seed, environment: str) -> None:
+    for moment in (EVENING, NIGHT, MORNING):
+        assert begun(desk, moment, environment) == 0
+    assert kept(desk) == []
+
+
+def test_the_nights_before_the_first_pass_are_not_named(desk: Desk, seed: Seed) -> None:
+    begun(desk, MORNING)
+    begun(desk, MORNING.replace(minute=1))
+    assert silent(desk) == []
+    assert kept(desk) == [(date(2027, 1, 15), None, None, True)]
+
+
+def test_a_repository_that_is_not_measured_has_no_night(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun(desk, EVENING)
+    measure(monkeypatch)
+    begun(desk, EVENING.replace(hour=20))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, False)]
+    measure(monkeypatch, CORE)  # back before the night
+    begun(desk, EVENING.replace(hour=21))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, nights.NO_PASS)]
+
+
+def test_a_repository_that_left_after_a_pass_of_the_night_keeps_its_reason(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed.run(NO_HEAD, {})
+    begun(desk)
+    measure(monkeypatch)
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.NOT_READ)]
+    assert len(kept(desk)) == 1
+
+
+def test_two_repositories_have_their_own_nights(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    measure(monkeypatch, CORE, "alias:back")
+    assert begun(desk) == 1  # the other one is not read yet
+    begun(desk, MORNING)
+    assert silent(desk) == [("back", DAY, plan.NOT_READ)]
+
+
+def test_the_database_takes_every_reason_and_no_other(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    for reason in nights.REASONS:
+        seed.run("UPDATE hub.measuring_night SET waits = %(reason)s", {"reason": reason})
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, nights.REASONS[-1])]
+
+
+def test_an_organization_without_a_setting_is_named(desk: Desk, seed: Seed) -> None:
+    seed.run(NO_SETTING, {})
+    begun(desk)
+    begun(desk, MORNING)
+    answer = listed(desk)
+    assert answer["setting"] is None
+    assert answer["repositories"] == [{"repo": CORE, "alias": None}]
+    assert [row["reason"] for row in answer["nights"]] == [plan.NO_TASK]
+
+
+def test_a_place_that_is_no_id_is_refused_by_its_name(desk: Desk, seed: Seed) -> None:
+    assert listed(desk, status=400, nights_before="yesterday")["detail"]["pointers"] == ["/nights_before"]
+    assert silent(desk, nights_before="01a2742e-0000-7000-8000-0000000000a1") == []

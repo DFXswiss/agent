@@ -55,6 +55,35 @@ def test_list_reads_a_page(tool: Tool, hub: HubFake, org: str) -> None:
     assert tool.run("measure", "list", "--org", org, "--before", "yesterday")[1]["argument"] == "before"
 
 
+def test_list_shows_the_nights_without_a_run(tool: Tool, hub: HubFake, org: str) -> None:
+    night = {"id": RUN, "repo": "invented-org/core", "alias": None, "night": "2027-01-14", "reason": "no_pass"}
+    page = {"runs": [], "next_before": None, "nights": [night], "next_nights_before": RUN, "repositories": []}
+    asked = answer(hub, "GET", ROUTE, page)
+    code, shown = tool.run("measure", "list", "--org", org)
+    assert (code, shown["nights"], shown["next_nights_before"]) == (0, [night], RUN)
+    assert tool.run("measure", "list", "--org", org, "--nights-before", RUN)[0] == 0
+    assert [query for _body, query in asked] == [{}, {"nights_before": RUN}]
+    assert tool.run("measure", "list", "--org", org, "--nights-before", "x")[1]["argument"] == "nights_before"
+
+
+@pytest.mark.parametrize(
+    ("repositories", "setting", "said"),
+    [
+        ([{"repo": None, "alias": "back"}], None, True),
+        ([{"repo": None, "alias": "back"}], {"task_id": RUN, "free_percent": 30}, False),
+        ([], None, False),
+    ],
+)
+def test_list_says_that_an_organization_without_a_setting_gets_no_run(
+    tool: Tool, hub: HubFake, org: str, repositories: list[Any], setting: Any, said: bool
+) -> None:
+    answer(hub, "GET", ROUTE, {"runs": [], "next_before": None, "repositories": repositories, "setting": setting})
+    code, shown = tool.run("measure", "list", "--org", org)
+    assert (code, shown["nights"]) == (0, [])  # a hub from before the nights
+    assert ("note" in shown) is said
+    assert not said or "measure setting" in shown["note"]
+
+
 def test_stop_names_the_run(tool: Tool, hub: HubFake, org: str) -> None:
     asked = answer(hub, "POST", ROUTE + r"/(?P<run>[0-9a-f-]+)/stop", {"id": RUN, "stopped": True})
     code, shown = tool.run("measure", "stop", "--org", org, RUN)
@@ -76,7 +105,13 @@ def test_setting_names_the_task_and_the_free_share(tool: Tool, hub: HubFake, org
 
 
 @pytest.mark.parametrize(
-    "body", [{"runs": "none", "repositories": []}, {"runs": [1], "repositories": []}, {"runs": []}]
+    "body",
+    [
+        {"runs": "none", "repositories": []},
+        {"runs": [1], "repositories": []},
+        {"runs": []},
+        {"runs": [], "repositories": [], "nights": 1},
+    ],
 )
 def test_an_answer_out_of_form_is_refused(tool: Tool, hub: HubFake, org: str, body: Any) -> None:
     answer(hub, "GET", ROUTE, body)
