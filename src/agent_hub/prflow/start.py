@@ -76,7 +76,7 @@ _MOMENT = (
     " AND c.number = x.number AND c.kind = 'reopened')), COALESCE(s.sent, false),"
     " (SELECT (f.facts ->> 'fork')::boolean FROM hub.core_pull_facts f WHERE f.repo_id = x.repo_id"
     " AND f.number = x.number)"
-    " FROM {since} CROSS JOIN LATERAL ("
+    " {since} CROSS JOIN LATERAL ("
     "SELECT max(i.recorded_at) FILTER (WHERE i.kind = 'ci_dispatch') AS planned_at, bool_or("
     "EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
@@ -87,16 +87,17 @@ _MOMENT = (
     " WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
 )
 """When a start of a head became possible by the hub's rows, whether the hub carried one out in the open cycle, and
-whether the pull request is a fork's (module docstring). `since` gives the head and the time `at` it runs from."""
+whether the pull request is a fork's (module docstring). `since` is the FROM clause of the head and of the time `at` it
+runs from."""
 _STARTED = (
-    _MOMENT.format(since="hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id")
+    _MOMENT.format(since="FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id")
     + " AND x.run = 1 AND v.result = 'no_defect' AND "
     + DECIDING
 )
 """`_MOMENT` of the clean Review 1 record of the head: at most one, the review of the head or the one carried over to it
 (`records.lists.DECIDING`), each part by its key."""
 _MEASURED = _MOMENT.format(
-    since="(SELECT p.repo_id, p.number, p.head_sha, GREATEST("
+    since="FROM (SELECT p.repo_id, p.number, p.head_sha, GREATEST("
     "(SELECT max(m.ended_at) FROM hub.measuring_run m WHERE m.repo_id = p.repo_id AND m.number = p.number"
     " AND m.commit_sha = p.head_sha),"
     " (SELECT max(h.at) FROM hub.core_pull_change h WHERE h.repo_id = p.repo_id AND h.number = p.number"
