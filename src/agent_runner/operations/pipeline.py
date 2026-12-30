@@ -1087,6 +1087,7 @@ class Pipeline:
                         ready_targets=ready_target.hub_takes(self.env.desired),
                         taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
+                        todo_texts=register.hub_names_texts(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),

@@ -4016,6 +4016,9 @@
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/holder_seq/maximum": "integer",
    "/oneOf/0/properties/note/anyOf/1/properties/notes/maxItems": "page",
    "/oneOf/0/properties/todo/anyOf/2/properties/open_todos/maximum": "open",
+   "/oneOf/0/properties/todo/anyOf/3/properties/next_after/anyOf/0/maximum": "integer",
+   "/oneOf/0/properties/todo/anyOf/3/properties/open_todos/maximum": "open",
+   "/oneOf/0/properties/todo/anyOf/3/properties/todos/maxItems": "page",
    "/oneOf/2/properties/child_refused/properties/models/maxItems": "answer"
   },
   "contracts/api/workgroup-mac-booking-end.response.json": {
@@ -5754,6 +5757,7 @@
    "/$defs/result_task_todo_list/properties/todos/maxItems": "page",
    "/$defs/task_todo/properties/finding_position/anyOf/0/maximum": "integer",
    "/$defs/task_todo/properties/position/maximum": "integer",
+   "/$defs/todo_review_texts/maxProperties": "page",
    "/$defs/visual_review/properties/defects/maximum": "answer",
    "/$defs/visual_review/properties/files/maxItems": "answer",
    "/$defs/result_ci_rerun/properties/checks/maxItems": "answer"

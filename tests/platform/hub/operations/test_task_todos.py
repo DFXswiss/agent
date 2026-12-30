@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -250,6 +251,7 @@ def test_each_write_of_a_session_and_a_person_queues_the_release_count_of_a_link
         ("task.todo_add", {}),
         ("task.todo_done", {}),
         ("task.todo_add", {"task_todo": {"after": 1}}),
+        ("task.todo_add", {"task_todo": {"texts": True}}),
         ("task.todo_list", {"task_todo": {"todo_id": "0193f1a0-0000-7000-8000-000000000202"}}),
         ("task.todo_done", {"task_todo": {"todo_id": "0193f1a0-0000-7000-8000-000000000202"}}),
         ("task.complete", {"task_todo": {"after": 1}}),
@@ -541,6 +543,49 @@ def test_the_tasks_list_names_the_run_of_each_review_record_and_a_sessions_list_
     _, answer = _register(ops, session, "task.todo_list", task_todo={})
     assert len(answer["todo"]["todos"]) == 3
     assert "review_runs" not in answer["todo"]
+
+
+def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(ops: Ops) -> None:
+    """#4476: `review_texts` names by the record's ID the `review.verdict` decided at the record's time in its session,
+    not an earlier or later one; a record without such a verdict has no entry. A session's list answers it only when it
+    asked with `texts`."""
+    task, session = ops.session()
+    repo = _repo(ops)
+    verdicts, stored = [], []
+    # the third record stands a millisecond after its verdict's decision, so no verdict of the session gave it
+    for run, head, late in ((1, HEAD, 0), (2, HEAD, 0), (1, "b" * 40, 1)):
+        operation, _answer = ops.decide(session, "review.verdict")
+        at = ops.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", operation)[0][0]
+        ops.hub.clock.advance(1)
+        verdicts.append(operation)
+        with ops.hub.app.state.hub.pool.connection() as connection:
+            new = NewRecord(
+                org=UUID(ops.desk.org),
+                wg=UUID(ops.desk.wg),
+                repo=UUID(repo),
+                number=NUMBER,
+                kind="review",
+                head=head,
+                session=UUID(session),
+                task=UUID(task),
+                at=at + timedelta(milliseconds=late),
+                run=run,
+                passes=1,
+                models=("model-one",),
+                findings=(Finding("task_todo"),),
+            )
+            stored.append(str(store.insert_record(connection, new, todo_task=UUID(task)).record.id))
+    path = f"/v1/tasks/{task}/todos"
+    expected = {
+        record: {"operation_id": verdict, "wg_id": ops.desk.wg, "task_id": task}
+        for record, verdict in zip(stored[:2], verdicts[:2], strict=True)
+    }
+    assert ops.scene.reader.browser.get(path).json()["review_texts"] == expected
+    _, asked = _register(ops, session, "task.todo_list", task_todo={"texts": True})
+    assert asked["todo"]["review_texts"] == expected
+    _, older = _register(ops, session, "task.todo_list", task_todo={})
+    assert "review_texts" not in older["todo"]
+    assert {todo["record_id"] for todo in older["todo"]["todos"]} == set(stored)
 
 
 def test_the_tasks_list_answers_the_page_asked_for_and_its_total(ops: Ops) -> None:

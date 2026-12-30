@@ -1,0 +1,115 @@
+"""Where the words of a to-do stand and what a reader shows of them (docs/platform/pull-request-records.md, "The to-do
+list of a task"). The runner (`agent_runner.queries.todos`, `task.todo_list`) and the agent tool
+(`agent_platform.todos`, `todo list`) read with the same rules; this module opens nothing.
+
+The hub keeps no words. They stand in one sealed event of a workgroup, which `place` names by its kind and `ref`:
+
+| Origin | Event | Words |
+|---|---|---|
+| `person` | `task.todo`, `ref` the to-do | `text` |
+| `order` | the `task.todo` the hub names (`text_event_id`), by the to-do's `created_by` | `text` |
+| `session` | the `operation.params` of its `task.todo_add`, `ref` the to-do | `params.text` |
+| `review` | the `operation.params` of the `review.verdict` the hub names (`review_texts`) | the finding's |
+
+The words of a review to-do are the `text` its finding names in the verdict's `record`; a verdict whose finding names
+none has them in its `summary`, which is shown whole (`review_summary`).
+
+`shown` never answers null: `text` holds the words, or a sentence that says why there are none, by `text_state`:
+`available`, `review_summary`, `locked` (the reader does not hold the key, or the event does not open), `unreadable`
+(the event belongs to a workgroup or task the reader does not read) and `none` (there is no event with the words).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+PERSON_KIND = "task.todo"
+SESSION_KIND = "operation.params"
+ADD_TYPE = "task.todo_add"
+VERDICT_TYPE = "review.verdict"
+ORDER, REVIEW, SESSION = "order", "review", "session"
+NAMED_BY = ("text_event_id", "created_by")
+"""The fields of a to-do of an order that name the event of its words and that event's author."""
+AVAILABLE, SUMMARY, LOCKED, UNREADABLE, NONE = "available", "review_summary", "locked", "unreadable", "none"
+SENTENCES: Mapping[str, str] = {
+    LOCKED: "The text of this to-do is sealed with a key this reader does not hold, or it does not open.",
+    UNREADABLE: "The text of this to-do stands in a workgroup or task this reader does not read.",
+    NONE: "No text of this to-do could be found: the platform names no readable event with its words.",
+}
+"""The `text` of a to-do whose words the reader cannot show, by `text_state`."""
+
+
+@dataclass(frozen=True)
+class Place:
+    """The event that holds the words: its kind, its `ref`, and the workgroup and task it belongs to."""
+
+    kind: str
+    ref: str
+    wg_id: str
+    task_id: str
+
+
+def shown(state: str, text: str | None = None) -> dict[str, str]:
+    """`{text, text_state}` of a to-do (module docstring)."""
+    return {"text": SENTENCES[state] if text is None else text, "text_state": state}
+
+
+def place(todo: Mapping[str, Any], *, wg_id: str, task_id: str, review_texts: object) -> Place | None:
+    """Where the words of a to-do of the task stand; None when the hub names no verdict for its record."""
+    origin, todo_id = todo.get("origin"), str(todo.get("id"))
+    if origin != REVIEW:
+        return Place(SESSION_KIND if origin == SESSION else PERSON_KIND, todo_id, wg_id, task_id)
+    named = review_texts.get(str(todo.get("record_id"))) if isinstance(review_texts, Mapping) else None
+    if not isinstance(named, Mapping):
+        return None
+    found = [named.get(name) for name in ("operation_id", "wg_id", "task_id")]
+    if not all(isinstance(value, str) for value in found):
+        return None
+    return Place(SESSION_KIND, str(found[0]), str(found[1]), str(found[2]))
+
+
+def may_hold(todo: Mapping[str, Any], *, event_id: object, author: object) -> bool:
+    """Whether the event may hold the to-do's words: for a to-do of an order only the one the hub names, by the author
+    who signed the task's creation."""
+    if todo.get("origin") != ORDER:
+        return True
+    named = (event_id, author)
+    return all(isinstance(value, str) for value in named) and named == tuple(todo.get(name) for name in NAMED_BY)
+
+
+def words(todo: Mapping[str, Any], *, ref: str, body: object) -> dict[str, str] | None:
+    """`{text, text_state}` from the opened body of a verified event of the to-do's `Place` with this `ref`; None when
+    the body does not hold its words."""
+    if not isinstance(body, Mapping):
+        return None
+    origin = todo.get("origin")
+    if origin not in (SESSION, REVIEW):
+        return _available(body.get("text"))
+    params = body.get("params")
+    kind = ADD_TYPE if origin == SESSION else VERDICT_TYPE
+    if body.get("operation_id") != ref or body.get("type") != kind or not isinstance(params, Mapping):
+        return None
+    return _available(params.get("text")) if origin == SESSION else _finding(todo, params)
+
+
+def _available(text: object) -> dict[str, str] | None:
+    return shown(AVAILABLE, text) if isinstance(text, str) and text else None
+
+
+def _finding(todo: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, str] | None:
+    """The words of the to-do's finding in the verdict's parameters, else the verdict's summary; None for a verdict of
+    another pull request number."""
+    pull, position = todo.get("pull"), todo.get("finding_position")
+    if isinstance(pull, Mapping) and params.get("number") != pull.get("number"):
+        return None
+    record = params.get("record")
+    findings = record.get("findings") if isinstance(record, Mapping) else None
+    if isinstance(findings, list) and isinstance(position, int) and 1 <= position <= len(findings):
+        finding = findings[position - 1]
+        own = _available(finding.get("text")) if isinstance(finding, Mapping) else None
+        if own is not None:
+            return own
+    summary = params.get("summary")
+    return shown(SUMMARY, summary) if isinstance(summary, str) and summary else None
