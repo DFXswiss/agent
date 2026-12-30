@@ -210,10 +210,9 @@ def write_repo(
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
 
 
-def _write_checks(
-    connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, heavy: frozenset[str], now: datetime
-) -> bool:
-    """The checks of a head (one row per kind, workflow and name); True when one is new or changed."""
+def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
+    """The checks of a head (one row per kind, workflow and name); True when one is new or changed. The column `heavy`
+    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
     rows = connection.execute(
         "SELECT kind, workflow, name, status, conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
         (repo.id, head_sha),
@@ -223,10 +222,10 @@ def _write_checks(
     for check in checks:
         connection.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, started_at, completed_at, heavy, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            " %s, %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+            " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
-            " completed_at = EXCLUDED.completed_at, heavy = EXCLUDED.heavy, read_at = EXCLUDED.read_at",
+            " completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at",
             (
                 new_id(now),
                 repo.org_id,
@@ -240,7 +239,6 @@ def _write_checks(
                 check.github_id,
                 check.started_at,
                 check.completed_at,
-                check.name in heavy or check.workflow in heavy,
                 now,
             ),
         )
@@ -270,7 +268,7 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
         " WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, heavy=frozenset(), now=now)
+    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
 
 
@@ -398,7 +396,6 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
 class Context:
     """What a pull request's computed state reads of its repository."""
 
-    heavy: frozenset[str]
     classes: bool = False
     """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
     `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
@@ -818,8 +815,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (new_id(now), repo.org_id, repo.id, pull.number, now, kind, _value(old), _value(new), cause),
         )
-    heavy = context.heavy if derived.release else frozenset()
-    checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
+    checks = _write_checks(connection, repo, pull.head_sha, pull.checks, now=now)
     reviews = False
     if not context.records_decide:
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)

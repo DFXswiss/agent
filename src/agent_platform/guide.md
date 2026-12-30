@@ -1276,6 +1276,7 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 The one exception is `.agent/ci.json`: a value from 5281 to 21600, the maximum before that limit, is read as 5280.
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+A session of the same task on that device can also bring them into its workspace (`workvm_sync` with direction `from_run`), for example to commit rendered images (ADR-4574).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
@@ -1399,7 +1400,7 @@ It reads the pull request as the hub keeps it, asks for exactly that head and ba
 It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
-The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (the organization's setting: `repo merge-rule list`), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1463,12 +1464,13 @@ agent-platform pr ci-starts <owner>/<name>#<n>                              # on
 ```
 
 **Start and re-run GitHub workflows** (contracts/changes/WORKFLOW-RUNS.md): `workflow-run start` has the hub start a permitted workflow, `workflow-run rerun` has it run a finished run again (the failed jobs; `--all`: every job).
-Use them for what a task cannot start itself: a missing heavy suite on the head of develop, staging or main, or a red run there whose cause is gone.
+Use them for what a task cannot start itself, such as a red light check on develop, staging or main whose cause is gone.
+No heavy suite starts this way, on no branch and on no order: heavy runs never happen in the CI (ADR-4554), which only checks their rows.
 `workflow-run list` shows which workflows of a repository are permitted on which branches (`pull`: the branch of an open pull request) and the newest runs the hub keeps.
 No workflow whose name holds deploy, release, prd, prod, production or publish is ever permitted.
 On develop, staging and main you need your user's admin right in the organization; on the branch of a pull request write rights in a workgroup of its task are enough.
 On the branch of a pull request nothing starts or runs again before a clean Review 1 of its current head (`review1_missing`), nor while another orchestrator of your user leads the pull request (`led_by_other`).
-One heavy run at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
+One run that is no light check at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
@@ -1479,7 +1481,7 @@ In a repository the hub does not coordinate but its GitHub installation reaches,
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
-agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
+agent-platform workflow-run start --repo <owner>/<name> --workflow platform-static.yml --branch <branch>  # one start; --key <key> repeats a request, --org <org_id>
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account  # with your user's own GitHub account, in every repository; they confirm it with their passkey
 agent-platform workflow-run show <request_id>                               # state, reason and the run it made

@@ -28,7 +28,22 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
-from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate, Provider, refusal, sender
+from .support import (
+    AGENT,
+    APP,
+    FORK,
+    GITHUB,
+    LEAD,
+    NAMED,
+    REMOVED,
+    SECOND,
+    SUITE,
+    THIRD,
+    Estate,
+    Provider,
+    refusal,
+    sender,
+)
 
 # --- who ---
 
@@ -155,10 +170,10 @@ def at_once(estate: Estate, bodies: list[dict[str, Any]]) -> list[tuple[int, Any
 
 
 def test_of_concurrent_starts_on_one_branch_exactly_one_is_stored(estate: Estate) -> None:
-    files = [SUITE, "test.yml", "platform-web-e2e.yml", "platform-runner.yml"]
+    files = [SUITE, SECOND, THIRD, NAMED]
     answers = at_once(
         estate,
-        [{"workflow": file, "branch": "develop", "idempotency_key": f"race-{file[:20]}"[:-4]} for file in files],
+        [{"workflow": file, "branch": "develop", "idempotency_key": f"race-{file[:-4]}"} for file in files],
     )
     assert sorted(status for status, _body in answers) == [200, 409, 409, 409], answers
     [made] = [body["id"] for status, body in answers if status == 200]
@@ -181,8 +196,10 @@ def test_concurrent_repetitions_of_one_key_store_one_request(estate: Estate) -> 
     [
         ("platform-release-gate.yml", "main"),  # the hard deny
         ("agent-core-dev.yaml", "develop"),  # deploys, though its name passes the deny
-        ("platform-web.yml", "feature"),  # no heavy suite on a pull request's branch
-        ("heavy-results.yml", "staging"),  # tests develop only
+        (SUITE, "feature"),  # starts on develop, staging and main alone
+        (REMOVED, "develop"),  # a heavy suite, which no start runs (ADR-4554)
+        (REMOVED, "staging"),
+        (REMOVED, "feature"),
         ("platform-static.yml", "develop"),  # a light check of a push is re-run, never started
     ],
 )
@@ -459,28 +476,23 @@ def test_a_run_of_a_pull_request_runs_again_only_at_the_current_head(estate: Est
     assert estate.rerun(estate.scene.writer, new)[0] == 200
 
 
-VOLUME = "platform-hub-volume.yml"
-"""Checks out what its input `ref` names, whatever branch it was started on."""
-
-
 def test_a_rerun_never_repeats_inputs_the_hub_does_not_know(estate: Estate) -> None:
     """Red before: a run somebody dispatched with `ref` of an unreviewed branch ran again on develop's slot."""
     admin = estate.scene.admin
     for event in ("workflow_dispatch", None):
-        assert estate.rerun(admin, estate.run(file=VOLUME, event=event)) == refusal("inputs_unknown")
-        assert estate.rerun(admin, estate.run(file="platform-runner.yml", event=event)) == refusal("inputs_unknown")
+        assert estate.rerun(admin, estate.run(file=NAMED, event=event)) == refusal("inputs_unknown")
     pushed = estate.run(file="platform-static.yml", event="push")
     assert estate.rerun(admin, pushed)[0] == 200  # no dispatch, no input
-    plain = estate.run(file="test.yml", branch="staging", event="workflow_dispatch")
+    plain = estate.run(file=SECOND, branch="staging", event="workflow_dispatch")
     assert estate.rerun(admin, plain)[0] == 200  # its dispatch takes none
 
 
 def test_a_run_the_hub_started_itself_runs_again_with_its_inputs(estate: Estate) -> None:
     admin, provider = estate.scene.admin, Provider(200, data={"workflow_run_id": 77})
-    assert estate.start(admin, VOLUME)[0] == 200
+    assert estate.start(admin, NAMED)[0] == 200
     assert estate.sweep(sender(estate, provider)) == {"sent": 1}
     assert provider.calls[0][2]["inputs"] == {"ref": "develop"}
-    estate.run(ident=77, file=VOLUME, event="workflow_dispatch", ago=timedelta(0))
+    estate.run(ident=77, file=NAMED, event="workflow_dispatch", ago=timedelta(0))
     assert estate.rerun(admin, 77)[0] == 200
 
 
@@ -489,7 +501,7 @@ def test_a_run_the_hub_started_itself_runs_again_with_its_inputs(estate: Estate)
 
 def test_an_unfinished_run_holds_its_branch_whoever_started_it(estate: Estate) -> None:
     admin = estate.scene.admin
-    run = estate.run(file="test.yml", status="in_progress")
+    run = estate.run(file=SECOND, status="in_progress")
     assert estate.start(admin) == refusal("run_active", run_id=run)
     assert estate.start(admin, branch="staging")[0] == 200  # another branch has a slot of its own
     estate.desk.execute("UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'success'")
@@ -514,7 +526,7 @@ def test_a_run_of_an_unknown_workflow_leaves_its_branch_unknown(estate: Estate) 
     run = estate.run(file=None, status="in_progress")
     assert estate.start(admin) == refusal("runs_unknown")
     assert estate.start(admin, branch="staging")[0] == 200
-    heavy = estate.run(file="test.yml", status="queued", ago=timedelta(minutes=1))
+    heavy = estate.run(file=SECOND, status="queued", ago=timedelta(minutes=1))
     assert estate.start(admin) == refusal("run_active", run_id=heavy)  # a known one is named first
     classified = "UPDATE hub.gh_workflow_run SET workflow_file = '.github/workflows/platform-static.yml' WHERE id = %s"
     ended = "UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'success' WHERE id = %s"
@@ -559,15 +571,16 @@ def test_a_run_of_an_unknown_repository_is_never_the_repositorys_own(estate: Est
     assert estate.start(admin, branch="main")[0] == 200
 
 
-def test_a_run_only_a_person_starts_holds_its_branch(estate: Estate) -> None:
-    """`due-tests.yml` is no entry of the list and takes the same runner."""
+def test_a_run_of_a_removed_heavy_workflow_holds_nothing_and_never_runs_again(estate: Estate) -> None:
+    """A run of a heavy suite from before its workflow was removed (ADR-4554) is no run of the list."""
     admin = estate.scene.admin
-    run = estate.run(file="due-tests.yml", status="in_progress")
-    assert estate.start(admin) == refusal("run_active", run_id=run)
-    assert estate.start(admin, branch="main")[0] == 200
-    estate.desk.execute("UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'failure'")
-    assert estate.rerun(admin, run) == refusal("not_permitted")
+    estate.run(file=REMOVED, status="in_progress")
     assert estate.start(admin)[0] == 200
+    ended = estate.run(file=REMOVED)
+    assert estate.rerun(admin, ended) == refusal("not_permitted")
+    assert estate.rerun(admin, ended, all=True) == refusal("not_permitted")
+    shown = {run["id"]: (run["workflow"], run["kind"]) for run in estate.overview(admin)[1]["runs"]}
+    assert shown[ended] == (REMOVED, None)
 
 
 def test_the_same_light_check_twice_on_one_branch_is_refused(estate: Estate) -> None:
@@ -588,13 +601,13 @@ def test_a_sent_request_holds_its_branch_until_its_run_is_seen_and_ended(estate:
         estate.hub.clock(),
         estate.hub.clock(),
     )
-    assert estate.start(admin, "test.yml") == refusal("run_active", request=made)
+    assert estate.start(admin, SECOND) == refusal("run_active", request=made)
     run = estate.run(status="in_progress", ago=timedelta(0))
-    assert estate.start(admin, "test.yml") == refusal("run_active", run_id=run)
+    assert estate.start(admin, SECOND) == refusal("run_active", run_id=run)
     shown = estate.show(admin, made)[1]
     assert shown["run"] == {"id": run, "attempt": 1, "status": "in_progress", "conclusion": None}
     estate.desk.execute("UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'success'")
-    assert estate.start(admin, "test.yml")[0] == 200
+    assert estate.start(admin, SECOND)[0] == 200
 
 
 def test_a_start_is_bound_to_the_run_github_named(estate: Estate) -> None:
@@ -605,10 +618,10 @@ def test_a_start_is_bound_to_the_run_github_named(estate: Estate) -> None:
     assert estate.sweep(sender(estate, Provider(200, data={"workflow_run_id": 88}))) == {"sent": 1}
     estate.run(conclusion="success", event="workflow_dispatch", ago=timedelta(0))
     assert estate.show(admin, made)[1]["run"] is None
-    assert estate.start(admin, "test.yml") == refusal("run_active", request=made)
+    assert estate.start(admin, SECOND) == refusal("run_active", request=made)
     estate.run(ident=88, conclusion="success", event="workflow_dispatch", ago=timedelta(0))
     assert estate.show(admin, made)[1]["run"]["id"] == 88
-    assert estate.start(admin, "test.yml")[0] == 200
+    assert estate.start(admin, SECOND)[0] == 200
 
 
 def test_a_start_github_named_no_run_for_takes_only_the_one_it_can_be(estate: Estate) -> None:
@@ -622,7 +635,7 @@ def test_a_start_github_named_no_run_for_takes_only_the_one_it_can_be(estate: Es
     assert estate.show(admin, made)[1]["run"]["id"] == first
     estate.run(conclusion="success", event="workflow_dispatch", ago=timedelta(0))
     assert estate.show(admin, made)[1]["run"] is None  # either may be its run
-    assert estate.start(admin, "test.yml") == refusal("run_active", request=made)
+    assert estate.start(admin, SECOND) == refusal("run_active", request=made)
 
 
 def test_a_sent_request_without_a_run_frees_its_branch_after_a_while(estate: Estate) -> None:
@@ -716,9 +729,9 @@ def test_the_overview_names_the_permitted_workflows_and_the_newest_runs(estate: 
     assert (body["repo"], body["current"], body["cut"], body["outside"]) == (AGENT, True, False, False)
     suite = next(entry for entry in body["workflows"] if entry["workflow"] == SUITE)
     leads = ["develop", "staging", "main"]
-    assert suite == {"workflow": SUITE, "kind": "heavy", "start": leads, "rerun": leads}
+    assert suite == {"workflow": SUITE, "kind": "artefact", "start": leads, "rerun": leads}
     shown = [(run["id"], run["attempt"], run["workflow"], run["kind"], run["branch"]) for run in body["runs"]]
-    assert shown == [(newer, 2, None, None, "main"), (older, 1, SUITE, "heavy", "develop")]
+    assert shown == [(newer, 2, None, None, "main"), (older, 1, SUITE, "artefact", "develop")]
     of_branch = estate.overview(reader, branch="develop")[1]["runs"]
     assert [run["id"] for run in of_branch] == [older]
 

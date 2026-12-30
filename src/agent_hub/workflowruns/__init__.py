@@ -4,14 +4,15 @@
 A session starts and re-runs workflows only on the branch of its own task's pull request, through its operations
 `github.workflow_dispatch` and `github.rerun` (ADR-1259). This area is the way of the user's orchestrators - a local
 agent and the hosted orchestrator, which are the user (ADR-1528, ADR-1750) - and of the user in person, for what no
-task can start: the heavy suites on develop, staging and main, and a workflow on the branch of any pull request the
-user may write.
+task can start: a red light check on develop, staging or main again, and a workflow on the branch of any pull request
+the user may write. No heavy suite starts here, on no branch (ADR-4554).
 
 - `catalog`: the reviewed list of the workflows, their branches and their inputs, and the hard deny beside it.
 - `target`: the one place that decides whether a user may act on a branch or a pull request now.
 - `outside`: the re-run in a repository the hub does not coordinate but its installation reaches (ADR-3800): an admin
   of the organization asks, and GitHub judges the run.
-- `slots`: at most one heavy run at a time per branch, from the hub's own requests and the runs it keeps.
+- `slots`: at most one run that is no light check at a time per branch, from the hub's own requests and the runs it
+  keeps.
 - `origin`: whether a run is a branch's or a tag's, by the deliveries the hub keeps; the hub's decision on a session's
   `github.rerun` asks it (`agent_hub.operations.rerun`, ADR-3800).
 - `releasebranches`: the release branches of an organization, its setting which the same decision asks (ADR-3800,

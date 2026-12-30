@@ -2697,6 +2697,10 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `stopped` with `stalled`.
   **A start without a VM goes on elsewhere (ADR-2928):** a session 2 min in `requested` or 5 min in `vm_assigning` (`watchdog.PLACE_SECONDS`) on a device that announced `start.confirmed` is ended `stalled` as soon as another device has room for it, and its next attempt starts at once with the same prompt, never as the end of the task, however often.
   Without such a device the start goes on until its maximum; then its attempt is created as well.
+  **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
+  An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
+  The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
+  So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
   **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
   A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).

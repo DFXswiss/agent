@@ -684,6 +684,7 @@ def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: 
                 "started_at": at,
                 "completed_at": at,
                 "updated_at": at,
+                "heavy": True,  # a row from before ADR-4554; the answer says false for every check
                 "read_at": now,
             },
         )

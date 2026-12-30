@@ -1264,7 +1264,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `priority` (0-2, default 2) orders the waiting rows
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`, `seen_at`, `leads` (default false)
-  - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
+  - Notes: when the CI controller of a platform device last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute; an organization's own device is not counted.
     The hub coordinates the checks itself (`leads`) once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
     `seen_at` is when the hub last looked while it waited: time in which the hub was down itself is no silence.
     A momentary state: not in the export
@@ -2606,6 +2606,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`
   - Keys: UNIQUE (`repo_id`, `head_sha`, `kind`, `workflow`, `name`)
   - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+    `heavy` is written no more and a new row has its default, false: no heavy suite runs in the CI (ADR-4554).
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
     The CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head but the hub's own statuses (`agent_hub.pulls.derive`).
     A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
@@ -2819,7 +2820,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_merge_rule` **(new, ADR-1153, amendment of 2026-12-26)**
   - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores`, `verified_rows`, `database_notice` (each default false)
     The writer has the grants SELECT, INSERT, UPDATE; the history trigger is `core_merge_rule_history`.
-  - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`): without a row after both reviews, which `both` stores.
+  - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`); no row means the same as `both`.
+    Which reviews `review1` and `both` ask for is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `release_gate` (hub migration `20261227185500_core_merge_rule_release_gate`): a release into `main` only once the status `release gate` passed on its head; `main` takes no `review1`.
     Hub migration `20261227235950_release_gates_of_the_constant` writes it for `main` of agent, app and wallet-api, which a constant of the hub named before.
     `repair_ignores` (hub migration `20261227201500_merge_rule_ignores`): an ignored test run names its repair or overrun (ADR-3374), never for `main`.
@@ -2877,6 +2879,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
+    The hub writes the first row when it books a merge itself; the device's report of it adds a second row, without words while nothing was read (`confirmed`), so every row after the first is a device's.
 - Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
   - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL, `turn_at` NULL and `turn_seq` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched -
     the session's `idle` or `suspended` transition the hub held when the report came, its device time and its `seq`, by which the hub orders turns),

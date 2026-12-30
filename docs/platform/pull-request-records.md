@@ -715,7 +715,7 @@ The details this concept left open, decided in its sense when the list was built
   A Review 2 block carries that count as `merge_blockers`, equal to `defects`, in the place of `blocks_merge` ([ADR-2294](adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
   The hub's merge assessment and the stored decision name an open merge blocker as the rule `merge_blockers`, counted over the review records at exactly the head they assess, not read from `hub.core_pull.open_blockers`, which keeps the count of an older head after a push; a head without a review record is an unknown count, which holds the merge and never counts as met.
 - Ready: the same holds for Ready.
-  The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
+  The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes, where Ready waits for Review 2, a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
   The Ready rule is judged by an assessment of its own, not the merge assessment: `agent_hub.operations.readying` decides through `agent_hub.prflow.facts.FactsAssessor`.
   While the switch `records_decide` is on, that assessor takes Review 1 and Review 2 from the review columns of the pull request, which only review records set then.
   While it is off, a comment written while the switch `finding_classes` is on already counts only merge blockers in `defects`.
@@ -1481,7 +1481,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
   On a draft without `ci` only a command starts them.
   A command for another head starts nothing.
-  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch`.
+  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and no workflow of it runs a heavy suite ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)).
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
   `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
   Replaced by: the start of checks as a platform action for a member with write rights, which the controller takes from the hub, with the same effect (section "Order of the work").
@@ -1588,7 +1588,7 @@ A document or test is named by its file and the count of its lines that match `r
 
 - DFXswiss/agent restates its documents and the rules every session gets by the switch `records_decide` in a pull request of its own before the activation (section "The one activation", precondition 2).
   Its CI gate workflow and the rules every session gets end with its comments.
-  Its heavy GitHub suites start only by hand and need no action of this concept.
+  It has no heavy GitHub suites ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)), so they need no action of this concept.
   It needs the start of checks as a platform action only while the CI controller runs its `.agent/ci.json`, because there the checks start by `/agent-ci run`.
   Its entries stand in the subsection "DFXswiss/agent" above.
 

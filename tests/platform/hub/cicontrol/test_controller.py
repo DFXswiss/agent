@@ -5,14 +5,17 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import psycopg
 import pytest
 
+from agent_hub.capacity import ci_retry
 from agent_hub.cicontrol import jobs, lead, statuses, store
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events.store import ci_run_binding
 from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
@@ -72,7 +75,7 @@ def test_the_queue_of_the_hub_serves_whatever_the_switch_of_the_placement_says(s
 
 def test_the_hub_stays_silent_while_a_devices_controller_asks_and_takes_over_after_it(scene: Scene) -> None:
     scene.review()
-    assert device_open(scene.checkpoints)[0] == 200
+    scene.asks()
     assert not jobs.leads(scene.context)
     scene.turn()
     assert (scene.github.posted, scene.checks()) == ([], {})
@@ -85,7 +88,7 @@ def test_the_hub_stays_silent_while_a_devices_controller_asks_and_takes_over_aft
 
 def test_the_time_the_hub_was_down_is_no_silence_of_the_controller(scene: Scene) -> None:
     scene.review()
-    assert device_open(scene.checkpoints)[0] == 200
+    scene.asks()
     scene.wait(60)
     scene.hub.clock.advance(3600)  # no hub looked, and no controller could ask
     scene.wait(int(lead.SILENT.total_seconds()))
@@ -102,7 +105,7 @@ def test_a_controller_that_comes_back_leaves_no_status_of_the_hub_open(scene: Sc
     scene.review()
     scene.turn()
     assert scene.github.last() == ("pending", "0 of 2 running, 2 queued")
-    assert device_open(scene.checkpoints)[0] == 200
+    scene.asks()
     assert not jobs.leads(scene.context)
     rerun = scene.start("checks", rerun=True)
     assert scene.carry() == ["checks", "format"]
@@ -113,6 +116,168 @@ def test_a_controller_that_comes_back_leaves_no_status_of_the_hub_open(scene: Sc
     scene.turn()
     heads = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
     assert [tuple(row) for row in heads] == [(HEAD, "ended")]
+
+
+def test_only_a_device_that_can_run_the_controller_silences_the_hub(scene: Scene) -> None:
+    assert device_open(scene.checkpoints)[0] == 200  # an organization's own device
+    assert jobs.leads(scene.context)
+    scene.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", scene.repo)
+    scene.asks()  # a platform device without a repository the platform checks
+    assert jobs.leads(scene.context)
+    scene.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", scene.repo)
+    scene.asks()
+    assert not jobs.leads(scene.context)
+
+
+def test_a_review_after_the_controller_came_back_frees_the_checks_the_hub_took(scene: Scene) -> None:
+    scene.turn()
+    scene.asks()
+    scene.review()
+    scene.turn()
+    assert not jobs.leads(scene.context)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+
+
+def test_a_pass_behind_another_one_changes_no_head(scene: Scene) -> None:
+    """A hub process that read the pull request before a push and acts after another one took the new head."""
+    scene.review()
+    jobs.plan(scene.context)
+    behind = jobs.Pass(scene.context)
+    scene.set(head_sha="d" * 40)
+    jobs.plan(scene.context)
+
+    def heads() -> list[tuple[str, str]]:
+        rows = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
+        return sorted((row[0], row[1]) for row in rows)
+
+    after = sorted([(HEAD, "ended"), ("d" * 40, "open")])
+    assert heads() == after
+    behind.heads(led=True)
+    assert heads() == after
+
+
+def test_a_pass_that_read_an_open_pull_request_takes_no_closed_one(scene: Scene) -> None:
+    behind = jobs.Pass(scene.context)
+    scene.set(state="closed")
+    behind.heads(led=True)
+    assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+
+
+def test_a_pass_changes_nothing_while_another_hub_process_does(scene: Scene) -> None:
+    with scene.hub.pool.connection() as connection:
+        assert store.locked(connection)
+        jobs.plan(scene.context)
+    assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+    jobs.plan(scene.context)
+    assert len(scene.desk.rows("SELECT id FROM hub.ci_head")) == 1
+
+
+def test_a_change_that_fails_is_left_to_the_next_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object) -> None:
+        raise RuntimeError("no room")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "open_head", broken)
+        assert jobs.plan(scene.context) == 0
+    assert jobs.plan(scene.context) == 1
+
+
+def test_a_start_for_a_pull_request_nobody_bears_is_refused(scene: Scene) -> None:
+    scene.set(responsible_task=None)
+    start = scene.start("checks")
+    jobs.plan(scene.context)
+    assert scene.ended(start) == ("refused", "not_from_session", True, None)
+
+
+def test_the_last_words_of_a_head_that_is_over_are_given_up_after_a_while(scene: Scene) -> None:
+    jobs.plan(scene.context)
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.hub.clock.advance(int(statuses.GIVE_UP.total_seconds()))
+    assert jobs.write_statuses(scene.context) == 0
+    [head] = scene.desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.ci_head")
+    assert (tuple(head), scene.github.posted) == (("ended", True), [])
+
+
+def test_a_start_waits_when_another_pass_ended_its_head(scene: Scene) -> None:
+    scene.review()
+    jobs.plan(scene.context)
+    start = scene.start("checks", rerun=True)
+    now, found = scene.hub.clock(), scene.github.at("", "", "")
+    assert found is not None
+    with scene.hub.pool.connection() as connection:
+        [head], [order] = store.open_heads(connection), store.open_starts(connection, now)
+        store.end_head(connection, head.id, "definition", now)
+        assert store.take(connection, order, head, found, cleared=True, now=now) is None
+    assert scene.ended(start)[0] == "open"
+
+
+def test_a_pass_takes_nothing_new_once_a_controller_asked_meanwhile(scene: Scene) -> None:
+    """The controller comes back while the pass reads the definitions: the pass still ends what the hub took."""
+    scene.review()
+    behind = jobs.Pass(scene.context)
+    scene.asks()
+    behind.heads(led=True)
+    assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+
+    scene.silent()
+    jobs.plan(scene.context)
+    start = scene.start("checks", rerun=True)
+    behind = jobs.Pass(scene.context)
+    scene.asks()
+    behind.starts()
+    assert scene.ended(start)[0] == "open"
+    behind.bearers = {}
+    behind.starts()  # nor is it refused
+    assert scene.ended(start)[0] == "open"
+    scene.set(head_sha="d" * 40)
+    jobs.Pass(scene.context).heads(led=True)
+    heads = scene.desk.rows("SELECT head_sha, state FROM hub.ci_head")
+    assert [tuple(row) for row in heads] == [(HEAD, "ended")]
+
+
+def test_the_question_of_a_controller_waits_for_what_the_hub_takes(scene: Scene) -> None:
+    with scene.hub.pool.connection() as connection:
+        assert lead.holds(connection)
+        with scene.hub.pool.connection() as other:
+            other.execute("SET LOCAL lock_timeout = '50ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                other.execute("UPDATE hub.ci_controller SET leads = false WHERE id = 1")
+            other.rollback()
+    scene.asks()
+    with scene.hub.pool.connection() as connection:
+        assert not lead.holds(connection)
+
+
+def test_a_start_another_pass_ended_runs_no_check_again(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry()
+    scene.turn()
+    start = scene.start("checks", rerun=True)
+    now, found = scene.hub.clock(), scene.github.at("", "", "")
+    assert found is not None
+    with scene.hub.pool.connection() as connection:
+        [head], [order] = store.open_heads(connection), store.open_starts(connection, now)
+        assert store.take(connection, order, head, found, cleared=True, now=now) == []
+    done = scene.ended(start)
+    assert (done[0], scene.checks()["checks"]) == ("taken", ("queued", None, 2))
+    with scene.hub.pool.connection() as connection:
+        assert store.take(connection, order, head, found, cleared=True, now=now) is None
+    assert (scene.ended(start), scene.checks()["checks"]) == (done, ("queued", None, 2))
+
+
+def test_a_start_for_an_older_commit_is_left_alone(scene: Scene) -> None:
+    scene.review()
+    start = scene.start("checks", rerun=True)  # for `HEAD`
+    scene.set(head_sha="d" * 40)
+    behind = jobs.Pass(scene.context)
+    behind.heads(led=True)
+    behind.starts()
+    assert scene.ended(start)[0] == "open"
+    assert scene.checks()["checks"][2] == 1
 
 
 def test_every_device_that_carries_a_check_of_a_run_writes_its_page(scene: Scene) -> None:
@@ -169,6 +334,31 @@ def test_checks_no_device_can_take_hold_the_queue_only_for_a_while(scene: Scene)
     )
     scene.turn()
     assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
+
+
+def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -> None:
+    """Old checks fill most of the round and the first newer ones the rest of it: the newer ones are taken in their
+    order, never the later before the earlier."""
+    scene.review()
+    jobs.plan(scene.context)
+    half = places.DUE_MAX // 2
+    old = places.DUE_MAX - half // 2
+    too_large(scene, old + half)
+    now = scene.hub.clock()
+    scene.desk.execute(
+        "UPDATE hub.ci_placement p SET created_at = %s::timestamptz + make_interval(secs => q.n - 100)"
+        " - CASE WHEN q.n <= %s THEN %s::interval ELSE interval '0' END"
+        " FROM (SELECT id, row_number() OVER (ORDER BY id) n FROM hub.ci_placement WHERE cpus = 64) q"
+        " WHERE p.id = q.id",
+        now,
+        old,
+        places.HOLDS_FOR,
+    )
+    queue = [str(row[0]) for row in scene.desk.rows("SELECT id FROM hub.ci_placement WHERE cpus = 64 ORDER BY id")]
+    with scene.hub.pool.connection() as connection:
+        found = places.due(connection, now, scene.context.config.device_online_seconds)
+    assert [item.id for item in found] == [*queue[: places.DUE_MAX - half], *queue[old:]]
+    assert [item.holds for item in found] == [False] * (places.DUE_MAX - half) + [True] * half
 
 
 def test_a_full_queue_never_hides_a_check_on_a_lost_device(scene: Scene) -> None:
@@ -370,6 +560,47 @@ def test_an_old_link_is_fetched_again_until_the_device_claims(scene: Scene) -> N
     assert jobs.links(scene.context) == 2
     assert scene.github.links == fetched + 1  # one link serves both checks of the head
     assert scene.desk.rows("SELECT count(*) FROM hub.row_history WHERE old_values::text LIKE '%%codeload%%'")[0][0] == 0
+
+
+def test_a_check_that_gets_no_link_leaves_its_device_and_is_tried_again_within_the_bounds(scene: Scene) -> None:
+    scene.review()
+    scene.github.linked = False
+    scene.turn()
+    assert [order["url"] for order in scene.orders()] == [None, None]
+
+    def give_up() -> None:
+        scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))
+        scene.desk.online(scene.checkpoints.outbox.device)
+        jobs.links(scene.context)
+        assert scene.orders() == []
+        jobs.plan(scene.context)
+
+    give_up()
+    assert scene.checks()["checks"] == ("queued", "transfer_failed", 2)
+    for _ in range(ci_retry.ATTEMPTS - 1):
+        scene.hub.clock.advance(max(ci_retry.BACKOFF_S))
+        scene.desk.online(scene.checkpoints.outbox.device)
+        scene.turn()
+        assert len(scene.orders()) == 2
+        give_up()
+    assert scene.checks()["checks"] == ("error", "transfer_failed", ci_retry.ATTEMPTS)
+    jobs.write_statuses(scene.context)
+    assert (scene.github.last() or ("", ""))[0] == "error"
+
+
+def test_heads_without_a_change_never_hide_the_status_of_another_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(statuses, "HEADS", 1)
+    jobs.plan(scene.context)
+    scene.desk.execute(
+        "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
+        " priority, state, post_after, created_at) SELECT gen_random_uuid(), org_id, repo_id, number + i, head_sha,"
+        " base, digest, wg_id, task_id, session_id, priority, 'open', post_after - interval '1 hour', created_at"
+        " FROM hub.ci_head, generate_series(1, 3) i"
+    )
+    assert jobs.write_statuses(scene.context) == 3
+    assert jobs.write_statuses(scene.context) == 0
 
 
 def test_without_the_app_of_dfx_agent_the_hub_leads_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

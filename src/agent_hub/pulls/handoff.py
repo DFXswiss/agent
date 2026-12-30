@@ -41,10 +41,13 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   each come as a check run of their own.
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
-  case); every open pull request into it whose merge state was
-  current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base). It also
-  keeps the branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
-  not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+  case); every open pull request into it whose merge state was current is marked not current (`mergeable_current`
+  false; GitHub computes it again after a move of the base), which moves its `changed_at`. Where it was not current
+  already and the platform runs the light checks of the repository (`light.platform_runs`), `changed_at` moves alone
+  (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept facts judged
+  the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). It also keeps the
+  branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was not forced
+  and started where the one before it ended, which proves that the branch was not rewritten since.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -90,6 +93,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks, told
@@ -814,10 +818,13 @@ def _push(hand: Hand) -> list[Read]:
                 (after, ci, Jsonb(counts), hand.now, repo.id, branch, after, before),
             )
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
+        judged = light.platform_runs(repo_of(hand.payload) or "")
         for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
             if old["mergeable_current"]:
                 values = {"mergeable_current": False}
                 store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
+            elif judged:  # no column changes, but the definition of the checks may (module docstring)
+                _outdate(hand, old["number"])
             reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",

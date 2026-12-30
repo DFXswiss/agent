@@ -168,6 +168,8 @@ def taken_up(record: Mapping[str, Any] | None, now: datetime, clock: float) -> L
     if record is None:
         return None
     allocated_at = datetime.fromisoformat(record["allocated_at"])
+    if allocated_at.tzinfo is None:
+        raise ValueError("no time zone")
     age = max(0.0, (now - allocated_at).total_seconds())
     return Lifetime(Policy(**record["policy"]), clock - age, allocated_at)
 

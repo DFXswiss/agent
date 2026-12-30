@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The check of the launcher (`make launcher-check`; ADR-2020 ML-04), run by no automatic job (ADR-1998, amendment on
-# runners of their own) but by the job `e2e static` of platform-web.yml, by hand or in a run of all heavy suites on
-# develop (heavy-results.yml, ADR-2559), whose row in docs/platform/test-results.csv documents its result:
+# runners of their own) but by the heavy run `web/static checks of the end-to-end tests`, outside the CI (ADR-4554),
+# whose row in docs/platform/test-results.csv documents its result:
 # format, vet (Linux and the darwin target), its Go tests, the drop and main's way after it once more as root where root
 # is available without a password, and the darwin/arm64 build the Python guards of tests/platform/launcher read
 # (launcher/build/agent-launcher-darwin-arm64). No service, no database, no network beyond the pinned toolchain.

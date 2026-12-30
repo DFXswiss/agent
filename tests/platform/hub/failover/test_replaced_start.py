@@ -18,7 +18,14 @@ from agent_hub.scheduler import health, jobs, occupancy, reschedule, settings
 from agent_hub.sessions import child_retry, prompts, recovery
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.device.support import CAPACITY
-from tests.platform.hub.failover.test_watchdog import context, keep_online, mains, placed_on, run
+from tests.platform.hub.failover.test_watchdog import (
+    context,
+    keep_online,
+    mains,
+    placed_on,
+    requests_an_operation,
+    run,
+)
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_child_retry import _attempts, _child, _refuse, _room, _state
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -76,6 +83,24 @@ def test_a_main_session_without_a_vm_goes_on_on_another_device(desk: Desk, state
     assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
     assert desk.session(found[1][0])["device_id"] not in (None, device)
     assert desk.task(task)["state"] == "starting"
+
+
+def test_a_start_whose_session_works_is_not_placed_again(desk: Desk) -> None:
+    """2026-12-30: the reports of the devices ran behind, and the hub placed starts again whose sessions worked on
+    their device, each time one session more. A session that requested an operation has its VM, whatever its
+    transitions say yet: it goes nowhere else while it works, although another device has room."""
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    later(desk, watchdog.PLACE_SECONDS["requested"] - 10)
+    requests_an_operation(desk, first)
+    later(desk, 10)
+    assert run(desk) == 0
+    assert [row[1] for row in mains(desk, task)] == ["requested"]  # no second session
+    later(desk, watchdog.PLACE_SECONDS["requested"] - 11)
+    assert run(desk) == 0
+    later(desk, 1)  # it requested nothing since and its transitions never came: the start goes on elsewhere
+    assert run(desk) == 1
+    assert [row[1:] for row in mains(desk, task)] == [("failed", "stalled", None), ("requested", None, "stalled")]
 
 
 def test_the_first_device_never_starts_what_goes_on_elsewhere(ops: Ops) -> None:

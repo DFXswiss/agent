@@ -6,8 +6,8 @@ A check of the platform's CI controller (spec 16 section 18.1) that ends `error`
 infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short`, `volume_failed`, the queue's
 `timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
 runner restart (`runner_restarted`) - runs again by a schedule the hub decides and sends.
-A running check outlives a restart of the runner (ADR-1929, amendment of 2026-12-30); one that could not be handed over ends `runner_restarted` and runs again however often that happens (`uncounted`).
-A heavy check has a schedule of its own (`heavy`): it runs again by itself only after a runner restart; after every other end it runs again only by a person's new command (ADR-902), also one the release rule `staging` -> `main` started by itself (ADR-1929).
+A running check outlives a restart of the runner (ADR-1929, amendment of 2026-12-30); one that could not be handed over ends `runner_restarted`, and a light one runs again however often that happens (`uncounted`).
+A heavy check never runs again by itself: the hub sends no schedule for one (`heavy`) since the owner's rule of 2026-12-30 (ADR-1929, last amendment), only a person's new command does it (ADR-902), also for one the release rule `staging` -> `main` started by itself (ADR-1929).
 The controller on the pool device only carries the schedule out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
@@ -24,8 +24,8 @@ device's desired state").
   never runs again by itself; nor does `passed` or `cancelled`.
 - Added 2026-12-28 (#3866): the optional object `heavy` with `attempts` (runs of one heavy check at most, the first
   included, 1-10) and `reasons` (1-32 codes of the same form); the waits are those of `backoff_s`.
-  The hub sends 2 runs and the one reason `runner_restarted`.
-  Without it (an older hub) no heavy check runs again by itself; an older runner reads past it and leaves a heavy check
+  The hub sent 2 runs and the one reason `runner_restarted` until 2026-12-30 (#4544) and sends no `heavy` since; the field stays valid.
+  Without it no heavy check runs again by itself; an older runner reads past it and leaves a heavy check
   as it ended.
 - Added 2026-12-30 (#4528): the optional array `uncounted` (1-32 codes of the same form): a run that ended with one of them uses up none of the `attempts`, neither those of a light check nor those of `heavy`.
   Whether the check runs again at all is still said by `reasons` and `heavy.reasons`.

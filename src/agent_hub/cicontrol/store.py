@@ -39,6 +39,8 @@ UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNOREC
 CI_LABEL = "ci"
 FINAL = ("passed", "failed", "timed_out", "cancelled", "error")
 STARTS_AT_ONCE = 100
+NO_LINK = "transfer_failed"
+"""The end of a placement that got no download link in time (`give_up_link`), one of `ci_retry.REASONS`."""
 
 PULLS = {
     records: (
@@ -49,11 +51,13 @@ PULLS = {
         " JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
         " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
         " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-        " WHERE r.full_name = ANY(%s::text[]) AND r.unlisted_at IS NULL AND r.coordinated ORDER BY r.id, p.number"
+        " WHERE r.full_name = ANY(%s::text[]) AND r.unlisted_at IS NULL AND r.coordinated"
     )
     for records in (False, True)
 }
 """The open pull requests of the repositories whose checks the platform runs, by the switch `records_decide`."""
+OF_ONE = " AND r.id = %s AND p.number = %s"
+"""`PULLS` for one pull request."""
 
 
 @dataclass(frozen=True)
@@ -119,9 +123,19 @@ def locked(connection: Connection) -> bool:
     return cast(tuple[bool], connection.execute(LOCK).fetchone())[0]
 
 
+def _pull(row: tuple[Any, ...]) -> Pull:
+    return Pull(*[*row[:8], tuple(row[8] or ()), *row[9:]])
+
+
 def pulls(connection: Connection, records: bool) -> list[Pull]:
-    rows = connection.execute(PULLS[records], (list(light.PLATFORM),)).fetchall()
-    return [Pull(*[*row[:8], tuple(row[8] or ()), *row[9:]]) for row in rows]
+    rows = connection.execute(PULLS[records] + " ORDER BY r.id, p.number", (list(light.PLATFORM),)).fetchall()
+    return [_pull(row) for row in rows]
+
+
+def pull(connection: Connection, records: bool, key: tuple[UUID, int]) -> Pull | None:
+    """One of `pulls` as it stands now; None when it is open no longer."""
+    row = connection.execute(PULLS[records] + OF_ONE, (list(light.PLATFORM), *key)).fetchone()
+    return None if row is None else _pull(row)
 
 
 def open_heads(connection: Connection) -> list[Head]:
@@ -481,7 +495,9 @@ def take(
 ) -> list[str] | None:
     """Carry out the start on its head and end it: `taken`, or `refused` with the reason. A check that waits or runs
     already is not started twice; a rerun runs a finished one again whatever its end was, any other start only one that
-    did not get to an end of its own."""
+    did not get to an end of its own. Nothing when another pass ended the head: the start waits for the next one."""
+    if head.id not in {item.id for item in open_heads(connection)}:
+        return None
     reason = _refusal(start, head, definition)
     if not starts.end_by_hub(connection, start.id, reason, now):
         return None
@@ -526,6 +542,19 @@ def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> b
         "UPDATE hub.ci_check SET url = %s, url_at = %s WHERE id = %s AND state = 'queued'", (url, now, check)
     )
     return done.rowcount > 0
+
+
+def give_up_link(connection: Connection, check: UUID, before: datetime, now: datetime) -> str | None:
+    """Release the placement of a check placed up to `before` that got no link; its device, or None while it may still
+    wait. `follow` takes it as a fault of the platform, so the check runs again within the bounds of `ci_retry`. A check
+    that has a link is never touched: its device may be about to claim it."""
+    row = connection.execute(
+        "UPDATE hub.ci_placement p SET state = 'gone', reason = %s, ended_at = %s FROM hub.ci_check c"
+        " WHERE c.id = %s AND p.check_id = c.id AND p.state = 'placed' AND p.placed_at <= %s AND c.url IS NULL"
+        " RETURNING p.target_id::text",
+        (NO_LINK, now, check, before),
+    ).fetchone()
+    return None if row is None else str(row[0])
 
 
 def orders_read(device: UUID) -> kept.Read:
