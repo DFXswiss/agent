@@ -293,6 +293,8 @@ describe('the filters of the list', () => {
     await rowsOf(2);
     expect(last(asked)).toEqual({ kind: 'all', state: 'review' });
     expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Review missing or with defects');
+    // the bar shows its first filters, the others stand behind "More filters"
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
     const state = document.querySelector('select[data-key="ostate"]')!;
     expect(state).toHaveValue('review');
     await act(() => router.navigate(`/o/${t.org}/pulls/open?ostate=red`));

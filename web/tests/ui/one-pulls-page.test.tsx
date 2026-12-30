@@ -562,7 +562,12 @@ describe('the states of the overview', () => {
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     cleanup();
     // a zero beside a repository without a count is no "nothing matches"
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ ...answer, total: 0, figures: FIGURES }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+      ...answer,
+      total: 0,
+      figures: FIGURES,
+      counted_at: COUNTED_AT,
+    }));
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveAttribute('data-count', '0'));
     expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
