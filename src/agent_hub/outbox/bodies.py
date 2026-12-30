@@ -562,6 +562,8 @@ class RunUsageBody(Strict):
     delta: UsageDelta
     cost_basis: Literal["provider", "list_price", "subscription_equivalent"]
     access_origin: Literal["own", "operator", "platform"]
+    subscription_id: Uuid7 | None = None
+    """The subscription record that served the requests (only towards a hub with `subscriptions.run_usage_records`)."""
     at: Time
 
 

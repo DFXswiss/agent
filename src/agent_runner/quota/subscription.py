@@ -71,7 +71,7 @@ from agent_runner.login import unattended
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, reading, refusals, renewal, replaced, unopened
+from agent_runner.quota import account, ahead, need, outcome, reading, refusals, renewal, replaced, unopened
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
@@ -245,6 +245,8 @@ class SubscriptionPoller(OwnLogins):
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             state = await self._of_record(owner, state)
+            if state.polled_version == version and ahead.only_new(self.context):
+                continue  # read already: a new login goes first
             if await self.renew_due(owner, version, now):
                 continue  # read at the next tick, with the new token
             if need.waits(self.context, desired, owner, self._read(owner, state.record_id or "", version)):
@@ -366,7 +368,7 @@ class SubscriptionPoller(OwnLogins):
         if found is None:
             return False
         item, facts = found
-        if facts.expires is None or now < facts.expires - renewal.RENEW_BEFORE_S:
+        if facts.expires is None or now < facts.expires - renewal.RENEW_BEFORE_S or ahead.only_new(self.context):
             return False
         return await self.renewals().renew(item, now) or await self._moved(item)
 

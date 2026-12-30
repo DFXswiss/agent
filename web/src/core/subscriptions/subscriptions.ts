@@ -716,10 +716,13 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
       }
       try {
         const found = await openSubscription(context, item.id, answer, opened);
+        // whether it has the mark the record says, read after the list; the list counts where an older hub's says nothing
+        const said = isRecord(answer) ? answer.primary : undefined;
+        const row = typeof said === 'boolean' ? { ...item, primary: said } : item;
         // the record opened, so there is a user
         const email = found.email ?? (await storedAddress(userId!, opened, stored.get(item.id), found.version));
         if (email === null && holdsNone(held, item.id)) return null;
-        return recordRow(item, { ...found, email }, null);
+        return recordRow(row, { ...found, email }, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing

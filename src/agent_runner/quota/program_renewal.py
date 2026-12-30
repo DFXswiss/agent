@@ -130,7 +130,7 @@ from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, need, program_account, reading, refusals, renewal, replaced
+from agent_runner.quota import ahead, claims, need, program_account, reading, refusals, renewal, replaced
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
@@ -821,6 +821,8 @@ class ProgramRenewer(OwnLogins):
             force = force or refused == _login(record)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
+            if not force and ahead.only_new(self.context):
+                return False  # only due: a new login is read first
             return await self._exchange(slot, record, body, now, forced=force)
         finally:
             body.clear()

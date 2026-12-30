@@ -417,6 +417,23 @@ describe('loadSubscriptions', () => {
     },
   );
 
+  it.each([KIND, 'openai_subscription'] as const)(
+    'takes the mark of a record of %s from its own answer, read after the list',
+    async (kind) => {
+      const t = await credWorld();
+      const provider = kind === KIND ? 'claude' : 'openai';
+      const shown = [];
+      for (const primary of [true, false]) {
+        t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1, { provider, primary: !primary })] }));
+        const login = { token: 'a-token-not-real', kind: 'oauth_login', email: 'own@example.com' };
+        const record = await storedRecord(t, kind, login, { id: id(1) });
+        serve(t, 1, () => ({ owner_id: t.me.id, primary, record }));
+        shown.push((await loadSubscriptions(t.context)).map((row) => [row.primary, row.use]));
+      }
+      expect(shown).toEqual([[[true, 'own']], [[false, { pool: false, orgs: [] }]]]);
+    },
+  );
+
   it('opens nothing without a session or an unlocked identity', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));

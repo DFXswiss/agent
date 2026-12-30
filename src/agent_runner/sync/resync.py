@@ -37,9 +37,10 @@ with its next device state.
 Null is named only to a hub that takes it (`RESETS`), and never in answer to a transition whose null may be the reason.
 So one transition is followed by at most two reports, the second without a null, and the answers end.
 
-A `usage` item is followed up in one case (`without_parts`): it names the requests it adds up (`parts`), and a hub that
-was rolled back to one from before that field refuses the whole body. The refusal counted nothing, so the same item goes
-once more, as a new one and without them. An item whose refusal was lost is answered `replayed` and not repeated: the
+An item of `NEWER` is followed up in one case (`as_before`): it names what only a newer hub takes - `usage` the requests
+it adds up (`parts`), `run_usage` the record that served them (`subscription_id`) -, and a hub that was rolled back to
+one from before that field refuses the whole body. The refusal counted nothing, so the same item goes once more, as a
+new one and without the field. An item whose refusal was lost is answered `replayed` and not repeated: the
 hub that took it answers the same, and a repeat would count twice.
 """
 
@@ -66,17 +67,17 @@ SCHEMA_REFUSAL = "request_invalid"
 """The code of a body the hub cannot read; its state machine refuses with the same code and names its `state`."""
 
 
-USAGE = "usage"
-PARTS = "parts"
+NEWER = {"usage": "parts", "run_usage": "subscription_id"}
+"""Item kind -> the field a hub from before it refuses."""
 
 
-def without_parts(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The `usage` body that follows a refusal of `sent` as one the hub cannot read (module docstring); None for every
-    other item and answer."""
-    refused = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL
-    if item_kind != USAGE or PARTS not in sent or not refused:
+def as_before(item_kind: str, sent: Mapping[str, Any], result: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The body that follows a refusal of `sent` as one the hub cannot read (module docstring); None for every other
+    item and answer."""
+    refused, newer = result.get("status") == REJECTED and result.get("error") == SCHEMA_REFUSAL, NEWER.get(item_kind)
+    if newer is None or newer not in sent or not refused:
         return None
-    return {name: value for name, value in sent.items() if name != PARTS}
+    return {name: value for name, value in sent.items() if name != newer}
 
 
 def time_text(seconds: float) -> str:
