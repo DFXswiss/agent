@@ -52,7 +52,9 @@ def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_gets_its_statuses
     before = len(scene.github.posted)
     scene.turn()
     assert len(scene.github.posted) == before  # nothing is written twice
-    assert {(row[0], row[2]) for row in audit_rows(scene.desk, "ci.job")} == {("hub", None)}
+    kept = audit_rows(scene.desk, "ci.job")
+    assert {row[:2] for row in kept} == {("hub", None)}
+    assert [row[3]["stage"] for row in kept] == ["accepted", "ended", "ended"]
 
 
 def test_the_queue_of_the_hub_serves_whatever_the_switch_of_the_placement_says(scene: Scene) -> None:

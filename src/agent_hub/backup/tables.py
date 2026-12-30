@@ -1359,8 +1359,8 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 of the audit's counts at 0; `20261226213000_fleet_steps`: the cursor of the fleet's steps before its first pass;
 `20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans;
 `20261230133000_hub_ci_controller`: when a device's CI controller last asked, the time of the migration): a restore
-target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded but
-for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries
+target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded
+but for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries
 `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty table, and a restored hub's
 backfill of the step tables runs again."""
 
