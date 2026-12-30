@@ -639,13 +639,15 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
-  state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag
+  state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
+  unserved_by:uuid by_admin:flag waiting:code
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
-core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time
+core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time read:flag
+  stamp:number checked:number clean:flag
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
   form:code check_run_id:number
@@ -682,6 +684,18 @@ core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number hea
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
 core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
+core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
+  blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
+  changed_at:time wgs:uuids work:json outside:json stored_at:time
+core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
+  counted_at:time
+core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
+  value:number stored_at:time
+core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
+core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
+  older_24h:number older_3d:number older_7d:number
+core_pull_open_window: corepulls | org_id:uuid days:number age:code first_at:time latest_at:time begins:time ends:time
+  slots:number complete:number gaps:number absent:number stale:flag age_since:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos:codes total:number uncounted:number
@@ -994,7 +1008,10 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   head_at:time open_blockers:number todos_left:number created_at:time updated_at:time state:code facts:clear
   read_at:time ready_head:code ready_operation:uuid ready_actor:number ready_at:time ready_outcome:code light_head:code
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
-  merge_failure:code merge_built_at:time merge_asked:code
+  merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
+  head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
+  head_observed:code head_observed_at:time
+pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code
   created_at:time updated_at:time last_used_at:time

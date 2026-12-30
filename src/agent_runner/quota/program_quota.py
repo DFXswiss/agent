@@ -363,10 +363,11 @@ class ProgramQuotaPoller:
         if need.waits(self.context, self.desired, item.owner, item.login):
             return  # measured once the address round judged this login
         state = self.records.setdefault(item.id, RecordState(owner=item.owner))
-        if self._another(item, state):  # a new record or a new login: read at once, but never within a wait
-            if now < state.limited_until:
-                return
-        elif now < state.next_at or ahead.only_new(self.context):  # read already: a new login goes first
+        another = self._another(item, state)  # a new record or a new login: read at once, but never within a wait
+        if now < (state.limited_until if another else state.next_at):
+            return
+        old = not another or ahead.renewed(self.context, item.login)
+        if old and not ahead.takes(self.context, f"read:{item.id}"):  # a new login goes first
             return
         await self.poll(item, state, now)
 

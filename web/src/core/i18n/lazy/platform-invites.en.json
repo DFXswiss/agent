@@ -13,6 +13,7 @@
   "done": "Done",
   "list.title": "Invitations",
   "list.empty": "No platform invitations yet.",
+  "list.search": "Search by ID",
   "list.registered": "Passkey registered",
   "state.open": "Open",
   "state.used": "Used",

@@ -3,16 +3,21 @@ platform log, create (idempotent, expiry bounds, ID conflicts), list (states, ne
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.events import paging, views
 from agent_hub.platform import invites as platform_invites
 from agent_hub.platform.invites import state_of
 from tests.platform.hub.auth.authenticator import INVITES, new_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held
+from tests.platform.hub.events.explained import Explained
 from tests.platform.hub.platform.conftest import Platform, new_org
 
 
@@ -62,15 +67,26 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     assert ([item["invite_id"] for item in rest["invites"]], rest["next_before"]) == (order[3:], None)
     assert (first["total"], rest["total"]) == (4, 4)  # every page names the hub's total of the list
     assert set(client.get("/v1/platform/invites").json()) == {"invites"}
+    # the other way round, the ID deciding between those of one moment (LISTS-VIEWS)
+    back = client.get("/v1/platform/invites", params={"sort": "oldest", "limit": "3"}).json()
+    asked = {"sort": "oldest", "before": back["next_before"]}
+    end = client.get("/v1/platform/invites", params=asked).json()
+    assert [item["invite_id"] for item in (*back["invites"], *end["invites"])] == order[::-1]
     monkeypatch.setattr(platform_invites, "MAX_LISTED", 2)
     capped = client.get("/v1/platform/invites").json()
     assert ([item["invite_id"] for item in capped["invites"]], capped["truncated"]) == (order[:2], True)
     # the last one has more digits than Python converts
     refused = [("before", value) for value in ("", "x", b64u_encode(b"[" * 12000))]
     refused += [("limit", value) for value in ("", "0", "1" * 4301)]
+    # the address takes no search text (LISTS-VIEWS)
+    refused += [("sort", "state"), ("q", "x"), ("before", back["next_before"])]
     for name, value in refused:
         response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    for name, value in (("q", " "), ("sort", "state"), ("before", back["next_before"])):
+        body = {"q": "x", name: value}
+        response = client.post("/v1/platform/invites/search", json=body, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
 
 
 def test_an_inviter_creates_lists_and_revokes(plat: Platform, hub: HubHarness) -> None:
@@ -138,6 +154,7 @@ def test_without_the_role_everything_is_forbidden(plat: Platform, hub: HubHarnes
     for response in (
         create(client, hub, invite_id),
         client.get("/v1/platform/invites"),
+        client.post("/v1/platform/invites/search", json={"q": invite_id}),
         client.post(f"/v1/platform/invites/{invite_id}/revoke", json={}),
         create(hub.browser(), hub, invite_id),
     ):
@@ -161,6 +178,15 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     # the total counts what the caller may list: another user's invitation shows in no number either
     totals = [client.get("/v1/platform/invites", params={"limit": "1"}).json()["total"] for client in (alice, holder)]
     assert totals == [1, 2]
+    # neither does a search or an order tell of another user's invitation (LISTS-VIEWS)
+    for client, listed in ((alice, [mine]), (holder, [mine, theirs])):
+        body = client.get("/v1/platform/invites", params={"sort": "oldest"}).json()
+        assert ([item["invite_id"] for item in body["invites"]], body["next_before"]) == (listed, None)
+        assert body["total"] == len(listed)
+    for client, text, listed in ((alice, theirs, []), (alice, mine.lower(), [mine]), (holder, theirs, [theirs])):
+        body = client.post("/v1/platform/invites/search", json={"q": text}).json()
+        assert [item["invite_id"] for item in body["invites"]] == listed
+        assert (body["next_before"], "total" in body) == (None, False)  # a search names no number (E-101)
     refused = alice.post(f"/v1/platform/invites/{theirs}/revoke", json={})
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")  # another user's invitation
     assert alice.post(f"/v1/platform/invites/{mine}/revoke", json={}).status_code == 200
@@ -168,6 +194,72 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     plat.append("platform_policy", name="open_platform_invites", on=False)
     closed = create(alice, hub, new_invite_id())
     assert (closed.status_code, closed.json()["error"]) == (403, "forbidden")
+
+
+def test_a_search_stores_no_text_and_never_waits_for_the_audit_lock(plat: Platform, hub: HubHarness) -> None:
+    """LISTS-VIEWS: a search reads only, so its audit is the write log's row, which holds the route and never the text.
+    While another transaction holds the audit lock that row waits for its place, and the answer for nothing."""
+    client, text = inviter(plat, hub), "Jane Doe"
+    with audit_lock_held(hub.pool):
+        response = client.post("/v1/platform/invites/search", json={"q": text})
+        assert (response.status_code, response.json()) == (200, {"invites": [], "next_before": None})
+        [(route,)] = plat.query("SELECT detail->>'route' FROM hub.audit_read_wait WHERE action = 'request.write'")
+        assert route == "/v1/platform/invites/search"
+    hub.flush_read_log()
+    for table in ("hub.audit", "hub.audit_read_wait"):
+        assert plat.query(f"SELECT count(*) FROM {table} AS kept WHERE kept::text LIKE '%%{text}%%'") == [(0,)]
+
+
+READ = re.compile(r"Scan (?:Backward )?using (\w+) on invite [^\n]*actual rows=(\d+)[^\n]*((?:\n(?!\s*->)[^\n]*)*)")
+"""The scan of the invitations in a plan: its index, the rows it gave, and the lines that say how it found them."""
+
+
+@pytest.mark.parametrize(("every", "index"), [(True, "invite_platform_order"), (False, "invite_platform_by_order")])
+def test_a_search_reads_no_more_than_its_window(
+    plat: Platform, hub: HubHarness, owner: psycopg.Connection[Any], every: bool, index: str
+) -> None:
+    """The bound of a search is one of the rows read, not only of those answered. Of 40,000 invitations of five users,
+    half of them made at four moments, every page reads `SCAN`: the index gives exactly the rows behind the cursor (and
+    of the user), in their order, so none is sorted and none read and thrown away, at the first page as at the last
+    one. Nothing but the hub's own settings (`views.PINNED`) leads the planner there."""
+    users = [hub.keys.session().principal.principal_id for _ in range(5)]
+    now, source = hub.clock(), platform_invites.source(every)
+    owner.execute(
+        "INSERT INTO hub.invite (id, scope, kind, created_by, created_at, expires_at)"
+        " SELECT translate(rtrim(encode(decode(md5(i::text), 'hex'), 'base64'), '='), '+/', '-_'), 'platform', 'user',"
+        " (%(users)s::uuid[])[1 + i %% 5], %(now)s - CASE WHEN i %% 2 = 0 THEN i * interval '1 second'"
+        " ELSE (i / 2 %% 4) * interval '3 hours' END, %(now)s + interval '1 day' FROM generate_series(1, 40000) AS i",
+        {"users": users, "now": now},
+    )
+    owner.execute("ANALYZE hub.invite")
+    values = {"user": users[0]}
+    listed = 40_000 if every else 8_000
+    for sort, way in ((views.NEWEST, "DESC"), (views.OLDEST, "ASC")):
+        asked = views.view(sort, "no such ID")
+        # behind the first page, in the middle, and where the last full window begins
+        for place in (None, 200, listed // 2, listed - views.SCAN - 1):
+            before = None
+            if place is not None:
+                row = owner.execute(
+                    f"SELECT created_at, id FROM hub.invite WHERE {source.where} ORDER BY {source.order(way)}"
+                    f" LIMIT 1 OFFSET {place}",
+                    values,
+                ).fetchone()
+                assert row is not None
+                before = paging.encode_cursor(row[0], f"{asked.mark}{row[1]}")
+            window = views.window(asked, before, "200", platform_invites.MAX_LISTED)
+            with hub.pool.connection() as connection:
+                explained: Any = Explained(connection)
+                page = views.read(explained, source, values, window, asked)
+            assert (page.rows, page.last is None) == ([], False)
+            [plan] = explained.plans
+            [(used, rows, how)] = READ.findall(plan)
+            assert (used, rows) == (index, str(views.SCAN)), plan
+            assert ("ROW(created_at" in how) == (before is not None), plan
+            assert ("created_by = " in how) == (not every), plan
+            # the condition is the index's: no row is read and left out, and none is sorted
+            assert "Filter" not in how, plan
+            assert plan.count("Seq Scan") + plan.count("Bitmap") == 0, plan
 
 
 def by_hours(client: SignedClient, invite_id: str, body: dict[str, Any], **kwargs: Any) -> Any:

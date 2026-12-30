@@ -536,9 +536,14 @@ def _admitted(
 
 def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | None, *, own: bool) -> bool:
     """The approval orders again after a refused merge (`review.renews`); the rollout of a merge made on GitHub
-    follows every order that ended without a merge. The person's own act (`own`) also orders again while the merge
-    GitHub refused only waits for the hub's facts of the merge it replaced (`requests.gives_way`): its insert ends that
-    request first, so the platform never holds the person's next merge back where GitHub lets it through."""
+    follows every order that ended without a merge. The person's own act (`own`) also orders again while the request
+    it ordered only waits for the hub's facts (`requests.gives_way`): the executor's request a cancel stopped (Review 2
+    of #4445 at 3f45d4e5, finding 4: before, the key that approved it was refused `key_used` and the text
+    `request_ordered`), the person's GitHub refused, or the person's a cancel marked before its write. Its insert ends
+    that request first, so the platform never holds the person's next merge back where GitHub lets it through. A
+    renewal still needs the person's verified signature of the text with an allowlisted key of their own (`approve`), a
+    repetition of a stored signature is answered from the store and orders nothing (`_repeat`), and the new request
+    carries the uncertainty of the one it ends (`unconfirmed_at`), so no merge is ordered twice by the platform."""
     if row is None or row[7] is None:
         return False
     if own and requests.gives_way(connection, row[7]):

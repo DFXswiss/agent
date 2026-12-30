@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmations-search.request.json",
+  "title": "POST /v1/me/step-confirmations/search request",
+  "description": "the search of GET /v1/me/step-confirmations (LISTS-VIEWS): it reads only, and its text stands in the body so that no address and no log holds it",
+  "type": "object",
+  "properties": {
+    "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\u0000-\u001f\u007f-\u009f]*[^\u0000- \u007f-\u009f][^\u0000-\u001f\u007f-\u009f]*$",
+      "description": "only the confirmations whose method, route or target holds this text, whatever its case: 1 to 128 characters, not of spaces alone and no control character"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the time the confirmation expires: the last one first (the order without it) or the other way round"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next_before of the page before; it belongs to the same search (any other 400 request_invalid, pointer /before)"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "description": "the most rows of the page, 50 without it"
+    }
+  },
+  "required": [
+    "q"
+  ],
+  "additionalProperties": false
+}

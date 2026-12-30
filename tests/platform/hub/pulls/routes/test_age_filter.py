@@ -8,6 +8,7 @@ parameter of the routes."""
 
 from __future__ import annotations
 
+import itertools
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -17,11 +18,11 @@ import pytest
 
 from agent_hub import features
 from agent_hub.features import Switches
-from agent_hub.pulls import age, history
+from agent_hub.pulls import age, every, history
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
-from tests.platform.hub.pulls.routes.test_pull_overview import put
+from tests.platform.hub.pulls.routes.test_pull_overview import count, put
 
 Json = dict[str, Any]
 AGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_AGE_FILTER})
@@ -53,6 +54,7 @@ def seed(desk: Desk) -> Seed:
 
 def read(desk: Desk, route: str, status: int = 200, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
+    params |= {"form": every.FORM} if "person" in params else {}
     response = desk.scene.reader.browser.get(
         f"/v1/orgs/{desk.scene.org}/pulls/{route}", params=params, extensions=extensions
     )
@@ -90,7 +92,7 @@ def ages_world(desk: Desk, seed: Seed) -> SimpleNamespace:
     seed.pull(app, 10, state="closed", closed_at=now, created_at=now - 900 * HOUR)
     seed.pull(docs, 1, created_at=now - 200 * HOUR)
     put(desk, ["Example-Org/App", "example-org/docs"])
-    return SimpleNamespace(app=app, docs=docs, writer=writer, admin=admin)
+    return SimpleNamespace(app=app, docs=docs, writer=writer, admin=admin, wg=str(desk.scene.wg))
 
 
 def test_the_counts_follow_each_age_alone_and_with_a_person(desk: Desk, seed: Seed) -> None:
@@ -101,7 +103,7 @@ def test_the_counts_follow_each_age_alone_and_with_a_person(desk: Desk, seed: Se
         found = read(desk, "open-counts", age=choice)
         assert [row["open"] for row in found["repos"]] == [len(older), 1], choice
         assert (found["total"], found["uncounted"]) == (len(older) + 1, 0)
-        mine = read(desk, "open-counts", age=choice, person=world.writer)
+        mine = read(desk, "open-counts", age=choice, wg=world.wg, person=world.writer)
         writers = [number for number in older if number in WRITERS]
         # the docs pull request has no task: it counts for nobody
         assert [row["open"] for row in mine["repos"]] == [len(writers), 0], choice
@@ -116,7 +118,7 @@ def test_the_list_of_one_repository_follows_each_age(desk: Desk, seed: Seed) -> 
         found = read(desk, "open-list", repo="example-org/app", age=choice)
         assert found["open"] == len(older)
         assert [row["number"] for row in found["pulls"]] == sorted(older, reverse=True)
-        mine = read(desk, "open-list", repo="example-org/app", age=choice, person=world.writer)
+        mine = read(desk, "open-list", repo="example-org/app", age=choice, wg=world.wg, person=world.writer)
         writers = sorted((number for number in older if number in WRITERS), reverse=True)
         assert (mine["open"], [row["number"] for row in mine["pulls"]]) == (len(writers), writers)
 
@@ -130,10 +132,11 @@ def test_the_list_of_every_open_pull_request_and_its_total_follow_each_age(desk:
         expected = {("Example-Org/App", number) for number in older} | {("example-org/docs", 1)}
         assert {(row["repo"], row["number"]) for row in found["pulls"]} == expected, choice
         assert found["total"] == len(expected) == read(desk, "open-counts", age=choice)["total"]
-        mine = read(desk, "open-all", age=choice, person=world.writer)
+        scope = {"age": choice, "wg": world.wg, "person": world.writer}
+        mine = read(desk, "open-all", **scope)
         writers = [number for number in older if number in WRITERS]
         assert sorted(row["number"] for row in mine["pulls"]) == writers, choice
-        assert mine["total"] == len(writers) == read(desk, "open-counts", age=choice, person=world.writer)["total"]
+        assert mine["total"] == len(writers) == read(desk, "open-counts", **scope)["total"]
     # the release list follows the same age (it holds none here)
     assert read(desk, "open-all", kind="release", age="24h")["total"] == 0
 
@@ -170,6 +173,7 @@ def now(desk: Desk) -> datetime:
 
 
 def run(desk: Desk) -> int:
+    count(desk)
     return history.run_job(SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock))
 
 
@@ -237,7 +241,8 @@ def test_the_chart_draws_the_figures_of_each_age_and_a_gap_before_them(desk: Des
             (None, "absent"),
             (expected, "complete"),
         ]
-    mine = read(desk, "open-history", days="1", age="3d", person=world.writer)
+        assert [answer[name] for name in ("slots", "complete", "gaps", "absent")] == [2, 1, 1, 1]
+    mine = read(desk, "open-history", days="1", age="3d", wg=world.wg, person=world.writer)
     assert [(point["open"], point["state"]) for point in mine["points"]] == [(None, "absent"), (2, "complete")]
     # without the age the same slots are the stock as before, and the answer names no age
     whole = read(desk, "open-history", days="1")
@@ -250,8 +255,14 @@ def test_an_organization_without_a_snapshot_names_the_age_and_no_first_slot(desk
         "slot_seconds": history.SLOT_SECONDS,
         "days": history.DEFAULT_DAYS,
         "person": None,
+        "counts": {"wg": None, "person": None, "age": "7d"},
         "first_at": None,
         "latest_at": None,
+        "slots": 0,
+        "complete": 0,
+        "gaps": 0,
+        "absent": 0,
+        "stale": False,
         "points": [],
         "age": "7d",
         "age_since": None,
@@ -267,9 +278,10 @@ def test_the_age_module() -> None:
         age.check("stale")
 
 
-def test_a_tally_counts_strictly_older() -> None:
+def test_the_stored_class_is_strictly_older_than_its_bound() -> None:
     at = datetime(2026, 12, 22, 12, tzinfo=UTC)
-    tally = history.Tally()
-    for opened in (at - 24 * HOUR, at - 24 * HOUR - SECOND, at - 72 * HOUR - SECOND, at):
-        tally.add(opened, at)
-    assert (tally.open, tally.older) == (4, [2, 1, 0])
+    classes = {0: None, 24: "24h", 72: "3d", 168: "7d", 720: "7d"}
+    for before, reached in itertools.pairwise(classes):
+        assert age.bound(at - reached * HOUR, at) == before
+        assert age.bound(at - reached * HOUR - SECOND, at) == reached
+    assert {hours: age.name(hours) for hours in classes} == classes

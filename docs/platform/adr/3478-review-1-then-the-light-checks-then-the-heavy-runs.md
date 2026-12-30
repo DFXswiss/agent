@@ -12,6 +12,7 @@ The same day the check of the rows is read from the run that judged them and hol
 Amended on 2026-12-28 once more: which repository owes that verdict is a setting of the organization, and no stale or partial read answers green ([amendment](#amendment-of-2026-12-28-the-obligation-is-a-setting)).
 Amended on 2026-12-28 on the owner's order: `heavy test rows` has a result only once every heavy run the pull request owes has its row, and no commit status before ([amendment](#amendment-of-2026-12-28-an-open-run-has-no-result)).
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): the merge rule of a repository also holds `verified_rows`.
+Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30): an admin's explicit, audited start passes over the missing Review 1 for the checks it orders, and changes nothing else of the order.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

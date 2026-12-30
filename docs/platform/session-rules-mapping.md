@@ -490,7 +490,7 @@ The lines are those of commit `e83726b99`.
 | 725-726 | A merge blocker is a finding of the class `merge_blocker`: it holds … | topic `reviews` | |
 | 727-728 | Case (a), a pull request of a listed, coordinated core repository: its … | topic `reviews` | |
 | 729-731 | Wherever these rules name the Review 1 or Review 2 comment of … | deleted | superseded: the topics speak of records at once |
-| 732-734 | Case (b), a pull request of every other repository: it keeps its … | topic `reviews` | the answer `not_core` says that a review stays a comment; the rules of the comment: topic `reviews-by-comment` |
+| 732-734 | Case (b), a pull request of every other repository: it keeps its … | topic `reviews` | `not_core`: a review stays a comment; `other_task`: whose session gives it; rules: topic `reviews-by-comment` |
 | 735-736 | Case (c), a review whose verdict the platform answers with `review_record` `not_core`: … | topic `reviews` | |
 | 737-740 | A verdict the platform answers with `review_record` `not_kept` in case (a) (a … | topic `reviews` | |
 | 741-742 | A record counts only for exactly its head: in case (a) a … | topic `reviews` | |

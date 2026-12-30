@@ -437,6 +437,30 @@ describe('accounts and access', () => {
     );
   });
 
+  it('says above every member why the figures did not load, and reads them again', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/o/${w.org}/members/all`);
+    expect(await screen.findByTestId('members.accounts.failed')).toHaveAttribute('data-code', 'unavailable');
+    // the members stand in the log: they are listed without the figures
+    expect(screen.getAllByTestId('members.item')).toHaveLength(3);
+    w.client.on(ROUTE(w), () => answer(w));
+    fireEvent.click(screen.getByTestId('members.accounts.failed.retry'));
+    await screen.findAllByTestId('members.item.permanent');
+    expect(screen.queryByTestId('members.accounts.failed')).toBeNull();
+    cleanup();
+    // the hub's answer to a reader who is no admin is no failure
+    w.client.on(ROUTE(w), () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(w, at, `/o/${w.org}/members/all`);
+    await screen.findAllByTestId('members.item');
+    await waitFor(() => expect(w.client.of(ROUTE(w)).length).toBeGreaterThan(1));
+    expect(screen.queryByTestId('members.accounts.failed')).toBeNull();
+  });
+
   it('keeps the list page of a member for admins and for the lists the hub has', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => answer(w));

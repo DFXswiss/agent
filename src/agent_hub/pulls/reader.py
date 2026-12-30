@@ -345,6 +345,8 @@ class Reader:
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:
         """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
         assert self.app is not None
         owner, name = _owner_name(repo)
         now = context.clock()
@@ -356,6 +358,9 @@ class Reader:
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
             stored = store.stored_pulls(connection, repo, records=records)
+            # the newest row of the default branch's line before GitHub answers (`heads.confirm_default`, ADR-695)
+            kept = heads.newest(connection, repo.id)
+        mark = None if kept is None else kept.id
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
         branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
@@ -393,7 +398,7 @@ class Reader:
                     return store.set_read_error(connection, repo, error, now)
             page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files))
             if first:
-                changed = self._write_first(context, repo, page, now) or changed
+                changed = self._write_first(context, repo, page, now, mark) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -414,10 +419,15 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime) -> bool:
+    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime, mark: int | None) -> bool:
+        """Write the repository and its listed branches from the first page; `mark` is the ID of the newest row of the
+        default branch's line before the read asked GitHub (`heads.confirm_default`), `now` the time before that."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         with transaction(context.pool) as connection:
+            heads.lock(connection, repo.id)  # before the rows of the repository and its branches (`heads.lock`)
             changed = store.write_repo(
                 connection,
                 repo,
@@ -430,6 +440,10 @@ class Reader:
             )
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
+            tip = next((found.head_sha for found in page.branches if found.name == page.default_branch), None)
+            began = heads.confirm_default(
+                connection, repo.id, branch=page.default_branch, tip=tip, mark=mark, started=now, pushed=page.pushed
+            )
             files = lists.specs(repo.full_name, repo.branches)
             objects = {
                 files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
@@ -437,6 +451,8 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+        if began:  # a head the read found joined the line: proofs measured against it count (ADR-695, 2026-12-29)
+            heads.decide_again(repo.id)
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)

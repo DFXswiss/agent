@@ -2,7 +2,17 @@
   "slot_seconds": 1800,
   "days": 30,
   "person": "0193002d-0000-7000-8000-000000000043",
+  "counts": {
+    "wg": "0193002d-0000-7000-8000-000000000044",
+    "person": "0193002d-0000-7000-8000-000000000043",
+    "age": null
+  },
   "first_at": null,
   "latest_at": null,
+  "slots": 0,
+  "complete": 0,
+  "gaps": 0,
+  "absent": 0,
+  "stale": false,
   "points": []
 }

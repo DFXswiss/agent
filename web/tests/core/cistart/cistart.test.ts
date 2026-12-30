@@ -2,7 +2,7 @@
 // contracts/changes/CI-START.md): the switch, the calls it makes - only the hub's routes, never GitHub -, the head it
 // asks for and never another one, the names it checks before anything is sent, and the reasons of the hub's refusals.
 import { describe, expect, it } from 'vitest';
-import { listStarts, startChecks, startErrorReason } from '../../../src/core/cistart/api';
+import { listStarts, START_WAITS, startChecks, startErrorReason } from '../../../src/core/cistart/api';
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
@@ -106,6 +106,17 @@ describe('the list', () => {
     expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?repo=dfxswiss%2Fagent&number=42&limit=5`);
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ state: 'other' })], cut: false }));
     await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).rejects.toThrow('unavailable');
+  });
+
+  it('says what an open start waits for, and nothing it has no words for', async () => {
+    const client = new FakeClient();
+    const waits = async (changes: Record<string, unknown>) => {
+      client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start(changes)], cut: false }));
+      return (await listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).starts[0]!.waiting;
+    };
+    for (const code of START_WAITS) expect(await waits({ waiting: code })).toBe(code);
+    expect(await waits({ waiting: 'archive_not_synced', state: 'taken' })).toBeNull();
+    for (const waiting of [undefined, null, 7, 'other']) expect(await waits({ waiting })).toBeNull();
   });
 
   it('refuses an answer or a start with one field out of form', async () => {

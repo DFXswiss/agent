@@ -20,6 +20,7 @@ import {
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../../calm/orders';
+import { ListFailed } from '../../calm/ReadState';
 import { RowMenu } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
@@ -142,7 +143,7 @@ function EntryRow({ item }: RowProps<Entry>) {
 
 export function AllDevicesScreen() {
   const { org } = useParams() as { readonly org: string };
-  const { t, error, locale } = useI18n();
+  const { t, locale } = useI18n();
   const view = useDeviceOrg(org, true);
   const { state, verified, labels, admin, context, setOpen } = view;
   const [chosen] = useQueryParam(STATE_KEY);
@@ -210,11 +211,6 @@ export function AllDevicesScreen() {
   }, [t, locale, retired, context.names]);
   useWholeList(sorts, hub.paging);
   if (state === null || !view.member) return <DevicesClosed view={view} />;
-  const failure = hub.code !== null && (
-    <p role="alert" className="text-red-800" data-testid="devices.error" data-code={hub.code}>
-      {error(hub.code).title}
-    </p>
-  );
   const none = hub.rows === null ? 'devices.loading' : retired ? 'devices.retired.none' : 'devices.empty';
   return (
     <>
@@ -222,10 +218,10 @@ export function AllDevicesScreen() {
         listId="devices"
         title={t(retired ? 'devices.retired.title' : 'devices.title')}
         back={{ to: devicesPath(org), label: t('devices.title') }}
-        {...((failure !== false || hub.truncated) && {
+        {...((hub.code !== null || hub.truncated) && {
           intro: (
             <>
-              {failure}
+              <ListFailed code={hub.code} reload={hub.reload} testId="devices.error" />
               <PagedNotes list={hub} note="devices.truncated" testId="devices" />
             </>
           ),

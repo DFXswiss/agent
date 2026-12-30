@@ -171,9 +171,9 @@ def test_a_poll_prunes_the_read_clock(tmp_path: Path) -> None:
 def test_a_ledger_entry_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
     control, _link, _github, _clock, _logs = _controller(tmp_path)
     key = control.config.repositories[0].key
-    control._load_gated([[key, 7, SHA], [key, "7", SHA], [key, 7, "abc"], "x", [key, True, SHA], [key, 7]])
-    control._load_gated("not a list")
-    assert list(control.gated) == [(key, 7, SHA)]
+    entries = [[key, 7, SHA], [key, "7", SHA], [key, 7, "abc"], "x", [key, True, SHA], [key, 7]]
+    assert control._heads_of(entries) == [(key, 7, SHA)]
+    assert control._heads_of("not a list") == []
 
 
 def test_the_oldest_started_head_is_dropped_past_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

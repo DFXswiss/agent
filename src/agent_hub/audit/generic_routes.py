@@ -104,7 +104,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   rows. Their write log rows wait for their place in the chain (`agent_hub.audit.readwait.MEASURING_ROUTES`);
 * it reads: `POST /v1/me/pr-involvement` answers the page of the `GET` of its path for more tags than an address carries
   and stores nothing (LISTS-TOOK-PART-MADE). Its write log row waits for its place in the chain while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.PR_INVOLVEMENT_ROUTE`), so no request of it waits.
+  transaction holds the audit lock (`agent_hub.audit.readwait.PR_INVOLVEMENT_ROUTE`), so no request of it waits. So do
+  the searches of a list, whose text no address may carry (`agent_hub.events.views`, LISTS-VIEWS): `POST
+  /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`
+  answer a page of the `GET` of the list (`agent_hub.audit.readwait.SEARCH_ROUTES`).
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -151,6 +154,9 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/github-budgets"),
         ("POST", "/v1/me/host/poll"),
         ("POST", "/v1/me/pr-involvement"),
+        ("POST", "/v1/workgroups/{wg}/logs/search"),
+        ("POST", "/v1/me/step-confirmations/search"),
+        ("POST", "/v1/platform/invites/search"),
         ("POST", "/v1/device/central-checks/route"),
         ("POST", "/v1/device/central-checks"),
         ("POST", "/v1/device/central-transfers/answer"),

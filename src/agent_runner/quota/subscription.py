@@ -245,7 +245,8 @@ class SubscriptionPoller(OwnLogins):
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             state = await self._of_record(owner, state)
-            if state.polled_version == version and ahead.only_new(self.context):
+            renewed = ahead.renewed(self.context, self._read(owner, state.record_id or "", version))
+            if (renewed or state.polled_version == version) and ahead.only_new(self.context):
                 continue  # read already: a new login goes first
             if await self.renew_due(owner, version, now):
                 continue  # read at the next tick, with the new token
@@ -259,6 +260,8 @@ class SubscriptionPoller(OwnLogins):
                 continue
             known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
             if known and now < state.next_at:
+                continue
+            if (known or renewed) and not ahead.takes(self.context, f"read:{state.record_id or owner}"):
                 continue
             await self.poll(owner, state, now)
         held = {state.record_id for state in self.owners.values()}
@@ -358,12 +361,14 @@ class SubscriptionPoller(OwnLogins):
 
     async def renew_due(self, owner: str, version: int, now: float) -> bool:
         """Write a renewal the hub has not confirmed, or renew the login when it is due; True when the record may have a
-        new version."""
+        new version. A renewal that ended without one leaves the login of this round, which is read now."""
         if not accepts_renewal(self.desired):
             return False
         waiting = await renewal.pending_primary(self.context, owner)
         if waiting is not None:
-            return await self.renewals().write(waiting, now)
+            state = self.owners.get(owner)
+            read = self._read(owner, (state and state.record_id) or "", version)
+            return await self.renewals().write(waiting, now) and await self._login(owner) != read
         found = await self.renewable(owner, version)
         if found is None:
             return False

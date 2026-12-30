@@ -548,7 +548,9 @@ describe('monitoring screen', () => {
     expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
     expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-00000003']);
     expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]);
+    // everything is read, and still no number: the rows are VMs with their sessions, no count of the entries
     expect(screen.getByTestId('monitoring.unassigned.rows')).toHaveAttribute('data-total', '3');
+    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     // the page asks for these entries alone, never for the whole overview again
     const asked = t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
     expect(asked.at(-1)).toBe(`/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`);
@@ -1511,13 +1513,11 @@ describe('monitoring tree volume', () => {
     const ROWS = 'monitoring.unassigned.rows';
     const list = await screen.findByTestId(ROWS);
     expect(list.children).toHaveLength(50);
-    // more entries follow: the page states no number of the ones it has read
-    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     toEnd(ROWS);
     readOn(ROWS);
-    await waitFor(() =>
-      expect(screen.getByTestId('monitoring.unassigned.count')).toHaveAttribute('data-count', String(LARGE)),
-    );
+    await waitFor(() => expect(screen.getByTestId(ROWS)).toHaveAttribute('data-total', String(LARGE)));
+    // the page states no number of the entries, also once it has read them all
+    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     toEnd(ROWS);
     expect(screen.getAllByTestId('monitoring.session').at(-1)!.dataset.session).toBe(
       `01930000-0000-7000-8000-${String(LARGE - 1).padStart(12, '0')}`,

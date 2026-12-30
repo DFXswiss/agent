@@ -135,7 +135,9 @@ function OrgList({
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
       <AddedNote waiting={waiting} testId="orgmanage" />
-      <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
+      {/* a card kept for its open form is read by its ID, and that read can fail alone; while the list is read again the
+          failure of the read before is over */}
+      <LoadState state={state} reload={reload} testId="orgmanage" part={whole ? found : null} rows={count} />
       {whole && count === 0 && !more && waiting.length === 0 && (
         <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
       )}

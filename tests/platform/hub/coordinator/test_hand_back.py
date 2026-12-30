@@ -1001,8 +1001,9 @@ def test_the_hand_back_text_names_the_pull_request_as_far_as_the_hub_can() -> No
 def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_requests_outside(outside: bool) -> None:
     """While `agent_hub.records.outside.on` holds, the process step asks for no review comment, Ready or merge outside
     the core repositories (`texts.HAND_BACK_STEP_OUTSIDE`, #2434) and the step of the records follows it
-    (`texts.HAND_BACK_OUTSIDE`: `not_core` stays a comment, `stale_head` at most twice in all, the merge a person's);
-    with the switch off its text is that of before, word for word."""
+    (`texts.HAND_BACK_OUTSIDE`: `not_core` stays a comment, after `head_not_seen` the same verdict again once the pull
+    request was read again, ADR-4405, the merge a person's); with the switch off its text is that of before, word for
+    word."""
     order = machine.Order(
         id=UUID(int=8),
         kind=machine.HAND_BACK,
@@ -1020,7 +1021,11 @@ def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_reques
     assert lines[2:4] == [texts.HAND_BACK_STEP_OUTSIDE, texts.HAND_BACK_OUTSIDE]
     assert lines[4:] == before[3:]
     assert "step 2a holds instead, without a review comment, Ready or merge of yours" in lines[2]
-    for said in ("review_record not_core", "at most twice in all", "Ready and the merge are refused to you there"):
+    for said in (
+        "review_record not_core",
+        "give the same verdict again",
+        "Ready and the merge are refused to you there",
+    ):
         assert said in lines[3], said
 
 
@@ -1036,13 +1041,18 @@ HAND_BACK_OUTSIDE_BEFORE = (
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
     " workflows run on their own triggers, Ready and the merge are refused to you there, so request neither: once"
     " both records of the head exist without a merge blocker, say in your answer that you did neither."
-    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
-    " task of its row -, the review stays a comment."
-    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
-    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
+    " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
+    " its place."
+    " Where it refuses review_record=head_not_seen, it does not know the head you reviewed and stored nothing: read the"
+    " pull request again with github.get_pull_request, at least five minutes after its last push through the platform,"
+    " and give the same verdict again when GitHub still shows that head; it is decided anew. Where it refuses"
+    " review_record=stale_head, read the pull request as well and review the head it names, or give the verdict again"
+    " when that is the head you reviewed. No comment takes the place of the record after either."
 )
 """Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, which
-hand nothing to a person (ADR-2911): with that switch off the hand-back stays exactly these."""
+hand nothing to a person (ADR-2911): with that switch off the hand-back stays exactly these; who gives a counting record
+after `other_task` is ADR-4405's."""
 
 
 @pytest.mark.parametrize(
@@ -1105,7 +1115,7 @@ def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_ou
         "Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold",
         "it stays a draft: say so in your answer with the refusal, and ask nobody",
         "review_record not_core",
-        "at most twice in all",
+        "give the same verdict again",
     ):
         assert said in lines[3], said
     assert "Ready and the merge are refused to you there" not in lines[3]

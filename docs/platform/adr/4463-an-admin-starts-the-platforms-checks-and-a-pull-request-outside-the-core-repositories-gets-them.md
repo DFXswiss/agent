@@ -1,0 +1,277 @@
+# ADR-4463: An admin starts the platform's checks, and a pull request outside the core repositories gets them
+
+Status: Accepted (2026-12-30), under rule [E-102](../KONZEPT.md#e-102): the platform is never stricter than GitHub for merges and comparable actions.
+It amends [ADR-889](889-one-ci-start-rule.md) (who starts the platform's checks, and of which pull request) and [ADR-902](902-no-ci-before-review-1.md) (an admin's explicit start passes over a missing Review 1).
+It amends [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) in the same point, [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) ("Ready, checks and comparable actions") and [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 4.
+It carries out what [ADR-4405](4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) left open.
+
+- [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-59](../KONZEPT.md#e-59), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: `pr ci-start` works for every pull request the hub keeps, for an admin in every workgroup and past a missing Review 1.
+  Every refusal names what to do next.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+On 2026-12-28 an administrator could not start the checks of a pull request in a repository the organization does not list, whose head lay in a fork.
+The hub kept it, because a task had created it through the platform.
+
+| Refusal | Where | Cause |
+| --- | --- | --- |
+| `ci_start_not_kept` | `src/agent_platform/cistart.py`, `_workgroup` | the command looked for a core pull request alone |
+| `404 not_found` with `--wg` | `src/agent_hub/cistart/store.py`, `PULL` | the hub read `hub.core_repo` and `hub.core_pull` alone |
+| `403 forbidden` with `--wg` | the same file, `create` | the right was write access in that workgroup, whoever asked |
+| `409 review1_missing` | the same function | the rule had no way past it for an admin |
+| `403 mode_needs_instruction` | `src/agent_hub/cistart/store.py` | right for a session, but it named no way |
+
+What such a start can start: the checks of the base's `.agent/ci.json`, by the platform's CI controller of a device of the workgroup.
+A controller serves only the repositories of its own configuration, and only pull requests a session of the platform created or a release rule names.
+A head in a fork is no obstacle, because the controller attributes the pull request by the session that created it.
+The hub does not know which repositories a controller serves.
+
+## Decision
+
+### Outside the core repositories
+
+1. The hub judges a start by the row it keeps of the pull request (`hub.pull_record_pull`): state, head, and the Review 1 record that decides for that head.
+   A repository the organization lists is judged by its core rows alone, as before.
+2. The start is given in the workgroup that bears the checks.
+   That is the one whose session created the pull request, as the creating device named it (`hub.pr_link_pull`, `hub.pr_involvement`).
+   A name a member gave by hand proves no creation.
+   Where the hub knows no creation it is the workgroup of the row's task, so one always exists.
+3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
+   The same list holds the starts an admin gave in a workgroup of a listed repository without a grant in it (`by_admin`).
+   The controller compares it with the one that bears the head's run and ends another one `other_workgroup`.
+   It ends the start `not_from_session` when no session of the platform created the pull request, because nobody bears its checks then.
+4. A controller that does not serve the repository reports `repository_not_served` on its next poll.
+   That ends nothing, because another controller may serve it.
+   The start reads `unserved` from then on, and the command names the repository's own GitHub workflows as the way.
+
+### An admin of the organization
+
+5. An admin starts checks in every workgroup of the organization that is not archived, without a grant in it.
+   The hub decides it from its own rows at the write (`agent_hub.orgs.rights`), and the audit marks such a start (`by_admin`) with the workgroup.
+6. `past_review` (`pr ci-start --past-review`) starts the named checks of a head whose Review 1 is missing.
+   Only an admin gives it, by themselves or by their local agent or hosted orchestrator, which act for them ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md)).
+   A session of a task never does.
+7. The audit names who passed over which rule (`passed_over`), and the start it points to names the pull request, the head and the checks.
+   Where the Review 1 is there, nothing is passed over and the start is an ordinary one.
+8. The bypass covers this one rule.
+   The pull request is open and the head is the one the hub keeps, for an admin as for everybody.
+   A start of another head is refused `not_the_head` and stored in no form, because nobody could judge that head.
+9. The bypass ends with the checks it starts.
+   The review stays missing for Ready, the merge, the automatic merge, the light checks that start by themselves and every later order.
+
+### The controller
+
+10. An admin's start releases exactly the checks it orders, each once, under one key.
+    The release belongs to the head, the definition and the bearing workgroup it was given for, and ends when one of them changes.
+    A check that waits already takes the release when its run begins, whether or not the poll has applied the start by then.
+    A retry of the platform, a rerun and any other start of the same check wait for the Review 1 again.
+    A start that ends a release still waiting says so in the log (`ci.release_dropped`) and in the check's status.
+    Once the head has its Review 1 the check starts by that, and the release is over without a write.
+11. The release is written to the ledger as spent before the check goes to the runner, and the write counts only once the file and its directory are on the disk.
+    While that fails nothing starts, and the status names it (`ledger`).
+    `check` is sent once for a released key.
+    When its answer is lost the controller only asks the runner for the check it has under that key (`joined`).
+    That operation starts nothing, and a runner that knows none closes the key, so a late `check` is refused.
+    The release is then lost: nothing says whether the check ran, so an admin starts it again.
+12. The ledger keeps for each ordered check the workgroup it was ordered for.
+    When the head is attributed to another workgroup later, only that check waits, and a start of a different check does not release it.
+
+13. A closed pull request, or another head, ends every start past the review rule at every stage before its check began.
+    A start the controller has not taken ends `pull_request_left` at the hub, whatever the hub's own records say by then.
+    One whose `taken` was asked is marked in the ledger, and the late answer releases nothing.
+    The same head may come back: it then needs its Review 1 or a new start.
+14. `taken` is asked only after the ledger holds the start with that end.
+
+### What the start reads at GitHub
+
+15. No start the hub refused before this decision causes a read of GitHub ([E-93](../KONZEPT.md#e-93)).
+    These are the starts of pull requests outside the core repositories, past the review rule, and by the admin role alone.
+16. The central background synchronization of the controller is its regular poll.
+    It runs every `poll_seconds` for every configured repository, whoever asks for what, and reads the open pull requests.
+    It follows a head whose light checks may start: ready for review, the label `ci`, or a clean Review 1 record.
+    For such a head it reads the definition, the archive and, where the comments decide, the Review 1.
+    Everything else the controller reads only because somebody ordered a check counts as triggered.
+17. Such a start uses the head, the definition and the archive the poll brought, and waits for what is missing.
+    The controller reports `head_not_synced` or `archive_not_synced`, the start stays open and reads `waiting`.
+    `pr ci-starts` and the pull request's page say what brings it; without it the start expires within an hour.
+18. So that a later start finds the archive, the poll fetches it once for every head of point 16 whose definition names a check.
+    It keeps it while the head is followed.
+    Archives of heads whose checks all ended take at most 8 GiB together, the oldest head goes first.
+19. A comment and a start the hub took before keep what they cause on `develop`.
+    Those reads are the open part of E-93 that package S10 of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) ends.
+
+Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and what causes it:
+
+| Call | On `develop` | A start of this decision |
+| --- | --- | --- |
+| `open_pulls` | every poll | the same |
+| `commands` | every poll while the hub does not offer the action | the same |
+| `definition` | a head the poll follows; a draft a command or a start follows | never; it follows no draft |
+| `archive` | a head whose check is queued, whoever queued it | never; the poll brings it (point 18) |
+| `archive_url` | a check that finds no room on this device | never; its check waits for room |
+| `first_review` in the tick | a head with a held check, once per poll | never; another held check of the head may |
+| `first_review` in the gate | a head whose light checks may start, once per poll | the same |
+| `first_review_at`, `light_workflows`, `light_started` | the gate of such a head | the same |
+| `workflow_inputs`, `head_of`, `dispatch_light` | right before the gate's own dispatch | the same |
+| `gate_started`, `gate_due`, `dispatch_gate` | the gate of such a head | the same |
+| `ahead`, `open_release` | every poll, per release rule | the same |
+| `series`, `listing`, `changes`, `blob`, `released` | every poll, the migration numbers | the same |
+| `app_slug`, `token` | by the clock | the same |
+| `status`, `check_run` | a write: the result of a check | the results of its checks |
+
+After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
+`test_a_start_the_hub_refused_before_causes_no_read_of_github` counts the calls of the same polls with and without one.
+
+### What a refusal says
+
+20. A pull request the hub keeps is never answered `404`.
+
+| Answer | Meaning | Next step |
+| --- | --- | --- |
+| `404 not_found` | no such workgroup, or a pull request nobody keeps | check the reference; it is kept once a session works on it |
+| `403` `wg_write` | neither write access nor admin | a member who writes there, or an admin |
+| `403` `org_admin` | `past_review` by somebody else | without it after the Review 1, or an admin |
+| `403` `wg_archived` | the workgroup is archived, for an admin and for a member who may write there | GitHub's own workflows, or a new pull request |
+| `403 mode_needs_instruction` | a session asked | `ci.rerun`; the user or their orchestrator |
+| `409` `not_coordinated` | the hub reads the repository for its overview only | the repository's GitHub workflows |
+| `409` `no_task` | no task is linked | a session of a task takes it over |
+| `409` `other_workgroup` | another workgroup bears the checks | the workgroup the answer names (`wg_id`) |
+| `409` `not_open`, `not_the_head` | as before | reopen; the current head |
+| `409` `duplicate` | a start of this head waits, maybe in another linked workgroup | the list of the workgroup the answer names |
+| `409` `review1_missing` | no clean Review 1 of this head | review it, or an admin with `--past-review` |
+
+The answer names the other workgroup only to an admin or a member who may read it.
+Without a name the command says only that a start waits and when to ask again.
+Every member of the organization reads the kept pull requests anyway, so the new answers tell nobody of one they may not know.
+A session's `ci.rerun` stays as it was: its task's own pull requests alone concern it.
+
+## The life of a start and of a release
+
+A start past the review rule lives at the controller as a noted start, and from the hub's confirmation on as a release.
+Each cell names what happens; the last column names the tests that hold the row, listed below the tables.
+
+The start (`StartIntent`):
+
+| Event | Noted, no end asked | `taken` asked, answer missing | Tests |
+| --- | --- | --- | --- |
+| answer lost | nothing was asked | the same end is asked again; nothing starts before the answer | S1 |
+| controller restart | read from the ledger or the hub's list, judged again | the same end is asked again | S2 |
+| runner restart | the next poll reads the list again | the same end is asked again; the runner keeps nothing of it | S1 |
+| an hour passes | the hub ends it `expired`; dropped | the hub took it before, or refuses the end; then dropped | S3 |
+| ledger not writable | `taken` is not asked; judged again next poll | written before it was asked | S4 |
+| pull request closed or another head | ends `pull_request_left`, for good | marked `over`: the answer releases nothing | S5 |
+| the same head comes back | ended already; nothing starts | marked already; nothing starts | S5 |
+| bearing workgroup changed | refused `other_workgroup` | taken; the release is of the named workgroup alone | S6 |
+| definition changed | judged by the new one | taken; releases nothing, since it was judged by the old one | S7 |
+| a member's rerun | a start of its own, held for the Review 1 | the same | R9 |
+| a second controller | the hub ends a start once; the other one drops it | its end is refused; dropped | S8 |
+| an older runner or controller | reads neither list; the start expires | after a rollback an ordinary order: held for the Review 1 | S9 |
+| head or archive not there | waits and is reported, never read | asked only with both there | S10 |
+
+The release (`Exemption`), from the hub's confirmation to the runner's answer, which ends it:
+
+| Event | Ordered or bound to the waiting run | Sent, answer missing | Tests |
+| --- | --- | --- | --- |
+| answer lost | nothing was sent | `joined` finds the check: it is followed, never started again | R1 |
+| the start never left | the release waits again | not reached: the socket was never open | R2 |
+| controller restart | kept with its key and workgroup | `joined` alone, under the same key | R1, R3 |
+| runner restart | not touched | `joined` finds none: the release is lost, the check ends `runner_restarted` | R1 |
+| the check ended over an hour ago | not reached | the same as a runner restart | R1 |
+| the `check` arrives after `joined` | not reached | refused `key_closed` | R4 |
+| ledger not writable | nothing starts; the status says so | written before it was sent | R5 |
+| another head | dropped | dropped; the run under it ends `superseded` | R6 |
+| closed, and opened again | dropped; the check waits for the Review 1 | dropped; a later order gets no release | R6 |
+| bearing workgroup changed | releases nothing for the other one | asked for only while it is the named one | R7 |
+| definition changed | dropped | dropped; the new definition's check waits | S7 |
+| the platform's retry | not reached | a new key without a release | R8 |
+| a member's rerun or start | a new key drops it and says so; else the check runs once | the key stays; the later run waits | R9 |
+| the Review 1 comes | starts by that, without a write | `joined` first, then by the Review 1 | R10 |
+| an older runner | not touched | `joined` is unknown: the release is lost, nothing starts | R11 |
+
+The tests are in `tests/platform/runner/ci/test_starts_controller.py` and `test_start_lifecycle.py`:
+
+- S1: `test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again`, `test_a_failed_end_keeps_the_intent`
+- S2: `test_a_restart_asks_the_end_again_and_never_takes_the_start_twice`
+- S3: `test_a_start_that_expired_while_the_read_failed_is_dropped`, `test_a_refusal_drops_the_intent_and_starts_nothing`
+- S4: `test_taken_is_asked_only_once_the_ledger_holds_the_intent`
+- S5: `test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left`,
+  `test_a_start_not_taken_yet_ends_for_good_once_the_pull_request_left`
+- S6: `test_an_admins_start_counts_only_for_the_workgroup_that_bears_the_run`
+- S7: `test_a_definition_changed_during_a_restart_ends_the_release`
+- S8: `test_of_two_controllers_only_the_one_the_hub_confirmed_runs_the_start`
+- S9: `test_the_starts_the_hub_refused_before_are_relayed_apart` (`test_starts.py`)
+- S10: `test_a_start_the_hub_refused_before_causes_no_read_of_github`,
+  `test_the_regular_poll_that_follows_the_head_takes_the_start_that_waited`
+- R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
+- R2: `test_a_start_that_never_left_keeps_its_release`
+- R3: `test_a_restart_keeps_the_exemption_of_the_run_it_was_given_for`,
+  `test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_rerun`
+- R4: `test_a_check_that_arrives_after_the_runner_said_there_is_none_starts_nothing`
+- R5: `test_a_release_the_ledger_does_not_take_starts_nothing`
+- R6: `test_a_spent_release_ends_with_the_pull_request`, `test_a_pull_request_closed_during_a_restart_takes_the_release_along`,
+  `test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_a_review_1`
+- R7: `test_an_admins_start_counts_only_for_the_workgroup_that_bears_the_run`,
+  `test_a_taken_start_never_goes_to_another_workgroup_after_a_restart`
+- R8: `test_the_hub_s_retry_of_a_released_run_waits_for_the_review_1`
+- R9: `test_a_released_start_without_an_answer_is_only_asked_for_under_its_key`,
+  `test_a_release_that_ends_while_it_waits_is_said`
+- R10: `test_a_head_reviewed_meanwhile_needs_no_release`
+- R11: `test_a_runner_that_cannot_say_starts_nothing`
+
+## Mixed versions and rollback
+
+The migration `20261230054312_ci_start_past_review` only adds four columns and widens a check.
+The hub before this decision names its columns, so it reads and writes as before:
+
+| Statement of the previous hub | An outside start | An admin's start past the review rule |
+| --- | --- | --- |
+| `PULL`, a new start | none: `404 not_found` as before | an ordinary start needs the Review 1 |
+| `OPEN_HEAD`, the duplicate | never asked for one | an open one makes a second start a duplicate |
+| `OPEN_OF_WGS`, the device's read | not listed | in `starts`; the controller holds it for the Review 1 |
+| `END`, `ONE`, the device's end | matches none: `409 not_open` | ends it as an ordinary one |
+| `OF_PULL`, the page | reads `not_open` | shown without the mark |
+| `OUTDATED`, `LOCKED`, the job | ended `not_open` | ended as an ordinary one |
+| `INSERT` | writes none | `past_review` and `by_admin` false by their default |
+
+The previous hub shows a start by the admin role alone among the ordinary ones, and a controller takes it like one.
+
+An older runner or controller ignores the two new lists, so such a start expires after an hour and never runs unchecked.
+An older runner does not know `joined`: a spent release whose answer was lost is then lost, and nothing starts.
+The previous controller on this controller's ledger ignores the marks and releases.
+Every unreviewed check then waits for its Review 1, and an order still pending is followed as an ordinary one.
+An older hub refuses the field `past_review` and the new reasons with `400 request_invalid`.
+The controller then ends the start with the reason that hub knows.
+
+No statement of this decision at the hub reads GitHub or makes a row due for a read of it ([E-93](../KONZEPT.md#e-93)).
+It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub picks its rows by either.
+
+## Limits
+
+- A draft the poll does not follow gets no check of such a start, while GitHub starts a workflow there on a dispatch.
+  [E-102](../KONZEPT.md#e-102) asks for the start and E-93 forbids the read, so the start waits and names what brings the head.
+- A check of such a start never takes the room of another device, because the download link would be a read.
+- A pull request that closes and opens again between two polls, or while the controller is down, was never seen closed.
+  What then runs is what the admin ordered at that same head, once.
+- A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
+- A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.
+- An `unserved` start is only known after a controller's poll; with no controller in the workgroup at all the start expires after an hour.
+- While the review comments decide (`records_decide` off), the hub knows no Review 1 outside the core repositories: a member's start there is `review1_missing`.
+- A release pull request no task leads is `no_task` for an ordinary start; its ended checks run again with `--rerun`.
+- An archived workgroup has no way back, so its pull requests get no checks of the platform.
+
+## Alternatives
+
+- Keep the keys of every started check on the runner's disk: a second durable record beside the ledger, with its own expiry.
+  The ledger already says that the key is spent, so asking without starting needs no other one.
+- Let such a start follow the draft and fetch the archive, as an ordinary one does: that is the triggered read E-93 excludes.
+- Drop the noted starts of a closed pull request at the controller alone: the hub lists them again when it is back.
+- Store a start of a head the hub does not keep and let it wait: it was built first and removed.
+  An admin's bypass at such a head became an ordinary start, and every reader had to know a start that may not start yet.
+- Keep the creating workgroup in a column of the row: a second truth beside the links, which name it already.
+- End a start `repository_not_served` with the first controller's report: with two controllers in a workgroup it would end a start the other one serves.
+- Let the hub keep which repositories each controller serves: a new report of every device for one sentence, while the next poll says it.
+- One workgroup per pull request in the ledger: a start of one check by a second workgroup then released what the first one had ordered.

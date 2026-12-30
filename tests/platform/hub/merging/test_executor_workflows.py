@@ -779,7 +779,7 @@ def test_a_cancel_of_a_request_that_waits_for_the_facts_lets_the_facts_decide_fi
 
 def test_a_stopped_request_is_settled_behind_a_freeze_and_without_a_writer(checkpoints: Checkpoints) -> None:
     """Review 1 of #4445: a request a cancel stopped while it waits for the hub's facts never writes to GitHub, so
-    neither a freeze of its organization nor a missing writer holds it (`executor.STOPPED`, `_settle_stopped`): it ends
+    neither a freeze of its organization nor a missing writer holds it (`executor.WAITING`, `_settle_waiting`): it ends
     `merged` by the facts or `cancelled` at the end of its wait, and a new request for its pull request is accepted
     afterwards. The freeze and the missing writer still hold every other request: no claim, no write, no change. Red at
     b489e9dc: both kept the stopped request live, refusing a new request `duplicate`."""
@@ -816,9 +816,9 @@ def test_a_stopped_request_is_settled_behind_a_freeze_and_without_a_writer(check
 def test_a_stopped_request_the_hub_stopped_holding_is_settled_without_a_writer(checkpoints: Checkpoints) -> None:
     """Review 1 of #4445 at ef785eed: the hub stops during `_confirmed` of a request a cancel stopped while the writer
     is off, so it stays `running` with a lease that runs out. Without a writer the pass still returns it to the queue
-    with its waiting reason and no attempt (`_EXPIRED_WAITING`, audited `lease_expired`) and settles it and the other
-    stopped request of its base by the hub's facts (`_settle_stopped`). Red at ef785eed: it stayed `running` and held
-    its base."""
+    with its waiting reason and no attempt (`_EXPIRED`, audited `lease_expired`) and settles it and the other stopped
+    request of its base by the hub's facts (`_settle_waiting`). Red at ef785eed: it stayed `running` and held its
+    base."""
     engine = Engine()
     held, _answered = waiting(checkpoints, 136, engine)
     other, _answered = waiting(checkpoints, 137, engine)

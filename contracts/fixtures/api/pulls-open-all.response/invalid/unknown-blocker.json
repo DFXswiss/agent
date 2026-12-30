@@ -20,6 +20,7 @@
       "task_hidden": false,
       "person_id": null,
       "next": "release",
+      "age": null,
       "work": {
         "kind": "owner",
         "step": "merge",
@@ -32,5 +33,6 @@
     }
   ],
   "more": false,
-  "next": null
+  "next": null,
+  "counted_at": null
 }

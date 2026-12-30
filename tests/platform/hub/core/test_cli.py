@@ -89,6 +89,28 @@ def test_the_log_configuration_adds_the_placement_log_to_uvicorns() -> None:
     assert cli.PLACEMENT_LOGGER not in uvicorn.config.LOGGING_CONFIG["loggers"]
 
 
+def test_no_line_of_the_server_names_the_query_of_a_request() -> None:
+    """A search text may name a person: uvicorn's own line of a request, and that of a WebSocket, names the path alone;
+    every other text of a line stays as it is."""
+    settings = cli.log_config()
+    assert all(handler["filters"] == ["without_query"] for handler in settings["handlers"].values())
+    cut = settings["filters"]["without_query"]["()"]()
+
+    def shown(name: str, text: str, *args: object) -> str:
+        record = logging.LogRecord(name, logging.INFO, __file__, 1, text, args, None)
+        assert cut.filter(record) is True
+        return record.getMessage()
+
+    line = '%s - "%s %s HTTP/%s" %d'
+    target = "/v1/platform/fleet?q=Erika%20Muster&part=devices"
+    named = shown("uvicorn.access", line, "127.0.0.1:5", "GET", target, "1.1", 200)
+    assert named == '127.0.0.1:5 - "GET /v1/platform/fleet HTTP/1.1" 200'
+    socket_line = shown("uvicorn.error", '%s - "WebSocket %s" [accepted]', "127.0.0.1:5", "/v1/stream?q=Erika")
+    assert socket_line == '127.0.0.1:5 - "WebSocket /v1/stream" [accepted]'
+    assert shown("uvicorn.error", "Started server process [%d]", 7) == "Started server process [7]"
+    assert shown("agent_hub.scheduler", "%s", "/a?b") == "/a?b"
+
+
 def test_configuration_error(clean_environ: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     set_environ(clean_environ, hub_environ(AGENT_HUB_SIGNING_KEY="ZZ" + TEST_HUB_SEED[2:]))
     assert cli.main(["serve"]) == cli.EXIT_CONFIG

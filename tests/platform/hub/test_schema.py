@@ -265,6 +265,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
+            # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
+            ("core_default_line",),
             ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -369,6 +371,13 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("event_expired",),
             ("prune_context_archive",),
             ("prune_expired_events",),
+            # what a read said of a head goes with that head (ADR-4405, migration
+            # 20261229161742_pull_record_pull_head_read)
+            ("pull_record_pull_left",),
+            # the head and time of the hub's newest read that showed one (the same migration)
+            ("pull_record_pull_observed",),
+            # a registration of the hub before it is compared with the true time of the newest one (the same migration)
+            ("pull_record_pull_registered",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
@@ -565,6 +574,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
         tied = {"rollout", "rerun"}
     if (table, column) == ("person_pull", "state"):  # the facts belong to a read that brought them (ADR-3819)
         tied = {"read"}
+    if (table, column) == ("core_pull_open_slot", "state"):  # the state of its figures by age follows it (ADR-1516)
+        tied = {"absent"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 
@@ -796,7 +807,11 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
+        "core_default_line",  # migration 20261229214500_core_default_head_confirmed
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
+        "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
+        "pull_record_pull_observed",
+        "pull_record_pull_registered",
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
