@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | violation [V-PR2285](../V-PR2285.md) |
+| GET | `/v1/orgs/{org}/rules/{rule}/runs` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

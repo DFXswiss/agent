@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/platform/build-rules` | root | plain | violation [V45](../V45.md) |
+| POST | `/v1/platform/build-rules` | root | plain | holds [M-PR4525](../M-PR4525.md) |

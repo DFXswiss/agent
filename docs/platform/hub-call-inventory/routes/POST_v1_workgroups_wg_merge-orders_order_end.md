@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | violation [V22](../V22.md) |
+| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

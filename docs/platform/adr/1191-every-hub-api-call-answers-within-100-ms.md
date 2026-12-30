@@ -1,7 +1,9 @@
 # ADR-1191: Every API call of the hub answers within 100 ms
 
 Status: Accepted (2026-12-14; rule of the owner).
-Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget-100-ms) stays as it is and is the stricter bound where it applies.
+Amended by [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md) (2026-12-30): every endpoint has its own maximum, 500 ms by default, in place of the bound of 100 ms; the open calls of section 5 and the stricter bound of section 8 end.
+This record keeps its text: where it says 100 ms, that bound held until 2026-12-30.
+Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.md#122a-page-budget) stayed as it was and was the stricter bound where it applies.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

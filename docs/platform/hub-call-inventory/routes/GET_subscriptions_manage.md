@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/subscriptions/manage` | anon | plain | open, section 5 |
+| GET | `/subscriptions/manage` | anon | plain | not measured |

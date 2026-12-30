@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/tasks/{task}/close` | browser | plain | violation [V-PR3481](../V-PR3481.md) |
+| POST | `/v1/tasks/{task}/close` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

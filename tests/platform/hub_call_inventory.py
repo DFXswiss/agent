@@ -42,7 +42,7 @@ KINDS = {
     "P": "Partly measured",
     "F": "Findings",
     "A": "Statements",
-    "C": "Candidates the owner must decide",
+    "C": "Candidates",
 }
 """The kinds of entries by the letter of their IDs, with the section of the index that describes each."""
 ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
@@ -67,8 +67,9 @@ HEADER = "| Method | Path | Auth | Kind | State |"
 SEPARATOR = "|---|---|---|---|---|"
 PATH = re.compile(r"^/[A-Za-z0-9/{}_.:-]*$")
 """The characters a route's path may hold; `route_file` maps them to a file name."""
-OPEN = "open, section 5"
-CELLS = "- Cells over 100 ms"
+CELLS = "- Cells over "
+BOUND = re.compile(r"^- Cells over 100 ms", re.MULTILINE)
+"""The label of an entry from before 2026-12-30, when the bound was 100 ms for every call (ADR-4525)."""
 REQUIRED = {
     "V": ("- Call: ", CELLS, "- Repair: "),
     "M": ("- Call",),
@@ -77,9 +78,10 @@ REQUIRED = {
     "F": ("- What: ",),
     "A": (),
 }
-"""The lines an entry of each kind has: a violation its call, the cells over the bound (`- Cells over 100 ms: ...`,
-also `- Cells over 100 ms, <when>: ...`) and its repair (or none yet); a held, partly measured or candidate entry its
-call or calls (`- Call: `, `- Calls: `, `- Calls of ...`); a finding what it is."""
+"""The lines an entry of each kind has: a violation its call, the cells over the maximum
+(`- Cells over the maximum: ...`, in an entry from before 2026-12-30 `- Cells over 100 ms: ...`) and its repair (or
+none yet); a held, partly measured or candidate entry its call or calls (`- Call: `, `- Calls: `, `- Calls of ...`);
+a finding what it is."""
 SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
 """The line that names where a violation was measured (`- Measured: ...`, `- Measured for ...`, or `- Volume and
 measurement: as V1 (...)`)."""
@@ -215,7 +217,7 @@ def entry_problems(ident: str, text: str) -> list[str]:
     if ident[0] == "V":
         if not SOURCE.search(text):
             problems.append(f"{ident}: no line of its source")
-        if not FIGURE.search(text.replace(CELLS, "")):  # the bound in the label is no figure
+        if not FIGURE.search(BOUND.sub("", text)):  # the bound in the label is no figure
             problems.append(f"{ident}: no figure")
     return problems
 
@@ -225,8 +227,6 @@ def counts(inventory: Inventory) -> dict[str, int]:
     states = list(inventory.routes.values())
     found = {
         "routes": len(states),
-        "open calls of section 5": sum(state.split("; ")[0] == OPEN for state in states),
-        "open calls without a figure": sum(state == OPEN for state in states),
         "violation": sum("violation [" in state for state in states),
         "held": sum("holds [" in state for state in states),
         "partly measured": sum("partly measured [" in state for state in states),

@@ -204,7 +204,7 @@ INVENTORY_SAMPLE = inventory.Inventory(
     },
     {
         ("GET", "/x", "browser", "plain"): "violation [V1](../V1.md)",
-        ("GET", "/y", "browser", "plain"): "open, section 5; violation [V2](../V2.md)",
+        ("GET", "/y", "browser", "plain"): "violation [V2](../V2.md)",
         ("GET", "/z", "browser", "plain"): "holds [M1](../M1.md)",
     },
 )

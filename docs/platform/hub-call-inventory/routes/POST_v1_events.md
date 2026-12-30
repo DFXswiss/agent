@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/events` | browser | plain | open, section 5; violation [V-PR2771](../V-PR2771.md) |
+| POST | `/v1/events` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

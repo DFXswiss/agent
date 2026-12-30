@@ -34,7 +34,7 @@ While the switch is off the hub answers exactly as before and the web client sho
 - `src/agent_hub/contexts/watch.py`, a protected path of auto-merge, is not changed.
 - The list of every open pull request reads the bound of either set in its one statement (`agent_hub.pulls.every.HOURS`) with the same definition of age; the route chooses the set by the switch.
 - Since #4386 the age class of a pull request and every figure by age are stored by a job, and no request compares a time ([PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md)).
-- Its timing with each age alone and with a person is in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68): at most 21.3 ms per request, 0 over 100 ms.
+- Its timing with each age alone and with a person stood in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68; since 2026-12-30 its calls are in `M-PR4525.md`, its text in git): at most 21.3 ms per request, 0 over 100 ms.
 - Tests: `tests/platform/hub/pulls/routes/test_age_filter.py`, `tests/platform/hub/contexts/test_pr_age_filter.py`, `tests/platform/hub/pulls/routes/test_pulls_open_all.py`, the timing in `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py`.
 
 ## Clients

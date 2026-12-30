@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| PUT | `/v1/me/settings` | browser | plain | violation [V25](../V25.md) |
+| PUT | `/v1/me/settings` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

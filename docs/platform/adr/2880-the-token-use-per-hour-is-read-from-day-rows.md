@@ -214,7 +214,7 @@ A third measurement holds for the first form of the bounded reads (six hours on 
 - **The most hours a request can read** from the five-minute rows, set by hand at 1,270,080 rows: 90 days with six readers up to 161.3 / 61.5 ms.
 - **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 18.3 to 25.6 s at 1,270,080.
 - **Deletion of a subscription** with 31,752 five-minute rows: 2,945.6 to 3,482.7 ms with its day rows and 1,339.7 to 1,704.1 ms without them.
-- **Withdrawal of a registration**: [V-PR3097](../hub-call-inventory/V-PR3097.md).
+- **Withdrawal of a registration**: [V-PR3097](../hub-call-inventory/P-PR4525.md).
 
 A fourth measurement holds for the reads as they are now: on 2026-12-27 with the hub code of commit e26f2c5c, on a work VM of the same size and speed as the third, 1,270,080 rows per source, one core for the database, the hub and the client.
 Slowest single request / slowest single statement in ms over both routes and every measured span up to 90 days.

@@ -573,9 +573,6 @@ By the hold of section 2 (confirmed by the orchestrator on 2026-12-19 under the 
 The hold ended on 2026-12-21 (§2): from the central certificate of §13.5 on, the step acts on the hub host as this section says.
 Nothing in this section is switched on by a setting; there is nothing to do after the release.
 
-**Before the first certification of an executor** (step 3 and 4 above), besides the container mode: the routes the step calls (`POST /v1/device/central-transfers/peek` and `/answer`) are the violation V20 of the hub-call inventory (`docs/platform/hub-call-inventory.md`), above 100 ms on GitHub's runners.
-Their repair must be confirmed first, so the first executor adds no call over 100 ms (rule E-87).
-
 - Check (read-only): the log of a certified executor shows `runner.central operation_ended operation=<id> type=<type> code=<code>` once per routed operation, and `operation_waiting … reason=device_unknown` while its platform log does not certify the session's device yet (it resolves with its next reconcile).
 - Check: `SELECT count(*) FROM runner.central_ended` in the executor's store counts the operations it ended within the last 30 minutes after the hub stopped listing them; on a runner device of the platform it stays 0 (doctor `hardware_only`).
 - Way back: decertify the executor (section 7); the step stops at once, and an operation the hub routed to it waits until the session's device reports it `expired`, as before this part.

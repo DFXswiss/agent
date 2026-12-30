@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/invite` | anon | plain | open, section 5 |
+| GET | `/invite` | anon | plain | not measured |

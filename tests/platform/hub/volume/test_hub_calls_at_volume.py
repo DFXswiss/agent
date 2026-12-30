@@ -40,7 +40,9 @@ is empty. A failure of the hub's measurement itself (`Timings.failures`) fails t
 baseline (`measured_whole`).
 
 **The scene of a call.** What each call writes, what it reads and at which scope (from the statement list of one
-request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call):
+request each, `agent_hub.http.timing`, probed on 2026-12-16), in the order the calls are measured ("all" = every call).
+V3, V4, V8, V12 and V27 name their calls by the entries they had until 2026-12-30; their entry is now `M-PR4525`, which
+keeps these names:
 
 | Call | Writes (its own objects) | Reads | Declared state, asserted before each request |
 |---|---|---|---|
@@ -636,12 +638,19 @@ CALLS = (
     Call("V1", "GET", "/v1/device/state", Bench.device_state, ready=Bench.assert_batch, check=Bench.check_state),
     Call("V2", "POST", "/v1/device/outbox", Bench.transition, check=Bench.check_outbox),
     Call(
-        "V3", "GET", "/v1/tasks/{task}/queue", Bench.queue, ready=Bench.assert_template_queue, check=Bench.check_queue
+        "M-PR4525",
+        "GET",
+        "/v1/tasks/{task}/queue",
+        Bench.queue,
+        ready=Bench.assert_template_queue,
+        check=Bench.check_queue,
     ),
-    Call("V4", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live, check=Bench.check_session),
+    Call(
+        "M-PR4525", "GET", "/v1/sessions/{session}", Bench.session, ready=Bench.assert_live, check=Bench.check_session
+    ),
     Call("V6", "POST", "/v1/tasks/{task}/prompts", Bench.follow_up, check=Bench.check_follow_up),
     Call(
-        "V8",
+        "M-PR4525",
         "POST",
         "/v1/tasks/{task}/prompts/{event}/withdraw",
         Bench.withdraw,
@@ -649,7 +658,7 @@ CALLS = (
         check=Bench.check_withdraw,
     ),
     Call(
-        "V12",
+        "M-PR4525",
         "GET",
         "/v1/orgs/{org}/session-starts",
         Bench.session_starts,
@@ -664,7 +673,7 @@ CALLS = (
         ready=Bench.assert_created_page,
         check=Bench.check_tasks,
     ),
-    Call("V27", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
+    Call("M-PR4525", "GET", "/v1/me/host", Bench.host, check=Bench.check_host),
     Call(
         "V33",
         "POST",

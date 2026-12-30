@@ -50,7 +50,7 @@ Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to 
   It carries `as_of` only when it returns an object or a page that is not empty: GitHub's time of that object's own row, or of the newest item of the page, which each route of section 2 names.
   A null object and an empty page carry no `as_of`, and a route whose section names no source of `as_of` carries none either.
   The facts a route joins to the object from other rows (`mergeable`, `ci`, the repository) are current by the rule below and are not dated by `as_of`.
-- No route reads GitHub inside its request; every route reads by key or by a partial index, has its row in [hub-call-inventory.md](../hub-call-inventory.md) and its measurement at production-like volume before it is used, and every statement behind it stays within 100 ms (E-87).
+- No route reads GitHub inside its request; every route reads by key or by a partial index, has its row in [hub-call-inventory.md](../hub-call-inventory.md) and its measurement at production-like volume before it is used, and every statement behind it stays within its maximum (E-87).
 - A route answers an operation only when the hub itself holds all four proofs below, per operation, and none of them is taken from the device's word.
   The session: `session` is placed on the asking device, and `operation` is an operation whose recorded session is exactly `session`, not only a session of the same task, whose type the route serves and that writes nothing on GitHub.
   The identity: the operation runs under an App installation, never under a person's account (`account`, O-6), and that installation is one GitHub's own installation facts name (`gh_installation`, from S5), not a binding an admin chose.

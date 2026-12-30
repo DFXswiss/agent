@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/support` | anon | plain | open, section 5 |
+| GET | `/support` | anon | plain | not measured |
