@@ -1,7 +1,7 @@
 """U-HUB-operations (ADR-1191 sections 2 and 4): the audit lookup of a repeated registration
 (`agent_hub.operations.register.REPLAY_AUDIT`, #2328) answers as before and reads its index in its generic plan. The
-tests marked `timing` hold it below 100 ms in every execution beside a long audit history of the operation's task, and
-so the repetition through `POST /v1/device/operations`.
+tests marked `timing` hold it below the maximum in every execution beside a long audit history of the operation's task,
+and so the repetition through `POST /v1/device/operations`.
 
 Before #2328 the lookup read `WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT
 1`: no index held the operation, so the plan walked `audit_task` (task, seq) from the task's oldest row and filtered
@@ -138,7 +138,7 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
 
 
 @pytest.mark.timing
-def test_the_repetition_of_a_registration_answers_within_100_ms_beside_a_long_task_history(
+def test_the_repetition_of_a_registration_answers_within_the_maximum_beside_a_long_task_history(
     ops: Ops, migrated_db: HubDatabase
 ) -> None:
     task, session = ops.session()

@@ -1,7 +1,7 @@
 """Wait until a test's own connections wait for a lock, read from PostgreSQL, instead of a fixed sleep.
 
 A lock-race test holds a lock and proves that another transaction waits for it. Holding it for a fixed sleep made the
-waiting statement a hub statement over the 100 ms budget, which a measuring run fails (`statement_budget.py`).
+waiting statement a hub statement over the budget, which a measuring run fails (`statement_budget.py`).
 `until_waiting` returns as soon as the expected number of connections of the test's own database waits for a lock
 (`pg_stat_activity.wait_event_type = 'Lock'`: advisory, row, tuple and transaction locks). The holder releases at
 once, so no statement waits longer than it takes to read that.

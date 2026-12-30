@@ -7,7 +7,7 @@ samples are gone but whose newest row is another device's (every sample a claim 
 
 Every request is measured at the hub (`Timer` around the app's whole ASGI stack, ADR-1191 section 2), the first push of
 each case apart; every statement the route ran is read from the hub's own figures (`agent_hub.http.timing.TIMINGS`,
-per shape: count, total and slowest). All of it is printed (`pytest -s`). Held to the bound of 100 ms: every one of the
+per shape: count, total and slowest). All of it is printed (`pytest -s`). Held to the maximum: every one of the
 `3 x (CALLS + 2)` requests, first pushes included, and the slowest of every statement shape of the route; the hub's
 statement budget also fails any statement over it (`tests/platform/hub/statement_budget.py`). The test makes no
 assumption about the handler's statements beyond reading their figures, so the same file measures other versions of
@@ -21,7 +21,7 @@ import statistics
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -33,7 +33,7 @@ SAMPLES, CALLS, HISTORY = 1_000, 10, 20
 WORKVMS = 250
 """The work VMs of one push: at most 256 (WORKVM-CAP), so a push's 1,000 samples are 4 rounds of 250 work VMs."""
 GROUPS = CALLS + 2
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("POST /v1/device/outbox")
 ROUTE = "POST /v1/device/outbox"
 CHECK_TABLES = ("hub.vm ", "hub.session", "hub.pr_link", "hub.metric_sample", "unnest(")
 """What the shape text of an entity check names within its shown start (`timing.SQL_SHOWN` characters): the reads of
@@ -154,7 +154,7 @@ def test_a_metrics_push_of_a_thousand_samples(seeded: tuple[Outbox, str], monkey
             statements[text] = max(statements.get(text, 0.0), largest)
         lines.append(
             f"{name}: first push {first * 1000:.1f} ms; {CALLS} pushes median {statistics.median(seen) * 1000:.1f} ms,"
-            f" slowest {max(seen) * 1000:.1f} ms ({sum(one > BOUND_SECONDS for one in seen)} over 100 ms)"
+            f" slowest {max(seen) * 1000:.1f} ms ({sum(one > BOUND_SECONDS for one in seen)} over the maximum)"
         )
         for text, (counted, summed, largest) in sorted(after.items(), key=lambda pair: -pair[1][1]):
             count = counted - before.get(text, (0, 0.0, 0.0))[0]
@@ -176,6 +176,6 @@ def test_a_metrics_push_of_a_thousand_samples(seeded: tuple[Outbox, str], monkey
     )
     assert taken == [(GROUPS * WORKVMS,)]  # every claim against a day-old row held
     over = [round(seconds * 1000, 1) for seconds in requests if seconds > BOUND_SECONDS]
-    assert not over, f"requests over 100 ms: {over}"
+    assert not over, f"requests over the maximum: {over}"
     slow = {text: round(seconds * 1000, 1) for text, seconds in statements.items() if seconds > BOUND_SECONDS}
-    assert not slow, f"statements over 100 ms: {slow}"
+    assert not slow, f"statements over the maximum: {slow}"

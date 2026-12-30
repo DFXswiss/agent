@@ -1,5 +1,5 @@
-"""U-HUB-prflow view (timing, ADR-1661, ADR-1191): `GET /v1/orgs/{org}/pr-intents` answers each call within 100 ms in
-the hub's process, on a real PostgreSQL, at a volume far above the real one, and so does its one statement
+"""U-HUB-prflow view (timing, ADR-1661, ADR-1191): `GET /v1/orgs/{org}/pr-intents` answers each call within the maximum
+in the hub's process, on a real PostgreSQL, at a volume far above the real one, and so does its one statement
 (`agent_hub.prflow.view.read`) on its first executions on a fresh connection and warm; the route never prepares it, so
 PostgreSQL plans every execution with the organization's value.
 
@@ -19,8 +19,8 @@ across the other organizations' newer intents. With `AGENT_HUB_PR_INTENTS_TIMING
 without the new index (dropped and built again), printed only, for the report "before".
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls below 100 ms (section 1), as an admin and as a member; the 99th
-percentile and the median are printed only as an aid for reports.
+stack (`Timer`, `Bench`), every one of `CALLS` calls below the maximum (section 1), as an admin and as a member; the
+99th percentile and the median are printed only as an aid for reports.
 
 The timed test runs only in a measuring run of the response times (ADR-3753). The plan is judged in every test run by
 `test_the_view_of_the_intents_reads_by_its_indexes_in_their_order` of `test_pr_intents.py`, on fewer intents and
@@ -208,7 +208,7 @@ def assert_plan(connect: Connect, org: str, state: str, *, ordered: bool) -> Non
 
 
 @pytest.mark.timing
-def test_the_view_of_the_intents_stays_below_100_ms(
+def test_the_view_of_the_intents_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)

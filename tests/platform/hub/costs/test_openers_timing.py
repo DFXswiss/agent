@@ -1,5 +1,5 @@
-"""U-HUB-costs-openers (timing, rule E-87, ADR-1191): the job `costs.openers` holds the audit lock for at most 100 ms
-at the volume of `lists_volume.py`.
+"""U-HUB-costs-openers (timing, rule E-87, ADR-1191): the job `costs.openers` holds the audit lock for at most the
+maximum at the volume of `lists_volume.py`.
 One test per file, so each fits a run of its own.
 Marked `timing`: it runs only in a measuring run."""
 

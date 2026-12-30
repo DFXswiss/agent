@@ -1,5 +1,5 @@
 """U-HUB-webhooks (rule E-87, ADR-1191 sections 2 and 6): the operator's list of GitHub hooks reads each hook's
-figures by key and stays within 100 ms however long the feed is (the repair of V-PR2114 of
+figures by key and stays within the maximum however long the feed is (the repair of V-PR2114 of
 `docs/platform/hub-call-inventory.md`).
 
 At `HOOKS` hooks and `FEED_ROWS` rows of the feed `hub.github_delivery` spread over them - about two weeks of production
@@ -10,7 +10,7 @@ statement by the hub's own figures, and asserts the list statement's plan: it re
 repair the list counted every feed row of each hook (develop 17d7b1eb: 125.8 to 151.6 ms per request at 975,000 rows).
 
 That measurement is marked `timing` (ADR-3753). In every test run: the relay's feed write moves the figures in its own
-statement (`store.RECORD`), one per delivery and none beside it. The relay's statements are measured against the 100 ms
+statement (`store.RECORD`), one per delivery and none beside it. The relay's statements are measured against the maximum
 in `test_github_webhooks_kinds_timing.py`."""
 
 from __future__ import annotations

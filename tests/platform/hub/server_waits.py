@@ -1,6 +1,6 @@
 """What the test server and the machine did during one slow hub statement: the cause a red run names.
 
-The statement guard (`tests/platform/hub/statement_budget.py`) fails a test on every hub statement over 100 ms. The
+The statement guard (`tests/platform/hub/statement_budget.py`) fails a test on every hub statement over the maximum. The
 statement's own time does not say what it waited for, and the shares of the last 10 s the guard adds do not either. So
 every test process with a test server has a sampler: a process of its own (`Watch`) with one connection that looks at
 the server and at the machine every `BEAT_SECONDS` and keeps the last samples (`Sampler`):

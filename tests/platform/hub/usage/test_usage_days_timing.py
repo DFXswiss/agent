@@ -1,6 +1,6 @@
-"""`GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` answer within 100 ms for every span of
-the bar chart "Token use per hour" at a production-like volume, and so do every statement of them, every step of the job
-that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
+"""`GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` answer within the maximum for every span
+of the bar chart "Token use per hour" at a production-like volume, and so do every statement of them, every step of the
+job that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
 each source, on `RECORDS` subscriptions, half of each provider: the caller's own, the ones the caller's organization
@@ -28,7 +28,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.subscriptions import hours, tokens, usagedays
 from agent_hub.subscriptions.outbox import slot_of
 from agent_platform import subsummary
@@ -45,7 +45,7 @@ LONGEST = timedelta(days=92)
 BEHIND, LATE_LEFT = timedelta(hours=24), 3 * usagedays.LATE_PAGE
 MINUTES = ("0", "30", "45")
 ROUNDS = 5
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 READERS = 10
 """More than the orders of one user the hub keeps waiting (`orders.WAITING`)."""
 ORG_ROUTE, ME_ROUTE = "GET /v1/orgs/{org}/usage/hours", "GET /v1/me/subscriptions/usage/hours"
@@ -268,7 +268,7 @@ def _behind(meter: Meter, database: HubDatabase) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_bar_charts_stay_below_100_ms_for_every_span(
+def test_the_bar_charts_stay_below_the_maximum_for_every_span(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def measured(word: str, read: Callable[[], None]) -> None:

@@ -9,7 +9,7 @@ lists are long. Measured, each single request at the hub as ADR-1191 section 2 s
 each: the state of a central executor that announced `central.builds`, of a runner device that announced
 `ci.central_build` and of a platform device that announced neither. The figures and the number of SQL statements of one
 request of each device are printed (`pytest -s`) for the comparison with the base. The device state is held to no bound
-here: it is violation V1, near or over 100 ms on a hub from before the change as well, and its repair is a pull
+here: it is violation V1, near or over the maximum on a hub from before the change as well, and its repair is a pull
 request of its own (ADR-1191 section 6, as `tests/platform/hub/scheduler/test_runner_version_timing.py` records it);
 the change must only not make it slower.
 
@@ -31,6 +31,7 @@ import psycopg
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
@@ -46,7 +47,7 @@ inventory, as `test_routes_timing` and `test_loop_timing` seed it (`E87_RULES` m
 BUILDS, ROWS = 50, 6
 AUDIT_ROWS = 1_000_000
 RUNS = 50
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 PATH = "/v1/device/state"
 SEED_AUDIT = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, detail, prev_hash, hash)
@@ -252,4 +253,4 @@ def test_the_device_state_with_the_builds_holds_the_bound(
         assert len(seconds) == RUNS
         _figures(name, seconds)
         over = sum(value > BOUND_S for value in seconds)
-        print(f"GET {PATH} {name} base={BASE}: over_100_ms={over}")
+        print(f"GET {PATH} {name} base={BASE}: over_maximum={over}")

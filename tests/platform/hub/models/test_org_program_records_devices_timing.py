@@ -1,8 +1,8 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the question whether a device opens an organization's
-further records of the second program (`shared.TAKES_FURTHER`) and the calls that ask it answer within 100 ms for every
-single call, with `DEVICES` devices assigned to `WORKGROUPS` workgroups of the organization each, of which none - every
-deployment before the runner's part - or every one opens further records, on the organization's records and the volume
-of `test_org_program_records_timing` (its fixture `assigned_devices`). Split from that file so each file fits
+further records of the second program (`shared.TAKES_FURTHER`) and the calls that ask it answer within the maximum for
+every single call, with `DEVICES` devices assigned to `WORKGROUPS` workgroups of the organization each, of which none -
+every deployment before the runner's part - or every one opens further records, on the organization's records and the
+volume of `test_org_program_records_timing` (its fixture `assigned_devices`). Split from that file so each file fits
 a run of its own. Every statement the hub runs over the
 bound fails the test by itself (`tests/platform/hub/statement_budget.py`). Marked `timing`: it runs only in a
 measuring run."""
@@ -27,7 +27,7 @@ __all__ = ["alone", "assigned_devices", "bound", "estate", "free"]
 pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("estate")]
 
 
-def test_the_question_whether_a_device_opens_further_records_answers_within_100_ms(
+def test_the_question_whether_a_device_opens_further_records_answers_within_the_maximum(
     keys: Keys, assigned_devices: None, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`shared.TAKES_FURTHER` over 60,000 assignments of the organization, while no device announced the feature - every

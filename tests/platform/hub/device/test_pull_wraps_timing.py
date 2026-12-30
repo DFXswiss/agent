@@ -1,5 +1,5 @@
 """ADR-1191 for the read of the wraps of `GET /v1/device/pull` (`agent_hub.device.pull.WRAPPED`, #2512) at a volume
-like production's: every single read within 100 ms.
+like production's: every single read within the maximum.
 
 `pull.Wrapped` reads the lowest wrapped epoch of every scope of the device's view in one statement when a pull reads its
 first scope. By the index `key_wrap_recipient` (`recipient_id` alone) it fetched every wrap of the device from the table
@@ -20,8 +20,9 @@ over the whole table as wraps written over months do, not on a few neighbouring 
 
 Measured: the read as the hub runs it (`pull.Wrapped(...).lowest`, a new reader per pull as `pull_page` makes one), on
 one connection with JIT on as production runs, `EXECUTIONS` times with the hub's defaults (custom plans, then the
-generic one) and with `plan_cache_mode = force_generic_plan`; every single read below 100 ms. The plan with its buffers
-is printed (`pytest -s`). Marked `timing` like the other volume tests of the hub (it runs only in a measuring run).
+generic one) and with `plan_cache_mode = force_generic_plan`; every single read below the maximum. The plan with its
+buffers is printed (`pytest -s`). Marked `timing` like the other volume tests of the hub (it runs only in a measuring
+run).
 """
 
 from __future__ import annotations
@@ -35,13 +36,14 @@ import psycopg
 import pytest
 
 from agent_hub.device import pull
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 
 pytestmark = pytest.mark.timing
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/device/pull")
 """ADR-1191 section 1: every single read."""
 EXECUTIONS = 16
 """Reads per plan mode on one connection: the first five custom, from the sixth prepared on the server, then generic
@@ -122,7 +124,7 @@ def _plan(connection: psycopg.Connection[Any], view: View) -> str:
     return "\n".join(str(row[0]) for row in rows)
 
 
-def test_every_read_of_the_wraps_stays_below_100_ms_at_volume(migrated_db: HubDatabase, seeded: View) -> None:
+def test_every_read_of_the_wraps_stays_below_the_maximum_at_volume(migrated_db: HubDatabase, seeded: View) -> None:
     view = seeded
     scope, first = view.orgs[0].scopes()[0]
     over: dict[str, list[float]] = {}

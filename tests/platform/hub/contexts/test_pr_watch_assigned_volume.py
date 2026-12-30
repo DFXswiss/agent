@@ -65,13 +65,14 @@ from agent_hub.contexts import watch_text
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.whole import whole_results
 from agent_hub.features import AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB, Switches
+from agent_hub.http import maximum
 from agent_hub.http.timing import TimedConnection, TimedCursor
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_device_record_reads_load import busy
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 """ADR-1191 section 1: every single execution."""
 EXECUTIONS = 16
 """Executions of the measured statement on one connection."""
@@ -337,7 +338,7 @@ def test_the_assignment_beside_a_busy_thread_waits_for_the_interpreter_once(
 ) -> None:
     """The overruns after #2450 and #2497 (#2703): production's timer read up to 442.6 ms for a statement the server
     answers in under 20 ms, because every part of its answer waited for the busy interpreter. Received whole, every
-    single execution stays below 100 ms beside the busy thread and answers the rows of a plain connection."""
+    single execution stays below the maximum beside the busy thread and answers the rows of a plain connection."""
     wgs, measured, _other = seeded
     parameters = _parameters(wgs, measured, hub_watch.ASSIGNED_MAX)
     with migrated_db.connect(migrated_db.writer_role, autocommit=True) as plain:

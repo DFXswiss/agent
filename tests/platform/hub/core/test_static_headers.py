@@ -647,7 +647,7 @@ answers with 404."""
 @pytest.mark.timing
 def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 sections 1 and 2: every request of these pages, measured at the hub from the hand-over of the request
-    to the app to the hand-over of its last byte (`Timer` of the auto-fix timing test), stays below 100 ms; `WARM`
+    to the app to the hand-over of its last byte (`Timer` of the auto-fix timing test), stays below the maximum; `WARM`
     requests of each path first, then `CALLS` measured ones; the figures are printed for the inventory (M40)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
@@ -686,8 +686,8 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
-    to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M62, M-PR2849, M-PR3213)."""
+    to the app to the hand-over of its last byte, stays below the maximum; `WARM` requests of each path first, then
+    `CALLS` measured ones; the figures are printed for the inventory (M62, M-PR2849, M-PR3213)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in PULL_REPO_PAGES:
@@ -731,7 +731,7 @@ def test_the_list_pages_behind_ten_entries_answer_within_100_ms(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6, as the pages of the deep link above: `WARM` requests of each path, then `CALLS`
-    measured ones at the hub, each below 100 ms; the figures are printed for the inventory (M-PR3372). A page is
+    measured ones at the hub, each below the maximum; the figures are printed for the inventory (M-PR3372). A page is
     `index.html` of the build and runs no statement, so the volume of the database does not change its time."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
@@ -761,8 +761,8 @@ DEPLOY_PAGES = (
 @pytest.mark.timing
 def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
-    to the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests of each path first, then `CALLS`
-    measured ones; the figures are printed for the inventory (M-PR2211)."""
+    to the app to the hand-over of its last byte, stays below the maximum; `WARM` requests of each path first, then
+    `CALLS` measured ones; the figures are printed for the inventory (M-PR2211)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for path in DEPLOY_PAGES:
@@ -790,8 +790,8 @@ def test_the_page_of_the_open_deploy_requests_answers_within_100_ms(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
-    the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests first, then `CALLS` measured ones;
-    the figures are printed for the inventory (M-PR1925)."""
+    the app to the hand-over of its last byte, stays below the maximum; `WARM` requests first, then `CALLS` measured
+    ones; the figures are printed for the inventory (M-PR1925)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for _ in range(WARM):
@@ -819,8 +819,8 @@ def test_the_page_of_the_central_work_starts_answers_within_100_ms(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
-    the app to the hand-over of its last byte, stays below 100 ms; `WARM` requests first, then `CALLS` measured ones;
-    the figures are printed for the inventory (M47)."""
+    the app to the hand-over of its last byte, stays below the maximum; `WARM` requests first, then `CALLS` measured
+    ones; the figures are printed for the inventory (M47)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for _ in range(WARM):
@@ -847,7 +847,7 @@ CHILDREN_PATH = "/o/01930000-0000-7000-8000-000000000001/t/01930000-0000-7000-80
 @pytest.mark.timing
 def test_the_page_of_a_tasks_children_answers_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 sections 1 and 2, as the pages of the deep link above: `WARM` requests, then `CALLS` measured ones at
-    the hub, each below 100 ms; the figures are printed for the inventory (M48)."""
+    the hub, each below the maximum; the figures are printed for the inventory (M48)."""
     timer = Timer(web.app.middleware_stack)
     monkeypatch.setattr(web.app, "middleware_stack", timer)
     for _ in range(WARM):

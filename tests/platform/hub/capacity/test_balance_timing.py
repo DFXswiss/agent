@@ -1,6 +1,6 @@
 """U-HUB-capacity (timing, ADR-1191 sections 2 and 6): the two lists of the job `capacity.rebalance` that leave a
 session alone after its device answered `busy` - the idle sessions the balancing step judges (`balance.idle`,
-`IDLE_SQL`) and the sessions of a short device (`rebalance.candidates`) - answer within 100 ms at a volume like
+`IDLE_SQL`) and the sessions of a short device (`rebalance.candidates`) - answer within the maximum at a volume like
 production's, each single call.
 
 The estate is that of the scheduler's timing test (100,000 tasks, 520,000 main sessions on 300 devices); `CROWD` resting
@@ -31,7 +31,7 @@ STEPS = 40
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_sessions_a_round_may_ask_are_listed_within_100_ms_at_production_volume(
+def test_the_sessions_a_round_may_ask_are_listed_within_the_maximum_at_production_volume(
     world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any]
 ) -> None:
     desk = Desk(org_device_scene(world))

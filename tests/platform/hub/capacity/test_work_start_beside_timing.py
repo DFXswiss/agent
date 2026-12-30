@@ -79,7 +79,7 @@ def _counted(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("work_starts_left")
-def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_moves_book_the_device(
+def test_a_start_beside_an_open_grant_waits_busy_within_the_maximum_however_many_moves_book_the_device(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, central_images: Switched
 ) -> None:
     desk = Desk(org_device_scene(world))

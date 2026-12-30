@@ -1,12 +1,12 @@
 """U-HUB-follow-retry-volume (ADR-1191, rule E-87; ADR-906 section 2): `POST /v1/tasks/{task}/follow/retry` answers
-within 100 ms, and so does every statement behind it, at every number of sub-tasks up to the most a parent holds
+within the maximum, and so does every statement behind it, at every number of sub-tasks up to the most a parent holds
 (`agent_hub.workitems.task_fields.CHILDREN_MAX`): the retry moves no sub-task, it writes the follow's row.
 
 **The scene and the served hub** are those of `test_fields_subtasks_at_volume.py` (V39): topic `A` with `TASKS` tasks,
 a story per count of `COUNTS` with that many sub-tasks, the whole database vacuumed and analyzed, and per cell a hub
 served by uvicorn on a loopback port, started as production starts it, its jobs not running; every request signed and
 sent over real HTTP, one at a time, measured by the hub's own figures (`agent_hub.http.timing`). A request or statement
-over 100 ms is reported and fails nothing (ADR-3753, `judge`); a failure of the hub's measurement fails the test.
+over the maximum is reported and fails nothing (ADR-3753, `judge`); a failure of the hub's measurement fails the test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, per count:
 
@@ -83,7 +83,9 @@ def measure(
     return cell
 
 
-def test_a_retry_answers_within_100_ms(desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_retry_answers_within_the_maximum(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert max(COUNTS) <= CHILDREN_MAX
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     began = time.perf_counter()

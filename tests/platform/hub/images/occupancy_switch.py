@@ -18,7 +18,7 @@ once with the switch on and never with it off, and that nothing else in the hub 
 the scenes stand in the entries V23, V48 and M54 of docs/platform/hub-call-inventory. The `conftest.py` of each scene's
 directory registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The
 twelve request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call
-within 100 ms off and on:
+within the maximum off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs),

@@ -1,6 +1,6 @@
 """U-HUB-github (timing, ADR-1778 section 9, ADR-1191): `PUT /v1/github-identities/{id}/head-read-installation` answers
-every single call within 100 ms in the hub's process, every database statement of it stays within 100 ms, and so do
-the two statements the job `centralbuilds.loop` runs at use for the head read installation
+every single call within the maximum in the hub's process, every database statement of it stays within the maximum, and
+so do the two statements the job `centralbuilds.loop` runs at use for the head read installation
 (`centralbuilds.jobs.head_allowed`: the organization's current authorization and its current overview setting), on a
 real PostgreSQL with 50,000 company records of other organizations that hold the App with a chosen installation and an
 authorized head read installation, and 50,000 overview settings of other organizations.
@@ -44,7 +44,7 @@ ANALYZE hub.github_app, hub.core_pull_overview
 
 
 @pytest.mark.timing
-def test_the_head_read_route_and_the_jobs_statements_stay_below_100_ms(
+def test_the_head_read_route_and_the_jobs_statements_stay_below_the_maximum(
     studio: Studio, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 2): the requests that keep and read what an organization's
 subscriptions of the second agent program need (ADR-1882, "Built: the runner keeps the records by ID", point 8) answer
-within 100 ms for every single request and every single statement, as the hub itself times them
+within the maximum for every single request and every single statement, as the hub itself times them
 (`agent_hub.http.timing`).
 
 The volume: one organization with 201 records of the kind, the most it may hold - each with a limit that ended, a limit
@@ -145,7 +145,7 @@ def _parent(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> str:
     return str(session)
 
 
-def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer_within_100_ms(
+def test_the_requests_that_keep_and_read_the_needs_of_201_program_records_answer_within_the_maximum(
     keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk, meter, session = _desk(keys), keys.bill.meter, _parent(keys, monkeypatch)

@@ -1,5 +1,5 @@
 """U-HUB-release (timing, ADR-1821 section 14, ADR-1191): every single request of a runner device about its update and
-every call of `agent-hub release update` stays below 100 ms on a real PostgreSQL.
+every call of `agent-hub release update` stays below the maximum on a real PostgreSQL.
 
 Volume, like production's and beyond: the estate of `test_runner_version_timing.py` (300 further online devices of the
 workgroup, 100,000 tasks and 520,000 main sessions) and `UPDATES` ended updates of `REQUESTS` other release requests.
@@ -46,7 +46,7 @@ ANALYZE hub.release_request, hub.release_update
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_every_call_of_an_update_stays_below_100_ms(  # noqa: PLR0915 - one measurement per call
+def test_every_call_of_an_update_stays_below_the_maximum(  # noqa: PLR0915 - one measurement per call
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:

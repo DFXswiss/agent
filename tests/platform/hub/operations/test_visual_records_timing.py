@@ -1,6 +1,6 @@
-"""Check H3f of `POST /v1/device/operations` for the visual review record answers every single request within 100 ms
-(the owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "The visual
-review as a record").
+"""Check H3f of `POST /v1/device/operations` for the visual review record answers every single request within the
+maximum (the owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "The
+visual review as a record").
 
 The registration of a `review.verdict` with `visual_record` adds the statements of check H3f: the repository by its
 name (`REPO`), the pull request's row held with the link of the session's task (`PULL_HELD`) and, for an accepted one,
@@ -32,7 +32,7 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import review_columns, visual_carry
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.records import store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
@@ -48,7 +48,7 @@ from tests.platform.hub.operations.test_visual_records import (
 from tests.platform.hub.quiet import quiet
 
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("POST /v1/device/operations")
 ROUTE = "POST /v1/device/operations"
 SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.pull_record")
 """The tables the scene fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
@@ -75,7 +75,7 @@ def _round(owner: psycopg.Connection[Any], repo: Any, round_: int) -> None:
 
 
 @pytest.mark.timing
-def test_every_registration_of_a_visual_record_stays_below_100_ms(
+def test_every_registration_of_a_visual_record_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()

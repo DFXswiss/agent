@@ -1,5 +1,5 @@
 """U-HUB-costs-lists (timing, rule E-87, ADR-1191): the reads of tasks without an assignee, whose person is their
-opener, within 100 ms at the volume of `lists_volume.py`.
+opener, within the maximum at the volume of `lists_volume.py`.
 One test per file, so each fits a run of its own.
 Marked `timing`: it runs only in a measuring run."""
 
@@ -26,7 +26,7 @@ __all__ = ["ai", "many", "without_assignee"]
 
 
 @pytest.mark.timing
-def test_tasks_without_an_assignee_are_read_within_100_ms(without_assignee: Value) -> None:
+def test_tasks_without_an_assignee_are_read_within_the_maximum(without_assignee: Value) -> None:
     """The person of every task is its opener, which the hub keeps with the task (ADR-1010 section 3): the reads look
     no event up."""
     ai = without_assignee

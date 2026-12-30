@@ -95,7 +95,7 @@ def test_a_promoted_member_gets_every_epoch_of_the_organizations_key(
     # an epoch the promoting admin does not hold is never sent
     hub.wraps[:] = [w for w in hub.wraps if w["scope_id"] != org or w["scope"] != "cred" or w["recipient_id"] != bob.id]
     hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (200, {"missing": slots})
-    # and each request carries at most `WRAPS_PER_REQUEST` wraps, so the hub answers it within 100 ms (ADR-1191)
+    # and each request carries at most `WRAPS_PER_REQUEST` wraps, so the hub answers it within the maximum (ADR-1191)
     sizes: list[int] = []
 
     def counted(body: Any, _request: Any) -> None:

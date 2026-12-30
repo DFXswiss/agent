@@ -1,7 +1,7 @@
 """U-HUB-topic-moves-volume (ADR-1191, rule E-87; ADR-906 section 1; inventory V-PR2190-b, M-PR2190): a change of a
-topic's workflow and an archive of a status answer within 100 ms at every size of the topic, and so do the move's read,
-its retry and every step of the job `workflows.moves`, with every statement behind them: the requests record the move
-and move no task (`agent_hub.workflows.moves`).
+topic's workflow and an archive of a status answer within the maximum at every size of the topic, and so do the move's
+read, its retry and every step of the job `workflows.moves`, with every statement behind them: the requests record the
+move and move no task (`agent_hub.workflows.moves`).
 
 **The scene.** Own workflows at the live bounds (30 statuses, 200 transitions); topic `A` with `TASKS` tasks of the
 first workflow spread over 5 of its non-default statuses, topic `B` likewise for the archive. Every tenth task of a
@@ -19,7 +19,7 @@ its task index). The report prints the build's figures and the row counts (`move
 port, started as production starts it, its jobs not running; every request signed and sent over real HTTP, one at a
 time, measured by the hub's own figures (`agent_hub.http.timing`); every request over `SLOW_SECONDS` prints its line
 `hub.slow` with the phases of its time (statements, the wait for a connection and for a worker thread). A request, a
-step or a statement over 100 ms is reported at the end of the output and in `moves-report-json`, and fails nothing
+step or a statement over the maximum is reported at the end of the output and in `moves-report-json`, and fails nothing
 (ADR-3753, `overrun.py`).
 
 **The cells:**
@@ -98,7 +98,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves
 from tests.platform.hub.conftest import HubDatabase
@@ -143,7 +143,7 @@ PAUSE = 0.01
 """The job's pause after a step in production (`moves.PAUSE_SECONDS`), kept for `_small_beside`."""
 HELD = 5
 CATEGORIES = ("todo", "inProgress", "completed")
-BOUND = 0.1
+BOUND = maximum.DEFAULT_SECONDS
 WORKGROUPS = int(os.environ.get("AGENT_HUB_MOVES_WORKGROUPS", "400"))
 """The workgroups of the organization: the member of the cells `move-member` and `work-member` reads one of them."""
 SINGLE_EVERY = 10
@@ -754,7 +754,7 @@ def _workgroups(desk: Desk) -> None:
         second_wg(desk)
 
 
-def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells in order
+def test_the_moves_answer_within_the_maximum(  # noqa: PLR0915 - one scene, its cells in order
     desk: Desk, world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
@@ -968,7 +968,7 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     print("moves-report-json: " + json.dumps(found))
     # a time over the bound is reported, never a failure (ADR-3753, `overrun.py`)
     overrun.report(
-        "requests, steps or statements over 100 ms",
+        "requests, steps or statements over the maximum",
         (
             json.dumps(document)
             for document in found

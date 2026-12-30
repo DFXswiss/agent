@@ -1,6 +1,6 @@
 """U-HUB-scheduler (timing, ADR-1191, ADR-2431): the routes that left a number of sessions for the scheduler's worker
-answer within 100 ms for every single request, with one session and with the heavy number, and every statement of the
-worker that places them afterwards stays within 100 ms.
+answer within the maximum for every single request, with one session and with the heavy number, and every statement of
+the worker that places them afterwards stays within the maximum.
 
 - `PUT /v1/tasks/{task}/placement`: `SINGLE` waiting session per request (`TRIES` requests) and `PLACEMENT_HEAVY`
   waiting sessions of the workgroup (`HEAVY_TRIES` requests). Before ADR-2431 the request re-placed them inside itself:
@@ -12,8 +12,8 @@ worker that places them afterwards stays within 100 ms.
 
 Each request is judged by the hub's own measure (`_hub_each`, the line `hub.request ... ms=` of
 `agent_hub.http.timing`), strict, no percentile. The worker is drained after each request, outside the measure, and
-its statements are read from a fresh `timing.TIMINGS` under their owner `signal scheduler`: each one below 100 ms, and
-every session of the group placed by it. The scenes are built through the hub's own routes; the volume is chosen,
+its statements are read from a fresh `timing.TIMINGS` under their owner `signal scheduler`: each one below the maximum,
+and every session of the group placed by it. The scenes are built through the hub's own routes; the volume is chosen,
 not read from production."""
 
 from __future__ import annotations
@@ -150,7 +150,7 @@ def _placed(desk: Desk, sessions: list[str]) -> int:
 
 
 @pytest.mark.timeout(900)
-def test_placement_choices_answer_within_100_ms_and_leave_the_placements_to_the_worker(
+def test_placement_choices_answer_within_the_maximum_and_leave_the_placements_to_the_worker(
     desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` ("Choose automatically"): the group's waiting sessions are released
@@ -182,7 +182,7 @@ def test_placement_choices_answer_within_100_ms_and_leave_the_placements_to_the_
 
 @pytest.mark.timeout(900)
 @pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
-def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_worker(
+def test_model_credentials_answer_within_the_maximum_and_leave_the_attempts_to_the_worker(
     desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings, case: Case
 ) -> None:
     """`PUT /v1/me/credentials/{kind}` with a credential of either agent program: the tasks' main sessions

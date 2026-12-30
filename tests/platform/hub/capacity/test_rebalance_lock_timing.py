@@ -1,7 +1,7 @@
 """U-HUB-capacity-rebalance-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87; ML-14 of ADR-2020): every single
-statement of the job `capacity.rebalance` answers within 100 ms while another transaction holds the global audit lock
-(`AUDIT_LOCK`) `HOLD_SECONDS` at a time, again and again - in production on 2026-12-22 the job waited 150 ms to 2.1 s
-for that lock (`pg_advisory_xact_lock` in `rebalance._locked`), behind the audited writes of the hub, which hold it
+statement of the job `capacity.rebalance` answers within the maximum while another transaction holds the global audit
+lock (`AUDIT_LOCK`) `HOLD_SECONDS` at a time, again and again - in production on 2026-12-22 the job waited 150 ms to 2.1
+s for that lock (`pg_advisory_xact_lock` in `rebalance._locked`), behind the audited writes of the hub, which hold it
 until their commits - and the job still does its work.
 
 Each kind of work of the job gets a scene of its own (the scenes of `test_rebalance_audit_lock`) and whole rounds of
@@ -15,14 +15,14 @@ the hub's own statement figures, `agent_hub.http.timing`), until the kind's work
 5. no_room: a stuck start without room anywhere (`stuck.record`, its once-per-cooldown read under the lock);
 6. balance: idle sessions on one device and none on the other (ADR-1452, through `rebalance._locked`).
 
-The job waits for none of the holds - no statement over 100 ms - and its steps, tried again while the lock is held
+The job waits for none of the holds - no statement over the maximum - and its steps, tried again while the lock is held
 (`agent_hub.capacity.steps`), do every kind's work within `ROUNDS` rounds while the holder keeps going; no round takes
 longer than the round's retry time (`steps.ROUND_RETRY_SECONDS`) and `ROUND_SLACK_SECONDS`. Before the fix the job's
 lock statement waits for each hold (figures in `docs/platform/hub-call-inventory.md`, F3). Synthetic data.
 
 Each kind runs with the switch `central_images` off and on (the fixture `central_images`, ML-05): on, the live image
 builds count in the occupancy, and the moves of the kinds `MOVES` read their RAM again under the lock
-(`room.with_image_memory`, one statement more), each statement still within 100 ms; off, nothing of it runs.
+(`room.with_image_memory`, one statement more), each statement still within the maximum; off, nothing of it runs.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import marks, rebalance, steps
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.capacity.test_balance_moves import calm, marked, tasks
 from tests.platform.hub.capacity.test_moves import ROOM, SHORT
 from tests.platform.hub.capacity.test_rebalance_audit_lock import scene
@@ -47,8 +47,8 @@ from tests.platform.hub.images.occupancy_switch import Switched
 
 __all__ = ["scene"]
 
-BOUND = 0.100
-"""ADR-1191 section 1: every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every statement within the maximum, each single one."""
 ROUNDS = 3
 """Whole rounds of the job per kind within which its work is done while the holder keeps going."""
 ROUND_SLACK_SECONDS = 1.0
@@ -124,7 +124,7 @@ def _figures(found: timing.Timings, kind: str, rounds: list[float], lines: list[
     slowest = max(item.largest for item in statements) * 1000
     lines.append(
         f"{kind}: {len(rounds)} rounds, slowest round {max(rounds) * 1000:.1f} ms, slowest statement {slowest:.1f} ms,"
-        f" {over} statements over 100 ms"
+        f" {over} statements over the maximum"
     )
     for item in sorted(statements, key=lambda statement: -statement.largest)[:5]:
         lines.append(

@@ -1,8 +1,8 @@
 """U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
-statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
-read, the act itself, one act alone, the name of the account and the one GitHub named, the central executor's question
-and its answer, the release page with what the person may do, the release approval that carries the act, and the
-approval that rolls out a release merged on GitHub.
+statement of its jobs stays within the maximum on every single call, in the hub's process on a real PostgreSQL: the
+page's read, the act itself, one act alone, the name of the account and the one GitHub named, the central executor's
+question and its answer, the release page with what the person may do, the release approval that carries the act, and
+the approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
@@ -147,7 +147,7 @@ def _within(measured: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_stays_below_100_ms(
+def test_every_request_of_an_act_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     acts = Acts(checkpoints)
@@ -220,7 +220,7 @@ def test_every_request_of_an_act_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_ms(
+def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The ask for a read, the page, the act an agent asks for - its first refusal, the person's confirmation with the
@@ -313,7 +313,7 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
-def test_the_open_confirmations_of_acts_stay_below_100_ms(
+def test_the_open_confirmations_of_acts_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
@@ -366,7 +366,7 @@ def test_the_open_confirmations_of_acts_stay_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_jobs_stays_below_100_ms(
+def test_every_statement_of_the_jobs_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     release = Release(checkpoints)
@@ -434,7 +434,7 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_every_request_of_a_release_a_person_gives_stays_below_100_ms(
+def test_every_request_of_a_release_a_person_gives_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = Release(checkpoints, confirmed=True)

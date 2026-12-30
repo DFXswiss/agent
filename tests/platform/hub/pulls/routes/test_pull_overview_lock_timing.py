@@ -1,6 +1,6 @@
 """U-HUB-pull-overview-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87, V51): a save of the open pull request
 overview of the core organization - the list changing from 8 to 9 entries and back, and an unchanged list - answers
-within 100 ms, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
+within the maximum, each single request and each single statement measured at the hub (`agent_hub.http.timing`), while
 another transaction holds either lock the save took before: the global audit lock (`AUDIT_LOCK`) or the lock of the
 reader's list (`agent_hub.pulls.sync.LOCK_KEY`). Both locks are taken with the same statement shape
 (`SELECT pg_advisory_xact_lock(%s)`), so a figure of production alone does not tell which one a save waited for; the
@@ -17,7 +17,7 @@ Phases, each measured with its own figures:
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
-   statements stay within 100 ms as well.
+   statements stay within the maximum as well.
 
 Afterwards the background work runs once more without a holder: every audit row of a save is in the chain in the
 order of the saves, every unchanged and refused save is in it once (a first row or a counted repeat), the chain
@@ -46,17 +46,18 @@ import pytest
 from agent_hub import github_access
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
 
-BOUND = 0.100
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
-HOLD_SECONDS = 0.500
-"""How long another transaction holds a lock at a time: five times the bound, so a save that waits for it is seen."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
+HOLD_SECONDS = 2 * maximum.DEFAULT_SECONDS
+"""How long another transaction holds a lock at a time: twice the default maximum, so a save that waits for it is
+seen."""
 GAP_SECONDS = 0.020
 """How long the holder lets go between two holds."""
 CALLS = 20
@@ -154,7 +155,7 @@ class Report:
         assert len(routes) == 1, routes
         route = routes[0]
         assert route.count == CALLS, (route.count, CALLS)
-        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms"]
+        lines = [f"{title}: {route.count} saves, slowest {route.largest * 1000:.1f} ms, {route.over} over the maximum"]
         self.over += route.over
         self.slowest = max(self.slowest, route.largest * 1000)
         for item in sorted(snapshot.statements, key=lambda statement: -statement.largest):

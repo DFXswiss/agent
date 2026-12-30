@@ -1,6 +1,6 @@
 """E-87 (ADR-1417 addendum of 2026-12-21, ADR-1191): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>`
-answers every single call within 100 ms in the hub's process, and every database statement of it stays within 100 ms,
-on a real PostgreSQL with the core repositories, pull requests and operations of a large organization.
+answers every single call within the maximum in the hub's process, and every database statement of it stays within the
+maximum, on a real PostgreSQL with the core repositories, pull requests and operations of a large organization.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`); every statement of the route is taken from the hub's own figures (`agent_hub.http.timing.TIMINGS`, a
@@ -61,7 +61,7 @@ ANALYZE hub.core_repo, hub.core_pull, hub.operation
 
 
 @pytest.mark.timing
-def test_the_hub_s_state_of_a_core_pull_request_and_each_statement_stay_below_100_ms(
+def test_the_hub_s_state_of_a_core_pull_request_and_each_statement_stay_below_the_maximum(
     ops: Ops,  # noqa: F811
     core_org: CoreOrg,  # noqa: F811
     owner: psycopg.Connection[Any],

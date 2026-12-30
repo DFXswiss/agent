@@ -1,5 +1,6 @@
 """U-HUB-release (timing, ADR-1821 section 13, ADR-1191): every single request, command and pass of the canary stays
-below 100 ms on a real PostgreSQL. `GET .../release-approvals` with `canary` is measured by `test_release_timing.py`.
+below the maximum on a real PostgreSQL. `GET .../release-approvals` with `canary` is measured by
+`test_release_timing.py`.
 
 Volume, like production's: the estate of `test_runner_version_timing.py` (300 further online devices of the workgroup,
 100,000 tasks and 520,000 main sessions), `OPERATIONS` operations and `TRANSITIONS` transitions over `SESSIONS` of its
@@ -113,7 +114,7 @@ def _volume(desk: Any, owner: psycopg.Connection[Any]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_every_call_of_the_canary_stays_below_100_ms(
+def test_every_call_of_the_canary_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:

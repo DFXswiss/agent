@@ -1,6 +1,6 @@
 """The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
 device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
-the form of the contract; the 100 ms per request (ADR-1191) is judged by the measurement of the response times, no test
+the form of the contract; the maximum per request (ADR-1191) is judged by the measurement of the response times, no test
 (ADR-3753)."""
 
 from __future__ import annotations

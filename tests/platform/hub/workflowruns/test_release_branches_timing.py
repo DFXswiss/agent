@@ -1,6 +1,6 @@
 """U-HUB-workflowruns (timing, ADR-3800, amendment of 2026-12-29; ADR-1191 sections 1 and 2, rule E-87): `GET` and `PUT
-/v1/orgs/{org}/release-branches` answer every single call within 100 ms in the hub's process, and every database
-statement of them stays within 100 ms, beside the lists of 50,000 other organizations; the saves also while another
+/v1/orgs/{org}/release-branches` answer every single call within the maximum in the hub's process, and every database
+statement of them stays within the maximum, beside the lists of 50,000 other organizations; the saves also while another
 transaction holds the global audit lock again and again.
 
 Each call is measured by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`), each
@@ -36,7 +36,7 @@ FULL = [f"branch-{index}" for index in range(NAMES_MAX)]
 
 
 @pytest.mark.timing
-def test_the_routes_of_the_release_branches_stay_below_100_ms(
+def test_the_routes_of_the_release_branches_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

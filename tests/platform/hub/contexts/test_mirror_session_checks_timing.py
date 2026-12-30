@@ -1,7 +1,7 @@
 """E-87 (ADR-2032 S9d and S9e, ADR-1191): the two reads of a commit's checks from the hub's mirror
-(`agent_hub.ghmirror.sessionchecks`) answer every single call within 100 ms in the hub's process, named by a number, a
-SHA and a branch, or one without any check, and every database statement of them stays within 100 ms, on a real
-PostgreSQL.
+(`agent_hub.ghmirror.sessionchecks`) answer every single call within the maximum in the hub's process, named by a
+number, a SHA and a branch, or one without any check, and every database statement of them stays within the maximum, on
+a real PostgreSQL.
 
 Measured as `test_mirror_session_read_timing` does. The commit read has as many check runs and statuses as a read
 answers at all (`ci.MAX_ROWS`) and more workflow runs than one answer names, each delivery as large as GitHub's; the
@@ -77,7 +77,7 @@ SELECT gen_random_uuid(), r.org_id, r.id, 1000 + n, 'A pull request', 'someone',
 
 
 @pytest.mark.timing
-def test_the_reads_of_a_commit_and_each_statement_stay_below_100_ms(
+def test_the_reads_of_a_commit_and_each_statement_stay_below_the_maximum(
     scene: Checks,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

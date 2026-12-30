@@ -1,5 +1,5 @@
-"""Timing (ADR-1191): each call of a user's orchestrators, and the check of a lead before a write, answers within 100 ms
-in the hub's process on a real PostgreSQL.
+"""Timing (ADR-1191): each call of a user's orchestrators, and the check of a lead before a write, answers within the
+maximum in the hub's process on a real PostgreSQL.
 
 Volume: 200,000 leads and 200,000 watched tasks of other users, and 5,000 ended leads, 600 live leads and 600 watched
 tasks of the measured user: what a long use leaves, since the hub never deletes one (E-66). Beside them 200,000 links of
@@ -100,7 +100,7 @@ def under_the_lock(crew: Crew, again: Check) -> float:
 
 
 @pytest.mark.timing
-def test_the_orchestrators_calls_stay_below_100_ms(
+def test_the_orchestrators_calls_stay_below_the_maximum(
     crew: Crew, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

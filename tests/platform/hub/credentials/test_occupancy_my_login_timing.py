@@ -1,7 +1,7 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 sections 1, 2 and 6, ML-05): `PUT /v1/me/credentials/{kind}` with an
 `account_ref` that starts the next attempt of a task that failed for want of model access, on the estate of V48's own
 measurement (the fixture `owner_estate`), with the switch `central_images` off (the figure before), every single call
-within 100 ms (`tests/platform/hub/credentials/occupancy_logins.py`; the run with the switch on is
+within the maximum (`tests/platform/hub/credentials/occupancy_logins.py`; the run with the switch on is
 `test_occupancy_my_login_on_timing.py`). V48 is no exemption: a call over the bound is a finding about the existing
 call."""
 
@@ -19,7 +19,7 @@ from tests.platform.hub.scheduler.occupancy_calls import Estate
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @OFF
-def test_a_stored_login_that_continues_a_failed_task_answers_within_100_ms(
+def test_a_stored_login_that_continues_a_failed_task_answers_within_the_maximum(
     desk: Desk,
     *,
     owner_estate: Estate,

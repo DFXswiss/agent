@@ -1,9 +1,9 @@
 """U-HUB-stream sweep timing (ADR-1191 sections 1 and 6, F-PR2681 of the hub call inventory): every single statement of
-the sweep of the task `live.leases` (`agent_hub.stream.browser.sweep`) answers within 100 ms with both tables far above
-one page - `LEASES` leases, half of them expired, and `FRAMES` frames, half of them without a valid lease - while one
-transaction holds an expired lease `FOR SHARE` and its frame (a frame post, `post_live`) and another renews an expired
-lease without committing. Before #2681 the sweep waited for each of them (312 and 307 ms, tr-e5b7713aca25) and its two
-statements read the whole tables (98.1 and 549.8 ms at 1,000,000 leases).
+the sweep of the task `live.leases` (`agent_hub.stream.browser.sweep`) answers within the maximum with both tables far
+above one page - `LEASES` leases, half of them expired, and `FRAMES` frames, half of them without a valid lease - while
+one transaction holds an expired lease `FOR SHARE` and its frame (a frame post, `post_live`) and another renews an
+expired lease without committing. Before #2681 the sweep waited for each of them (312 and 307 ms, tr-e5b7713aca25) and
+its two statements read the whole tables (98.1 and 549.8 ms at 1,000,000 leases).
 
 A whole lap of rounds runs, from the start of both tables until each comes round again, every statement timed by the
 hub's own figures (`agent_hub.http.timing`), each single one against the bound - no average, no percentile. The lap
@@ -26,7 +26,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.stream import browser
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -34,8 +34,8 @@ from tests.platform.hub.seeding import seeding
 
 LEASES = 200_000
 FRAMES = 200_000
-BOUND = 0.100
-"""ADR-1191 section 1: every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every statement within the maximum, each single one."""
 JOB = "live.leases"
 OWNER = f"task {JOB}"
 NOW = FIXED_NOW
@@ -180,7 +180,7 @@ def test_a_lap_of_the_sweep_reads_both_tables_by_their_keys_and_leaves_the_held_
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_every_sweep_statement_answers_within_100_ms_beside_held_rows_at_volume(
+def test_every_sweep_statement_answers_within_the_maximum_beside_held_rows_at_volume(
     hub_pool: ConnectionPool[psycopg.Connection[Any]], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     statements, lines = _lap(hub_pool, migrated_db, monkeypatch)

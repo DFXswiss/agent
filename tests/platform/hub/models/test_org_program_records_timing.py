@@ -1,8 +1,9 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the calls that choose among an organization's
 subscriptions of the second program (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per
-organization") answer within 100 ms for every single call with 201 records - the primary one and `RECORDS` further ones,
-the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`) -, each with a limit that ended, a
-limit that holds and a reading, so every read of the choice finds rows for every record; all but one are used up.
+organization") answer within the maximum for every single call with 201 records - the primary one and `RECORDS` further
+ones, the most an organization holds (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`) -, each with a limit that
+ended, a limit that holds and a reading, so every read of the choice finds rows for every record; all but one are used
+up.
 
 The records are the fixtures of five more files, each of its own so every file fits a run of its own:
 an admin's private organization that is served for the
@@ -221,7 +222,7 @@ def _report(figures: dict[str, list[float]]) -> None:
     assert all(max(found) < BOUND for found in figures.values()), figures
 
 
-def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys, free: str) -> None:
+def test_the_decision_over_201_program_records_answers_within_the_maximum(keys: Keys, free: str) -> None:
     """The start of a main session pinned to the second program and every later decision of it."""
     desk = _desk(keys)
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)

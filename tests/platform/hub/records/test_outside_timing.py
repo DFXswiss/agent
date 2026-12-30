@@ -1,5 +1,5 @@
-"""The calls of the records outside the core repositories answer within 100 ms at a production-like volume (the owner's
-rule for every Agent API endpoint, ADR-1191 section 6; switch `pull_records_all_repositories`,
+"""The calls of the records outside the core repositories answer within the maximum at a production-like volume (the
+owner's rule for every Agent API endpoint, ADR-1191 section 6; switch `pull_records_all_repositories`,
 `agent_hub.records.outside`), measured at the hub (`agent_hub.http.timing`) and from the client's call to its answer.
 
 Volume: `PULLS` rows of `hub.pull_record_pull` of the organization, each with `RECORDS` review records (both runs at
@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import limits, review_records
 from agent_hub.records import outside, store
 from tests.platform.hub.conftest import HubDatabase
@@ -54,7 +54,7 @@ from tests.platform.hub.quiet import quiet
 
 PULLS, RECORDS, TODOS, BUSY = 20_000, 4, 2, 400
 ROUNDS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 GRACE_S = 301
 """A little more than `agent_hub.records.outside.GRACE`: a read of the session counts again after a push."""
 REPO = "example-org/measured"
@@ -268,7 +268,7 @@ def test_the_calls_outside_the_core_repositories_answer_their_own_rows_and_ask_t
 
 
 @pytest.mark.timing
-def test_every_call_outside_the_core_repositories_stays_below_100_ms(
+def test_every_call_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _report(*_calls(ops, owner, migrated_db, monkeypatch))

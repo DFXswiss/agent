@@ -273,7 +273,7 @@ def pass_scene(watch: Watch) -> None:
 
 ROWS_BLOCKS = 25
 """The blocks of a table one statement of `rows_of` reads: the scene's rollups in one statement took 108.6 ms on a test
-VM with 2 cores, and every statement on the hub's connection has 100 ms, the test's own as well."""
+VM with 2 cores, and every statement on the hub's connection has the maximum, the test's own as well."""
 
 
 def rows_of(connection: Any, tables: tuple[str, ...]) -> dict[str, list[str]]:

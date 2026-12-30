@@ -716,9 +716,9 @@ def test_switched_off_the_routes_do_not_exist(costs: Costs) -> None:
 
 
 def test_the_statements_read_by_index(ai: Value) -> None:
-    """The answer must come within the page budget (CONTRIBUTING "Every page within 100 ms"): the token rows are read
-    by the organization and hour (`cost_hour_org_hour`), never by a scan of the whole table; the served subscriptions:
-    `test_the_served_subscriptions_are_found_by_probes`."""
+    """The answer must come within the page budget (CONTRIBUTING.md, the rule of the maximum response times): the token
+    rows are read by the organization and hour (`cost_hour_org_hour`), never by a scan of the whole table; the served
+    subscriptions: `test_the_served_subscriptions_are_found_by_probes`."""
     top = ai.hour()
     span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
     released: dict[str, list[UUID]] = {"released": [], "pooled": []}

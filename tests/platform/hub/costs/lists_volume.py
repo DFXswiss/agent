@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.costs import kept, openers
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
@@ -24,7 +25,7 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions.outcome_support import all_measured
 
 H = timedelta(hours=1)
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 VOLUME_HOURS, VOLUME_SESSIONS, SESSION_HOURS, VOLUME_CHARGES = 92 * 24, 25, 3, 10_000
 """25 sessions with a VM around the clock for the longest span, a new task every three hours, and five times the charges
 of the volume data set (`scripts/hub_test_volume.py`)."""

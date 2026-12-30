@@ -1,5 +1,5 @@
 """ADR-2939, ADR-1191: every database statement with which a build takes its pull request from the mirror
-(`agent_hub.automerge.mirrored`) stays within 100 ms on each single execution, on a real PostgreSQL with the stored
+(`agent_hub.automerge.mirrored`) stays within the maximum on each single execution, on a real PostgreSQL with the stored
 deliveries, pull requests, comments and reviews of a large organization.
 
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
@@ -106,7 +106,7 @@ pull requests (`unchanged.renew`)."""
 
 
 @pytest.mark.timing
-def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
+def test_each_statement_of_a_build_from_the_mirror_stays_below_the_maximum(
     stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     comments = [{**HUMAN, "id": number + 1, "body": TEXT} for number in range(OWN)]

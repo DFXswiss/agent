@@ -18,7 +18,7 @@ import httpx
 import psycopg
 import pytest
 
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import age, every, history
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
@@ -27,7 +27,7 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 CALLS = 60
-LIMIT_SECONDS = 0.100
+LIMIT_SECONDS = maximum.DEFAULT_SECONDS
 SLOTS = 30 * 86_400 // history.SLOT_SECONDS
 PEOPLE = 40
 POINTS = ("hub.core_pull_open_slot", "hub.core_pull_open_point", "hub.core_pull_open_window")
@@ -70,7 +70,7 @@ def bound(get: Callable[..., httpx.Response], path: str, params: dict[str, str])
 
 
 @pytest.mark.timing
-def test_every_read_of_every_age_stays_below_100_ms(
+def test_every_read_of_every_age_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 40)
@@ -131,7 +131,7 @@ def test_every_read_of_every_age_stays_below_100_ms(
     medians = {name: round(sorted(values)[len(values) // 2] * 1000, 1) for name, values in durations.items()}
     print("per request, the median in ms:", medians)
     over = {name: [round(v * 1000) for v in values if v >= LIMIT_SECONDS] for name, values in durations.items()}
-    print("over 100 ms:", {name: found for name, found in over.items() if found})
+    print("over the maximum:", {name: found for name, found in over.items() if found})
     job_summary(f"`routes/test_age_filter_timing.py` (hub routes), per request the maximum in ms: {maxima}")
     statements = [kept for kept in figures.snapshot().statements if "/pulls/open-" in kept.owner]
     # the read without the age filter, unchanged by it, on the same machine: the figure of the existing entry V47 of
@@ -145,4 +145,4 @@ def test_every_read_of_every_age_stays_below_100_ms(
     )
     slow = {name: sum(1 for value in values if value >= LIMIT_SECONDS) for name, values in durations.items()}
     assert all(count == 0 for count in slow.values()), (slow, maxima)
-    assert longest.largest < LIMIT_SECONDS, f"a statement over 100 ms: {longest}"
+    assert longest.largest < LIMIT_SECONDS, f"a statement over the maximum: {longest}"

@@ -734,7 +734,7 @@ def test_a_report_of_a_rule_version_the_hub_never_wrote_is_refused(ops: Ops, ver
 
 def test_a_decision_never_waits_for_the_session_s_lock_and_a_later_pass_decides_it_once(ops: Ops) -> None:
     """Review 2 at 60f3a92 and ADR-2194 point 17: the bound is counted under the session's transaction lock
-    (`store.SESSION_LOCK`), which a decision only tries, so no statement waits for it (the 100 ms bound of every hub
+    (`store.SESSION_LOCK`), which a decision only tries, so no statement waits for it (the bound of every hub
     statement). While another decision of the session holds it, a decision returns at once without reading or writing
     (`Decided.locked`), and the job's pass neither decides nor counts the case; once the lock is free, the next pass
     decides it exactly once. Two decisions of one session never count its continuations at the same time."""
@@ -937,7 +937,7 @@ def _locked(
     monkeypatch: pytest.MonkeyPatch, sessions: set[str], *, once: bool = False, tried: list[str] | None = None
 ) -> set[str]:
     """`store.decide` answers `Decided.locked` for the cases of `sessions` - as while another decision of the
-    session holds its lock, without holding one, so no hub statement waits (the 100 ms bound) - and decides the
+    session holds its lock, without holding one, so no hub statement waits (the bound) - and decides the
     others; with `once` a session leaves `sessions` at its first skip, and `tried` collects the session of every
     case tried. `sessions` is returned: a test empties it to free the lock."""
     original = store.decide

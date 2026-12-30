@@ -2,7 +2,7 @@
 on demand - the list, a `SKILL.md`, another file of a skill, in pages that join back to the exact text. The control
 process answers from the installed set; an unknown skill, an unknown path and a path outside the skill get one and
 the same refusal, which names no path of the machine; a read is journaled without the skill's name. Every single read of
-the largest file of the largest set stays within 100 ms through the MCP server.
+the largest file of the largest set stays within the maximum through the MCP server.
 """
 
 from __future__ import annotations
@@ -28,13 +28,14 @@ from agent_guest.sandbox import settings
 from agent_guest.schema import SchemaSet
 from agent_guest.server import ApiHttpServer
 from agent_guest.state import Session
+from agent_hub.http import maximum
 from agent_hub.profiles import model as hub_profiles
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.mcp.conftest import McpClient
 from tests.platform.guest.mcp_tools.conftest import OTHER_SESSION_TOKEN
 
 SKILL_MD = "---\nname: review\ndescription: How we review.\n---\n\nRead `notes/list.md`.\n"
-LIMIT_MS = 100.0
+LIMIT_MS = maximum.DEFAULT_MS
 
 Install = Callable[[dict[str, dict[str, bytes]]], Path]
 
@@ -348,12 +349,12 @@ def test_every_rights_profile_and_every_program_is_offered_the_tool(mcp: McpClie
 
 
 @pytest.mark.timing
-def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_100_ms(
+def test_every_read_of_the_largest_file_of_the_largest_set_stays_within_the_maximum(
     mcp: McpClient, install: Install, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The rule of 100 ms per call: 64 skills of 64 files with long, deep paths, 1 MiB together, with one file of
-    256 KiB whose characters take the most work to cut into pages; every page and every other read, each on its own.
-    Then the same with a skill whose file list needs pages and one of 256 KiB that is not UTF-8."""
+    """The maximum of each call: 64 skills of 64 files with long, deep paths, 1 MiB together,
+    with one file of 256 KiB whose characters take the most work to cut into pages; every page and every other read,
+    each on its own. Then the same with a skill whose file list needs pages and one of 256 KiB that is not UTF-8."""
     slow = "\x01\U0001f600"
     largest = (slow * (skills.MAX_FILE_BYTES // len(slow.encode()))).encode()
     largest += b"x" * (skills.MAX_FILE_BYTES - len(largest))

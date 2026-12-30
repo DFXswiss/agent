@@ -1,11 +1,11 @@
 """U-HUB-deploy (timing, ADR-1191, ADR-849 sections 3 and 4): every route of the deploy targets and their sealed
-mailbox answers within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000
+mailbox answers within the maximum in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000
 targets of other workgroups with 200,000 entries, `LISTED` targets of the measured workgroup, more than `total` counts
 exactly, and for the measured target 5,000 entries before the measured ones.
 
 Each call is timed around the hub app's whole ASGI stack (`Timer` of
 `tests/platform/hub/auth/test_approval_passkeys_timing.py`, ADR-1191 section 2); the bound is the rule's own: every
-one of the `CALLS` measured calls of each route stays below 100 ms. What a call needs beforehand (a sealed record,
+one of the `CALLS` measured calls of each route stays below the maximum. What a call needs beforehand (a sealed record,
 a fresh target to retire, a sealed entry and the device's signed headers) is made before each call and outside the
 timer. The rate limits are lifted: the routes are measured, not the limits of one client.
 """
@@ -64,7 +64,7 @@ def ok(response: Any, status: int = 200) -> Any:
 
 
 @pytest.mark.timing
-def test_every_route_of_the_deploy_targets_and_the_mailbox_stays_below_100_ms(
+def test_every_route_of_the_deploy_targets_and_the_mailbox_stays_below_the_maximum(
     bench: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     for kind in limits.PER_MINUTE:

@@ -1,6 +1,6 @@
 """U-HUB-merging (timing, contracts/changes/LISTS-MERGES.md, ADR-1191): every page of the merge grants, merge requests
-and merge managers, with its total, and each whole list answer each call within 100 ms in the hub's process, on a real
-PostgreSQL.
+and merge managers, with its total, and each whole list answer each call within the maximum in the hub's process, on a
+real PostgreSQL.
 
 Volume of the measured workgroup and organization: 100,000 ended requests - every tenth refused with the 20 blockers a
 request keeps at most - and 500 live ones, older than every ended one, so a plan that walks the list's order to find
@@ -18,8 +18,8 @@ one, more than the one row beyond its limit, by the plan PostgreSQL ran, before 
 after; only the open grants and the live managers are read whole (`pages.Kind.few`).
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of its calls below 100 ms - from the first one of the process on, none before the
-measurement that does not count -, and so is every statement of the three reads by the hub's own figures
+stack (`Timer`, `Bench`), every one of its calls below the maximum - from the first one of the process on, none before
+the measurement that does not count -, and so is every statement of the three reads by the hub's own figures
 (`agent_hub.http.timing.TIMINGS`).
 
 The timed tests run only in a measuring run of the response times (ADR-3753). The rows each read takes are judged in
@@ -324,14 +324,14 @@ def _hold(bench: Bench) -> None:
 
 
 @pytest.mark.timing
-def test_every_page_of_the_merge_lists_stays_below_100_ms(
+def test_every_page_of_the_merge_lists_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _hold(_prepare(checkpoints, owner, migrated_db, monkeypatch, volume=VOLUME, expected=TOTALS))
 
 
 @pytest.mark.timing
-def test_a_large_live_backlog_before_few_ended_rows_stays_below_100_ms(
+def test_a_large_live_backlog_before_few_ended_rows_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _hold(_prepare(checkpoints, owner, migrated_db, monkeypatch, volume=BACKLOG, expected=BACKLOG_TOTALS))

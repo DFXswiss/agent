@@ -1,7 +1,7 @@
 """U-HUB-tasks (LISTS-HUB-PARTS, timing; ADR-1191 section 6): every page of the parts of a task's lists and of the
-whiteboards answers within 100 ms at the volume of `tests/platform/hub/tasks/parts_volume.py`, every single call of them
-and every statement: the bound is the slowest call, not a percentile. Each call is a member's signed request through the
-hub app; the client's contract validation is not part of the measured time."""
+whiteboards answers within the maximum at the volume of `tests/platform/hub/tasks/parts_volume.py`, every single call of
+them and every statement: the bound is the slowest call, not a percentile. Each call is a member's signed request
+through the hub app; the client's contract validation is not part of the measured time."""
 
 from __future__ import annotations
 
@@ -10,19 +10,19 @@ import time
 import pytest
 
 from agent_hub.events.totals import TOTAL_MAX
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import parts_volume as volume
 from tests.platform.hub.tasks.support import Desk
 
 CALLS = 40
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 MORE = TOTAL_MAX + 1
 
 
 @pytest.mark.timing
-def test_every_page_of_the_parts_stays_below_100_ms(
+def test_every_page_of_the_parts_stays_below_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created = desk.create(desk.scene.writer)

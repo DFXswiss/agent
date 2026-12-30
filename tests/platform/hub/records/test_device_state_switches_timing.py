@@ -6,8 +6,9 @@ section `limits` names `pull_page_link`, `finding_classes`, `pull_records`, `tas
 Measured with every switch of the concept on (the test hub's own state) and with all of them off
 (`feature_switches.without`), each in a hub of its own, at the audit volume of
 `tests/platform/hub/centralbuilds/test_device_state_timing.py` (`AUDIT_ROWS` audit rows): `RUNS` warm requests of a
-platform device, each single request at the hub as ADR-1191 section 2 says (`HubTime`) and every one within 100 ms - no
-percentile. The answer's `limits` carry each switch as the hub has it; the number of SQL statements of one request is
+platform device, each single request at the hub as ADR-1191 section 2 says (`HubTime`) and every one within the maximum
+- no percentile. The answer's `limits` carry each switch as the hub has it; the number of SQL statements of one request
+  is
 printed for each state (`pytest -s`), the same in both, since the switches add none. Before the first timed request the
 seeded tables are vacuumed and analyzed (`tests.platform.hub.quiet`). Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`")."""
@@ -21,6 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.features import Switches
+from agent_hub.http import maximum
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform import feature_switches
 from tests.platform.hub import statement_budget
@@ -44,7 +46,7 @@ CONCEPT = (
 LIMITS = ("pull_page_link", "finding_classes", "pull_records", "task_todos", "records_decide")
 """The switches the section `limits` of the device state names."""
 RUNS = 50
-BOUND_S = 0.100
+BOUND_S = maximum.of_seconds("GET /v1/device/state")
 
 
 @pytest.fixture

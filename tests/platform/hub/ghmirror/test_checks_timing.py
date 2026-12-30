@@ -1,5 +1,5 @@
 """U-HUB-ghmirror (timing, ADR-1191, ADR-2032 S4): every statement S4 adds to the mirror's projector, its rebuild and
-its consumer stays within 100 ms on each single call, on a real PostgreSQL, at production-like volume.
+its consumer stays within the maximum on each single call, on a real PostgreSQL, at production-like volume.
 
 Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull requests, 160 000 stored deliveries): the
 peak hour had 2 654 `check_run` and 2 134 `workflow_run` deliveries (plan section 9), so `HEADS` commits with

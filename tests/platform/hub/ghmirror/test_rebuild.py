@@ -1,7 +1,7 @@
 """The rebuild of the mirror by its own projector (ADR-2032 S3a, `agent_hub.ghmirror.rebuild`, `.cli`) on a real
 PostgreSQL: an operator's request, the clearing in batches and the replay end in the very rows the projector wrote
 (their digest), repair a damaged row, write no second event, reason or count, pause the comparison, and hold no hub
-write and no step of the projector longer than 100 ms."""
+write and no step of the projector longer than the maximum."""
 
 from __future__ import annotations
 
@@ -679,7 +679,7 @@ def test_the_comparison_pauses_while_the_mirror_is_rebuilt(writer: Connection, o
     assert one(writer, "SELECT after_id, moved_at FROM hub.gh_position WHERE name = 'compare_pull'") == (None, None)
 
 
-def test_no_hub_write_and_no_step_of_the_projector_waits_longer_than_100_ms_while_a_rebuild_runs(
+def test_no_hub_write_and_no_step_of_the_projector_waits_longer_than_the_maximum_while_a_rebuild_runs(
     writer: Connection, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(rebuild, "BATCH", 1)

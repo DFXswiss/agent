@@ -9,8 +9,8 @@ Volume (`seed`), the rows a long use of a fleet leaves, since the hub never dele
 - `HISTORY` rows of `hub.row_history` of the two tables.
 
 Calls, each measured by the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`, ADR-1191
-section 2), `CALLS` calls after `WARM` ones, every one below 100 ms (section 1); what a call needs is prepared before it
-through the writer pool, outside the timer:
+section 2), `CALLS` calls after `WARM` ones, every one below the maximum (section 1); what a call needs is prepared
+before it through the writer pool, outside the timer:
 
 - `GET /v1/device/launcher/orders` with the largest answer: `QUEUE_MAX` queued start orders of the measured device, each
   with boot data of `BOOT_MAX` bytes, every one signed;
@@ -19,10 +19,10 @@ through the writer pool, outside the timer:
 - `POST /v1/device/launcher/report`: the regular report (the upsert, no history), one that changes the instances (the
   history row), and one with the largest evidence snapshot.
 
-Statements, each on a new connection, its `FIRST` first executions and `WARM` more, every one below 100 ms: the open
-orders, the claim and the end of an order, the count of open orders, the report's claim, its claim of the device row and
-its upsert, the queue's count, its lock and insert, and one batch of the job `launcher.expire` over `SWEEP_LIMIT`
-overdue orders.
+Statements, each on a new connection, its `FIRST` first executions and `WARM` more, every one below the maximum: the
+open orders, the claim and the end of an order, the count of open orders, the report's claim, its claim of the device
+row and its upsert, the queue's count, its lock and insert, and one batch of the job `launcher.expire` over
+`SWEEP_LIMIT` overdue orders.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from agent_hub.launcher import jobs, models, orders, reports
 from tests.platform.hub.autofix.test_autofix_timing import Timer, figures
 from tests.platform.hub.launcher.support import (
@@ -62,8 +62,8 @@ ENDED, OWN_ENDED = 1_000_000, 20_000
 HISTORY = 200_000
 CALLS, WARM = 200, 20
 FIRST, WARM_STATEMENTS = 5, 15
-BOUND = 0.100
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 SEEDED = ("hub.launcher_order", "hub.launcher_report", "hub.row_history", "hub.device", "hub.principal")
 LARGEST_BOOT = base64.urlsafe_b64encode(b"\x07" * models.BOOT_MAX).rstrip(b"=").decode()
 LONGEST_TAIL = "E" * models.TAIL_MAX

@@ -1,7 +1,7 @@
-"""U-HUB-prflow run_checks (timing, ADR-1191): every statement of the job `prflow.run_checks` stays within 100 ms on
-each single call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes: `PULLS` open pull requests and
-`CLOSED` closed ones with `RUNS` dispatched runs on every head. Beside it `hub.core_run_check` holds the check run of
-one run of every head, of which `FOLLOWED` still say that their run goes, and the mirror two check runs of the App on
+"""U-HUB-prflow run_checks (timing, ADR-1191): every statement of the job `prflow.run_checks` stays within the maximum
+on each single call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes: `PULLS` open pull requests
+and `CLOSED` closed ones with `RUNS` dispatched runs on every head. Beside it `hub.core_run_check` holds the check run
+of one run of every head, of which `FOLLOWED` still say that their run goes, and the mirror two check runs of the App on
 each with their stored deliveries, of which those of the newest twice `FOLLOWED` heads have not ended, and `WAITING`
 entries of the light checks that wait for good.
 
@@ -112,7 +112,7 @@ def _late_windows(owner: psycopg.Connection[Any], repo: Any, now: datetime, fetc
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_job_stays_within_100_ms(
+def test_every_statement_of_the_job_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     repo = _seed(owner, clock)

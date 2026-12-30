@@ -1,14 +1,14 @@
 """U-HUB-events (removed events, timing; KONZEPT E-87, ADR-1191 section 6): `GET /v1/scopes/{scope_id}/removed-events`
-answers within 100 ms at a volume above production's. `hub.event_removed` holds 2,000,000 placeholders. The number of
-events the class `event-contents-2026-12` removes on production is not measured; with the owner's extrapolation of
+answers within the maximum at a volume above production's. `hub.event_removed` holds 2,000,000 placeholders. The number
+of events the class `event-contents-2026-12` removes on production is not measured; with the owner's extrapolation of
 about 8.5 GB and more than 8192 sealed bytes each, it is at most about 1,040,000 (8.5 GB / 8,193 bytes). They are spread
 over 20,000 tasks of two scopes, and the read task holds 50,000 of them. Every single one of 200 calls of each read (the
-newest page of 1,000, a page from the middle, the last page and a task without placeholders) stays below 100 ms in the
-hub's process, on a real PostgreSQL, and so does the statement alone: the bound is the slowest call (ADR-1191 section
-2: a percentile is a reporting aid, never the bound); the max, p99, median and p95 are printed beside it. Each call is
-a member's signed request through the hub app: signature and rights check, worker thread, read audit, the statement on
-`event_removed_task` and the JSON encoding are inside the measured time (the client's contract validation is not). The
-seeded table is quieted before the first call (`tests/platform/hub/quiet.py`)."""
+newest page of 1,000, a page from the middle, the last page and a task without placeholders) stays below the maximum in
+the hub's process, on a real PostgreSQL, and so does the statement alone: the bound is the slowest call (ADR-1191
+section 2: a percentile is a reporting aid, never the bound); the max, p99, median and p95 are printed beside it. Each
+call is a member's signed request through the hub app: signature and rights check, worker thread, read audit, the
+statement on `event_removed_task` and the JSON encoding are inside the measured time (the client's contract validation
+is not). The seeded table is quieted before the first call (`tests/platform/hub/quiet.py`)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -28,8 +28,8 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
 TOTAL, TASKS, MINE, CALLS = 2_000_000, 20_000, 50_000, 200
-BOUND_SECONDS = 0.100
-"""ADR-1191: no single call and no statement over 100 ms."""
+BOUND_SECONDS = maximum.of_seconds("GET /v1/scopes/{scope_id}/removed-events")
+"""ADR-1191: no single call and no statement over the maximum."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.event_removed (scope_id, scope_seq, id, org_id, wg_id, task_id, session_id, author_id, kind, ts, size,
@@ -68,7 +68,7 @@ def measure(scene: Scene, task: str, query: dict[str, str]) -> list[float]:
 
 
 @pytest.mark.timing
-def test_every_call_of_the_removed_events_read_stays_below_100_ms(
+def test_every_call_of_the_removed_events_read_stays_below_the_maximum(
     scene: Scene, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the test measures the read, not the rate limit of one browser session (`agent_hub.http.limits`)

@@ -1,6 +1,6 @@
 """U-HUB-movedtarget (timing, ADR-1191 sections 2 and 4; ADR-1316 P9b): every parameterised read of the moved-target
-check stays below 100 ms in every execution, also in a generic plan, at the volume of a hub that has run the check for
-a long time.
+check stays below the maximum in every execution, also in a generic plan, at the volume of a hub that has run the check
+for a long time.
 
 Review 1 of #1970 at d1cbab4 measured the earlier shape of `notices.moved_target._LISTED` (behind
 `GET /v1/device/notices`) under a generic plan with a production-sized `hub.task`: a bitmap scan over every decided row
@@ -50,6 +50,7 @@ from psycopg import sql
 
 from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.movedtarget import outbox, store
 from agent_hub.notices import moved_target
 from tests.platform.hub.conftest import HubDatabase
@@ -70,7 +71,7 @@ make `session_device_open` larger than `session_device_live`, which serves the r
 them the two hold the same rows, and `notices._LISTED` may take either."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 UNDECIDED_COND = "Index Cond: (ROW(at, id) > ROW($1, $2))"
 _SEEDED = (
     "hub.task",

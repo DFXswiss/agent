@@ -5,13 +5,13 @@
 owner's `CK`, a rotation of an owner's records and a platform log entry commit at their former cost and announce the
 lists they moved; the notification worker builds them right after the answer. The window lasts from the commit until
 the worker is done; a decision inside it judges the moved candidates in the request. Both are measured and printed;
-the first decision after the worker must answer within 100 ms (`BOUND`) and judge no verdict.
+the first decision after the worker must answer within the maximum (`BOUND`) and judge no verdict.
 
 **After a restart:** what no write can build - the lists after a rotation of the hub's key (every MAC fails) and an
 organization without a list. The job `access.candidate_rows` builds them right after the hub's start; the time it
 takes after a restart and the first decision inside that window, which judges every candidate in the request, are
 measured and printed - over 100 ms at this volume, a known violation recorded in the hub call inventory (V7), so they
-decide no verdict here. The first decision after the job must answer within 100 ms and judge no verdict.
+decide no verdict here. The first decision after the job must answer within the maximum and judge no verdict.
 
 The bound is judged only by a measuring run (ADR-3753). Everything else - the request inside the window builds the rows
 itself, the first decision after the job or the worker judges no verdict - is judged in every test run as well, over
@@ -229,8 +229,8 @@ def _after_a_write(keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: py
     modes (`candidate_rows.after_answer`). Per write kind, two writes of that kind:
 
     - the first measures a decision inside the window: the worker holds the announced work (`Held`), so the decision
-      meets the moved rows and judges them in the request (`inside`, a known violation of V7 when over 100 ms); then
-      the held work runs, outside any measure;
+      meets the moved rows and judges them in the request (`inside`, a known violation of V7 when over the maximum);
+      then the held work runs, outside any measure;
     - the second measures the window itself: from the write's commit until the real worker has built both modes
       (`window`, the announcement, the worker's queue and its rebuild), with no decision before it; then the first
       decision after the worker, which judges no verdict and reads no release.
@@ -297,7 +297,7 @@ def test_the_window_between_a_write_and_its_rebuild_after_the_answer_is_measured
     keys: Keys, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     over = {name: ms for name, ms in _after_a_write(keys, caplog, monkeypatch).items() if ms >= BOUND * 1000}
-    assert over == {}, f"a first decision after the worker at 100 ms or more: {over}"
+    assert over == {}, f"a first decision after the worker at the maximum or more: {over}"
 
 
 @pytest.mark.parametrize("estate", [2], indirect=True, ids=["two owners"])

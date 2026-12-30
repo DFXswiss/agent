@@ -1,6 +1,6 @@
 """U-HUB-guestlink (timing, ML-06 first part; rule E-87, ADR-1191 section 6): the section `guest_links` adds no
 statement to `GET /v1/device/state`, the open violation V1 of the hub call inventory, and the key lookup of every
-device request, which now also reads the device's kind, stays within 100 ms.
+device request, which now also reads the device's kind, stays within the maximum.
 
 The scene is the one of V1's own timing test (`tests/platform/hub/sessions/test_device_state_timing.py`, scene
 `original`: the estate of `test_runner_version_timing.py` with its devices, the measured device's VMs with their
@@ -16,10 +16,10 @@ really yields `guest_links` (on an organization's own device it is absent with t
   by noise); every figure of both runs is printed with the median of their warm requests, the before and after.
 - The key lookup (`agent_hub.device.keys.RESOLVE`) in its text before this change and in its text now, each on a new
   connection (`launcher.timing.statement_figures`), for the measured platform device and for an organization's own
-  device of the scene (whose lookup also reads its membership), every execution asserted within 100 ms and printed.
+  device of the scene (whose lookup also reads its membership), every execution asserted within the maximum and printed.
 
 What it proves: the section changes which fields the answer has and nothing of the statements behind it, and the key
-lookup with the kind stays within 100 ms at this volume, before and after. It runs only in the heavy test
+lookup with the kind stays within the maximum at this volume, before and after. It runs only in the heavy test
 run `hub/guest link and host bridge`; no figure of it is recorded, and the hub call inventory names the calls of ML-06
 `partly measured`, from requests on small test databases only (P-PR2817, P-PR2900).
 """

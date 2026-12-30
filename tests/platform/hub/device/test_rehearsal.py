@@ -290,7 +290,7 @@ def test_every_statement_is_bounded_and_reads_only(
         connection.execute("SELECT pg_sleep(60)")
 
     monkeypatch.setattr(state, "active_state", sleeps)
-    short = rehearsal.BEGIN.replace(rehearsal.STATEMENT_TIMEOUT, "20ms")  # the test itself stays within 100 ms
+    short = rehearsal.BEGIN.replace(rehearsal.STATEMENT_TIMEOUT, "20ms")  # the test itself stays within the maximum
     assert short != rehearsal.BEGIN
     monkeypatch.setattr(rehearsal, "BEGIN", short)
     done = prepare(lane, fleet.hub.config, fleet.hub.clock)

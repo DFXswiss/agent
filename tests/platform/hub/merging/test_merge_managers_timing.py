@@ -1,7 +1,7 @@
 """U-HUB-merging (timing, ADR-1660 owner decision of 2026-12-18, ADR-1191): the routes of the merge managers and the
-audit list's `target` filter answer each call within 100 ms in the hub's process, on a real PostgreSQL, and so does the
-target filter's one statement for an admin (`agent_hub.audit.query.target_window_statement`) for every combination with
-the other filters, on its first executions on a fresh connection (custom plans) and warm (prepared, generic plans
+audit list's `target` filter answer each call within the maximum in the hub's process, on a real PostgreSQL, and so does
+the target filter's one statement for an admin (`agent_hub.audit.query.target_window_statement`) for every combination
+with the other filters, on its first executions on a fresh connection (custom plans) and warm (prepared, generic plans
 allowed).
 
 Volume (`audit_rows`): `CI_AUDIT_ROWS` by default, `PRODUCTION_AUDIT_ROWS` (production's `hub.audit` held about 11.8
@@ -32,7 +32,7 @@ that and drops again), printed only, for the report "before" (hub-call inventory
 
 Cold first calls (`cold_cases`, #1755): first of all, right after the bulk load (no ANALYZE, no VACUUM, the rows'
 hint bits unset) and before any statement read the rows they read, each statement's very first execution on a new
-connection is timed below 100 ms - scattered targets whose every row lies on its own page of the table, on pages no
+connection is timed below the maximum - scattered targets whose every row lies on its own page of the table, on pages no
 other cold target uses (`COLD_ROWS`), alone, with a `wg` that matches nothing and with a group action that matches
 nothing, and the organization's dense target alone, with the leaf and with the group behind the deep cursor; so is a
 member's first `list_audit` of a scattered target of which the member may read no row, which answers its end at once.
@@ -42,16 +42,16 @@ through `audit_org_target_newest` and never the window's size, a window that mat
 of a cold request is a count of pages that does not depend on the disk or on what the operating system still caches.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); each statement is timed on
-a new connection, its `FIRST` first executions (custom plans) and `WARM` more (psycopg prepares it, PostgreSQL may
-choose a generic plan), every one below 100 ms. The 99th percentile and the median are printed only as an aid for
-reports. The writes are measured on a fresh state each call, prepared through the owner's connection outside the timer:
-a new manager (the timed person's live row ended before), the same live manager again, the end of a fresh live
+stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below the maximum (section 1); each statement is
+timed on a new connection, its `FIRST` first executions (custom plans) and `WARM` more (psycopg prepares it, PostgreSQL
+may choose a generic plan), every one below the maximum. The 99th percentile and the median are printed only as an aid
+for reports. The writes are measured on a fresh state each call, prepared through the owner's connection outside the
+timer: a new manager (the timed person's live row ended before), the same live manager again, the end of a fresh live
 manager, and the end of an ended manager again (`ended_one`, appointed and ended once in `prepare`: since #1762 it is
 answered from an unlocked read and waits for no flush of the WAL). After the calls, `assert_manager_statements` reads
 the hub's own figures of every statement the two write routes ran in the bench, warm calls included
 (`agent_hub.http.timing.TIMINGS`): it prints each with its count and slowest run, requires a `COMMIT` of both routes
-among them, and asserts none over 100 ms (#1762).
+among them, and asserts none over the maximum (#1762).
 
 Every test run (ADR-3753): `test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_filters` proves
 the plans and the rows and pages read, with the same assertions on `SMALL_AUDIT_ROWS` audit rows and without a time."""
@@ -616,8 +616,8 @@ def assert_cold_scans(name: str, plan: dict[str, Any]) -> None:
 
 
 def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, deep: int) -> None:
-    """The cold phase (module docstring, `cold_cases`): every first execution below 100 ms, and the explained ones read
-    the window through `audit_org_target_newest` only as far as their page needs.
+    """The cold phase (module docstring, `cold_cases`): every first execution below the maximum, and the explained ones
+    read the window through `audit_org_target_newest` only as far as their page needs.
 
     The bound that does not depend on the disk (Review 2 of #1755): the explained statement's page scan touches at most
     as many pages as it reads rows of the target plus `HEAP_SLACK` (each row of a cold target on its own page, the rest
@@ -641,7 +641,7 @@ def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, de
 def assert_manager_statements() -> None:
     """The hub's own figures of every statement of the merge-manager writes in the bench, warm calls included
     (`agent_hub.http.timing.TIMINGS`, #1762): each statement shape with its count and its slowest run, the `COMMIT` of
-    each write route among them, and none over 100 ms."""
+    each write route among them, and none over the maximum."""
     found = [
         item
         for item in timing.TIMINGS.snapshot().statements
@@ -687,7 +687,7 @@ def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_f
 
 
 @pytest.mark.timing
-def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_100_ms(
+def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench, deep = prepare(checkpoints, owner, monkeypatch)

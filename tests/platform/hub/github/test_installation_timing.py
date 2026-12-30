@@ -1,6 +1,6 @@
 """U-HUB-github (timing, ADR-1759 section 1, ADR-1191): `PUT /v1/github-identities/{id}/installation` answers every
-single call within 100 ms in the hub's process, and every database statement of it stays within 100 ms, on a real
-PostgreSQL with 50,000 company records of other organizations that hold an App with a chosen installation.
+single call within the maximum in the hub's process, and every database statement of it stays within the maximum, on a
+real PostgreSQL with 50,000 company records of other organizations that hold an App with a chosen installation.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`): `CALLS` calls that each change the choice (two choices in turn, so every call writes its row and its
@@ -64,7 +64,7 @@ def _record(studio: Studio) -> str:
 
 
 @pytest.mark.timing
-def test_the_installation_route_and_each_of_its_statements_stay_below_100_ms(
+def test_the_installation_route_and_each_of_its_statements_stay_below_the_maximum(
     studio: Studio, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

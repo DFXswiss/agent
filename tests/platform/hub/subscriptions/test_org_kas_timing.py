@@ -1,6 +1,6 @@
 """U-HUB-credentials (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-418 and ADR-1892 as amended on 2026-12-23:
 every route of the organization's KAS login (`agent_hub.credentials.orgkas`) and the calls it extends answer within
-100 ms for each single call, and every statement of them stays within 100 ms.
+the maximum for each single call, and every statement of them stays within the maximum.
 
 The volume: the organization holds 200 subscriptions (`test_org_owned_timing._seed`) and its `kas` record;
 `RECORDS` records of other owners (`hub.credential`: half other organizations' `kas` records, so the probe of the
@@ -224,7 +224,7 @@ def _rotate_first(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
+def test_the_routes_of_the_organizations_kas_login_answer_within_the_maximum(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     studio = Studio(desk)

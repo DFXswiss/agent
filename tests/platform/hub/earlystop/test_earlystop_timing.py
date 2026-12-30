@@ -1,5 +1,5 @@
-"""U-HUB-earlystop (timing, ADR-1191; #2194): every route of the early-stop check answers each call within 100 ms in
-the hub's process, and so does each decision of the job `earlystop.decide`, on a real PostgreSQL - the pattern of
+"""U-HUB-earlystop (timing, ADR-1191; #2194): every route of the early-stop check answers each call within the maximum
+in the hub's process, and so does each decision of the job `earlystop.decide`, on a real PostgreSQL - the pattern of
 `tests/platform/hub/movedtarget/test_movedtarget_timing.py`.
 
 The volume: `OTHER_ROWS` rows of `hub.early_stop_event` of other sessions (found, ordered and delivered cases), and

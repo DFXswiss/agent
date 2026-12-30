@@ -7,7 +7,7 @@ The audit chain is seeded with `AUDIT_ROWS` rows (the append reads its head; pro
 and quieted. Each form runs `CALLS` pushes, each a new end, measured at the hub from the request handed to the
 application to its last byte (`Timer`, ADR-1191 section 2), after a warm push and a collection of the seeding's
 garbage: "after" with this change, and "before" with `defects.session_wait` left out - the only difference of the
-handler to develop (`agent_hub.models.outbox.session_wait`). Every single push is held to 100 ms; the suite's guard
+handler to develop (`agent_hub.models.outbox.session_wait`). Every single push is held to the maximum; the suite's guard
 holds every statement to it. The figures are printed (`pytest -s`)."""
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 import pytest
 
 from agent_hub.github_budgets import defects
+from agent_hub.http import maximum
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.github_capacity_volume import AUDIT_ROWS, SEED_AUDIT
@@ -26,7 +27,7 @@ from tests.platform.hub.outbox.support import Outbox, item
 from tests.platform.hub.quiet import quiet
 
 CALLS = 100
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("POST /v1/device/outbox")
 
 
 @pytest.fixture

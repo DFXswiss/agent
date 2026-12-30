@@ -4,7 +4,7 @@ whose task's main session failed, so the watch starts a new main session (`agent
 occupancy in `load.decide`), over the volume of the route's own measurements (V17,
 `tests/platform/hub/automerge/reasons_timing.py`: the core pull requests' seed of 50 repositories with 1,000 pull
 requests each, about 303,000 task links with their involvement rows, the 6,000 links of the workgroup with their states)
-and the scheduler's candidate population (`occupancy_calls.candidates`). Every single call is held to 100 ms.
+and the scheduler's candidate population (`occupancy_calls.candidates`). Every single call is held to the maximum.
 
 The estate is the fixture `watch_estate`, set up before the test's call (each test file imports it). The scene runs
 once with the switch `central_images` off and once with it on, in a file of its own each

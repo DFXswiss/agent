@@ -47,7 +47,7 @@ from psycopg_pool import ConnectionPool
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_RECORDS
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.orgs import logs
 from agent_hub.scheduler import diskroom
 from agent_hub.subscriptions import verdict
@@ -64,8 +64,8 @@ from tests.platform.hub.tasks.support import Desk
 pytestmark = pytest.mark.usefixtures("unsigned_records")
 """The records of these tests are inserted by SQL, without a signature."""
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request within the maximum, each single one."""
 STATEMENTS = 25
 """The statements printed behind the two calls, those with the most time in all first."""
 OWN_LIMITS = 5_000
@@ -300,7 +300,7 @@ def test_each_placement_after_an_answer_reads_the_disk_reservations_once(
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_volume(
+def test_the_calls_that_place_a_main_session_answer_within_the_maximum_at_production_volume(
     world: World,
     *,
     fleet: Fleet,

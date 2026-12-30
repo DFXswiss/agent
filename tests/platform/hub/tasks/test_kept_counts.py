@@ -1062,7 +1062,7 @@ def test_mine_reads_only_the_pairs_stored_for_a_caller_with_many_agents(
     1,000 agents, before it read a row. The reader here has `MANY_AGENTS` more agents, some owning tasks another of them
     is the person of, one owning tasks it is the person of itself, some with tasks of a person outside the set: every
     request of the caller's own tasks answers what the present read answers, from the kept counts, and every statement
-    of it stays within the hub's statement budget (`tests/platform/hub/statement_budget.py`, 100 ms)."""
+    of it stays within the hub's statement budget (`tests/platform/hub/statement_budget.py`, the maximum)."""
     reader = UUID(scene.scene.reader.id)
     template = stored_agent(scene.hub, reader).agent_id
     with statement_budget.fixture_setup("many agents"):
@@ -1669,7 +1669,7 @@ def test_every_counter_request_answers_with_a_backlog_of_marks_inside_and_outsid
     assert {item.route for item in routes} >= {"/v1/orgs/{org}/tasks/counts", "/v1/me/tasks/counts"}, routes
     # each counter route's slowest request and the longest statement: the row `WORK tasks.counts_backlog` judges them
     for item in routes:
-        measured("tasks.counts_backlog", item.largest, f"{item.route}, {item.count} requests, {item.over} over 100 ms")
+        measured("tasks.counts_backlog", item.largest, f"{item.route}, {item.count} requests, {item.over} over maximum")
     longest = max(snapshot.statements, key=lambda each: each.largest)
     measured("tasks.counts_backlog", longest.largest, f"longest statement, {longest.owner}: {longest.shape.text[:120]}")
 

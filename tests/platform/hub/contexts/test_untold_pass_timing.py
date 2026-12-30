@@ -16,7 +16,7 @@ In the first pass the report starts right after the pass re-read and locked the 
 test checks that it waits for that lock (`_waits`); in the passes after it the report starts right after the scan, and
 the test checks that the pass re-reads no link and the report waits for nothing. Each report is measured as ADR-1191
 section 2 says, by the timer around the hub app's whole ASGI stack (`Timer`); each of the `RUNS` reports stays below
-100 ms, and no statement of the hub passes the budget (`hub.statement`)."""
+the maximum, and no statement of the hub passes the budget (`hub.statement`)."""
 
 from __future__ import annotations
 

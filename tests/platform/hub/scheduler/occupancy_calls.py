@@ -33,9 +33,9 @@ no load of it runs while the statement guard counts the call; inside the call ru
 small unmeasured steps and the image builds of `occupancy_switch.Switched.seed` (on a connection outside the hub's pool,
 `tests/platform/hub/seeding.py`). Each call is measured at the hub (`HubTime`, ADR-1191 section 2), `TRIES` calls
 each, every one after an unmeasured preparation that puts it on the path that counts the occupancy, and every single
-call is held to 100 ms with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the run
-with the switch off the figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries of
-these routes, no exemption: a call over the bound fails the scene with the switch off as well, a finding about the
+call is held to the maximum with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the
+run with the switch off the figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries
+of these routes, no exemption: a call over the bound fails the scene with the switch off as well, a finding about the
 existing call that the scene shows. The scenes are marked `timing` and run in the heavy test runs of their
 directories (`tests/platform/heavy-suites.json`); V48 and M54 hold figures of the login scenes with the switch off."""
 

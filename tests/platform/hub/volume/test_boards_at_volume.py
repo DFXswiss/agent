@@ -1,7 +1,7 @@
 """U-HUB-boards-volume (rule E-87, ADR-1191; ADR-906 sections 1 and 3, pull request 2332): the routes of a Kanban board
 over a topic of `TASKS` tasks - its view, the cards of a column and their next page, its lanes - and the change of the
 topic's workflow that archives a status and takes it back, through the hub's HTTP routes, judged by the hub's own
-figures of every single request and statement (`agent_hub.http.timing`) against 100 ms.
+figures of every single request and statement (`agent_hub.http.timing`) against the maximum.
 
 The scene: the topic's `TASKS` tasks in one organization and workgroup over the 29 statuses of the topic's workflow
 (those of its three category defaults hold no status ID, as the trigger `task_workflow_status` keeps them), a third of
@@ -161,7 +161,7 @@ def _measure(desk: Desk, label: str, send: Any) -> tuple[int, float, list[str]]:
     lines = [f"{item.owner} {item.shape} {item.largest * 1000:.1f} ms" for item in worst]
     print(
         f"{label}: first three longest {cold * 1000:.1f} ms; {WARM} warm in {elapsed:.1f} s, mean {mean * 1000:.1f} ms,"
-        f" longest {longest * 1000:.1f} ms; over 100 ms {over}"
+        f" longest {longest * 1000:.1f} ms; over the maximum {over}"
     )
     for line in lines:
         print(f"  statement {line}")
@@ -211,4 +211,4 @@ def test_a_board_of_a_large_topic_and_its_workflow_hold_the_bound(desk: Desk) ->
 
     results["PUT workflow"] = _measure(desk, "PUT workflow", change)
     # a time over the bound is reported, never a failure (ADR-3753, `overrun.py`)
-    overrun.report("requests or statements over 100 ms", (f"{k}: {v}" for k, v in results.items() if v[0]))
+    overrun.report("requests or statements over the maximum", (f"{k}: {v}" for k, v in results.items() if v[0]))

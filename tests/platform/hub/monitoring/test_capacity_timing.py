@@ -1,9 +1,9 @@
 """U-HUB-monitoring-timing (08-monitoring.md section 6.3): the free device capacity of an organization with 50 devices
 - above the device lines, so the database hands over the cores and the device-free values per step (`device_frees`)
 and the hub takes their core-weighted average - and the central executor's host beside them, a member with the same
-samples that the device read leaves out (`capacity.MEMBERS`), answers `GET /v1/monitoring/capacity` within 100 ms in
-its slowest single request of every range, on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute rollups
-of 91 days with the two-hour rollups and the device steps back-filled (`24h` to `90d`).
+samples that the device read leaves out (`capacity.MEMBERS`), answers `GET /v1/monitoring/capacity` within the maximum
+in its slowest single request of every range, on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute
+rollups of 91 days with the two-hour rollups and the device steps back-filled (`24h` to `90d`).
 
 Each request is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the
 auto-fix timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last
@@ -18,6 +18,7 @@ from datetime import timedelta
 
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.monitoring import capacity
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -38,7 +39,7 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 DEVICES, CALLS = 50, 20
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("GET /v1/monitoring/capacity")
 """ADR-1191 section 1, for every single request."""
 PATH = PATHS[0]
 RAW = (
@@ -50,7 +51,7 @@ RAW = (
 
 
 @pytest.mark.timing
-def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
+def test_the_free_capacity_of_50_devices_stays_below_the_maximum_in_every_range(
     watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     devices = org_devices(watch, migrated_db, DEVICES)

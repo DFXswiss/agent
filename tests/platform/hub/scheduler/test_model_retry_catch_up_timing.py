@@ -1,7 +1,7 @@
-"""U-HUB-scheduler (timing, ADR-1191, ADR-2431): the reads of the attempts after a model credential stay within 100 ms
-per statement whatever the history: the credential write's read of the owner's failed tasks (`model_retry.FAILED_SQL`,
-at most `RETRY_BATCH + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and
-when a write's mark is due.
+"""U-HUB-scheduler (timing, ADR-1191, ADR-2431): the reads of the attempts after a model credential stay within the
+maximum per statement whatever the history: the credential write's read of the owner's failed tasks
+(`model_retry.FAILED_SQL`, at most `RETRY_BATCH + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`)
+when nothing is due and when a write's mark is due.
 
 The test runs once per agent program: the tasks that are not pinned and fail `model_access_unavailable`, and tasks
 pinned to the second program that fail `combination_unavailable`, each with the credential that serves them.
@@ -19,7 +19,7 @@ this history):
 - `TASKS` real tasks of the owner whose newest main session failed for want of model access, each with `HISTORY` older
   failed main sessions, and the owner's model credential stored after them.
 
-Measured, each strict below 100 ms, no percentile:
+Measured, each strict below the maximum, no percentile:
 
 1. the write's read alone, `READS` times over the owner's history;
 2. `READS` runs of the job with nothing due (no open mark): every statement of the job (owner `job
@@ -443,7 +443,7 @@ def test_the_attempts_after_a_credential_go_in_bounded_passes_and_a_raising_one_
 @pytest.mark.timing
 @pytest.mark.timeout(2400)
 @pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
-def test_the_reads_after_a_credential_stay_within_100_ms(
+def test_the_reads_after_a_credential_stay_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
     slowest = _parts(desk, migrated_db, statements, monkeypatch, case)

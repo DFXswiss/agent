@@ -1,5 +1,5 @@
-"""PR-LIST-OPEN (owner order of 2026-12-12): the responsible task and person of a pull request within 100 ms at the hub
-(`GET /v1/me/pr-involvement`, ADR-930's one read with `assignee_id` and `opened`), with the volume of the largest
+"""PR-LIST-OPEN (owner order of 2026-12-12): the responsible task and person of a pull request within the maximum at the
+hub (`GET /v1/me/pr-involvement`, ADR-930's one read with `assignee_id` and `opened`), with the volume of the largest
 organization. A module of its own: its seeding is heavy, and a worker of the parallel CI run that holds it never also
 schedules the latency bounds of `test_pr_who.py` behind it. Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`")."""
@@ -35,7 +35,7 @@ CONTRIBUTING)."""
 
 
 @pytest.mark.timing
-def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
+def test_the_responsible_lookup_answers_within_the_maximum_at_the_95th_percentile(
     checkpoints: Checkpoints,
     ops: Ops,  # noqa: F811
     migrated_db: HubDatabase,

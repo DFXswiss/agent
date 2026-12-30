@@ -1,6 +1,6 @@
 """U-HUB-audit (timing, rule E-87, ADR-1191 sections 2 and 6): the count of the piece windows that are over and not
-written (`agent_hub.audit.pieces.unwritten`, part of `GET /v1/orgs/{org}/audit/verify`) stays within 100 ms beside a
-long table of written windows, which the table keeps (E-66).
+written (`agent_hub.audit.pieces.unwritten`, part of `GET /v1/orgs/{org}/audit/verify`) stays within the maximum beside
+a long table of written windows, which the table keeps (E-66).
 
 With as many windows over as one sweep writes it reads only the unwritten ones, by the partial index
 `audit_piece_window_unwritten`. With more of them than the answer counts it stops at the limit; which plan the server
@@ -17,13 +17,14 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.audit import pieces, readwait
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 WRITTEN = 200_000
 LIMIT = readwait.STATUS_LIMIT + 1
@@ -50,7 +51,7 @@ def seeded(hub_pool: Pool, migrated_db: HubDatabase, request: pytest.FixtureRequ
 
 @pytest.mark.timing
 @pytest.mark.parametrize("seeded", [pieces.BATCH, LIMIT + 100], indirect=True, ids=["one sweep", "over the limit"])
-def test_the_unwritten_windows_are_counted_within_100_ms(seeded: tuple[Pool, int]) -> None:
+def test_the_unwritten_windows_are_counted_within_the_maximum(seeded: tuple[Pool, int]) -> None:
     pool, count = seeded
     slowest = 0.0
     with pool.connection() as connection:

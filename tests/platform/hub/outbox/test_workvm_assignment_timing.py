@@ -4,7 +4,7 @@ each carrying its assignment (a third of them CI VMs with a check), pushed with 
 `OTHER_ASSIGNMENTS` rows of `hub.workvm_assignment`; every second push replaces the rows of the push before with a
 changed assignment, so the upsert updates rows and its history trigger keeps their old values. Every request and the
 new statement (the upsert of `handlers_metrics.ASSIGNMENT`) are measured at the hub (`Timer` around the app's whole
-ASGI stack, ADR-1191 section 2), printed (`pytest -s`) and held to 100 ms each, the first (cold) push of each kind
+ASGI stack, ADR-1191 section 2), printed (`pytest -s`) and held to the maximum each, the first (cold) push of each kind
 included; the same items without an assignment (the request from before) are held to it as well."""
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.outbox import handlers_metrics
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -28,7 +29,7 @@ SAMPLES, CALLS = 1_000, 10
 WORKVMS = 250
 """The work VMs of one push: at most 256 (WORKVM-CAP), so a push's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_ASSIGNMENTS = 200_000
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("POST /v1/device/outbox")
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
 SEED = f"""
 INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing)

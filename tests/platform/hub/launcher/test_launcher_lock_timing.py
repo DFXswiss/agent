@@ -1,8 +1,8 @@
 """U-HUB-launcher (timing, ADR-2020 section 4, ML-03, rule E-87, ADR-1191 section 3): no route of the minimal VM
 launcher and no pass of the job `launcher.expire` waits for the global audit lock. While another transaction holds it,
-every call answers within 100 ms at the hub and every pass ends within 100 ms; the rows that could not be appended wait
-in `hub.audit_read_wait` and are all appended once the lock is free (`tests/platform/hub/launcher/timing.py`,
-`LockedRun`; the figures: docs/platform/hub-call-inventory.md)."""
+every call answers within the maximum at the hub and every pass ends within the maximum; the rows that could not be
+appended wait in `hub.audit_read_wait` and are all appended once the lock is free
+(`tests/platform/hub/launcher/timing.py`, `LockedRun`; the figures: docs/platform/hub-call-inventory.md)."""
 
 from __future__ import annotations
 

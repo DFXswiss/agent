@@ -1,6 +1,6 @@
-"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/operations` answers every request within 100 ms
-with 400,000 operations of one workgroup over the longest period of 92 days: a page, a page of a type or state that
-does not occur in the period or only at its far end, and the counts of the whole period. Every request is timed at
+"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/operations` answers every request within the
+maximum with 400,000 operations of one workgroup over the longest period of 92 days: a page, a page of a type or state
+that does not occur in the period or only at its far end, and the counts of the whole period. Every request is timed at
 the hub, from the request to the last byte of its answer (`Reads.timed`). The counts of the whole period and the largest
 page of a type also touch few pages, so they stay fast with empty caches."""
 
@@ -13,6 +13,7 @@ import pytest
 from agent_hub.analysis import counts
 from agent_hub.analysis.reads import OPERATION_STATES, operations_statement
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
@@ -22,7 +23,7 @@ from tests.platform.hub.quiet import quiet
 OPERATIONS = 400_000
 DAYS = 91
 CALLS = 20
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/device/workgroups/{wg}/operations")
 PAGES = 1_000
 """At most this many visits of a page of a table or an index per request (ADR-1191). A page of 200 operations looks each
 one up by its ID, three or four visits each, most of them of the same few pages."""
@@ -39,7 +40,7 @@ FROM hub.session s CROSS JOIN generate_series(1, %(rows)s) i WHERE s.id = %(sess
 
 
 @pytest.mark.timing
-def test_every_operations_request_stays_within_100_ms_at_volume(
+def test_every_operations_request_stays_within_the_maximum_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)

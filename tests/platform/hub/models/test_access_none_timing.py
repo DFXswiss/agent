@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements and routes the outage notice adds or changes
-answer within 100 ms each at a volume like production's - the newest order of the organization without a wait
+answer within the maximum each at a volume like production's - the newest order of the organization without a wait
 (`rules._SERVED`), the check whether a notice of the same outage exists (`rules._TOLD`, with `rules._ADMINS`) and the
 whole rule (`rules.no_access_rule`), the state of the organization's subscriptions of both agent programs
 (`access.org_outage`), a decision
@@ -23,6 +23,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.models import access, candidate_rows
 from agent_hub.notifications import rules
 from agent_hub.orgs.logs import platform_state
@@ -36,8 +37,8 @@ from tests.platform.hub.models.test_access_none import PROGRAMS, _admins, _held,
 from tests.platform.hub.models.test_org_program_records import _announce
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 DECISIONS = 2_000_000
 """The decisions of the organization in the log (`hub.access_decision`, never pruned, E-66)."""
@@ -182,7 +183,7 @@ def test_the_outage_notice_reads_one_row_by_the_partial_indexes(keys: Keys, migr
 
 
 @pytest.mark.timing
-def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys, estate: list[str]) -> None:
+def test_the_outage_notice_answers_within_the_maximum_at_production_volume(keys: Keys, estate: list[str]) -> None:
     admins = estate
     org = UUID(keys.org)
     told = _read_by_index(keys, admins[0])

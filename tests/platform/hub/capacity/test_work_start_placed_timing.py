@@ -1,7 +1,7 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): the paths of a placed work VM (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_hub.workplace`), each single call at a volume like
-production's; every call answers within 100 ms, and every path that takes no placement lock answers within 100 ms also
-while another writer holds the global audit lock.
+production's; every call answers within the maximum, and every path that takes no placement lock answers within the
+maximum also while another writer holds the global audit lock.
 
 The estate is the one of `test_work_start_timing.py` (`_seeded`: 300 devices online with a fresh load score, the tasks
 and sessions of `test_runner_version_timing.py`, a million closed tickets and the waiting ones), every device a
@@ -210,7 +210,7 @@ def switches() -> Switches | None:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("work_starts_left")
-def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
+def test_the_paths_of_a_placed_work_vm_answer_within_the_maximum_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

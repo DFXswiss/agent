@@ -1,6 +1,6 @@
-"""U-HUB-loki (timing, rule E-87, ADR-1191 section 6): `POST /v1/device/loki/query` answers within 100 ms, each single
-request, at a volume like production's (#2271: the check of the task's sessions compares the families of the task's pin
-and of a session's own combination with the closed list `agent_hub.agents.combinations.LOG_PROVIDERS`,
+"""U-HUB-loki (timing, rule E-87, ADR-1191 section 6): `POST /v1/device/loki/query` answers within the maximum, each
+single request, at a volume like production's (#2271: the check of the task's sessions compares the families of the
+task's pin and of a session's own combination with the closed list `agent_hub.agents.combinations.LOG_PROVIDERS`,
 `agent_hub.loki.service.OUTSIDE`, at the admission and again before the answer is relayed).
 
 The volume is the one of `test_program_limits_timing.volume` (300,000 sessions of 10,000 owners, most of them ended,
@@ -14,8 +14,9 @@ session of a task pinned to the second program is refused (`rights_denied`, the 
 time is compared. CI never sets it.
 
 A device that announced `loki.pending` waits for the store in no request (contracts/changes/LOKI-PENDING.md): with a
-store that works 0.4 s on each query, every request of it - the one that accepts the query and each one that asks for
-its answer - is within the same bound."""
+store that works longer than the default maximum on each query, every request of it - the one that accepts the query and
+each one that asks for its answer - is within the default maximum: the higher
+one of the endpoint is for a runner without `loki.pending`, whose request waits for the store."""
 
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ import psycopg
 import pytest
 
 from agent_hub.device.features import LOKI_PENDING
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
@@ -40,8 +41,8 @@ from tests.platform.hub.quiet import quiet
 pytestmark = pytest.mark.timing
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.of_seconds("POST /v1/device/loki/query")
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 LOG_QUERIES = 50_000
 APART = 61.0
@@ -99,7 +100,7 @@ def _timed(logs: Logs, session: str) -> tuple[list[float], list[str]]:
     return found, outcomes
 
 
-def test_a_log_query_answers_within_100_ms_at_production_volume(
+def test_a_log_query_answers_within_the_maximum_at_production_volume(
     logs: Logs, store: LogStore, estate: tuple[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
@@ -144,7 +145,7 @@ def test_no_request_of_an_accepted_query_waits_for_the_store(
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     _task, session = estate
     logs.announce(LOKI_PENDING)
-    store.seconds = 0.4
+    store.seconds = 1.5 * maximum.DEFAULT_SECONDS
     asked = 0
     for _ in range(TRIES):
         logs.ops.hub.clock.advance(APART)
@@ -162,4 +163,4 @@ def test_no_request_of_an_accepted_query_waits_for_the_store(
     print(f"\nE-87 hub POST /v1/device/loki/query, accepted: {max(found):.1f} ms the slowest of {len(found)} requests")
     assert len(store.requests) == TRIES
     assert len(found) == asked > 2 * TRIES
-    assert max(found) < BOUND * 1000, found
+    assert max(found) < maximum.DEFAULT_MS, found

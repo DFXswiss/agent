@@ -18,10 +18,10 @@ the job's real runs (`granted.decide_again`), each statement of them timed until
 account and of the account with only decided refusals, each statement reading at most `PER_STATEMENT` rows of the
 partial index, whatever account they belong to. No
 test judges a time (ADR-3753): every figure goes to `tests/platform/hub/measured.py` as the row `WORK
-granted.decide_again`, which the list of the response times holds to 100 ms, and a measuring run holds every hub
-statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`); the maximum, 99th percentile and median are
-printed only as an aid for reports. The plan reads the refusals by the partial index `merge_request_workflows_refused`
-and the link of each by `auto_merge_state_ordered`, with no sequential scan."""
+granted.decide_again`, which the list of the response times holds to the maximum, and a measuring run holds every hub
+statement of the test to the maximum (`tests/platform/hub/statement_budget.py`); the maximum, 99th percentile and median
+are printed only as an aid for reports. The plan reads the refusals by the partial index
+`merge_request_workflows_refused` and the link of each by `auto_merge_state_ordered`, with no sequential scan."""
 
 from __future__ import annotations
 

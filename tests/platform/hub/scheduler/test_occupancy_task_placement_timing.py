@@ -1,6 +1,6 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 1, 2 and 6, ML-05): `PUT /v1/tasks/{task}/placement` that
 places a waiting main session (`agent_hub.scheduler.reschedule`, which counts the occupancy in `load.refreshed`), at a
-volume like production's with the switch `central_images` off and on, every single call within 100 ms
+volume like production's with the switch `central_images` off and on, every single call within the maximum
 (`tests/platform/hub/scheduler/occupancy_calls.py`; the estate is the fixture `scheduler_estate`). With the switch
 `child_anywhere` on, the request queues that pass on the scheduler's signal thread and does not wait for it
 (`agent_hub.placement.routes._put_task`): the scene drains the thread before each step and before it counts the placed
@@ -21,7 +21,7 @@ _PLACED = "UPDATE hub.session SET device_id = %s WHERE id = ANY(%s::uuid[]) AND 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_task_placement_that_places_a_waiting_session_answers_within_100_ms(
+def test_a_task_placement_that_places_a_waiting_session_answers_within_the_maximum(
     scheduler_estate: Estate,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

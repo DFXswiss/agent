@@ -884,8 +884,8 @@ def _until_waiting_for_the_audit(desk: Desk, count: int = 1) -> None:
 
 HELD_S = 0.07
 """How long a holder keeps its lock once a change waits for it: longer than the 50 ms after which an earlier version
-refused such a change `409 moving`, and short enough that the waiting statement stays within the
-statement budget of 100 ms (`statement_budget.py`)."""
+refused such a change `409 moving`, and short enough that the waiting statement stays within the statement
+budget (`statement_budget.py`)."""
 
 
 def _until_waiting_a_while(desk: Desk, what: str) -> None:

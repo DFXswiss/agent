@@ -1,5 +1,5 @@
 """E-87 / ADR-1191 for check H4c of `POST /v1/device/operations` (ADR-1259 section 3): the lookup of the task's
-links in `hub.pr_link` holds the bound of 100 ms at a volume like production's, and every single registration is
+links in `hub.pr_link` holds the maximum at a volume like production's, and every single registration is
 measured.
 
 `hub.pr_link` is seeded with `ROWS` links (default one million): the registering session's workgroup holds `WG_LINKS`
@@ -49,6 +49,7 @@ from uuid import UUID
 import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agent_hub.http import maximum
 from agent_hub.operations import dispatch
 from tests.platform.hub import statement_budget
 from tests.platform.hub.budget_classes import Seen, check, classify
@@ -66,7 +67,7 @@ MODES = 3_000
 """Mode rows of other tasks (`seed_modes`)."""
 OWN_LINKS = 10
 RUNS = 200
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 OWN = tag("own-pull")
 ROUTE = "/v1/device/operations"
 REMOVED_RE = re.compile(r"Rows Removed by Filter: (\d+)")

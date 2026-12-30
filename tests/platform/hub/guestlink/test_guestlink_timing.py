@@ -1,5 +1,5 @@
 """U-HUB-guestlink (timing, ML-06 first part, rule E-87, ADR-1191): the five routes of the guest's own link answer each
-call within 100 ms in the hub's process, on a real PostgreSQL, at the volume below, and so does each of their
+call within the maximum in the hub's process, on a real PostgreSQL, at the volume below, and so does each of their
 statements.
 
 Volume (`seed`), the rows a long use of a fleet leaves, since the hub never deletes one (E-66): `DEVICES` further
@@ -292,7 +292,7 @@ class Run:
 
 
 @pytest.mark.timing
-def test_every_guest_link_route_and_statement_stays_below_100_ms(
+def test_every_guest_link_route_and_statement_stays_below_the_maximum(
     bench: Bench, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the routes are measured, not the rate limits of one client

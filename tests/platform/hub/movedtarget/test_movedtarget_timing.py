@@ -1,5 +1,5 @@
 """U-HUB-movedtarget (timing, ADR-1191; ADR-1316 P9b): every route of the moved-target check answers each call within
-100 ms in the hub's process, and so does each decision of the job `movedtarget.decide`, on a real PostgreSQL.
+the maximum in the hub's process, and so does each decision of the job `movedtarget.decide`, on a real PostgreSQL.
 
 The volume: `OTHER_ROWS` rows of `hub.moved_target_event` of other sessions (found, ordered and delivered cases), and
 `LISTED` idle main sessions on the measured device, each with an answer the hub ordered. Around the measured session
@@ -261,7 +261,7 @@ def test_step_4_reads_a_session_s_turn_and_previous_answer_by_their_indexes(
 
 
 @pytest.mark.timing
-def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
+def test_every_route_and_decision_of_the_moved_target_check_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

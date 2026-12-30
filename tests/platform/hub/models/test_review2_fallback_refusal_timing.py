@@ -1,6 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the device's report that it refused a review child for lack of
 capacity while no device of its program takes the attempt (`child_retry.start` with `_fallback`, `_operation_of`, the
-attempt on the base's model and its record) answers within 100 ms each, sent as the device sends it: one
+attempt on the base's model and its record) answers within the maximum each, sent as the device sends it: one
 `session_transition` item of `POST /v1/device/outbox` through the hub app, measured by the caller and at the hub
 (ADR-1191 section 2), at the volume of `test_review2_fallback_timing` (the volume of `test_review_child_timing` with its
 fallbacks of other tasks). Split from that file so each file fits a run of its own.
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.timing
 
 
 @pytest.mark.usefixtures("fallbacks")
-def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
+def test_the_refusal_of_a_review_child_that_falls_back_answers_within_the_maximum(
     keys: Keys,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

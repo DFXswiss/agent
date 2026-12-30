@@ -1,13 +1,14 @@
 """U-HUB-models (timing, rule E-87, ADR-371 section 1): what the hub reads about hosted orchestrators that wait for an
-access stays within 100 ms per call, for both agent programs: whether a subscription of the organization that serves one
-counts for it on a device its task may run on (`agent_hub.sessions.model_kinds.pooled`), at each of its callers.
+access stays within the maximum per call, for both agent programs: whether a subscription of the organization that
+serves one counts for it on a device its task may run on (`agent_hub.sessions.model_kinds.pooled`), at each of its
+callers.
 
 The scene, chosen, not read from production: the owner is a member of `EMPTY_ORGS` organizations in which the device
 acts and that have no subscription, all of them asked before the one that serves (`access.pool_org` takes the first by
 ID), which holds `SUBSCRIPTIONS` further ones of the first program, or its record of the second. `REPORT` hosted
 orchestrators of the owner failed for want of an access.
 
-Measured, each call strict below 100 ms, no percentile, `TRIES` times:
+Measured, each call strict below the maximum, no percentile, `TRIES` times:
 
 - `model_retry.planned`: the failure of one of them, in the transaction that stores it;
 - `recovery._model_credential`: the decision about the platform's own attempt after it;
@@ -29,6 +30,7 @@ import pytest
 from agent_hub.agents import combinations, pinning
 from agent_hub.contexts import watch
 from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
+from agent_hub.http import maximum
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.sessions import model_kinds, model_retry, recovery, retry
 from agent_hub.sessions.taskstate import lock_task
@@ -41,7 +43,7 @@ from tests.platform.hub.scheduler.access_cases import WALKS, Case
 
 pytestmark = pytest.mark.timing
 
-BOUND = 0.1
+BOUND = maximum.DEFAULT_SECONDS
 TRIES = 10
 EMPTY_ORGS = 20
 SUBSCRIPTIONS = 50
@@ -62,7 +64,7 @@ _EMPTY = (
 
 
 @pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
-def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_ms(
+def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
     writer, second = keys.bill.scene.writer.id, case is access_cases.SECOND

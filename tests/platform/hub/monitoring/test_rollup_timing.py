@@ -1,6 +1,6 @@
 """U-HUB-monitoring-timing (rule E-87, ADR-1191 sections 2 and 6, #2074): the 5-minute rollup of one pass
 (`rollup.roll_up_buckets`: `rollup.TOUCHED` per slice of received samples, then `rollup.ROLLUP` per chunk of touched
-buckets), every single statement within 100 ms at production's volume (marked `timing`, ADR-3753).
+buckets), every single statement within the maximum at production's volume (marked `timing`, ADR-3753).
 
 In every test run, on 130 work VMs with 300 samples each,
 `test_a_pass_reads_the_samples_of_each_touched_bucket_by_its_key` asserts the rows and the plan of the two scenes.
@@ -19,10 +19,10 @@ the disk reads of a runner since #1865 (DISK-SERIES, `DISK`), which the rollup t
 
 The buckets are counted beside the pass (`rollup.touched_buckets` on the test's own connection) and asserted as the
 rows written, more than one chunk. The pass is run `RUNS` times as `rollup.roll_up` runs it, each in a transaction that
-is rolled back, so every run finds the same work; every statement of it is timed to its last row and held to 100 ms. The
-plan of `ROLLUP` must read each touched bucket's samples by its own key (a nested loop over the touched buckets, the
-entity and the bucket's time as the index condition, `KEYED`), never join them to the whole raw table (a merge or hash
-join over `metric_sample`).
+is rolled back, so every run finds the same work; every statement of it is timed to its last row and held to the
+maximum. The plan of `ROLLUP` must read each touched bucket's samples by its own key (a nested loop over the touched
+buckets, the entity and the bucket's time as the index condition, `KEYED`), never join them to the whole raw table (a
+merge or hash join over `metric_sample`).
 
 Before #2074 one statement found the touched buckets with the cursor read in a subquery, so the planner guessed a third
 of the table as touched and joined them to every raw sample in a merge join; read through the key in one statement it
@@ -40,6 +40,7 @@ from typing import Any, cast
 import pytest
 from psycopg import Connection
 
+from agent_hub.http import maximum
 from agent_hub.monitoring import rollup
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
@@ -53,7 +54,7 @@ BACKLOG = 240
 RUNS = 3
 PASS_INTERVAL = timedelta(minutes=5)
 """The pass runs every five minutes: its cursor is the start of the previous pass."""
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single statement."""
 DISK = 300
 """The newest samples of every work VM that carry the disk reads (75 minutes): every sample a pass of either scene

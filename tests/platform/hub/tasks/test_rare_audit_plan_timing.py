@@ -1,6 +1,6 @@
 """U-HUB-tasks (ADR-1191 sections 2 and 4): the reads of a task's rare audit actions answer rightly and read their
 index, also once PostgreSQL has switched them to a generic plan; the test marked `timing` holds every execution on one
-connection below 100 ms on a task with a long history.
+connection below the maximum on a task with a long history.
 
 Production 2026-12-19 (live commit 0ebd5e0): the newest model switch of `GET /v1/tasks/{task}`
 (`agent_hub.tasks.read.model_switch`, statement 283a68a9c3df) took up to 1,961.9 ms, 89 executions over 100 ms in four
@@ -32,6 +32,7 @@ import pytest
 
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.sessions import rows as session_rows
 from agent_hub.tasks import read as task_read
 from tests.platform.hub.conftest import HubDatabase
@@ -47,7 +48,7 @@ ROWS = 5_000
 """Tasks, sessions, credentials and watch rows of the scene, enough that an index beats the scan of the table."""
 EXECUTIONS = 16
 """Executions per connection: the first five custom, from the sixth prepared on the server, then generic plans."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 CLOSE_SQL = "SELECT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = %s AND a.action = 'task.close' AND a.at >= %s)"
 """The audit part of `watch._RESTART_FACTS` for one task and session start, as the statement correlates it."""
 

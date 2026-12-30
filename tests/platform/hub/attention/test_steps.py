@@ -1,7 +1,7 @@
 """U-HUB-attention (open steps, ADR-2911): `GET /v1/me/open-steps` lists every task that waits for the caller across all
 their organizations - the most urgent first, within an urgency the longest waiting first -, page by page without a gap
 or a repetition, only of workgroups they read now, and nothing that waits for somebody else or is closed; and it finds
-them by their index beside many other records, within 100 ms in every single run (ADR-1191; marked `timing`)."""
+them by their index beside many other records, within the maximum in every single run (ADR-1191; marked `timing`)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import steps
 from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
@@ -182,8 +183,8 @@ def test_a_malformed_query_is_refused(situation: Situation, params: dict[str, st
 
 # ------------------------------------------------------------------------------------------------- many records
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 STEPS, OTHERS = 250, 10_000
 """The open steps of the person, more than two pages of 100, and the records of the same workgroup that wait for nobody

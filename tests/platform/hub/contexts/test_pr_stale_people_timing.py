@@ -1,8 +1,8 @@
-"""The first page of a workgroup's open pull requests with the old ones per responsible person answers within 100 ms
-(KONZEPT E-87, ADR-1191; contracts/changes/PR-STALE-BY-PERSON.md): `GET /v1/workgroups/{wg}/pr-links?state=open` as the
-page "Pull requests" reads it, on the volume production showed - 620 open links of which 400 are older than 24 hours,
-over 1000 tasks of several persons and agents, beside 6000 links that ended - and on the same volume the two writes
-whose answers name a link's person, a change of its person and a new link of a person (ADR-1191 section 6).
+"""The first page of a workgroup's open pull requests with the old ones per responsible person answers within the
+maximum (KONZEPT E-87, ADR-1191; contracts/changes/PR-STALE-BY-PERSON.md): `GET /v1/workgroups/{wg}/pr-links?state=open`
+as the page "Pull requests" reads it, on the volume production showed - 620 open links of which 400 are older than 24
+hours, over 1000 tasks of several persons and agents, beside 6000 links that ended - and on the same volume the two
+writes whose answers name a link's person, a change of its person and a new link of a person (ADR-1191 section 6).
 
 Every single read of a round must stay within the bound (the bound is per request, ADR-1191 section 2); a round slowed
 by the other workers of the parallel CI run is measured again, at most three rounds, the bound unchanged. Measured with
@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SWITCHED_OFF, HubDatabase
@@ -36,7 +37,7 @@ OPEN, OLD, ENDED = 620, 400, 6000
 PERSONS = 6
 """Users who opened tasks besides the scene's two members, whose agents opened some as well."""
 WARMUP, RUNS, ROUNDS = 5, 40, 3
-BUDGET_MS = 100.0
+BUDGET_MS = maximum.DEFAULT_MS
 TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
 """The tag of the `i`-th link of `seed`, of the contract's form."""
 STORED = ("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure")
@@ -140,7 +141,7 @@ def seeded(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["on", "off"])
 @pytest.mark.usefixtures("seeded")
-def test_the_first_open_page_with_the_old_ones_per_person_answers_within_100_ms(checkpoints: Checkpoints) -> None:
+def test_the_first_open_page_with_the_old_ones_per_person_answers_within_the_maximum(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
@@ -168,7 +169,9 @@ def report(name: str, took: list[float]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["on", "off"])
-def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
+def test_a_change_of_a_links_person_and_a_new_link_answer_within_the_maximum(
+    checkpoints: Checkpoints, seeded: str
+) -> None:
     """ADR-1191 section 6: the two writes whose answers name the link's person (`PUT .../assignee`, `POST
     .../pr-links`) on the same volume - each a change (the person set and cleared in turn), each a new link."""
     scene = checkpoints.scene

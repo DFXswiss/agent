@@ -1,8 +1,8 @@
 """U-HUB-models (timing, ADR-1191, V33 of the hub call inventory): the registration of a child session
 (`POST /v1/device/operations` with `subagent.request`) with a long history of ended sessions on the workgroup's VMs. The
 request keeps one plan per statement for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`); a plan that finds no
-index reads every session ever kept, once per VM. Every single request stays below 100 ms, on connections warmed as the
-served hub warms them."""
+index reads every session ever kept, once per VM. Every single request stays below the maximum, on connections warmed as
+the served hub warms them."""
 
 from __future__ import annotations
 

@@ -20,10 +20,10 @@ right after such a restart before the job has run, when the decision checks ever
 (`BEFORE_JOB` requests). Every statement stays within the budget (`statement_budget`).
 
 **The verdict.** A request of a call and state that `KNOWN_OVER` does not list fails the test when the hub or the
-client measures it at 100 ms or more (`BOUND`, 0.1 s): strict, every single request, no retry, no percentile. A listed
-call and state is a known violation: it is measured in every run like the others, its figures and its count over the
-bound are printed (`E-87 known violation ...`), and it decides no verdict. With the prepared candidate lists of #1963
-(ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
+client measures it at the maximum or more (`BOUND`): strict, every single request, no retry, no percentile. A
+listed call and state is a known violation: it is measured in every run like the others, its figures and its count over
+the bound are printed (`E-87 known violation ...`), and it decides no verdict. With the prepared candidate lists of
+#1963 (ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
 `subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
 every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
 234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a
@@ -68,7 +68,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import configure_warm, transaction
-from agent_hub.http import pipeline, timing
+from agent_hub.http import maximum, pipeline, timing
 from agent_hub.models import jobs
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
@@ -91,8 +91,8 @@ from tests.platform.hub.usage.support import window
 
 pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 CANDIDATES = 1_000
 TRIES = 20
 BEFORE_JOB = 3
@@ -366,17 +366,19 @@ def verdict_of(figures: dict[tuple[str, str], list[tuple[float, float]]]) -> tup
         row = KNOWN_OVER.get((call, state))
         if row is None:
             if count:
-                broken.append(f"{call}, {state}: {count} of {len(found)} at 100 ms or more, slowest {slowest:.1f} ms")
+                broken.append(
+                    f"{call}, {state}: {count} of {len(found)} at the maximum or more, slowest {slowest:.1f} ms"
+                )
             continue
         lines.append(
             f"E-87 known violation {row.entry} (open priority 1 defect, not solved; follow-up #1963) {call}, {state}:"
-            f" {count} of {len(found)} at 100 ms or more in this run, slowest {slowest:.1f} ms"
+            f" {count} of {len(found)} at the maximum or more in this run, slowest {slowest:.1f} ms"
         )
     return lines, broken
 
 
 @pytest.mark.usefixtures("estate")
-def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_candidates(
+def test_the_requests_that_decide_an_access_answer_within_the_maximum_at_a_thousand_candidates(
     keys: Keys, caplog: pytest.LogCaptureFixture
 ) -> None:
     known_rows_hold()
@@ -426,7 +428,7 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
         + "".join(f"\n{line}" for line in known)
     )
     known_rows_hold()  # again right before the verdict: the rows that decide what it leaves out, as held now
-    assert broken == [], f"at 100 ms or more and not in KNOWN_OVER: {broken}"
+    assert broken == [], f"at the maximum or more and not in KNOWN_OVER: {broken}"
 
 
 @pytest.mark.usefixtures("estate")

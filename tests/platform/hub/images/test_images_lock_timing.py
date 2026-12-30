@@ -1,5 +1,5 @@
 """U-HUB-images (timing, ADR-1191 sections 2 and 3, ADR-2020 D-2020-8, ML-05): a call that appends an audit row while a
-placement pass of the job `images.loop` holds the global audit lock answers within 100 ms, each single call, at the
+placement pass of the job `images.loop` holds the global audit lock answers within the maximum, each single call, at the
 production volume of `tests/platform/hub/images/test_images_timing.py` (`_seed`).
 
 The holder is the job's real placement (`jobs.place`), in a thread of its own, with `store.PLACE_LIMIT` waiting builds
@@ -16,7 +16,7 @@ the estate's workgroup, so the pass never ranks it), closing and opening the dev
 row (`device.pause`, `device.resume`) in the request's transaction under the audit lock (`append_audit`). It is timed
 at the hub (`Timer`, around the app's whole ASGI stack, ADR-1191 section 2), `CALLS` times, after `WARM` calls without
 a pass. Asserted: every call below `BOUND`, every pass placed its first build (the second waits for a later pass when
-the call holds the lock just then), and every statement below 100 ms (the statement budget,
+the call holds the lock just then), and every statement below the maximum (the statement budget,
 `tests/platform/hub/statement_budget.py`, which fails the test on any slower one, also the call's wait for the lock).
 Printed: every call's time and, per pass, its span under the lock from the moment the call waits to the commit of the
 first build and the statements it ran in that span (its owner's count, `agent_hub.http.timing.attributed`).
@@ -39,7 +39,7 @@ import psycopg
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.images import jobs, store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.conftest import HubDatabase
@@ -50,8 +50,8 @@ from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 CALLS, WARM = 20, 4
 """Calls measured beside a pass, and calls without one before them (an even number: the device is open again)."""
 WAIT_S = 20.0
@@ -186,7 +186,7 @@ def _beside_a_pass(scene: Scene, holding: Holding, operator: Actor, index: int) 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_call_that_appends_an_audit_row_while_a_pass_holds_the_lock_answers_within_100_ms(
+def test_a_call_that_appends_an_audit_row_while_a_pass_holds_the_lock_answers_within_the_maximum(
     bench: Bench,
     world: World,
     owner: psycopg.Connection[Any],

@@ -32,6 +32,7 @@ from typing import Any
 from psycopg import sql
 
 from agent_hub.github_budgets import routes
+from agent_hub.http import maximum
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_github_budgets import item
@@ -47,7 +48,7 @@ LABELS = 300
 TASKS = 20
 RUNS = 100
 """The requests of each measured route, and the rounds of each measured job."""
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 
 HOUR_TABLE = "hub.github_budget_hour"
 MINUTE_TABLE = "hub.github_budget_count"

@@ -1,5 +1,5 @@
 """U-HUB-coordinator (timing, ADR-1191, ADR-1417 section 5): `GET /v1/device/notices` and every path of `POST
-/v1/device/notices/{id}` of the kind `coordinator` answer each call within 100 ms in the hub's process, on a real
+/v1/device/notices/{id}` of the kind `coordinator` answer each call within the maximum in the hub's process, on a real
 PostgreSQL, with 100 coordinator jobs listed (the list's maximum) beside the volume of the monitor notices' timing test
 (`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
 ended main sessions and 2,000 hosted orchestrators of other users), measured by the same timer around the hub app's
@@ -31,6 +31,7 @@ from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import carry, enrol, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
+from agent_hub.http import maximum
 from agent_hub.modes import catalog
 from agent_hub.prflow.facts import time_limited
 from agent_hub.sessions.effects import Effects
@@ -222,7 +223,8 @@ def test_the_coordinator_jobs_stay_below_100_ms(
 
 
 def _late_statements(ops: Ops, item: dict[str, Any]) -> None:
-    """The two statements that tell which turn a late report's jobs `item` went into, each below 100 ms by itself."""
+    """The two statements that tell which turn a late report's jobs `item` went into, each below the maximum by
+    itself."""
     mids = "SELECT (driver_state -> 'order' ->> 'mid')::boolean FROM hub.task_mode"
     [(mid,)] = ops.desk.rows(f"{mids} WHERE driver_state -> 'order' ->> 'id' = %s", item["covers"][0])
     assert mid is True  # the delivery read them: it went into the turn before its own
@@ -242,18 +244,18 @@ def _late_statements(ops: Ops, item: dict[str, Any]) -> None:
 LINKS = 50_000
 """Task links of other tasks in the repository of the measured task's link (the start reason's timing test)."""
 CALLS = 200
-BOUND_S = 0.1
+BOUND_S = maximum.DEFAULT_SECONDS
 
 
 @pytest.mark.timing
-def test_the_start_reason_stays_below_100_ms(
+def test_the_start_reason_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The reason of `start` (ADR-1417 section 2, E-88): its one statement (`store.start_reason_of`, `_WHY`) and the
-    whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below 100 ms
-    in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection), with
-    the measured task's link beside `LINKS` links of other tasks and a throttled reader with a failed read. The state is
-    cleared outside the timer before each measured decision, so each one writes."""
+    whole decision of a task in `start` that writes its state and its audit row (`store.step`) each stay below the
+    maximum in every one of `CALLS` calls (ADR-1191: every statement, measured with the wait for the pool's connection),
+    with the measured task's link beside `LINKS` links of other tasks and a throttled reader with a failed read. The
+    state is cleared outside the timer before each measured decision, so each one writes."""
     task, session = _on(ops)
     _session(ops, session, "working")
     repo = _tied(ops, task)
@@ -322,8 +324,8 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
     the task (`store.others`, `_OPEN`), the reason of a wait of exactly one of them (`store.start_reason_of` with
     `pull`, `_WHY` narrowed) and the whole decision of a task with `OPEN` open pull requests whose session's turn has
-    ended, each read and decided with its own facts and given its first job (`store.step`), each below 100 ms in every
-    one of `CALLS` calls,
+    ended, each read and decided with its own facts and given its first job (`store.step`), each below the maximum in
+    every one of `CALLS` calls,
     beside `LINKS` links of other tasks in the repository and a reader that cannot read it (no facts: each wait reads
     its own reason). The state is cleared outside the timer before each measured decision, so each one decides every
     pull request afresh and writes."""
@@ -509,9 +511,9 @@ def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
 ) -> None:
     """`carry.carried_runs` (`carry._CARRIED`, behind `POST /v1/device/pr-outcomes` through `carry.covered` and
     `agent_hub.tasks.obligations`, V9) of a merged pull request kept under `others` of a task in the mode with `KEPT`
-    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below 100 ms
-    in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver state's own
-    pull request only) measured the same way for comparison (ADR-1191 section 6)."""
+    kept pull requests, each with two carried runs, beside `LINKS` links of other tasks in the repository: below the
+    maximum in every one of `CALLS` calls, and the statement before #1958 (`_CARRIED_BEFORE`, which reads the driver
+    state's own pull request only) measured the same way for comparison (ADR-1191 section 6)."""
     task, _session_id = _on(ops)
     repo = _tied(ops, task)  # the link of the task's pull request 41, the measured one
     owner.execute(
@@ -576,9 +578,9 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
     notice records"), with the switches of the test hub (every one on): a new closing job at a new head each call
     writes its record (`hub_records.INSERT_BY_NAME`, by the repository's listed name, the pull request's key and the
     task's primary key), and the same job at a head that has its record writes none (`ON CONFLICT DO NOTHING` on
-    `pull_record_closing_once`), each below 100 ms in every one of `CALLS` calls (ADR-1191: every statement, measured
-    with the wait for the pool's connection), beside `RECORDS` closing records of other pull requests and `LINKS` links
-    of other tasks in the repository."""
+    `pull_record_closing_once`), each below the maximum in every one of `CALLS` calls (ADR-1191: every statement,
+    measured with the wait for the pool's connection), beside `RECORDS` closing records of other pull requests and
+    `LINKS` links of other tasks in the repository."""
     task, _session_id = _on(ops)
     repo = _pull(ops, task)
     owner.execute(
@@ -623,7 +625,7 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_enrolment_stays_below_100_ms(
+def test_the_enrolment_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub leads every pull request of a workgroup whose setting is on (`hub.wg_hub_leads`,

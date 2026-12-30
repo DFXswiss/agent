@@ -1,5 +1,5 @@
 """U-HUB-attention (timing, ADR-1191 sections 2 and 6): the read of the attention inputs (`agent_hub.attention.store.
-read_inputs_all`, which every refresh of a task's record runs) answers within 100 ms in every single run beside
+read_inputs_all`, which every refresh of a task's record runs) answers within the maximum in every single run beside
 `ROWS` links and `ROWS` operations of another task, and its statement reads neither table by a sequential scan.
 
 On develop 57db10d its statement took 120.2 ms in the volume test of #1939, which seeds 1,000,000 links of one other
@@ -27,13 +27,14 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import pulls, store
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ROWS = 1_000_000
 """Links and operations of the other task: the volume of #1939's test that found the overrun."""

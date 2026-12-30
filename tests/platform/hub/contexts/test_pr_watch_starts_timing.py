@@ -1,7 +1,7 @@
 """U-HUB-contexts (timing, ADR-1191, ADR-608, ADR-2431): a report of `POST /v1/device/pr-watch` whose conflict
-notices start new main sessions answers within 100 ms for every single request, with one item and with the report's
+notices start new main sessions answers within the maximum for every single request, with one item and with the report's
 bound of `watch.ITEMS_MAX` items, and every statement of the scheduler's worker that places the started sessions
-afterwards stays within 100 ms.
+afterwards stays within the maximum.
 
 Before ADR-2431 each start was placed inside the request (`watch._start`, `load.decide`): #2397 measured 1,469.4 ms
 for 100 items on `develop` 6b89102 (V17 of `docs/platform/hub-call-inventory`). A start is now created waiting
@@ -100,7 +100,7 @@ def _given_up(checkpoints: Checkpoints, sessions: list[str]) -> None:
 
 
 @pytest.mark.timeout(900)
-def test_conflict_reports_answer_within_100_ms_and_leave_the_starts_to_the_worker(
+def test_conflict_reports_answer_within_the_maximum_and_leave_the_starts_to_the_worker(
     checkpoints: Checkpoints,
     caplog: pytest.LogCaptureFixture,
     statements: timing.Timings,

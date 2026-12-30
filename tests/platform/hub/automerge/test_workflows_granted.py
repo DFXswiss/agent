@@ -593,7 +593,7 @@ def test_a_link_another_transaction_holds_is_skipped_and_taken_by_the_next_pass(
     the run takes) while it keeps the facts of the refusal. The run never waits for it: it skips that link, goes on
     after the last request it probed, decides the second link, and ends; the next pass, once the lock is gone, decides
     the skipped one. Red at 515e2272: the statement waited for the lock (`FOR UPDATE` without `SKIP LOCKED`), so a row
-    held for 120 ms made one statement take over 100 ms, and here the run never ended while the lock stood."""
+    held for 120 ms made one statement take over the maximum, and here the run never ended while the lock stood."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     second_link(checkpoints)

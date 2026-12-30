@@ -1,10 +1,10 @@
 """U-HUB-operations (ADR-1191 sections 2 and 3): the expiry job `operations.expire` beside `ROWS` operations.
 
 Every audited write of the hub waits for the global audit lock, so each single search of the job and each single
-transaction that holds the lock stays within 100 ms; the statement budget (`tests/platform/hub/statement_budget.py`)
-holds every statement to it as well. The search reads the partial index `operation_unstarted`, never the table.
-The test marked `timing` holds the bound; the test of every run (ADR-3753) proves the search, the transactions and
-their number beside `PLANNED_ROWS` operations and judges no time.
+transaction that holds the lock stays within the maximum; the statement budget
+(`tests/platform/hub/statement_budget.py`) holds every statement to it as well. The search reads the partial index
+`operation_unstarted`, never the table. The test marked `timing` holds the bound; the test of every run (ADR-3753)
+proves the search, the transactions and their number beside `PLANNED_ROWS` operations and judges no time.
 
 The seed is written by the database's superuser with `session_replication_role = replica`, so no trigger runs for it."""
 
@@ -20,13 +20,14 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.http import maximum
 from agent_hub.operations import jobs
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every single one within 100 ms."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every single one within the maximum."""
 ROWS = 1_000_000
 PLANNED_ROWS = 20_000
 """Ended operations in the test of every run: enough that the planner takes the index as beside `ROWS`."""

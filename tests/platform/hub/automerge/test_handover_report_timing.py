@@ -1,5 +1,5 @@
 """ADR-1191 sections 1 and 6 for the merge hand-over of ADR-1660 section 3: `POST /v1/device/pr-watch` answers every
-single report within 100 ms while auto-merge hands its links to the hub's merge executor, at the volume of
+single report within the maximum while auto-merge hands its links to the hub's merge executor, at the volume of
 `tests/platform/hub/automerge/reasons_timing.py` (its module docstring) and with the figures of #1751:
 
 - `HANDED` links of the report's 50 candidates are finished (passing kept facts of their current head) and of a
@@ -12,8 +12,8 @@ single report within 100 ms while auto-merge hands its links to the hub's merge 
   outside the measurement, the links' states and the requests are set back to the handed snapshot (`Restore`).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
-then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile). Marked `timing`: it runs only in a measuring
-run (CONTRIBUTING, "Tests marked `timing`")."""
+then `CALLS`, every one below the maximum (ADR-1191 section 1, no percentile). Marked `timing`: it runs only in a
+measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ def measured(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", ROUTES)
-def test_the_report_of_the_merge_hand_over_stays_below_100_ms(
+def test_the_report_of_the_merge_hand_over_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

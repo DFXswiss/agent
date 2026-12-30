@@ -1,5 +1,5 @@
 """The milestone list and the parts of a milestone at their upper limit (timing, ADR-1191): every call of
-`GET /v1/orgs/{org}/milestones` and of its `/{milestone}/prs`, `/tasks` and `/items` answers within 100 ms in the
+`GET /v1/orgs/{org}/milestones` and of its `/{milestone}/prs`, `/tasks` and `/items` answers within the maximum in the
 hub's process, on a real PostgreSQL, for an organization with `OPEN_MAX` open milestones of
 `PRS_MAX` pull requests, 50 checklist items and 100 tasks each, `ENDED` ended ones of the same size and `OLDER` ended
 ones without a scope, which every call counts as well. Those with a scope are in one workgroup and the open ones stand
@@ -15,7 +15,7 @@ job leaves them 10 minutes later. The parts (`PARTS`) are those of one of the op
 through the route, so each has its sealed text. At last a second workgroup gets `UNREADABLE` ended milestones, changed
 later than the older ones, and `writer`, who does not read that workgroup, asks for the `HIDDEN` lists: the rows the
 list must leave out cost it nothing. Every measured call goes through the auto-fix timing test's timer around
-the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+the hub app's whole ASGI stack (`Timer`), and its slowest stays below the maximum."""
 
 from __future__ import annotations
 
@@ -139,7 +139,7 @@ def among_unreadable(
 
 
 @pytest.mark.timing
-def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
+def test_the_list_at_its_upper_limit_answers_every_call_within_the_maximum(
     board: Board, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

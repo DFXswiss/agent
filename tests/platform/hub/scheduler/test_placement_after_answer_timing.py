@@ -40,7 +40,7 @@ from psycopg_pool import ConnectionPool
 from agent_core.record.connection import parse_connection_string
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db import pool as pool_module
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.scheduler import occupancy
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
@@ -54,8 +54,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIE
 from tests.platform.hub.scheduler_hold import unwaited
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request within the maximum, each single one."""
 CREATE = "POST /v1/tasks"
 PROMPT = "POST /v1/tasks/{task}/prompts"
 WORKER = "signal scheduler"

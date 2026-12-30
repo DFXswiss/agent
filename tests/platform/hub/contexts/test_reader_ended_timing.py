@@ -1,7 +1,7 @@
 """ADR-1191 section 6 for the step `watch.reader_ended` of the job `contexts.pr_watch_outcomes` (ADR-608 amendment of
 2026-12-22): its transaction - the one statement `_READER_ENDED` and its commit, all the row locks it holds - stays
-below 100 ms at a volume like production's, also when it settles `READER_ENDED_MAX` links, and the read of the frames
-after the commit holds no lock.
+below the maximum at a volume like production's, also when it settles `READER_ENDED_MAX` links, and the read of the
+frames after the commit holds no lock.
 
 The volume is the core pull requests' own timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks) and the 6,000
@@ -29,6 +29,7 @@ import pytest
 
 from agent_hub.contexts import watch
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.conftest import HubDatabase
@@ -38,7 +39,7 @@ from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED, SEEDED
 from tests.platform.hub.quiet import quiet
 
 RUNS = 40
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 NAMED = """
 UPDATE hub.pr_link_watch w SET repo_id = k.repo_id, number = k.number FROM (
   SELECT l.wg_id, l.epoch, l.tag, r.id AS repo_id, 1 + (l.n / 50) AS number FROM (
@@ -98,7 +99,7 @@ def timed(hub: Any) -> tuple[float, int]:
 
 
 @pytest.mark.timing
-def test_the_reader_ended_step_holds_its_locks_far_below_100_ms(
+def test_the_reader_ended_step_holds_its_locks_far_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk

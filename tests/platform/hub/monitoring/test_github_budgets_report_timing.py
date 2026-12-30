@@ -1,5 +1,5 @@
 """E-87 / ADR-1191 for `POST /v1/device/github-budgets` at the contract's maximum (ADR-1914 section 2b): every single
-request - the words, minutes and windows of the report and the report kept for the fold - holds the bound of 100 ms at
+request - the words, minutes and windows of the report and the report kept for the fold - holds the maximum at
 a volume above production's.
 
 The table the route adds to and reads back, `hub.github_budget_count`, is seeded and quieted first at the volume of
@@ -70,4 +70,4 @@ def test_every_report_at_the_contract_maximum_holds_the_bound(
     volume.figures(f"POST {PATH}", hub_time.seconds)
     assert len(hub_time.seconds) == volume.RUNS * len(reports)
     over = volume.over(hub_time.seconds)
-    assert not over, f"POST {PATH}: {len(over)} requests over 100 ms: {over}"
+    assert not over, f"POST {PATH}: {len(over)} requests over the maximum: {over}"

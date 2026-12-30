@@ -1,6 +1,6 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6): the routes that manage an organization's
-subscriptions by their ID answer within 100 ms for every single call while both agent programs are full (ADR-1882 as
-amended on 2026-12-24, the owner decision of a limit per program): the primary record of the second program and
+subscriptions by their ID answer within the maximum for every single call while both agent programs are full (ADR-1882
+as amended on 2026-12-24, the owner decision of a limit per program): the primary record of the second program and
 `FURTHER` further ones of each program (`agent_hub.credentials.records.MAX_SUBSCRIPTIONS`), beside them the KAS login
 and `COMPANY` company GitHub records - 422 records, every one a rotation of the organization's key carries.
 

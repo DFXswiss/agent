@@ -1,4 +1,4 @@
-"""The workgroup's links of one age answer within 100 ms (KONZEPT E-87, ADR-1191 section 6; ADR-1516 section 11,
+"""The workgroup's links of one age answer within the maximum (KONZEPT E-87, ADR-1191 section 6; ADR-1516 section 11,
 contracts/changes/PULLS-AGE-FILTER.md): `GET /v1/workgroups/{wg}/pr-links?state=open&age=<age>` - alone and with
 `person` - as the one page "Pull Requests" reads it while an age is chosen: its first page with every figure, every
 further page, and the first page of one row the filter at the top reads for its numbers per person; and
@@ -24,14 +24,14 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.pulls import age
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_stale_people_timing import ENDED, OPEN, SEEDED, seed
 from tests.platform.hub.quiet import quiet
 
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/workgroups/{wg}/pr-links")
 RUNS = 10
 """Measured first pages per age and person."""
 LIMIT = 25
@@ -88,7 +88,7 @@ def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints, rows: int 
 
 
 @pytest.mark.timing
-def test_the_links_of_one_age_answer_within_100_ms(
+def test_the_links_of_one_age_answer_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

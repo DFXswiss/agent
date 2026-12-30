@@ -1,6 +1,6 @@
 """U-HUB-images (timing, ML-05 second part, step 1; rule E-87, ADR-1191 sections 2 and 6): `GET /v1/device/state` with
 the field `vm_images` (`agent_hub.images.device_state`), every single request and every statement behind it within
-100 ms, at a production volume, and no statement more for a device that announced neither feature.
+the maximum, at a production volume, and no statement more for a device that announced neither feature.
 
 The scene is the one of V1's own timing test (`tests/platform/hub/sessions/test_device_state_timing.py`, scene
 `original`, as `tests/platform/hub/guestlink/test_guestlink_state_timing.py` takes it): the estate of
@@ -18,7 +18,7 @@ connections of the device calls with the function the served hub calls at its st
 printed with the figures.
 
 Measured at the hub (`HubTime`), each run with the hub's own timing of every statement of the route
-(`agent_hub.http.timing.TIMINGS`, per statement shape: this run's executions and those over 100 ms):
+(`agent_hub.http.timing.TIMINGS`, per statement shape: this run's executions and those over the maximum):
 
 - `build device first`, `executor first`: the first read of each of the two devices below after the start, one request
   each, with what a first read writes once (its read log row);
@@ -32,8 +32,8 @@ Measured at the hub (`HubTime`), each run with the hub's own timing of every sta
 - `neither`: the measured device with `vm.image_build` taken back; its answer has no field;
 - `before`: the same device as `neither` on the sections of the hub before the field.
 
-Asserted: every request of every run within 100 ms and no statement over 100 ms, the first reads included; each first
-read names the `PLACED` builds and runs the field's statement; the field adds exactly one statement to
+Asserted: every request of every run within the maximum and no statement over the maximum, the first reads included;
+each first read names the `PLACED` builds and runs the field's statement; the field adds exactly one statement to
 each request of the build device and of the executor, the one of `agent_hub.images.store.view_read`, and changes no
 other; `neither` and `before` answer the same bytes and ran the same statements the same number of times. Printed: every
 figure of every run, the statements of every request, and the statements the field adds. Marked `timing`, it runs in the
@@ -101,7 +101,7 @@ def hub_pool(migrated_db: HubDatabase) -> Iterator[HubPool]:
 
 class Run:
     """One run of the module docstring: the seconds of its requests, the statements of each request, the statements it
-    ran (and those over 100 ms) per statement shape, and its last answer."""
+    ran (and those over the maximum) per statement shape, and its last answer."""
 
     def __init__(
         self, seconds: list[float], each: list[int], ran: dict[str, tuple[int, int, float]], answer: Any
@@ -117,12 +117,12 @@ class Run:
     def lines(self, name: str) -> list[str]:
         found = [
             f"{name}: slowest {max(self.seconds) * 1000:.1f} ms, first {self.seconds[0] * 1000:.1f} ms,"
-            f" {sum(value > BOUND for value in self.seconds)} over 100 ms, every request ms"
+            f" {sum(value > BOUND for value in self.seconds)} over the maximum, every request ms"
             f" {[round(value * 1000, 1) for value in self.seconds]}, statements of every request {self.each},"
-            f" {sum(self.counts().values())} statements, {self.over()} over 100 ms"
+            f" {sum(self.counts().values())} statements, {self.over()} over the maximum"
         ]
         found.extend(
-            f"{name} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
+            f"{name} statement: {count} runs, {over} over the maximum, slowest in the process {largest * 1000:.1f} ms:"
             f" {shape[:160]}"
             for shape, (count, over, largest) in sorted(self.ran.items(), key=lambda item: -item[1][2])
         )

@@ -1,6 +1,6 @@
 """E-87 / ADR-1191 for the job `github_budgets.hub_meter` (ADR-1914 section 2a): every pass - the hub's own clients'
 figures and holds written into the hour, the changes of the limit and the defects of the holds, with the statements of
-the fold, in one transaction - holds the bound of 100 ms at a volume above production's.
+the fold, in one transaction - holds the maximum at a volume above production's.
 
 The tables a pass writes are seeded and quieted first at the volume of `github_capacity_volume`:
 `hub.github_budget_hour` (a year of hours of `BUDGETS` identities), `hub.github_call_hour` (the breakdown) and
@@ -73,4 +73,4 @@ def test_every_hub_meter_pass_holds_the_bound(watch: Watch, migrated_db: HubData
     passes = _hub_meter_passes(watch)
     volume.figures("job github_budgets.hub_meter", passes)
     over = volume.over(passes)
-    assert not over, f"github_budgets.hub_meter: {len(over)} passes over 100 ms: {over}"
+    assert not over, f"github_budgets.hub_meter: {len(over)} passes over the maximum: {over}"

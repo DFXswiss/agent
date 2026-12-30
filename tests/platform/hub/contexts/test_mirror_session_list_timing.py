@@ -1,6 +1,6 @@
 """E-87 (ADR-2032 S9b, ADR-1191): the read of a repository's open pull requests from the hub's mirror
-(`agent_hub.ghmirror.sessionlist`) answers every single call within 100 ms in the hub's process, and every database
-statement of it stays within 100 ms, on a real PostgreSQL.
+(`agent_hub.ghmirror.sessionlist`) answers every single call within the maximum in the hub's process, and every database
+statement of it stays within the maximum, on a real PostgreSQL.
 
 Measured as `test_mirror_session_read_timing` does, on a repository with more open and ended pull requests than any core
 repository has, each open one with comments. A module of its own: its seeding is heavy. Marked `timing`: it runs
@@ -47,7 +47,7 @@ INSERT INTO hub.gh_comment SELECT (jsonb_populate_record(x, jsonb_build_object('
 
 
 @pytest.mark.timing
-def test_the_read_of_the_open_pull_requests_and_each_statement_stay_below_100_ms(
+def test_the_read_of_the_open_pull_requests_and_each_statement_stay_below_the_maximum(
     scene: Listing,
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

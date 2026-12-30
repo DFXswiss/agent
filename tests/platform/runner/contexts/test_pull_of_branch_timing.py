@@ -1,6 +1,6 @@
 """The pull request of a reused branch (`agent_runner.contexts.store.pull_of_branch`, #2439; since Review 1 of #4461 two
 statements and a judgement of every candidate with all the device knows of it) stays within the statement budget of
-100 ms at a long history of this device's `runner.operation` (the bound of ADR-1191 for every statement).
+the default maximum at a long history of this device's `runner.operation` (ADR-1191, for every statement).
 
 Volume: `ROWS` succeeded operations of other tasks and of the measured task over `REPOS` repositories (the measured one
 among them) and the pull request numbers 1 to `NUMBERS`, each number in one repository, every repository with every
@@ -28,6 +28,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.http import maximum
 from agent_runner.contexts import store
 
 from ..prompts.kit import run
@@ -43,7 +44,7 @@ CANDIDATES = 300
 ROUNDS = 20
 PLANNED = {"ROWS": 20_000, "NUMBERS": 400, "CANDIDATES": 60, "ROUNDS": 1}
 """The volume of the test of every run, whose plans must meet the same conditions (`_by_index`)."""
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 BRANCH = "measured/reused"
 SEED = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"

@@ -1,5 +1,5 @@
 """ADR-1191 for `GET /v1/orgs/{org}/catch-up` (`agent_hub.wraps.catchup`) in an organization with a long history of
-keys: every single call and every statement of it within 100 ms.
+keys: every single call and every statement of it within the maximum.
 
 The organization: `ADMINS` admins, each with an agent, `MEMBERS` members with explicit access to `ACCESS` workgroups
 each, `DEVICES` devices assigned to every workgroup, `SCOPES` scopes (the org scope and `SCOPES - 1` workgroups, about
@@ -280,7 +280,7 @@ def test_the_catch_up_tells_each_caller_every_missing_wrap_of_a_history_of_epoch
 
 
 @pytest.mark.timing
-def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
+def test_the_catch_up_stays_below_the_maximum_with_a_long_history_of_keys(
     world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def left_out(founder: Actor, org: str) -> None:

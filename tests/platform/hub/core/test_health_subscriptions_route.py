@@ -185,7 +185,7 @@ def test_route_answers_without_a_statement(
     """Rule E-87 (ADR-1191 section 2), M46 of hub-call-inventory.md: every request, answered or refused, as the hub
     records it itself, owns no database statement - it reads only the job's stored state, here one of 1000 waiting
     subscriptions (12 of each within the anonymous rate limit). The hub's own figure of the slowest request is printed
-    and judged by no test: the 100 ms rule is the measurement's (ADR-3753)."""
+    and judged by no test: the rule of the maximum response times is the measurement's (ADR-3753)."""
     since = FIXED_NOW - timedelta(hours=1)
     states.put(ORG, SubscriptionState("waiting", FIXED_NOW, (Waiting("unreadable", "manual", since),) * 1000))
     fresh = timing.Timings()

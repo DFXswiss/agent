@@ -1,5 +1,5 @@
-"""Check H3h of `POST /v1/device/operations` answers within 100 ms on every single request (the owner's rule for every
-Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "Closing and notice records").
+"""Check H3h of `POST /v1/device/operations` answers within the maximum on every single request (the owner's rule for
+every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "Closing and notice records").
 
 The registration of a `github.update_issue` or `github.update_pull_request` with `notice_record` adds the statements of
 check H3h (`agent_hub.operations.notice_records`): the repository by its name (`review_records.REPO`), the pull
@@ -38,7 +38,7 @@ CASES = ("accepted", "accepted repeated", "waits_for", "not_kept", "notice_facts
 
 
 @pytest.mark.timing
-def test_every_registration_of_a_notice_record_stays_below_100_ms(
+def test_every_registration_of_a_notice_record_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()

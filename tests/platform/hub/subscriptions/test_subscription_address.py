@@ -965,7 +965,7 @@ HISTORY = 10
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @each_kind()
-def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any, subscription_kind: str) -> None:
+def test_the_address_calls_answer_within_the_maximum(desk: Any, owner: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     scene, admin = studio.scene, studio.scene.admin
     _first_key(studio)

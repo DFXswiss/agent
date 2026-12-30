@@ -18,6 +18,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.outbox import handlers_metrics
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
@@ -30,7 +31,7 @@ SAMPLES, CALLS = 1_000, 10
 WORKVMS = 250
 """The work VMs of one item: at most 256 (WORKVM-CAP), so the item's 1,000 samples are 4 rounds of 250 work VMs."""
 OTHER_TEST_VMS = 200_000
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("POST /v1/device/outbox")
 UUID = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
 SEED = f"""
 INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)

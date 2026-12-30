@@ -84,7 +84,7 @@ def _volume(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_list_of_held_placements_answers_within_100_ms_at_production_volume(
+def test_the_list_of_held_placements_answers_within_the_maximum_at_production_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))

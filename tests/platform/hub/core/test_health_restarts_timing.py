@@ -1,8 +1,8 @@
 """The time of the hub's start record (`agent_hub.health.restarts`, task 01a29f27), marked `timing`.
 
 - `GET /v1/platform/fleet` (`hub_starts`) and `agent_hub.prom` count the starts from the memory of the process, so
-  every single count, with the most starts the hub keeps (`WINDOW_LIMIT`), stays far within the hub's budget of
-  100 ms (`agent_hub.http.timing.BUDGET_SECONDS`, ADR-1191).
+  every single count, with the most starts the hub keeps (`WINDOW_LIMIT`), stays far within the hub's budget
+  (`agent_hub.http.maximum.DEFAULT_SECONDS`, ADR-1191).
 - Each of the record's statements - the newest row, the starts of the last 24 hours, the row `start` and the row
   `stop` - stays within the budget at a table of `ROWS` rows (decades of starts at a few a day, and the
   `WINDOW_LIMIT` starts of a crash loop within the last 24 hours), every single run judged and printed.
@@ -20,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub.health import restarts
-from agent_hub.http import timing
+from agent_hub.http import maximum
 
 NOW = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
 ROUNDS = 100
@@ -49,7 +49,7 @@ def test_every_single_count_stays_within_the_budget() -> None:
         slowest = max(slowest, time.perf_counter() - begun)
     assert served is not None
     assert served["starts_24h"] == restarts.WINDOW_LIMIT
-    assert slowest < timing.BUDGET_SECONDS, f"slowest count {slowest * 1000:.1f} ms"
+    assert slowest < maximum.DEFAULT_SECONDS, f"slowest count {slowest * 1000:.1f} ms"
 
 
 def _seed(owner: psycopg.Connection[Any]) -> None:
@@ -95,4 +95,4 @@ def test_every_statement_of_the_record_stays_within_the_budget(
         median = sorted(runs)[len(runs) // 2]
         print(f"hub_start {name}: slowest {max(runs) * 1000:.2f} ms, median {median * 1000:.2f} ms")
     slowest = max(max(runs) for runs in figures.values())
-    assert slowest < timing.BUDGET_SECONDS, figures
+    assert slowest < maximum.DEFAULT_SECONDS, figures

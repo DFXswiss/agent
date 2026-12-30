@@ -26,6 +26,7 @@ from agent_guest.mcp_tools import get_reference, request_operation
 from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.server import ApiHttpServer
 from agent_guest.state import Session
+from agent_hub.http import maximum
 from tests.platform import harness_text
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.mcp.conftest import McpClient
@@ -346,12 +347,12 @@ def test_an_unreadable_reference_or_an_unknown_session_is_unavailable(
 
 
 @pytest.mark.timing
-def test_a_control_process_that_is_away_is_answered_within_100_ms(tmp_path: Path) -> None:
+def test_a_control_process_that_is_away_is_answered_within_the_maximum(tmp_path: Path) -> None:
     client = ApiClient(str(tmp_path / "absent.sock"))
     started = time.perf_counter()
     with pytest.raises(ApiSockError):
         client.call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
-    assert time.perf_counter() - started < 0.1
+    assert time.perf_counter() - started < maximum.DEFAULT_SECONDS
 
 
 def test_a_control_process_that_does_not_answer_is_not_waited_for(tmp_path: Path) -> None:
@@ -570,7 +571,7 @@ def test_without_the_files_the_refusal_still_says_what_to_do(
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("many_reads", "start")
-def test_every_answer_comes_within_100_ms(
+def test_every_answer_comes_within_the_maximum(
     mcp: McpClient, image: harness.Rules, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The largest entry through the real server and the real control socket, each single call within the bound, also
@@ -595,4 +596,4 @@ def test_every_answer_comes_within_100_ms(
         f" of {len(taken)} calls"
     )
     print(figures)
-    assert max(first, taken[-1]) < 0.1, figures
+    assert max(first, taken[-1]) < maximum.DEFAULT_SECONDS, figures

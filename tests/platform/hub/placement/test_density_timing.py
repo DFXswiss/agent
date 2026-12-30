@@ -16,7 +16,7 @@ session every `STEP` seconds over `HISTORY` samples, with `hub.metric_latest` ke
 Measured: the statement on the hub's own pool (`density.facts`, the first call cold, then `TRIES` more), the device
 state of the device at the hub (`HubTime`, the first request cold, then `TRIES` more), and every statement of those
 requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per statement shape and owner); the statement budget
-of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well.
+of the test run (`tests/platform/hub/statement_budget.py`) fails the test on any statement over the maximum as well.
 Printed: every figure. The bound holds for every single call and statement, the first ones included; nothing is
 retried, averaged or skipped."""
 
@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.placement import density
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -37,8 +37,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime, _estate
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/device/state")
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTE = "/v1/device/state"
 TRIES = 20
 OWN_VMS = 40
@@ -121,8 +121,8 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
 
 
 def _route_statements() -> dict[str, tuple[int, int, float]]:
-    """Per statement shape of the route: how many ran, how many of them over 100 ms and the slowest, from the hub's own
-    timing (a fresh recording per scene, so every figure is the scene's own)."""
+    """Per statement shape of the route: how many ran, how many of them over the maximum and the slowest, from the hub's
+    own timing (a fresh recording per scene, so every figure is the scene's own)."""
     found: dict[str, tuple[int, int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
         if ROUTE in item.owner:
@@ -133,7 +133,7 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.parametrize("scene", ["original", "device_600"])
-def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_at_volume(  # noqa: PLR0917
+def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_the_maximum_at_volume(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -173,8 +173,8 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         assert response.status_code == 200, response.text
     order = response.json()["session_vm_order"][desk.wg]
     assert len(order["order"]) + len(order["withheld"]) == OWN_VMS
-    # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
-    # the process's, so the bound is judged on the runs over 100 ms of this scene)
+    # this scene's runs and runs over the maximum of each statement (the hub keeps its figures per process; the slowest
+    # is the process's, so the bound is judged on the runs over the maximum of this scene)
     statements = {
         shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
         for shape, (count, over, largest) in _route_statements().items()
@@ -184,11 +184,12 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         f"{scene} density statement: slowest {max(seconds) * 1000:.1f} ms, cold {seconds[0] * 1000:.1f} ms,"
         f" every call ms {[round(value * 1000, 1) for value in seconds]}",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
-        f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
+        f" cold {hub_time.seconds[0] * 1000:.1f} ms,"
+        f" {sum(value > BOUND for value in hub_time.seconds)} over the maximum,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
     ]
     lines.extend(
-        f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
+        f"{scene} statement: {count} runs, {over} over the maximum, slowest in the process {largest * 1000:.1f} ms:"
         f" {shape[:160]}"
         for shape, (count, over, largest) in sorted(statements.items(), key=lambda item: (-item[1][1], -item[1][2]))
         if count

@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the totals and pages of #2893: `GET /v1/tasks/{task}/operations`, `GET /v1/whiteboards` (without
 a filter, by organization, workgroup, level and task, for a reader of many workgroups and one of a single workgroup),
 `GET /v1/orgs/{org}/topics/work` with `all=true`, `GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/resolutions`
-and `GET /v1/orgs/{org}/topics/{topic}/types` within 100 ms, each single request and each statement, at volume: the
+and `GET /v1/orgs/{org}/topics/{topic}/types` within the maximum, each single request and each statement, at volume: the
 first, a later and the last page.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks with
@@ -176,7 +176,7 @@ def _last_cursor(desk: Desk, table: str, where: str, *params: object) -> str:
 
 
 @pytest.mark.timing
-def test_the_totals_and_pages_answer_within_100_ms_at_volume(
+def test_the_totals_and_pages_answer_within_the_maximum_at_volume(
     desk: Desk, busy: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     org, (task, empty) = desk.org, busy

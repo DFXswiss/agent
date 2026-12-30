@@ -1,12 +1,12 @@
 """U-HUB-audit (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/audit/verify` and every statement
-behind it answer within 100 ms each over a long audit chain (`ROWS`), while the stored verification is behind the head
-and once it caught up, also beside a long table of reads that waited for their place in the chain (`WAIT_CHAINED`,
+behind it answer within the maximum each over a long audit chain (`ROWS`), while the stored verification is behind the
+head and once it caught up, also beside a long table of reads that waited for their place in the chain (`WAIT_CHAINED`,
 `WAIT_OPEN`, the answer's `reads_waiting`); and one step of the job `audit.verify` holds its connection and lock for
-less than 100 ms. The answer reads the head (by the primary key backwards, which the plan check asserts), the stored row
-and the checkpoint by their keys and recomputes no hash, so its time does not grow with the chain: the same test with
-`ROWS` at 12 million (production held about 11.8 million rows on 2026-12-14) measured, as the slowest single call of two
-runs, 16.3 ms for the route and 35.8 ms for a step of `STEP_ROWS` (500) rows (pull request #1312), but its insert alone
-takes nearly as long as a test may run (180 s, `pytest.ini`).
+less than the maximum. The answer reads the head (by the primary key backwards, which the plan check asserts), the
+stored row and the checkpoint by their keys and recomputes no hash, so its time does not grow with the chain: the same
+test with `ROWS` at 12 million (production held about 11.8 million rows on 2026-12-14) measured, as the slowest single
+call of two runs, 16.3 ms for the route and 35.8 ms for a step of `STEP_ROWS` (500) rows (pull request #1312), but its
+insert alone takes nearly as long as a test may run (180 s, `pytest.ini`).
 
 The rows of the long chain are written by SQL with stand-in hashes (each links to the one before, but the hashes are no
 audit hashes): the route reads no row but the head and the checkpoint's, and the job's steps are measured on valid rows
@@ -24,13 +24,14 @@ from agent_hub.audit import readwait, verification
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.verification import read_verification, stored_verification, verify_step
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/orgs/{org}/audit/verify")
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 ROWS = 2_000_000
 """The stand-in rows of the chain (module docstring)."""
@@ -100,7 +101,7 @@ def _append(watch: Watch) -> None:
     rows (`agent_hub.events.store._store` and `agent_hub.outbox.process._audit_rejected`, a push of `MAX_ITEMS`); the
     appends without a fixed bound are named in the text of pull request #2770. One transaction, so no other row comes
     between them; its commit is the test's own and writes all `APPENDED` rows at once, as no call of the hub does. The
-    hub's own statements in it (`append_audits`, `write_checkpoint`) still fail the test over 100 ms."""
+    hub's own statements in it (`append_audits`, `write_checkpoint`) still fail the test over the maximum."""
     rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
     with watch.hub.pool.connection() as connection:
         with connection.transaction():
@@ -146,7 +147,7 @@ def stand_ins(watch: Watch) -> int:
 
 
 @pytest.mark.timing
-def test_the_verification_answers_within_100_ms_at_production_length(
+def test_the_verification_answers_within_the_maximum_at_production_length(
     watch: Watch, migrated_db: HubDatabase, stand_ins: int
 ) -> None:
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call

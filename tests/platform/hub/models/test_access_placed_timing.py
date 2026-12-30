@@ -1,5 +1,6 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the placements a model-access decision counts are
-counted by the database within 100 ms, every single statement, at a volume like production's and at 100,000 sessions.
+counted by the database within the maximum, every single statement, at a volume like production's and at 100,000
+sessions.
 
 The decision read the order of every session ever placed on its candidates (`OLD_PLACED` of
 `tests/platform/hub/models/test_access_placed.py`) and counted them in Python: an ended session's order stays in
@@ -41,7 +42,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
@@ -53,8 +54,8 @@ from tests.platform.hub.models.test_access_placed import OLD_PLACED, new_answers
 from tests.platform.hub.models.test_program_limits_timing import LIVE_INDEXES, clone
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 TRIES = 20
 PASS = 94
 """Runs of the read in one pass of the job `models.access_review`, as production reported."""
@@ -356,7 +357,7 @@ def test_the_placements_of_a_decision_are_counted_by_index_one_row_per_subscript
 
 
 @pytest.mark.timing
-def test_the_placements_of_a_decision_are_counted_within_100_ms(
+def test_the_placements_of_a_decision_are_counted_within_the_maximum(
     keys: Keys, estate: tuple[str, list[str], datetime, str]
 ) -> None:
     session, records, now, name = estate

@@ -23,7 +23,7 @@ the test asserts that each of them ran.
 
 Measured: the device state of the device at the hub (`HubTime`, ADR-1191 section 2: the first request cold, then
 `TRIES` more) and every statement of those requests by the hub's own timing (`agent_hub.http.timing.TIMINGS`, per
-statement shape of the route: this scene's runs and runs over 100 ms; the slowest is the process's, so a figure per
+statement shape of the route: this scene's runs and runs over the maximum; the slowest is the process's, so a figure per
 scene comes from a run of that scene alone).
 
 On top of that as well (`_pulls`, contracts/changes/PULL-REPOS.md): every listed task holds `PULLS_PER_TASK` open core
@@ -38,8 +38,8 @@ overflowed sessions and every main session of each task without a start of the r
 66,000 rows of `hub.session` per request in each of the two reads. The partial index
 `session_overflowed` and `prompts.routing_of`, which reads no main session of a task without a prompt since its start,
 read none of them. The statement budget of the test run
-(`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
-The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
+(`tests/platform/hub/statement_budget.py`) fails the test on any statement over the maximum as well. Printed: every
+figure. The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
 skipped.
 
 The hub of this test has the pools of the served hub (`hub_pool`, `open_served_pool`), and before the first request it
@@ -66,7 +66,7 @@ from agent_hub.agents import acceptance
 from agent_hub.automerge.rules import policy
 from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -74,8 +74,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, V7, HubTime, _copied, _estate
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 ROUTE = "/v1/device/state"
 TRIES = 20
 OWN_VMS = 40
@@ -352,7 +352,7 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
 
 
 def _route_statements() -> dict[str, tuple[int, int, float]]:
-    """Per statement shape of the route: how many ran, how many of them over 100 ms and the slowest of the process,
+    """Per statement shape of the route: how many ran, how many of them over the maximum and the slowest of the process,
     from the hub's own timing."""
     found: dict[str, tuple[int, int, float]] = {}
     for item in timing.TIMINGS.snapshot().statements:
@@ -364,7 +364,7 @@ def _route_statements() -> dict[str, tuple[int, int, float]]:
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 @pytest.mark.parametrize("scene", ["original", "device_600", "restarts"])
-def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_100_ms(  # noqa: PLR0917
+def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_the_maximum(  # noqa: PLR0917
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,
@@ -407,8 +407,8 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     assert len(response.json()["agent_profiles"]["sessions"]) == listed
     offers = _offers(sessions)
     named = [item for item in sessions if "pull_repos" in item]
-    # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
-    # the process's, so the bound is judged on the runs over 100 ms of this scene)
+    # this scene's runs and runs over the maximum of each statement (the hub keeps its figures per process; the slowest
+    # is the process's, so the bound is judged on the runs over the maximum of this scene)
     statements = {
         shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
         for shape, (count, over, largest) in _route_statements().items()
@@ -417,7 +417,8 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         f"{scene}: {listed} sessions listed for the measured device, {restarts} ended main sessions added",
         f"{scene} the start: {prepared}",
         f"{scene} device state at the hub: slowest {max(hub_time.seconds) * 1000:.1f} ms,"
-        f" cold {hub_time.seconds[0] * 1000:.1f} ms, {sum(value > BOUND for value in hub_time.seconds)} over 100 ms,"
+        f" cold {hub_time.seconds[0] * 1000:.1f} ms,"
+        f" {sum(value > BOUND for value in hub_time.seconds)} over the maximum,"
         f" every request ms {[round(value * 1000, 1) for value in hub_time.seconds]}",
         f"{scene} statements of the route: {sum(count for count, _, _ in statements.values())} runs in"
         f" {1 + TRIES} requests",
@@ -425,7 +426,7 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         f"{scene} pull_repos: {pulls} open core pull requests of the listed tasks, {len(named)} sessions named them",
     ]
     lines.extend(
-        f"{scene} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
+        f"{scene} statement: {count} runs, {over} over the maximum, slowest in the process {largest * 1000:.1f} ms:"
         f" {shape[:160]}"
         for shape, (count, over, largest) in sorted(statements.items(), key=lambda item: (-item[1][1], -item[1][2]))
         if count

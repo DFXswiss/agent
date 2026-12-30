@@ -11,9 +11,9 @@ Measured at the hub as ADR-1191 section 2 says (`Timer` around the app's whole A
 calls each, after one warm call: `GET /v1/platform/fleet` and `GET /v1/monitoring/runner-hours` of every range. The
 fleet's answer is built outside the request (`agent_hub.platform.fleet_store`): its build is timed whole, with
 `fleet.KIND_SQL` and for the record with it replaced by the CI rule alone (the build from before the change), and each
-of its statements is held to 100 ms by the statement budget. The statements of one rollup pass that read
+of its statements is held to the maximum by the statement budget. The statements of one rollup pass that read
 `hub.test_vm` (the hours it recomputes, `NAMED_VMS` and `_HOUR_KIND`) are timed one by one through
-`psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and held to 100 ms; the tables are vacuumed and
+`psycopg.Connection.execute`. Every figure is printed (`pytest -s`) and held to the maximum; the tables are vacuumed and
 analyzed first (`tests.platform.hub.quiet`)."""
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.monitoring import capacity, rollup
 from agent_hub.monitoring.rollup import hour_start
 from agent_hub.platform import fleet, routes
@@ -45,7 +46,7 @@ each sampled every 15 s over the 15 minutes of the work VM grace."""
 OTHER_TEST_VMS, OTHER_CI_VMS = 200_000, 200_000
 PEOPLE, DAYS = 20, 91
 CALLS = 20
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single request and statement."""
 SLOWER_SECONDS = 0.010
 """How much slower the median build of the fleet's answer may be with the change than with the build from before it:
@@ -173,7 +174,7 @@ def _build_times(watch: Watch) -> tuple[float, float]:
 def _builds(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[float, float]]:
     """The key probes of `hub.test_vm` run in the build outside the request, each statement held to the bound by the
     statement budget: the whole build with the change, and for the record the build from before it, never held to
-    100 ms as a whole (`fleet.KIND_SQL` stays replaced until the caller's `monkeypatch.undo`)."""
+    the maximum as a whole (`fleet.KIND_SQL` stays replaced until the caller's `monkeypatch.undo`)."""
     found = {"build of the fleet's answer": _build_times(watch)}
     monkeypatch.setattr(fleet, "KIND_SQL", "(CASE WHEN {ci} THEN 'ci' ELSE 'work' END)")
     found["build of the fleet's answer (before ADR-1836, for the record)"] = _build_times(watch)

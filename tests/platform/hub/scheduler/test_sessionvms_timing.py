@@ -7,8 +7,8 @@ of the workgroup with a fresh sample, `WORKING` working sessions with theirs, `S
 on its way to the VM, and on every second device a child that waits for a new VM. All of it belongs to one workgroup -
 more than any workgroup of production has, so the read of one workgroup's VMs is held to the bound at its worst.
 
-`TRIES` calls each, every one held to 100 ms (`BOUND`): the VMs of the workgroup (`sessionvms.read`), the VM a session
-joins on one device (`sessionvms.join`), the candidates (`load.candidates`), the bookings of the children
+`TRIES` calls each, every one held to the maximum (`BOUND`): the VMs of the workgroup (`sessionvms.read`), the VM a
+session joins on one device (`sessionvms.join`), the candidates (`load.candidates`), the bookings of the children
 (`placement.booked_many`), the reservations (`diskroom.reservations`), the whole placement (`load.decide`), and at the
 hub `POST /v1/tasks`, which places the new session."""
 
@@ -22,6 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.agents.combinations import CLAUDE_CODE
+from agent_hub.http import maximum
 from agent_hub.operations import placement
 from agent_hub.scheduler import diskroom, load, sessionvms
 from agent_hub.scheduler.core import Placement
@@ -43,8 +44,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
 )
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 WORKING, SUSPENDED = 12, 40
 _VMS = """
 INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at, state_at)
@@ -115,7 +116,7 @@ def _calls(desk: Desk, connection: Any) -> dict[str, Callable[[], object]]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
-def test_the_running_vms_are_read_within_100_ms_at_production_volume(
+def test_the_running_vms_are_read_within_the_maximum_at_production_volume(
     world: World, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))

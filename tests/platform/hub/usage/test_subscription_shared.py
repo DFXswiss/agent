@@ -443,7 +443,7 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     meter: Meter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The list reads the readings, the caller's use per window and the caller's tasks of every shared subscription
-    at once (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them): no read per
+    at once (owner rule 2026-12-12: the page loads within the maximum, also with hundreds of them): no read per
     subscription, and every row keeps its own figures."""
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(reader)

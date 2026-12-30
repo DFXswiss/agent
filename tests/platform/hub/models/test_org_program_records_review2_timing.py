@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 2 and 6): the requests of a review 2 over an organization's 201
-records of the second program answer within 100 ms for every single call - `subagent.request` of the reviewer, the
+records of the second program answer within the maximum for every single call - `subagent.request` of the reviewer, the
 device state of the reviewer's device, the model picker and "My subscriptions" of a member - on the organization's
 records and the volume of `test_org_program_records_timing` (its fixture `free`). Split from that file so each file
 fits a run of its own. Every statement the hub runs
@@ -37,7 +37,7 @@ __all__ = ["bound", "estate", "free"]
 pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("estate")]
 
 
-def test_the_requests_of_a_review_2_over_201_program_records_answer_within_100_ms(
+def test_the_requests_of_a_review_2_over_201_program_records_answer_within_the_maximum(
     keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`subagent.request` of the reviewer - on the one free record, and falling back once that is used up as well -, the

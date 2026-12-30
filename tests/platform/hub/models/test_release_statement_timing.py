@@ -1,5 +1,5 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the one release statement of the shared subscriptions
-(`shared.RELEASED`, ADR-788) answers within 100 ms for every single call at 1,000 released records of each agent
+(`shared.RELEASED`, ADR-788) answers within the maximum for every single call at 1,000 released records of each agent
 program - five organizations with 200 records of each, the most one owner holds of one (`MAX_SUBSCRIPTIONS`), asked
 for the first program as a decision asks and for both as a list does (ADR-1882) -, among `NOISE` other
 organizations with three members each and as many private ones in the membership table, asked for `ASKED` organizations
@@ -31,6 +31,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.http import maximum
 from agent_hub.subscriptions import shared, store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -39,8 +40,8 @@ from tests.platform.hub.models.test_access import T0, _further
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 FIRST, SECOND = shared.KINDS
 TRIES = 20
 ORGS = 5
@@ -203,7 +204,7 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> tuple[dict[int, list[str]], 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_release_statement_answers_within_100_ms_at_a_thousand_records(
+def test_the_release_statement_answers_within_the_maximum_at_a_thousand_records(
     keys: Keys,
     migrated_db: HubDatabase,
     estate: tuple[dict[int, list[str]], dict[int, dict[str, Any]]],

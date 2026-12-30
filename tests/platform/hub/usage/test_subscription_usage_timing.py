@@ -1,6 +1,6 @@
 """U-HUB-usage (timing, rule E-87, ADR-1191): `GET /v1/me/subscriptions/usage` reads the use of its subscriptions in
 one statement per `usage.USES_AT_ONCE` of them instead of about six per subscription, and answers every request within
-100 ms.
+the maximum.
 
 Two shapes, each measured at the hub (`AtHub`) for every subscription, for one with its sessions and for the sessions
 of one task on every subscription (ADR-103 section 8):
@@ -11,7 +11,7 @@ of one task on every subscription (ADR-103 section 8):
   people each.
 
 A chosen span is ordered and fetched (SUB-USAGE-ORDER, ADR-103 section 9): 30 days of that use, read from the
-five-minute rows alone, as a span from before the sums per hour. Its figures take longer than 100 ms to make; every
+five-minute rows alone, as a span from before the sums per hour. Its figures take longer than the maximum to make; every
 request - the one that leaves the order, those that find it in work and the one that fetches the answer - and every
 statement of the work stay within them. So do those of a client that names no order and repeats its request (an agent
 tool from before SUB-USAGE-ORDER).
@@ -215,7 +215,7 @@ def _ordered_times(at_hub: AtHub, meter: Meter, query: str, *, named: bool = Tru
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_100_ms(
+def test_a_long_span_is_ordered_and_every_request_and_statement_stays_within_the_maximum(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     records, rows = seed_days(meter, migrated_db, LONG_DAYS)
@@ -401,7 +401,7 @@ def test_the_use_of_many_subscriptions_is_read_in_fewer_statements_than_subscrip
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.parametrize("shape", ["week", "many"])
-def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_100_ms(
+def test_the_use_of_many_subscriptions_is_read_in_a_few_statements_and_answered_within_the_maximum(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     slowest = _reads(meter, migrated_db, monkeypatch, shape)

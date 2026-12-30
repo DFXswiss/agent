@@ -1,5 +1,5 @@
-"""U-HUB-prflow ci_status (timing, ADR-1191): every statement of the job `prflow.ci_status` stays within 100 ms on each
-single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+"""U-HUB-prflow ci_status (timing, ADR-1191): every statement of the job `prflow.ci_status` stays within the maximum on
+each single call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
 an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
@@ -37,13 +37,14 @@ import pytest
 from agent_hub.coordinator import machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import maximum
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import checkrun, cistatus, store
 from agent_hub.prflow.plan import LIMITED_TRIES
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-BOUND = 0.100
+BOUND = maximum.DEFAULT_SECONDS
 CALLS = 20
 PULLS = 3_000
 CLOSED = 30_000
@@ -414,7 +415,7 @@ def test_the_reads_of_the_job_answer_rightly_and_the_feed_and_the_heads_left_beh
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_job_stays_within_100_ms(
+def test_every_statement_of_the_job_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

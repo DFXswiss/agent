@@ -6,8 +6,8 @@ A writer transaction holds the audit lock for `HOLD_SECONDS`, lets go for a mome
 Every read is the first read of its read-log key (the read log's window is shorter than the time between two reads),
 so each one stores its first row before its answer leaves - the case that waited in production. `CALLS` reads of the
 counts go through the hub app (signature, rights, read log, statement, encoding) at the volume of
-`test_pull_overview_timing.py`; every single request is measured and must answer within 100 ms, and every read's row
-is in the chain once the lock is free.
+`test_pull_overview_timing.py`; every single request is measured and must answer within the maximum, and every read's
+row is in the chain once the lock is free.
 
 The test of every run (ADR-3753) judges no time: one writer holds the lock from before the first read until after the
 last, so a read that waited for it would get no answer, and each read's row waits and then reaches the chain with one
@@ -24,7 +24,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -34,7 +34,7 @@ from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
 CALLS = 100
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.of_seconds("GET /v1/orgs/{org}/pulls/open-counts")
 CHAINED = "SELECT count(*) FROM hub.audit WHERE action = 'read.org.pull_open_counts'"
 """The reads of the counts whose first row is in the chain."""
 WAITED = "SELECT count(*) FROM hub.audit_read_wait WHERE action = 'read.org.pull_open_counts'"
@@ -123,7 +123,7 @@ def test_the_counts_are_answered_while_a_writer_holds_the_audit_lock_and_their_r
 
 
 @pytest.mark.timing
-def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
+def test_the_counts_answer_within_the_maximum_while_writers_hold_the_audit_lock(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)
@@ -156,8 +156,8 @@ def test_the_counts_answer_within_100_ms_while_writers_hold_the_audit_lock(
     slowest = max(durations) * 1000
     over = sum(value > BOUND_SECONDS for value in durations)
     figures = f"open-counts under the audit lock: median {p50:.1f} ms, p95 {p95:.1f} ms, slowest {slowest:.1f} ms"
-    print(f"{figures}, {over} of {CALLS} over 100 ms")
-    job_summary(f"`routes/test_open_counts_audit_lock_timing.py`: {figures}, {over} of {CALLS} over 100 ms")
+    print(f"{figures}, {over} of {CALLS} over the maximum")
+    job_summary(f"`routes/test_open_counts_audit_lock_timing.py`: {figures}, {over} of {CALLS} over the maximum")
     # the lock is free: every read's first row reaches the chain (a waiting one with the sweep), and it verifies
     desk.hub.flush_read_log()
     with owner.cursor() as cursor:

@@ -17,7 +17,7 @@ last `seq` with two new deliveries (`steady`, what nearly every read after a hin
 develop's five statements (`develop_feed`, their text as on develop at a01838b1) and the one statement; printed per path
 the statements per request by shape, the route's statement time per request (the time its transaction holds the device
 lane's connection) and max / p99 / median per request. Asserted: the same answers, the route's own statements five
-before (four at the start) and one now (`feed_shape`), and the bound of 100 ms for every request of the one statement
+before (four at the start) and one now (`feed_shape`), and the maximum for every request of the one statement
 and every statement under the route. It is marked `timing` (ADR-3753).
 
 `test_the_feed_answers_in_one_statement` of `test_github_feed_writer.py` asserts the same answers and the same

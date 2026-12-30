@@ -1,5 +1,5 @@
 """U-HUB-tasks (ADR-1191, contracts/changes/org-tasks-list.md): every request of `GET /v1/orgs/{org}/tasks` answers
-within 100 ms in the hub's process, on a real PostgreSQL (the test marked `timing`), and the list of one task state
+within the maximum in the hub's process, on a real PostgreSQL (the test marked `timing`), and the list of one task state
 reads its attention records from their index alone (the test of every run, on `PLAN_TASKS` tasks, judging no time).
 
 Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks of the measured organization in
@@ -11,8 +11,8 @@ thousands. A third person reads the same `READABLE` workgroups and owns only `FE
 
 Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first page of 10 and
 of 200 tasks per filter, and of the second where the filter leaves one - of 10 tasks always for the reader of many
-workgroups -, every single one below 100 ms, and so is every other request since the timer is in place, the first one
-and the `WARM` ones too; the suite's statement guard holds every statement to the same bound. Two
+workgroups -, every single one below the maximum, and so is every other request since the timer is in place, the first
+one and the `WARM` ones too; the suite's statement guard holds every statement to the same bound. Two
 kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
 slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
@@ -285,7 +285,7 @@ def test_the_list_of_one_task_state_reads_the_attention_records_from_their_index
 
 
 @pytest.mark.timing
-def test_every_page_of_the_organization_s_list_answers_within_100_ms(
+def test_every_page_of_the_organization_s_list_answers_within_the_maximum(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     for kind in limits.PER_MINUTE:

@@ -1,5 +1,5 @@
-"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6): the routes this change touches answer within 100 ms each
-at a volume like production's - `GET /v1/me/subscriptions/summary` (without a course, and with the page's course of
+"""U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6): the routes this change touches answer within the maximum
+each at a volume like production's - `GET /v1/me/subscriptions/summary` (without a course, and with the page's course of
 24 hours in its variant) and `GET /v1/me/attention/summary` (the tile "Needs a decision"), both of which read the
 caller's own subscription login of the second agent program while `multi_agent` is on
 (`agent_hub.subscriptions.summary.program_rows`) - and so do that read's own statements (`store.family_records`, one
@@ -200,7 +200,7 @@ def estate(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("estate")
-def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
+def test_the_summary_with_the_second_programs_subscription_answers_within_the_maximum_at_production_volume(
     keys: Keys,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

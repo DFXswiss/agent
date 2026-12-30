@@ -2,9 +2,9 @@
 organization owns reads the readers of the organization's own key from its verified log (`agent_hub.subscriptions.
 verdict`), once per read. With `COUNT` such subscriptions released for the organization's sessions, "My subscriptions"
 of a member (`GET /v1/me/subscriptions/summary`, which judges each of them) and the decision of a session's access
-(`agent_hub.models.access.decide`, which ranks them) stay within 100 ms for every single call, the first one included
-(`_slowest`: the test client's contract checks run after the timer stops), and so does every database statement of
-them (`agent_hub.http.timing`, fresh figures for the measured calls). The volume is above the 77 subscriptions DFX's
+(`agent_hub.models.access.decide`, which ranks them) stay within the maximum for every single call, the first one
+included (`_slowest`: the test client's contract checks run after the timer stops), and so does every database statement
+of them (`agent_hub.http.timing`, fresh figures for the measured calls). The volume is above the 77 subscriptions DFX's
 organization owns since 2026-12-21; no production row was read."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ SUMMARY = "/v1/me/subscriptions/summary"
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_summary_and_the_decision_over_an_organizations_subscriptions_answer_within_100_ms(
+def test_the_summary_and_the_decision_over_an_organizations_subscriptions_answer_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene = keys.bill.scene

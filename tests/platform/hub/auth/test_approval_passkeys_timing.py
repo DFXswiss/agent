@@ -1,6 +1,6 @@
 """U-HUB-passkeys (approval, timing, ADR-1191, ADR-849 section 5): every call this pull request adds or changes answers
-within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys and
-100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
+within the maximum in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys
+and 100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
 passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 160
 active sign-in passkeys of the measured user: the largest page of 100 with the oldest key named by `first`, and the page
 after it, which reads both kinds (ADR-849 section 5 as amended on 2026-12-26). Each of the two reads and checks its own
@@ -17,10 +17,10 @@ Each call is measured as ADR-1191 section 2 says, by a timer around the hub app'
 `tests/platform/hub/autofix/test_autofix_timing.py`): from the hand-over of the request to the app to the hand-over of
 the answer's last byte, so the signature and rights check, the worker thread, the read log and audit, every statement
 and the encoding are inside; the test client's own work is not. The bound is the rule's own (ADR-1191 section 1): every
-one of the `CALLS` measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are
-printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage of the
-seeding (`gc.collect`), the same timer for every call. The figures leave those first calls out, the bound does not:
-every request since the timer is in place stays below it (`Timer.over`), also what a call needs beforehand.
+one of the `CALLS` measured calls of each route, its slowest, stays below the maximum. The 99th percentile and the
+median are printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage
+of the seeding (`gc.collect`), the same timer for every call. The figures leave those first calls out, the bound does
+not: every request since the timer is in place stays below it (`Timer.over`), also what a call needs beforehand.
 
 What a call needs beforehand - the fresh proof of a sign-in passkey (`POST /v1/me/recovery/begin` and its assertion),
 the begin of a registration and the authenticator's `create`, or an approval passkey to retire - is made before each
@@ -46,7 +46,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.auth import approval_passkeys, recovery
 from agent_hub.crypto.recovery import recovery_id, sign_proof
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
 from tests.platform.hub.conftest import HubDatabase, SignedClient
@@ -54,7 +54,7 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single call."""
 OTHERS = 100_000
 ACTIVE = 19
@@ -343,7 +343,7 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 
 
 @pytest.mark.timing
-def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
+def test_every_route_of_the_approval_passkeys_stays_below_the_maximum(
     browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     bench, scene = prepare(browser, owner, monkeypatch, migrated_db)

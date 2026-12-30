@@ -380,9 +380,9 @@ def _nodes(connection: Any, statement: str, params: dict[str, Any]) -> list[dict
 
 
 def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """ADR-1191 (100 ms per statement), ADR-3046: the rows of the steps come from the packed row of the span's length by
-    the primary key, at most one per owner and subscription, the newest samples' figures by the primary key, at most one
-    row per owner; no statement of the course names a table of samples."""
+    """ADR-1191 (the maximum per statement), ADR-3046: the rows of the steps come from the packed row of the span's
+    length by the primary key, at most one per owner and subscription, the newest samples' figures by the primary key,
+    at most one row per owner; no statement of the course names a table of samples."""
     scene = _Scene(keys, 17)
     scene.first()
     filled(keys.hub)

@@ -101,7 +101,8 @@ def test_the_job_of_a_switched_off_hub_ends_the_running_work_vms_in_short_steps_
     world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One pass ends all `RUNNING` and `UNSTARTED` placements in steps of `jobs.STEP` and gives the grants of the
-    unstarted ones back; every step with its `COMMIT` and every statement stays within 100 ms (module docstring)."""
+    unstarted ones back; every step with its `COMMIT` and every statement stays within the maximum (module
+    docstring)."""
     desk = Desk(org_device_scene(world))
     hub = desk.hub
     _seeded(desk, migrated_db)

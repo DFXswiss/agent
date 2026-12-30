@@ -1,5 +1,6 @@
 """Support of the timing tests of ADR-1191 section 6 for ADR-1316 P5 (`agent_hub.automerge.reads`): the hub calls
-whose work the reasons without facts change answer every single request within 100 ms at a volume like production's.
+whose work the reasons without facts change answer every single request within the maximum at a volume like
+production's.
 
 - `POST /v1/device/pr-watch`: the report's prefetch reads `reads.rows` for its candidates (one statement for every
   link, over each link's newest involvement row with a core pull request's task link, the repository and the pull
@@ -21,8 +22,8 @@ the mark of such a build (`review_columns.mark`).
 
 Each call is measured by the timer around the hub app's whole ASGI stack of
 `tests/platform/hub/autofix/test_autofix_timing.py` (ADR-1191 section 2): `WARM` calls of each route first, a full
-collection of the seeding's garbage, then `CALLS` calls, every one below 100 ms (ADR-1191 section 1). The maximum, the
-99th percentile and the median are printed for the pull request's figures; the same measurement on the base (without
+collection of the seeding's garbage, then `CALLS` calls, every one below the maximum (ADR-1191 section 1). The maximum,
+the 99th percentile and the median are printed for the pull request's figures; the same measurement on the base (without
 the assertion of the reason, which is `unread` there and reads and writes no detail) gave the figures before. Marked
 `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`").
 
@@ -44,7 +45,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import review_columns
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import limits
+from agent_hub.http import limits, maximum
 from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, figures
 from tests.platform.hub.automerge.support import LINK_ONLY, by_admin
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
@@ -58,7 +59,7 @@ from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
-BOUND_SECONDS = 0.100
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1, for every single call."""
 REPO, NUMBER = "dfxswiss/repo-25", 501
 """The measured link's pull request, one of the seed's."""

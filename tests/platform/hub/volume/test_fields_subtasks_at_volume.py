@@ -1,8 +1,8 @@
 """U-HUB-fields-subtasks-volume (ADR-1191, rule E-87; inventory V39): `PUT /v1/tasks/{task}/fields` on a parent whose
-sub-tasks follow it answers within 100 ms, and so does every statement behind it, at every number of sub-tasks up to
-the most a parent holds (`agent_hub.workitems.task_fields.CHILDREN_MAX`); a move to another topic leaves the sub-tasks
-to the job `workitems.follow` (owner decision of 2026-12-22), whose state `GET /v1/tasks/{task}/follow` reads and whose
-steps hold no lock a request waits for beyond the bound.
+sub-tasks follow it answers within the maximum, and so does every statement behind it, at every number of sub-tasks up
+to the most a parent holds (`agent_hub.workitems.task_fields.CHILDREN_MAX`); a move to another topic leaves the
+sub-tasks to the job `workitems.follow` (owner decision of 2026-12-22), whose state `GET /v1/tasks/{task}/follow` reads
+and whose steps hold no lock a request waits for beyond the bound.
 
 **The scene.** One topic `A` with `TASKS` tasks (copies of a captured task, grown in SQL; the triggers number and rank
 each), a second topic `B`, keys started in both (a move ends the keys of the old topic and gives keys of the new one,
@@ -17,10 +17,10 @@ a time, signed as in production by the scene's writer.
 
 **The measure** is the hub's own (`agent_hub.http.timing`, ADR-1191 section 2): before each request the test gives the
 process fresh figures, after it reads the route's request and every statement the request owned (also after its
-answer). Every single request and statement is measured, and every one over 100 ms is reported at the end of the output
-and in the JSON report - no percentile, no retry. No time over the bound fails the test (ADR-3753, `overrun.py`): the
-measurement of the response times judges the rule of 100 ms; a failure of the hub's measurement (`Timings.failures`)
-fails it.
+answer). Every single request and statement is measured, and every one over the maximum is reported at the end of the
+output and in the JSON report - no percentile, no retry. No time over the bound fails the test (ADR-3753, `overrun.py`):
+the measurement of the response times judges the rule of the maximum response times; a failure of the hub's measurement
+(`Timings.failures`) fails it.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, for each count of `COUNTS`:
 
@@ -69,7 +69,7 @@ from agent_hub.app import create_app
 from agent_hub.cli import HubServer
 from agent_hub.config import load_config
 from agent_hub.db.pool import open_pool, transaction
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import LIVE
 from agent_hub.stream.service import service_of
@@ -97,7 +97,7 @@ FIRST = 3
 COUNTS = tuple(int(count) for count in os.environ.get("AGENT_HUB_V39_COUNTS", f"1,49,99,{CHILDREN_MAX}").split(","))
 """The numbers of sub-tasks of the measured stories; the default ends with the most a parent holds."""
 ROUTE = "/v1/tasks/{task}/fields"
-BOUND = timing.BUDGET_SECONDS
+BOUND = maximum.DEFAULT_SECONDS
 SESSION_REQUESTS = 10_000_000
 """The rate limit of a browser session key in this test: the hub's clock of the tests stands still, so its token bucket
 never refills (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
@@ -160,10 +160,11 @@ class Cell:
         return (
             f"{self.name} with {self.count} sub-tasks ({self.status}): first {first} ms; warm median"
             f" {statistics.median(warm) * 1000:.1f}, p99 {p99 * 1000:.1f}, slowest {max(warm) * 1000:.1f} ms"
-            f"; {self.requests_over} of {len(self.first) + len(self.warm)} requests over 100 ms; statements per request"
+            f"; {self.requests_over} of {len(self.first) + len(self.warm)} requests over the maximum;"
+            " statements per request"
             f" {statistics.median(self.statements):.0f} (median), {statistics.median(self.statement_ms):.1f} ms;"
             f" longest statement {self.longest_statement * 1000:.1f} ms ({self.longest_shape}), {self.statements_over}"
-            " over 100 ms"
+            " over the maximum"
         )
 
     def document(self) -> dict[str, Any]:
@@ -187,7 +188,7 @@ class Cell:
 
     @property
     def over(self) -> bool:
-        """A request or statement over 100 ms: reported, never a failure (ADR-3753, `judge`)."""
+        """A request or statement over the maximum: reported, never a failure (ADR-3753, `judge`)."""
         return bool(self.requests_over or self.statements_over)
 
     @property
@@ -197,12 +198,12 @@ class Cell:
 
 
 def judge(cells: Iterable[Cell], over: Iterable[str] = ()) -> None:
-    """Report every cell with a request or statement over 100 ms, and the further lines `over`, at the end of the
+    """Report every cell with a request or statement over the maximum, and the further lines `over`, at the end of the
     output (`overrun.report`), and fail only when the hub's measurement failed in a cell (`Timings.failures`): no time
     over a bound fails a test (ADR-3753)."""
     found = list(cells)
     overrun.report(
-        "requests, job steps or statements over 100 ms", [*(cell.line() for cell in found if cell.over), *over]
+        "requests, job steps or statements over the maximum", [*(cell.line() for cell in found if cell.over), *over]
     )
     failed = [f"{cell.line()}; {cell.failures} failures" for cell in found if cell.broken]
     assert not failed, "the hub's measurement failed (Timings.failures):\n" + "\n".join(failed)
@@ -395,9 +396,9 @@ class Steps:
         return (
             f"job steps with {self.count} sub-tasks: {len(ordered)} steps, median"
             f" {statistics.median(ordered) * 1000:.1f}, p99 {p99 * 1000:.1f}, slowest {max(ordered) * 1000:.1f} ms;"
-            f" {sum(1 for s in ordered if s > BOUND)} over 100 ms; statements per step"
+            f" {sum(1 for s in ordered if s > BOUND)} over the maximum; statements per step"
             f" {statistics.median(self.statements):.0f} (median); longest statement"
-            f" {self.longest_statement * 1000:.1f} ms, {self.statements_over} over 100 ms"
+            f" {self.longest_statement * 1000:.1f} ms, {self.statements_over} over the maximum"
         )
 
     def document(self) -> dict[str, Any]:
@@ -418,7 +419,7 @@ class Steps:
 
     @property
     def over(self) -> bool:
-        """A step or statement over 100 ms, also a step whose statements all stayed within it: reported, never a
+        """A step or statement over the maximum, also a step whose statements all stayed within it: reported, never a
         failure (ADR-3753, `judge`)."""
         return bool(self.statements_over or any(s > BOUND for s in self.seconds))
 
@@ -502,7 +503,7 @@ def run_cells(
     return found, steps
 
 
-def test_a_parent_with_its_sub_tasks_answers_within_100_ms(
+def test_a_parent_with_its_sub_tasks_answers_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert max(COUNTS) <= CHILDREN_MAX

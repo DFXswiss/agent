@@ -1,4 +1,4 @@
-"""Check H3g of `POST /v1/device/operations` and the reads of a local CI record answer within 100 ms (the
+"""Check H3g of `POST /v1/device/operations` and the reads of a local CI record answer within the maximum (the
 owner's rule for every Agent API endpoint, ADR-1191; docs/platform/pull-request-records.md, "The local CI record").
 
 The registration of a `github.comment` with `local_ci_record` adds the statements of check H3g
@@ -106,7 +106,7 @@ def _measured_round(ops: Ops, session: str, round_: int, *, deciding: bool) -> d
 
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [IN_ADDITION, DECIDING], ids=["records-in-addition", "records-decide"])
-def test_every_registration_of_a_local_ci_record_stays_below_100_ms(
+def test_every_registration_of_a_local_ci_record_stays_below_the_maximum(
     ops: Ops,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

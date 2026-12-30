@@ -1,7 +1,7 @@
 """ADR-1191 section 6 for ADR-1316 P5 (`agent_hub.automerge.reads`): `GET /v1/device/pr-watch` and a person's setting
-`PUT .../auto-merge` answer every single request within 100 ms at a volume like production's. The volume, the measured
-link and the measurement are those of `tests/platform/hub/automerge/reasons_timing.py` (its module docstring); each
-route is measured on its own seed. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests
+`PUT .../auto-merge` answer every single request within the maximum at a volume like production's. The volume, the
+measured link and the measurement are those of `tests/platform/hub/automerge/reasons_timing.py` (its module docstring);
+each route is measured on its own seed. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests
 marked `timing`")."""
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", WATCH)
-def test_the_watch_read_and_the_setting_stay_below_100_ms(
+def test_the_watch_read_and_the_setting_stay_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

@@ -1,7 +1,7 @@
 """U-HUB-billing (short lists and pages, 12-billing.md section 6, contracts/changes/LISTS-BILLING.md):
 `GET /v1/orgs/{org}/billing` with `limit` answers at most that many rows of every list beside the totals of the whole
 lists, with `part` one page of one list. The figures, orders and rights are those of the whole answer, and every
-request of the timing test stays within 100 ms at its volume (ADR-1191)."""
+request of the timing test stays within the maximum at its volume (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import psycopg
 import pytest
 
 from agent_hub.billing import credit, listing
+from agent_hub.http import maximum
 from agent_hub.usage.budget import utc_day
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill, price_list
@@ -24,7 +25,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
 ZERO = str(UUID(int=0))
-BOUND_MS = 100.0
+BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/billing")
 WGS, PEOPLE, ENTRIES = 100, 300, 12_000
 
 
