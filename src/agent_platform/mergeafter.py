@@ -91,7 +91,8 @@ def line(value: dict[str, Any] | None) -> str | None:
 def task_line(value: dict[str, Any]) -> str:
     """What the task's setting says of its pull requests."""
     if value["merge_after"] == "review1":
-        return f"Merge after Review 1: every pull request of the task, released {_by(value)}; Review 2 follows the merge"
+        by = _by(value)
+        return f"Merge after Review 1: every pull request of the task, released {by}; Review 2 follows the merge"
     return "Not released: each pull request follows its own release, else the organization's setting"
 
 

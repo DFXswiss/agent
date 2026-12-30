@@ -1,5 +1,5 @@
-// Whether one pull request, or every pull request of one task, merges after a clean Review 1 with Review 2 following the
-// merge (ADR-1153, amendment of 2026-12-30): what an admin released, as the hub answers it. Nothing is judged here.
+// Whether one pull request, or every pull request of one task, merges after a clean Review 1 with Review 2 following
+// the merge (ADR-1153, amendment of 2026-12-30): what an admin released, as the hub answers it. Nothing is judged here.
 //
 // - `loadPullRelease` / `savePullRelease`: `GET` / `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`.
 // - `loadTaskRelease` / `saveTaskRelease`: `GET` / `PUT /v1/tasks/{task}/merge-release`.

@@ -1,6 +1,6 @@
 // "Merge after Review 1" of one pull request (`PullMergeAfter`, its page) and of one task (`TaskMergeAfter`, the tab
-// "Details"): whether an admin released it, so that the hub merges after a clean Review 1 and Review 2 follows the merge
-// (ADR-1153, amendment of 2026-12-30; `core/merges/mergeAfter.ts`).
+// "Details"): whether an admin released it, so that the hub merges after a clean Review 1 and Review 2 follows the
+// merge (ADR-1153, amendment of 2026-12-30; `core/merges/mergeAfter.ts`).
 //
 // - One line says what holds now, as the hub answers it, and below it who released it and when. On a pull request the
 //   line also names the release of its task and the organization's setting, which hold where the pull request has no

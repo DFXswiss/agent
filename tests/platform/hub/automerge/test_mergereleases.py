@@ -189,7 +189,9 @@ def test_only_an_admin_releases_and_a_session_of_a_task_never(checkpoints: Check
     assert error(hosted.put(path, json={"merge_after": "review1"}))[0] == 200
 
 
-@pytest.mark.parametrize("body", [{}, {"merge_after": "both"}, {"merge_after": None}, {"merge_after": "review1", "x": 1}])
+@pytest.mark.parametrize(
+    "body", [{}, {"merge_after": "both"}, {"merge_after": None}, {"merge_after": "review1", "x": 1}]
+)
 def test_a_body_out_of_form_is_refused(checkpoints: Checkpoints, body: dict[str, Any]) -> None:
     """No level asks for both reviews against a rule of `review1`."""
     waiting_for_review_2(checkpoints)
@@ -240,7 +242,8 @@ def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints)
     waiting_for_review_2(checkpoints)
     desk, task = checkpoints.outbox.desk, task_of(checkpoints)
     assert save(checkpoints, task_path(task))[0] == 200
-    desk.execute("DELETE FROM hub.wg_member WHERE wg_id = %s AND principal_id = %s", desk.wg, checkpoints.scene.reader.id)
+    reader = checkpoints.scene.reader.id
+    desk.execute("DELETE FROM hub.wg_member WHERE wg_id = %s AND principal_id = %s", desk.wg, reader)
     shown = read(checkpoints, pull_path(checkpoints))
     assert (shown["level"], shown["task"]["task_id"]) == ("task", None)
     assert shown["task"]["set_by"] == str(checkpoints.scene.admin.id)

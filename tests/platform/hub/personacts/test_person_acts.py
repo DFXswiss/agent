@@ -544,8 +544,8 @@ def test_a_recorded_review_is_no_condition_of_ready(checkpoints: Checkpoints) ->
 def test_ready_asks_for_no_review_2_of_a_released_pull_request(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1153, amendment of 2026-12-30: a missing Review 2 is no condition of a person's Ready while an admin's release
-    stands, as under the organization's setting; a missing Review 1 stays one."""
+    """ADR-1153, amendment of 2026-12-30: a missing Review 2 is no condition of a person's Ready while an admin's
+    release stands, as under the organization's setting; a missing Review 1 stays one."""
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
     acts = Acts(checkpoints)
     acts.set_pull(draft=True)

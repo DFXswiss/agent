@@ -9,9 +9,9 @@ head and follows the merge. It lifts nothing else.
   or `inherit`, the default, which leaves the word to the next level. No level can ask for both reviews against a rule
   of `review1`: to hold a pull request back there is auto-merge `off`, a hold or a draft. So the order decides nothing
   but the reason that is named.
-- **One reader decides.** Every gate reads `mergerules.FACT`, which answers for the three levels together, live with each
-  decision; a release taken back before the merge restores the wait at once. `STANDING` names the release that holds,
-  with its level, its person and its time, for what is shown.
+- **One reader decides.** Every gate reads `mergerules.FACT`, which answers for the three levels together, live with
+  each decision; a release taken back before the merge restores the wait at once. `STANDING` names the release that
+  holds, with its level, its person and its time, for what is shown.
 - **Which task counts**: one that wrote to the pull request by an operation of its own (`mergerules.TASK_RELEASE`). One
   released task of several is enough.
 - **Which pull request takes a release**: an open or closed one of a listed, coordinated core repository, never a

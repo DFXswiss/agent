@@ -81,8 +81,9 @@ PULL = (
     " SELECT tm.driver_state -> 'others' -> (r.full_name || '#' || p.number)) k"
     " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
     " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
-    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
-    " " + mergereleases.STANDING + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
+    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1), "
+    + mergereleases.STANDING
+    + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"

@@ -19,8 +19,9 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   the session first checks that the pull request is still a draft at that head, then requests
   `github.update_pull_request` with `draft` false, and reports Ready or the refusal; the platform's Ready rule takes it
   out of draft only with Review 1 and a clean Review 2 of exactly that head, or Review 1 alone where Review 2 follows
-  the merge (ADR-1153), and no person's draft hold (ADR-1298). The order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
-  instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
+  the merge (ADR-1153), and no person's draft hold (ADR-1298). The order asks for no merge: a merge needs its own
+  authorized order (`pr merge`, or the session's `github.merge` on an instruction that asks for it), and the task's own
+  instructions stay binding. `pr ready` decides nothing and never
   calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
   takes a draft out of draft.
 - **The person's own account** (ADR-3819, `personacts`). What the hub refuses, and every pull request of a repository it
@@ -569,8 +570,8 @@ def ready_remedy(ref: str) -> dict[str, Any]:
         "missing": "ready",
         "steps": [
             {
-                "who": "the pull request's task takes it out of draft once both reviews name its head, or Review 1 alone"
-                " where Review 2 follows the merge (ADR-1905, ADR-1153)",
+                "who": "the pull request's task takes it out of draft once both reviews name its head, or Review 1"
+                " alone where Review 2 follows the merge (ADR-1905, ADR-1153)",
                 "command": f"agent-platform pr ready {ref}",
             }
         ],

@@ -91,7 +91,8 @@ class Repos:
     releasable: dict[str, str | None] = field(default_factory=dict)
     """`owner/name#number` in lower case -> why the hub refuses its release, None for one an admin may release."""
     released: dict[str, Json] = field(default_factory=dict)
-    """The stored release of a pull request (`owner/name#number`) or a task (its ID): `{merge_after, set_by, set_at}`."""
+    """The stored release of a pull request (`owner/name#number`) or a task (its ID), as `{merge_after, set_by,
+    set_at}`."""
 
 
 def repos(hub: HubFake) -> Repos:

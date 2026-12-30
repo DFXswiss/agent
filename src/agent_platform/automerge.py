@@ -291,7 +291,8 @@ def register(tree: Tree) -> None:
         "merge-after",
         _pr_after,
         "whether this pull request merges after a clean Review 1 with Review 2 following the merge, and by whose word:"
-        " shown, released (review1) or taken back (inherit) by an admin of the organization; never into staging or main",
+        " shown, released (review1) or taken back (inherit) by an admin of the organization; never into staging or"
+        " main",
         writes=True,
         example="agent-platform pr merge-after --pr <owner>/<name>#<n> review1",
         words="release freigeben freigabe review 1 merge ohne review 2 warten einzelner pullrequest admin inherit"

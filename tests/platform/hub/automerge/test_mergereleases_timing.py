@@ -1,8 +1,8 @@
 """U-HUB-automerge (timing, ADR-1153, amendment of 2026-12-30; ADR-1191 sections 1 and 2, rule E-87): `GET` and `PUT
 .../merge-release` of a pull request and of a task answer every single call within 100 ms in the hub's process, and
-every database statement of them stays within 100 ms, for a pull request with as many task links as `LINKS` beside 50,000
-releases of other pull requests and tasks; the saves also while another transaction holds the global audit lock again
-and again.
+every database statement of them stays within 100 ms, for a pull request with as many task links as `LINKS` beside
+50,000 releases of other pull requests and tasks; the saves also while another transaction holds the global audit lock
+again and again.
 
 Measured as the routes of the merge rules (`test_mergerules_timing.py`). Every figure is printed before it is checked.
 Synthetic data only."""

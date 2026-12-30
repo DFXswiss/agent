@@ -104,7 +104,8 @@ TASK_RELEASE: LiteralString = (
 )
 """The standing releases of the tasks of the pull request `p`: one range of `core_pull_task_pull`, each task by the
 primary key. A task counts only by a verified link, an operation of its own that wrote to the pull request
-(`owners.WRITES`): a row of a title is a guess, and a task that read, commented or reviewed is not the pull request's."""
+(`owners.WRITES`): a row of a title is a guess, and a task that read, commented or reviewed does not own the pull
+request."""
 RELEASABLE: LiteralString = "(NOT p.release AND lower(p.base) NOT IN ('staging', 'main'))"
 """The pull request `p` may be released, as it is now: never a release pull request, never one into a base of
 `REFUSED_BASES`. Judged with every decision, so one retargeted there since waits for both reviews again."""
