@@ -168,6 +168,8 @@ def _gesture(signature: str) -> bytes:
     `gate.verify_approval`, which parsed the same structure."""
     inner = sshsig.parse_webauthn(sshsig.parse(sshsig.blob_of_armored(signature)).signature)
     return inner.r.to_bytes(32, "big")
+
+
 _KEY = active_key("%(credential)s", "%(user)s")
 """The public key of the caller's active approval key (step 8)."""
 
