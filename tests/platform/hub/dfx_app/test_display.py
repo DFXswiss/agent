@@ -102,7 +102,8 @@ def test_a_check_run_that_names_another_app_anywhere_is_a_check(app: Run, suite:
 def test_a_run_stands_apart_where_nothing_proves_who_posted_it(app: Run | None, suite: Run | None, apart: bool) -> None:
     run = {"name": "test", "app": app, "check_suite": {"id": 5, "app": suite}}
     assert display.apart(run) is apart
-    assert checks.marked(run) == ({checks.APART: True} if apart else {"display": True} if display.is_display(run) else {})
+    other = {checks.DISPLAY: True} if display.is_display(run) else {}
+    assert checks.marked(run) == ({checks.APART: True} if apart else other)
 
 
 @pytest.mark.parametrize(
@@ -129,9 +130,8 @@ def test_a_stored_app_that_contradicts_itself_or_names_no_id_is_unproven(
 def test_a_required_check_is_not_green_by_a_run_that_replaces_another_app_s_failure(doubted: int) -> None:
     """Review 2 of #4535, at a release's inputs: only the newest run of a name counted, whoever posted it."""
     apps = {40: ACTIONS, 41: ACTIONS} | {doubted: {"id": 6080269, "slug": "other-ci"}}
-    runs = [
-        {**run_("check", conclusion, apps[ident]), "id": ident} for ident, conclusion in ((40, "failure"), (41, "success"))
-    ]
+    ended = {40: "failure", 41: "success"}
+    runs = [{**run_("check", conclusion, apps[ident]), "id": ident} for ident, conclusion in ended.items()]
     rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
     read = FakeRead(_answers(rules=rules, runs=runs))
     assert asyncio.run(inputs.release_gate(read, REPO, "main", HEAD, gated=())) == "failure"

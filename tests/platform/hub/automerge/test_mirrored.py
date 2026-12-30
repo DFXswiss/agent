@@ -928,7 +928,7 @@ def test_a_pass_whose_app_contradicts_itself_makes_the_build_ask_github_and_keep
     stored: Desk, monkeypatch: pytest.MonkeyPatch, last_first: bool
 ) -> None:
     """Review 2 of #4535 through a whole build: another App's build 40 failed and build 41 passed with the hub's ID
-    beside another slug. Red before: the mirror called the head `success` as the reader does, so nothing asked GitHub."""
+    beside another slug. Red before: the mirror called the head `success` as the reader does, and nothing asked."""
     vendor = failed("build", 40, suite=501, app=(778, "vendor"))
     doubted = checks.run(41, "completed", 4, conclusion="success", name="build", suite=502, app=(6080269, "other-ci"))
     runs = [doubted, vendor] if last_first else [vendor, doubted]
