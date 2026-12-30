@@ -693,7 +693,8 @@ class Area:
     """The controller's spool of head archives (`area.json`); None: no checks on this device."""
     clock: Callable[[], float] = time.monotonic
     tick: Callable[[float], Awaitable[None]] = asyncio.sleep
-    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849)."""
+    """How the lifetime's bound waits between two looks at `clock` (`lifetime.bounded`, ADR-1849), and `_ready` between
+    two looks at the device state."""
     poll_s: float = POLL_S
     lost_s: float = LOST_S
     keep_s: float = KEEP_S
@@ -973,6 +974,8 @@ class Area:
     async def _go_on(self, found: Check) -> None:
         """A check of the runner before this one, not ended: followed at the hub or in its VM, started when nothing of
         its command ran, else ended for the hub's schedule (`RESTARTED`)."""
+        if found.begun is None:  # it may need a new VM
+            await self._ready()
         if found.placement is not None:
             await self._remote(found, None)
         elif found.begun is not None:
@@ -985,6 +988,14 @@ class Area:
         else:
             found.workvm_id = found.ready_ms = found.started = None
             await self._run(found)
+
+    async def _ready(self) -> None:
+        """Wait until a runner that just started may obtain a new VM: once the VMs left over are listed and judged
+        (`WorkVms.taken_up`; a VM made before counts as one of them and is deleted), and once the first device state
+        named the lifetime of a CI VM (ADR-1849)."""
+        await self.workvms.taken_up.wait()
+        while self.env is not None and getattr(self.env, "desired", None) is None:
+            await self.tick(self.poll_s)
 
     def _cut(self, found: Check) -> None:
         found.end("error", reason=RESTARTED)

@@ -2958,7 +2958,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
-  - Decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
+  - Decides: after a restart, task and session VMs are taken up again; browser and login VMs are deleted, and so are CI VMs but those of a check whose job still runs (ADR-1929); a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
   - Package: WP-03
 - ID: WV-24
   - Risk: medium

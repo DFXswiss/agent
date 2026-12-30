@@ -620,7 +620,8 @@ async def device_step(run: Any) -> None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
             return
-        area = Area(workvms, _no_audit, lambda text: _line(context, text), keep=kept_files(context, workvms))
+        keep = kept_files(context, workvms)
+        area = Area(workvms, _no_audit, lambda text: _line(context, text), env=service.env, keep=keep)
         kept.keys = keys_of(service.env.db, service.env.storage_key)
         kept.resumed = {str(found.order): found for found in await area.take_up(placed=True)}
         kept.area = area

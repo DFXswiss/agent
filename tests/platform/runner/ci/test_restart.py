@@ -75,6 +75,7 @@ async def _next(world: World, old: Area, **settings: Any) -> Area:
     new = _runner(world, old.db, old.spool, **settings)
     await checkkeep.spare(new.workvms, new.keep)
     await new.workvms.reconcile()
+    new.workvms.taken_up.set()
     await new.take_up()
     return new
 
@@ -275,6 +276,79 @@ def test_a_check_of_which_nothing_ran_starts_in_the_next_runner(world: World, sp
     assert answer["state"] == "passed"
     assert len(world.started) == 1
     assert left == []  # the VM of the runner before went too
+
+
+@pytest.mark.parametrize("last", ["vms", "state"])
+def test_a_check_of_which_nothing_ran_waits_for_the_first_look_of_the_next_runner(
+    world: World, spool: Path, last: str
+) -> None:
+    """The areas and the work VM reconciliation start side by side: a VM made before the VMs left over are judged would
+    go as one of them, and one made before the first device state would have no lifetime (ADR-1849)."""
+    env = SimpleNamespace(desired=None)
+
+    async def body(vms: WorkVms) -> tuple[list[int], dict[str, Any], int]:
+        world.scripts[PASSING] = (TAIL, "exited", 0)
+        old = _runner(world, vms.deps.db, spool)
+
+        async def hang(*_args: Any, **_kwargs: Any) -> Any:
+            await asyncio.Event().wait()
+
+        old.workvms.obtain = hang  # type: ignore[method-assign]
+        check_id = str((await old.handle("check", request()))["check_id"])
+        await old.close()
+        new = _runner(world, vms.deps.db, spool, env=env)
+        obtain = new.workvms.obtain
+        asked: list[Any] = []
+
+        async def obtained(*args: Any, **kwargs: Any) -> Any:
+            asked.append(env.desired)
+            return await obtain(*args, **kwargs)
+
+        new.workvms.obtain = obtained  # type: ignore[method-assign]
+        await new.take_up()
+
+        async def judged() -> None:
+            await new.workvms.reconcile(await new.workvms.left_over())
+            new.workvms.taken_up.set()
+
+        async def heard() -> None:
+            env.desired = {}
+
+        seen = []
+        for step in (heard, judged) if last == "vms" else (judged, heard):
+            await asyncio.sleep(0.05)
+            seen.append(len(asked))
+            await step()
+        return seen, await _ended(new, check_id), len(asked)
+
+    seen, answer, asked = world.run(body)
+    assert seen == [0, 0]
+    assert (answer["state"], asked) == ("passed", 1)
+    assert len(world.started) == 1
+
+
+@pytest.mark.parametrize("how", ["cancel", "stop"])
+def test_a_check_that_waits_for_the_first_look_can_be_cancelled_and_left_again(
+    world: World, spool: Path, how: str
+) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        world.scripts[PASSING] = (TAIL, "exited", 0)
+        await old.close()
+        await _changed(old, check_id, begun=None, workvm_id=None)
+        new = _runner(world, vms.deps.db, spool)
+        await new.take_up()
+        await asyncio.sleep(0.02)
+        if how == "cancel":
+            await new.handle("cancel", {"check_id": check_id, "reason": "closed"})
+            return await _ended(new, check_id)
+        return await _ended(await _next(world, new), check_id)
+
+    answer = world.run(body)
+    if how == "cancel":
+        assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+    assert len(world.started) == (1 if how == "cancel" else 2)
 
 
 @pytest.mark.parametrize("gone", ["vm", "job", "head", "claim"])

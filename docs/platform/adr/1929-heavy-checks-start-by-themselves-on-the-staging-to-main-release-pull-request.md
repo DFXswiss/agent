@@ -93,7 +93,7 @@ Decision:
 
 1. A restart of the runner hands its checks over to the next runner; this decides D-14 of [spec 16](../spec/16-ci-runners.md) for the checks of §18 as takeover.
    A running check goes on in its VM, under the same `check_id`, with its time limit and its VM's life counted over the restart.
-2. A check of which nothing ran yet starts in the next runner, an ended one keeps its result, and one placed on another device is followed at the hub again.
+2. A check of which nothing ran yet starts in the next runner once that has judged the VMs left over and has read its first device state, an ended one keeps its result, and one placed on another device is followed at the hub again.
    A device that runs a check of another device's controller takes it up the same way, and reports its end.
 3. What this needs lies sealed in `<runner home>/run-files`, like the records of a test run ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)); it names no output and no credential in clear.
 4. Only a check that did not outlive the restart ends `error` (`runner_restarted`): the device rebooted, its VM or its job is gone, or its VM never answered the next runner.
