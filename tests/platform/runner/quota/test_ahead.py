@@ -225,6 +225,7 @@ async def _renewed(scene: Scene, provider: Provider) -> None:
     await scene.tick(NOW)
     ahead.end_round(context, done=True)
     assert (provider.asked, "access-1" in provider.reads) == (1, False)
+    found.rounds = ahead.MOST_ROUNDS - 1
     ahead.begin_round(context)
 
 
@@ -250,9 +251,7 @@ def test_a_login_stored_again_under_the_version_of_a_renewal_is_read_at_once(
 
 @EVERY_LOGIN
 @pytest.mark.parametrize("noticed", [False, True], ids=["found", "noticed"])
-def test_a_renewal_whose_answer_was_lost_is_no_new_login(
-    store_dsn: str, kind: str, owner: str, noticed: bool
-) -> None:
+def test_a_renewal_whose_answer_was_lost_is_no_new_login(store_dsn: str, kind: str, owner: str, noticed: bool) -> None:
     """The hub stored the renewal. The device finds it with the next try of its write, or reads the record before."""
 
     async def body(scene: Scene, provider: Provider) -> None:

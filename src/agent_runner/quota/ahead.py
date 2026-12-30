@@ -14,8 +14,8 @@ the next to be read; one whose own round makes up waits for that one read as wel
 What is due stands in a queue (`Pass.queue`), filled by the round before the one that makes up and by that one, and the
 one that waits longest goes first: neither a renewal that fails again and again nor logins that become due anew hold
 another one up. What a round that asked for everything no longer finds due leaves the queue. A login this device wrote
-with a renewal of its own (`stored`) is no new one: its read is due like that of a login read before. The signature tells
-it from one stored under the same ID and version after the record was removed, which is read at once.
+with a renewal of its own (`stored`) is no new one: its read is due like that of a login read before. The signature
+tells it from one stored under the same ID and version after the record was removed, which is read at once.
 """
 
 from __future__ import annotations
