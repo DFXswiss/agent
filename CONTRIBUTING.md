@@ -668,12 +668,13 @@ A page opened inside the app shows its content within its maximum in the volume 
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), holds the maximum of every page of `HELD` and judges the page by it: the in-app visit on the desktop and on the phone, each with a maximum of its own.
 A maximum above the default needs its reason in the same row, as for an endpoint; `python3 scripts/page_times.py --maximum "<row>" <ms> "<reason>"` sets both.
-The maximum of a page on the phone is never below its maximum on the desktop and never below 400 ms.
-`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its maximum.
+The maximum of a page on the phone is never below its maximum on the desktop and never below 400 ms (`PHONE_FLOOR_MS` in `scripts/page_times.py`); a desktop maximum above the phone's is refused until the phone's is raised.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows with the default, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its maximum.
 A pull request that brings a page within its maximum adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 A pull request renews the rows of a page when it adds the page to `HELD` or changes what a held page shows or reads at its visit: it runs that page's one volume test for both projects and enters the lines with `python3 scripts/page_times.py`.
-The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its maximum, or be ignored with `--ignore`; a missing maximum or a missing reason is red on an ignored row too.
+The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its maximum, or be ignored with `--ignore`.
+A missing maximum, a missing reason above the default and a phone maximum that is too low are red on an ignored row too.
 
 ## Every hub call within its maximum
 

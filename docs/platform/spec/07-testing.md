@@ -763,7 +763,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
 - **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
-  A time over its maximum fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges each visit by the maximum in its row.
+  A time over its maximum fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its time as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges each visit by the maximum in its row.
   The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are

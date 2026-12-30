@@ -7456,10 +7456,11 @@ The id is a route (`route:/community`) or, for a page whose tabs are measured on
 After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
 It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
 A visit that took longer than its maximum, scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`), and a request that took longer than the maximum of its endpoint at the hub, as measured, are reported and fail no test ([ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
-Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (maximum <ms> ms), hub [...]`).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (maximum <ms> ms), hub [...]`), with the method and the hub's time of each request.
 A time over its maximum is also printed as `TIME-OVER-BOUND …` and attached to its test as the annotation `time over bound` (`web/e2e/helpers/time-report.ts`).
 Each visit also prints the line `PAGE-TIME <time> <project> <page> visit=<ms>` with the visit's time, as measured and not scaled.
 The list of the page times (`docs/platform/measurements/page-times.csv`, `scripts/page_times.py`) takes these lines and judges each held page on each project by the visit's maximum in its row.
+It has the columns `endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason` and one row `<project> <page> visit` per page and project; the gate reads the maximum from it (`web/e2e/volume/maximum.ts`).
 A request the visit waits for has no row there: the list of the response times judges it by its endpoint.
 The measurement of a single page is the one volume test that opens it, on both projects, its lines fed into that script.
 A page enters `HELD` with the pull request that brings it within its maximum, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.

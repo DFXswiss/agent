@@ -40,7 +40,8 @@ A statement of a job or a thread, which has no endpoint, has the default.
 
 ### 3. Pages
 
-- Every page has its own maximum in the list of the page times, [`page-times.csv`](../measurements/page-times.csv), 500 ms by default, with the same two columns.
+- Every page has its own maximum in the list of the page times, [`page-times.csv`](../measurements/page-times.csv), 500 ms by default, with the same two columns and one row per page and project (desktop and phone).
+- The maximum of a page on the phone is never below its maximum on the desktop and never below 400 ms, the floor for a CPU that is throttled on purpose.
 - The separate bound of 50 ms for a request a page waits for is gone: such a request holds the maximum of its endpoint.
 
 ### 4. A request over its maximum
