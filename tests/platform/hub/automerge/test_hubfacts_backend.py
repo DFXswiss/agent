@@ -28,6 +28,7 @@ from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
 from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy.tree import FOUND
+from agent_hub.pulls import leftovers
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.ci import definition as device_definition
 from agent_runner.ci.area import Area
@@ -341,6 +342,7 @@ def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: Judged
     facts = build(read)
     assert checks_of(facts) == ("success", False, False, False)
     assert facts["mergeable"] is True
+    assert facts[leftovers.KEY] == ["agent/coverage"]  # what the stored CI and the constraints leave out by
 
 
 @pytest.mark.parametrize("state", ["failure", "pending"])
@@ -355,7 +357,9 @@ def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedR
     """Which checks are heavy is then unknown, so nothing is left out."""
     read = left_behind("failure")
     read.files[gate.PATH] = "{"
-    assert build(read)["checks"] == "failure"
+    facts = build(read)
+    assert facts["checks"] == "failure"
+    assert leftovers.KEY not in facts
 
 
 DEFINITIONS = (

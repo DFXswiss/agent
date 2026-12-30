@@ -25,7 +25,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
-CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
+CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses without the hub's own and those a
+heavy check left (`agent_hub.pulls.leftovers`, ADR-4552; a listed branch has no base, so there all count and no merge
+reads its CI), the class, `counted`,
 `merge_ready`, `release` and `on_head` are `derive.derive`, which waives no Review 2 (ADR-1153). Where the
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
@@ -50,7 +52,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, leftovers, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -248,10 +250,10 @@ def _write_checks(
     return changed
 
 
-def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
+def _ci(checks: Sequence[Check], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
     """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses, without the hub's own
-    statuses (`derive.counts_as_check`)."""
-    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
+    statuses and those of the contexts `heavy` (`derive.counts_as_check`)."""
+    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name, heavy))
 
 
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
@@ -319,13 +321,15 @@ class Stored:
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
     own: tuple[str, ...] = ()
-    """The results of the hub's own entries on the head: its statuses (`derive.HUB_STATUSES`), the check run of the
-    light checks and the newest shown run of each name (ADR-3794). The stored `ci` leaves them out and GitHub's rollup
+    """The results of the entries on the head the stored `ci` leaves out: the hub's own statuses
+    (`derive.HUB_STATUSES`), the check run of the light checks, the newest shown run of each name (ADR-3794) and the
+    statuses a heavy check left (`agent_hub.pulls.leftovers`, ADR-4552, of an open pull request). GitHub's rollup
     counts them (`derive.with_own`)."""
     miscounted: bool = False
-    """The open pull request's stored `ci` counts nothing but the hub's own statuses (a row written while `agent/hub`
-    still counted): it equals GitHub's rollup, so the reconciliation reads the pull request for this alone
-    (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    """The open pull request's stored `ci` counts what it leaves out: nothing but such entries stand behind it (a row
+    written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
+    (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
+    pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -347,12 +351,28 @@ class Stored:
         )
 
 
+def _words(results: frozenset[str]) -> str:
+    """The results as an SQL list of text constants (fixed words of `derive`, no input)."""
+    return ", ".join(f"'{word}'" for word in sorted(results))
+
+
+_BEHIND = (
+    "(NOT s.stopped OR CASE p.ci"
+    f" WHEN 'failure' THEN COALESCE(c.conclusion, 'pending') IN ({_words(derive.FAILURE)})"
+    f" WHEN 'pending' THEN COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})"
+    " ELSE true END)"
+)
+"""Whether the counted check `c` stands behind the stored CI: any one does, but on a head with the status of a heavy
+check that did not pass (`s.stopped`) only one that gives `failure` or `pending` itself."""
+
+
 def _stored(records: bool) -> str:
     """The statement of `stored_pulls` for the counted source `records`: the reviews of a pull request's head are read
     once per pull request (`h`), by the index of `hub.core_review` on repository, number and time. As one `EXISTS` per
     question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
-    are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`)."""
+    are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
+    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`)."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -366,10 +386,18 @@ def _stored(records: bool) -> str:
         " ORDER BY d.name, d.check_run_id DESC)),"
         " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
         " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
-        " OR (c.kind = 'status' AND c.name <> ALL(%s))) LIMIT 1) IS NULL ELSE false END"
-        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
-        " COALESCE(array_agg(COALESCE(c.conclusion, 'pending')), '{}') AS own FROM hub.core_check c"
-        " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = ANY(%s)) s"
+        " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy))) AND "
+        + _BEHIND
+        + " LIMIT 1) IS NULL ELSE false END"
+        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
+        f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
+        " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
+        " AS heavy OFFSET 0) x CROSS JOIN LATERAL (SELECT"
+        " COALESCE(array_agg(COALESCE(c.conclusion, 'pending')), '{}') AS own,"
+        " COALESCE(bool_or(c.name = ANY(x.heavy)"
+        f" AND COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})), false) AS stopped"
+        " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status'"
+        " AND (c.name = ANY(%s) OR c.name = ANY(x.heavy))) s"
         " CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
@@ -729,7 +757,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         ]
         reviewed = [(comment, review) for comment, review in found if review is not None]
         first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
-    ci, counts = _ci(pull.checks)
+    asked = leftovers.possible((check.kind, check.name) for check in pull.checks)
+    left = leftovers.of_pull(connection, repo.id, pull.number, pull.head_sha) if asked else frozenset()
+    ci, counts = _ci(pull.checks, left)
     facts = derive.Facts(
         state=pull.state,
         draft=pull.draft,

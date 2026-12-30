@@ -14,6 +14,7 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
 Its points 1 and 2 and point 3 of the amendment of 2026-12-24 are amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy run starts only after a Review 1 without a defect and green light checks of the head.
 Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): the light checks judge both lists on every pull request into `develop` and on `develop`, and a red row holds `develop` -> `staging`.
+Changed by [ADR-4552](4552-no-heavy-check-runs-in-the-ci.md): the start rule of ADR-1929 is gone from the controller's code, for every repository; what point 23 and the consequences say of it no longer applies.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

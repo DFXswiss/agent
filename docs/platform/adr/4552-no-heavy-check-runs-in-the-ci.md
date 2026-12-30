@@ -37,6 +37,10 @@ What the CI may still do is judge the recorded results of the heavy runs against
    A status of a heavy check is neither required nor counted, whether it is green, red, pending or absent, in the gate of the devices and in the one of the hub.
    The hub's facts of a pull request leave it out as well where the platform runs the light checks, so a status an earlier controller left on a release head does not hold the release.
    The aggregate `agent/ci` an earlier controller left red or pending is posted anew from the light checks alone; on a base that defines heavy checks alone nothing posts it anew, so there both gates leave it out.
+   The facts also keep which checks the base's definition names heavy, and by that the stored CI of the pull request, a workgroup's constraint on green checks and the checks a link names leave the same statuses out: they are read in a database transaction, where the definition is not at hand and no request asks GitHub for it.
+   While the facts of exactly that head do not name a check heavy, because they are not built yet or the definition did not read, its status counts like any other.
+   A light check, a context the definition does not name and `heavy test rows` always count.
+   A link that names a heavy check as required does not wait for it, since it never runs.
    What a merge needs of a heavy test is the repository's check of its rows: the check `heavy test rows` where a pull request owes rows, and the release gate, which reads both lists (topic `tests`).
 5. **The file still knows the kind.**
    `.agent/ci.json` may name a check `heavy`, so that a file from before this decision stays valid; it then describes a check that never runs.

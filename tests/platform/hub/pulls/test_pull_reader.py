@@ -26,7 +26,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, jobs, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, jobs, leftovers, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -1085,6 +1085,61 @@ def test_a_head_with_the_hub_s_own_statuses_alone_has_no_ci_and_settles(scene: S
     assert scene.operations()[count:].count("pull") == 1
     scene.run(60)
     assert scene.operations()[count:].count("pull") == 1
+
+
+def heavy_facts(scene: Scene, head: str) -> None:
+    """The kept facts of `head` of pull request 11, whose base's definition names `agent/coverage` heavy."""
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) VALUES (%s, 11, %s, %s, 'develop', %s, true, %s, %s)",
+            (
+                scene.repo().id,
+                scene.repo().org_id,
+                head,
+                json.dumps({leftovers.KEY: ["agent/coverage"]}),
+                FIXED_NOW,
+                FIXED_NOW,
+            ),
+        )
+
+
+@pytest.mark.parametrize(("state", "before"), [("ERROR", "failure"), ("FAILURE", "failure"), ("PENDING", "pending")])
+def test_what_a_heavy_check_left_leaves_the_ci_with_one_read_once_the_facts_name_it(
+    scene: Scene, state: str, before: str
+) -> None:
+    """ADR-4552: an earlier CI controller's status of a heavy check made the stored CI red, and no decision merges a
+    red head. The facts of the head name the check; the reconciliation then reads the pull request once and never
+    again for it, although GitHub's rollup still counts the status."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts = [check_run("lint", 21), status("agent/coverage", state, node_id="S1")]
+    pull.rollup = "PENDING" if state == "PENDING" else "FAILURE"
+    scene.run()
+    assert scene.pull(11, "ci") == (before,)
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 0
+    heavy_facts(scene, pull.head_sha)
+    scene.run(60)
+    assert scene.pull(11, "ci, ci_counts") == ("success", {"success": 1})
+    assert scene.operations()[count:].count("pull") == 1
+    scene.run(60)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 1
+
+
+@pytest.mark.parametrize("name", ["agent/format", "heavy test rows"])
+def test_a_red_check_beside_what_a_heavy_check_left_keeps_the_ci_red(scene: Scene, name: str) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    left = status("agent/coverage", "ERROR", node_id="S1")
+    pull.contexts = [check_run("lint", 21), left, status(name, "FAILURE", node_id="S2")]
+    pull.rollup = "FAILURE"
+    scene.run()
+    count = len(scene.github.queries)
+    heavy_facts(scene, pull.head_sha)
+    scene.run(60)
+    assert scene.pull(11, "ci") == ("failure",)
+    assert scene.operations()[count:].count("pull") == 0, "the red check stands behind the CI"
 
 
 def test_without_the_app_every_repository_is_not_configured(

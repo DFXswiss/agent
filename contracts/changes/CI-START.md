@@ -1,5 +1,7 @@
 # CI-START – The start of heavy checks as a platform action
 
+Since the last addendum below ([ADR-4552](../../docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)) a start names light checks only, whatever an earlier section says.
+
 Additive contract changes (ADR-027 section 3) of the start of heavy checks ([pull-request-records.md](../../docs/platform/pull-request-records.md), "The comments end").
 A member with write rights starts the checks of `.agent/ci.json` of the current head of an open pull request through the Agent API, as the comment `/agent-ci run <head sha> [<check> ...]` starts them (ADR-889).
 It works the same in the web, a local agent and the hosted orchestrator.

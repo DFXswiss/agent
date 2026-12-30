@@ -24,6 +24,7 @@ from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine
 from agent_hub.merging.policy import Pinned
+from agent_hub.pulls import leftovers
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, session_client
 from tests.platform.hub.tasks.support import audit_rows
@@ -389,6 +390,39 @@ def test_green_checks_of_exactly_the_head(
     assert check(checkpoints, pinned) == expected
     run(checkpoints, "check_run", "late", "completed", "success")
     assert check(checkpoints, pinned) == constraints.UNREAD  # a check the build has not seen: the facts are stale
+
+
+LINT = ("check_run", "lint", "completed", "success")
+LEFT = ("status", "agent/coverage", "completed", "error")
+HEAVY = {leftovers.KEY: ["agent/coverage"]}
+
+
+@pytest.mark.parametrize(
+    ("runs", "kept", "expected"),
+    [
+        ([LINT, LEFT], HEAVY, None),
+        ([LINT, ("status", "agent/coverage", "pending", None)], HEAVY, None),
+        ([LEFT], HEAVY, constraints.NOT_GREEN),  # no check beside it: a head without any
+        ([LINT, LEFT], {}, constraints.NOT_GREEN),  # nobody knows that it is heavy
+        ([LINT, LEFT, ("status", "agent/format", "completed", "failure")], HEAVY, constraints.NOT_GREEN),
+        ([LINT, LEFT, ("status", checks.HEAVY_ROWS, "completed", "failure")], HEAVY, constraints.NOT_GREEN),
+        ([LINT, ("check_run", "agent/coverage", "completed", "failure")], HEAVY, constraints.NOT_GREEN),
+    ],
+)
+def test_what_a_heavy_check_left_is_no_check_of_the_head(
+    checkpoints: Checkpoints,
+    runs: list[tuple[str, str, str, str | None]],
+    kept: dict[str, list[str]],
+    expected: str | None,
+) -> None:
+    """ADR-4552: the status of a heavy check, which never runs, keeps no head from green; every other one does."""
+    pull(checkpoints, 51)
+    keep(checkpoints, merge_criteria={"checks_green": True})
+    pinned = request(checkpoints, 51)
+    for found in runs:
+        run(checkpoints, *found)
+    facts(checkpoints, 51, **kept)
+    assert check(checkpoints, pinned) == expected
 
 
 def test_checks_and_approvals_need_fresh_facts_of_exactly_the_head(checkpoints: Checkpoints) -> None:
