@@ -64,7 +64,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
-from agent_hub.automerge import admins
+from agent_hub.automerge import admins, heads
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 
@@ -218,11 +218,14 @@ _LIVE_OUTSIDE: LiteralString = (
 """The same of a pull request outside the core repositories (`OUTSIDE`), by `pull_record_pull_key`."""
 
 
-def holds(connection: Connection, *, org: UUID, repo: str, number: int, outside: bool = False) -> bool:
+def holds(connection: Connection, *, org: UUID, repo: str, number: int, now: datetime, outside: bool = False) -> bool:
     """Whether the pull request is such a person's at this statement (`CORE`, `OUTSIDE` outside the core repositories):
     the merge executor asks it right before it writes a merge whose assessment lifted the exemption, and at every look
     at such a merge in GitHub's merge queue (`agent_hub.merging.executor`); a pull request the hub does not keep is
-    nobody's."""
+    nobody's. First, in the same transaction and at the hub's time `now`, the sign of every newest kept read of the
+    default branch older than `heads.MAX_AGE_S` (`heads.expire`), so the executor sees that age itself, whether the
+    reader runs or not (Review 2 of #4457, point 5)."""
+    heads.expire(connection, now)
     statement = _LIVE_OUTSIDE if outside else _LIVE
     found = connection.execute(statement, {"org": org, "repo": repo, "number": number}).fetchone()
     return found is not None and found[0] is True

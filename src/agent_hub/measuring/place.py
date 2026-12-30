@@ -9,7 +9,8 @@ One pass, outside of any request:
    moves on a run whose last jobs it ended.
 3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
    tries, the global audit lock before it (`occupancy.tried`), so no statement waits for another transaction. A held
-   lock leaves the rest to the next pass.
+   lock leaves the rest to the next pass. The placement itself asks for the last limit of the run once more, at the time
+   of its own transaction (`store.place`): one that passed since step 2 leaves the job to the next pass, which ends it.
 
 A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
@@ -319,9 +320,9 @@ def _step(context: Any, job: store.Job, until: float) -> store.Placement | None:
 
 def place_waiting(context: Any) -> int:
     """One pass of the job `measuring.place` (module docstring); the number of VMs it placed."""
-    now, online_seconds = context.clock(), context.config.device_online_seconds
-    _tell(_watch(context.pool, now, online_seconds))
+    _tell(_watch(context.pool, context.clock(), context.config.device_online_seconds))
     with transaction(context.pool) as connection:
+        now = context.clock()
         store.settle(connection, now)
         store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
