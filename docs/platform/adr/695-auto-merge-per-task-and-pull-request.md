@@ -974,7 +974,8 @@ Beginning at once is not safe: a late, skewed delivery of a rewound push and a p
 Nothing chains from a doubt without a head (a delivery out of order that is no clean one, a forced push or deletion with an older time): the next delivery that names a head and continues no line is a doubt with a head, where a chain may begin, so the minute counts from that delivery.
 A doubt without pushes after it ends with the first read that begins a minute after it, or the one after it when that read found another head.
 With pushes 5 and 30 seconds apart and a lost delivery, two deliveries in reverse order, a tie of `pushed_at` or a payload with a later push's time amid them, the train counted again at most a minute plus four push intervals after the troubled push, and every head after that with its own read.
-A newly listed repository whose default branch stays quiet gets its line from its first two reads, and so does every repository once after the migration, whose lines all began with a delivery.
+A newly listed repository whose default branch stays quiet gets its line from its first two reads.
+After the migration every repository's rows came from deliveries and look like a chain, so its first read that begins a minute after the row its line began with and finds the head of its newest row continues that line, and its heads count from then on.
 After a head joined a line, the repository's pull requests are decided again at once (`heads.decide_again`).
 A default branch the hub does not list (no read of its head) gets no line, as before.
 
