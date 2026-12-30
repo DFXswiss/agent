@@ -174,7 +174,7 @@ CONTROL_SCRIPTS = {
     "scripts/list_entries.py": "d3eabdd05cfaddbea211888ed6f0f0cccb90d8c81ad80fb0897647ef8b981989",
     "scripts/measure_response_time.py": "fa884ae322d6c7e3845caf7577fd2d9857a6ca93adf1f15f6ca8b95d964d0966",
     "scripts/response_times.py": "e375fcd6d3b5498dba32c557b1920acae32e216df5fa91a3f6a42287e2fbff3d",
-    "scripts/response_times_check.py": "5f7d7aee289745805dd337bfd3377e41a13705295fa2a44f05b94c28a59bcb24",
+    "scripts/response_times_check.py": "fef7290c5e0836a501bac7f302d0aef993904a0c938ef0e89a601d4be661fc37",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
