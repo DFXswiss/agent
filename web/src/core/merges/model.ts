@@ -90,6 +90,8 @@ export const REASONS = [
   'not_found',
   'attempts_exhausted',
   'cancelled',
+  // ADR-1660 section 4: a request a cancel stopped while it waited, ended for the merge of a person's own account
+  'superseded',
   // ADR-1821: the release of DFXswiss/agent into main
   'release_approval_required',
   'release_unapproved',
