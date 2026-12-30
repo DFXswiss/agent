@@ -53,7 +53,7 @@ SELECT {V7}, %(org)s, {V7}, 'dfxswiss/expired', n, 'e-' || n, repeat('a', 40), '
   %(now)s - interval '1 minute', {V7}, %(now)s, %(now)s FROM generate_series(1, 20) n;
 INSERT INTO hub.merge_request ({_COLUMNS}, reason, attempts, created_at, updated_at)
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/tried', n, 't-' || n, repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
-  'tried-' || n, 'queued', 'lease_expired', 1, %(now)s - make_interval(secs => 3000 + n), %(now)s
+  'tried-key-' || n, 'queued', 'lease_expired', 1, %(now)s - make_interval(secs => 3000 + n), %(now)s
   FROM generate_series(1, 20) n;
 INSERT INTO hub.merge_request ({_COLUMNS}, merge_sha, created_at, updated_at, ended_at)
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/ended', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
