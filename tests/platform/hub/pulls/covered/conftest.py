@@ -12,6 +12,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
 from agent_hub.db.pool import open_pool
 from agent_hub.pulls.covered import repos
+from agent_hub.records import outside
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import World
 
@@ -30,4 +31,5 @@ def world(writer: psycopg.Connection[Any], pool: Any, monkeypatch: pytest.Monkey
     found = World(writer, pool)
     monkeypatch.setattr(github_access, "scope_of", lambda context: found.scope)
     monkeypatch.setattr(repos, "facts_of", lambda: found.facts)
+    monkeypatch.setattr(outside, "kept", lambda: True)  # the hub keeps records outside the core repositories
     return found

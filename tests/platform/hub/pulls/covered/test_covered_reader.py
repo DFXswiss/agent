@@ -5,6 +5,7 @@ lanes, one read per pull request and minute, and the budget that never holds the
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ from agent_hub.pulls import review_source, shown
 from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import reader, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
+from agent_hub.records import outside
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
@@ -381,25 +383,126 @@ def test_a_failed_read_makes_the_count_not_current_until_one_succeeds(scene: Sce
     assert scene.failure() == ("covered", None, "unavailable")
     assert dict(scene.world.countable()) == {NAME: False, QUIET: True}
     assert scene.lane()[1] == 300
-    # an answer that is not of GitHub's form, on a pull request the reconciliation lacks
+    assert scene.world.pending() == [(NAME, "read_failing")]
+    scene.run(300)
+    assert scene.failure() == ("covered", None, None)
+    assert dict(scene.world.countable())[NAME]
+    # an answered read of one pull request says nothing of the list, whose failure stays until it is read
+    repo = scene.world.repo(NAME)
+    store.write_failed(scene.world.writer, repo, "timeout", scene.world.clock())
+    store.mark(scene.world.writer, repo, [11], scene.world.clock())
+    scene.run(60)
+    assert scene.asked() == [("pull", "app", 11)]
+    assert scene.failure() == ("covered", None, "timeout")
+    scene.run(240)
+    assert scene.failure() == ("covered", None, None)
+
+
+@pytest.mark.parametrize("code", sorted(core_store.FAILURES - {"rate_limited"}))
+def test_every_kind_of_a_failed_read_is_kept(scene: Scene, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    """The row says why its repository is not current, not only that. A rate limit holds the reader and is no failure:
+    `write_paused` keeps it."""
+
+    async def refused(query: str, given: Any = None) -> Any:
+        raise GitHubAppError(code)
+
+    monkeypatch.setattr(scene.reader.app, "graphql", refused)
+    assert scene.run() == 0
+    assert scene.failure() == ("covered", None, code)
+    assert scene.world.pending() == [(NAME, "read_failing"), (QUIET, "read_failing")]
+
+
+def test_an_unexpected_error_at_one_repository_does_not_end_the_pass(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    reads = store.open_pulls
+
+    def failing(connection: Any, repo: store.Repo) -> Any:
+        if repo.full_name == NAME:
+            raise RuntimeError("nobody expected it")
+        return reads(connection, repo)
+
+    monkeypatch.setattr(store, "open_pulls", failing)
+    assert scene.run() == 1
+    assert scene.failure() == ("covered", None, "invalid_answer")
+    assert dict(scene.world.countable()) == {NAME: False, QUIET: True}
+    assert "failed: invalid_answer (RuntimeError)" in caplog.text
+
+
+def broken_reads(scene: Scene, *numbers: int) -> None:
+    """GitHub answers the full read of these pull requests in no form it documents, and everything else as before."""
+    asks = scene.github.handle
     rate = {"remaining": 4990, "resetAt": "2026-11-21T13:00:00Z"}
     broken = {"data": {"rateLimit": rate, "repository": {"pullRequest": {"number": "x"}}}}
-    page = scene.github.repos[NAME]
-    kept, page.pulls = page.pulls, {}
-    scene.run(300)
-    page.pulls = kept
-    scene.world.writer.execute("UPDATE hub.covered_repo SET due_at = %s", (scene.world.clock(),))
-    asks = scene.github.handle
 
     def answered(request: httpx.Request) -> httpx.Response:
-        if b"pullRequest(number" in request.content and scene.github.answers == []:
+        if b"pullRequest(number" in request.content and json.loads(request.content)["variables"]["number"] in numbers:
             return httpx.Response(200, json=broken)
         return asks(request)
 
     scene.reader.app = scene.app(httpx.MockTransport(answered))
-    scene.run(1)
-    assert scene.failure() == ("covered", None, "invalid_answer")
+
+
+def test_a_failing_pull_request_keeps_its_state_and_leaves_its_repository_current(scene: Scene) -> None:
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    scene.run()
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11, 12], scene.world.clock())
+    broken_reads(scene, 11)
+    assert scene.run(60) == 1  # the other one is read
+    assert scene.failure() == ("covered", None, None)
+    assert dict(scene.world.countable())[NAME]
+    shown = "title, ci, review1_result, mergeable, mergeable_current, merge_ready"
+    title = scene.github.repos[NAME].pulls[11].title
+    assert scene.world.pull(11, shown) == (title, "success", "no_defect", "clean", False, False)
+    assert scene.world.pull(12, "mergeable_current, merge_ready") == (True, True)
+    assert scene.due() == store.CLAIM_SECONDS
+    # it fails again: nothing of it changes
+    changed = scene.world.pull(11, "changed_at")
+    scene.run(300)
+    assert scene.world.pull(11, "changed_at") == changed
+    assert dict(scene.world.countable())[NAME]
+    # GitHub answers it again
+    scene.reader.app = scene.app(scene.github.transport())
+    scene.run(300)
+    assert scene.world.pull(11, shown) == (title, "success", "no_defect", "clean", True, True)
+
+
+def test_a_new_pull_request_whose_read_fails_is_stored_from_the_list(scene: Scene) -> None:
+    broken_reads(scene, 11)
+    scene.run()
     assert scene.reader.waiting == {}
+    assert scene.failure() == ("covered", None, None)
+    assert dict(scene.world.countable())[NAME]  # no pull request is missing in its count
+    title = scene.github.repos[NAME].pulls[11].title
+    assert scene.world.pull(11, "title, author, state, base, head_sha, ci, mergeable, merge_ready, read_at") == (
+        *(title, "dev-one", "open", "main", REVIEWED),
+        *("none", None, False, None),
+    )
+    assert scene.due() == store.CLAIM_SECONDS
+    scene.reader.app = scene.app(scene.github.transport())
+    scene.run(300)
+    assert scene.world.pull(11, "ci, merge_ready") == ("success", True)
+
+
+def test_a_count_that_would_lack_a_pull_request_is_not_current(scene: Scene) -> None:
+    """Neither the read nor the list names a title the hub can store: the hub holds nothing of it, and says so."""
+    scene.github.repos[NAME].pulls[12] = ready(12, title="a\x00b")
+    scene.run()
+    assert scene.world.one("SELECT array_agg(number) FROM hub.covered_pull") == ([11],)
+    assert scene.failure() == ("covered", None, "invalid_answer")
+    assert scene.world.pending() == [(NAME, "read_failing")]
+    assert scene.reader.waiting == {}
+
+
+def test_a_hold_during_a_read_marks_no_pull_request(scene: Scene) -> None:
+    scene.run()
+    store.mark(scene.world.writer, scene.world.repo(NAME), [11], scene.world.clock())
+    scene.github.answers = [
+        httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"}, headers={"retry-after": "60"})
+    ]
+    assert scene.run(60) == 0
+    assert scene.world.pull(11, "mergeable_current, merge_ready") == (True, True)
+    assert scene.failure() == ("covered", None, None)
 
 
 def test_a_code_the_row_does_not_know_is_an_invalid_answer(scene: Scene) -> None:
@@ -463,6 +566,20 @@ def test_a_review_record_of_the_platform_decides_before_the_comments(
     assert world.pull(11, "review1_result, review2_result, review2_head_sha") == ("defects", None, None)
     assert world.one("SELECT count(*) FROM hub.pull_record") == (2,)
     assert world.one("SELECT count(*) FROM hub.core_pull_task") == (0,)
+
+
+def test_the_records_are_not_read_while_the_hub_keeps_none(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the switches of the records off the comments decide, as for every other reader of the records."""
+    world = scene.world
+    monkeypatch.setattr(outside, "kept", lambda: False)
+    record = world.recorded_pull(NAME, 11, world.task(), REVIEWED)
+    world.review(record, 1, blockers=2, head=REVIEWED)
+    scene.run()
+    assert world.pull(11, "review1_result, review2_result") == ("no_defect", "no_defect")
+    world.clock.advance(120)
+    world.review(record, 2, blockers=1, head=REVIEWED)
+    world.pass_()
+    assert world.pull(11, "due_at") == (None,)
 
 
 # --- the responsible task

@@ -8,6 +8,10 @@ The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read c
    before the reconciliation counts as complete (`Waiting`), so no count of a repository lacks a pull request;
 2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`).
 
+**A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
+repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
+state, or gets what the list says of it, marked as not current (`_read`, `store.write_unread`).
+
 **The lanes** (`lane`), the time from one reconciliation of a repository to the next. Webhook deliveries bring every
 change at once; the reconciliation finds what they missed.
 
@@ -124,6 +128,10 @@ class Refused(Exception):
     """GitHub does not show the repository; its argument is the read error (`graphql.repository_error`)."""
 
 
+class Unread(Exception):
+    """The read of one pull request failed, and the pull request is stored as not current."""
+
+
 @dataclass
 class Waiting:
     """A reconciliation whose pages were answered and that still lacks these pull requests."""
@@ -131,6 +139,32 @@ class Waiting:
     started: datetime
     interval: int
     numbers: set[int]
+    nodes: dict[int, Any] = field(default_factory=dict)
+    """What GitHub's list answered of each of them, for one whose own read fails (`from_list`)."""
+
+
+def from_list(node: Any) -> Pull | None:
+    """The pull request as GitHub's list names it, without its comments and checks; None when a field of it is none the
+    hub keeps. The fields only a full read asks for are not stored for a covered repository (`store.write_unread`)."""
+    unasked: dict[str, Any] = {
+        "baseRefOid": node["headRefOid"],
+        "changedFiles": 0,
+        "mergedBy": None,
+        "mergedAt": None,
+        "closedAt": None,
+    }
+    try:
+        return parse_pull({**node, **unasked}, comments=False, contexts=False)
+    except AnswerInvalid:
+        return None
+
+
+def failure_of(error: Exception) -> str | None:
+    """The code of a failed read (`agent_hub.pulls.store.FAILURES`); None for a hold of the budget (`held`), which
+    leaves everything due as it was. An error nobody expected is kept as an invalid answer; the log names its type."""
+    if isinstance(error, GitHubAppError):
+        return None if held(error) else error.code
+    return "invalid_answer"
 
 
 def differs(stored: store.Open, listed: Listed) -> bool:
@@ -199,41 +233,67 @@ class Reader:
         done = 0
         for repo, number in pulls:
             if goes(repo):
-                done += await self._guarded(context, repo, self.read_pull(context, repo, number))
+                done += await self._guarded(context, repo, self._read(context, repo, number))
         return done
 
     async def _guarded(self, context: Any, repo: store.Repo, work: Any) -> int:
         """Run one read; 1 when it ran to its end. A hold of the budget leaves everything due as it was; any other
-        failure is recorded on the repository, which then has no current count."""
+        failure, also one nobody expected, is recorded on the repository, which then has no current count."""
         try:
             await work
             return 1
+        except Unread:
+            return 0
         except Refused as refusal:
             self.waiting.pop(repo.id, None)
             with transaction(context.pool) as connection:
                 store.write_refused(connection, repo, str(refusal), context.clock())
             return 0
-        except GitHubAppError as error:
-            if held(error):
-                return 0
-            code = error.code
-        except AnswerInvalid:
-            code = "invalid_answer"
-        LOG.warning("pulls.covered repo=%s failed: %s", repo.id, code)
+        except Exception as error:
+            code, kind = failure_of(error), type(error).__name__
+        if code is None:
+            return 0
+        LOG.warning("pulls.covered repo=%s failed: %s (%s)", repo.id, code, kind)
         self.waiting.pop(repo.id, None)
         with transaction(context.pool) as connection:
             store.write_failed(connection, repo, code, context.clock())
         return 0
+
+    async def _read(self, context: Any, repo: store.Repo, number: int) -> None:
+        """`read_pull`, whose failure stays with the pull request (`Unread`; module docstring). It is one of the
+        repository only when GitHub refuses the repository, or when the hub can store nothing of the pull request, so
+        the count would lack it."""
+        asked = context.clock()
+        try:
+            await self.read_pull(context, repo, number)
+            return
+        except Refused:
+            raise
+        except Exception as error:
+            code, kind = failure_of(error), type(error).__name__
+            if code is None:
+                raise
+            waiting = self.waiting.get(repo.id)
+            node = None if waiting is None else waiting.nodes.get(number)
+            listed = None if node is None else from_list(node)
+            with transaction(context.pool) as connection:
+                if not store.write_unread(connection, repo, number, listed, asked=asked, now=context.clock()):
+                    raise
+                self._written(connection, repo, number)
+        LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
+        raise Unread
 
     async def reconcile(self, context: Any, repo: store.Repo, budget: Budget) -> None:
         """Compare every open pull request GitHub lists with the stored ones (module docstring)."""
         started = context.clock()
         with transaction(context.pool) as connection:
             stored = store.open_pulls(connection, repo)
-        page = facts = await self._page(repo, None)
+        page, answered = await self._page(repo, None)
+        facts, nodes = page, dict(answered)
         listed = {pull.number: pull for pull in page.pulls}
         while page.cursor is not None:
-            page = await self._page(repo, page.cursor)
+            page, answered = await self._page(repo, page.cursor)
+            nodes |= answered
             listed |= {pull.number: pull for pull in page.pulls}
         new = {number for number in listed if number not in stored}
         changed = {number for number, pull in stored.items() if number not in listed or differs(pull, listed[number])}
@@ -252,10 +312,11 @@ class Reader:
             if not new:
                 store.write_reconciled(connection, repo, started, interval)
         if new:
-            self.waiting[repo.id] = Waiting(started, interval, new)
+            self.waiting[repo.id] = Waiting(started, interval, new, {number: nodes[number] for number in new})
 
-    async def _page(self, repo: store.Repo, cursor: str | None) -> Page:
-        """One page of the repository's open pull requests, the first one with the facts of the repository."""
+    async def _page(self, repo: store.Repo, cursor: str | None) -> tuple[Page, dict[int, Any]]:
+        """One page of the repository's open pull requests, the first one with the facts of the repository, and what
+        GitHub answered of each pull request by its number."""
         first = cursor is None
         answer = await self.app.graphql(
             reconcile_query(0),
@@ -264,7 +325,8 @@ class Reader:
         error = repository_error(answer)
         if error is not None:
             raise Refused(error)
-        return parse_page(answer, first=first, guard=False, branches=())
+        page = parse_page(answer, first=first, guard=False, branches=())
+        return page, {node["number"]: node for node in answer.data["repository"]["pullRequests"]["nodes"]}
 
     async def read_pull(self, context: Any, repo: store.Repo, number: int) -> None:
         """Read one pull request in full and store it."""

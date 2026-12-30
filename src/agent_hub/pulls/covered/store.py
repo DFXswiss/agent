@@ -9,7 +9,9 @@ for it (`mark`), so GitHub is asked at most once a minute for one pull request. 
 `CLAIM_SECONDS`, and what comes meanwhile makes it due again.
 
 **Reviews** (`reviews`): per run the record of the platform that decides for the head
-(`agent_hub.records.outside.REVIEWS`, only read), else the newest review comment of the pull request.
+(`agent_hub.records.outside.REVIEWS`, only read), else the newest review comment of the pull request. The records are
+read only while the hub keeps them for pull requests outside the core repositories (`outside.kept`), as every reader of
+them does; without them the comments decide.
 
 **The responsible task** (`TASKS`), for display only: the task that registered the pull request
 (`hub.pull_record_pull`), else the one of its newest open link (`hub.pr_link_pull`), else the one its title names. No
@@ -316,7 +318,9 @@ def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]
     model = core.review2_model(repo.full_name, pull.base)
     read = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in comments]
     of_comments = [(comment, review) for comment, review in read if review is not None]
-    row = connection.execute(OUTSIDE, (repo.org_id, repo.full_name, pull.number)).fetchone()
+    row = None
+    if outside.kept():
+        row = connection.execute(OUTSIDE, (repo.org_id, repo.full_name, pull.number)).fetchone()
     records = [] if row is None else connection.execute(outside.REVIEWS, (row[0], pull.head_sha)).fetchall()
     values: dict[str, Any] = {}
     for run in (1, 2):
@@ -386,9 +390,43 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, agai
     connection.execute(READ, (now, repo.id))
 
 
-READ: LiteralString = (
-    "UPDATE hub.covered_repo SET read_at = %s, read_failure = NULL WHERE id = %s AND state = 'covered'"
-)
+def write_unread(
+    connection: Any, repo: Repo, number: int, listed: Pull | None, *, asked: datetime, now: datetime
+) -> bool:
+    """The full read GitHub was asked for at `asked` failed; whether the hub holds the pull request. A stored one keeps
+    its state, with a merge state that is not current, so it is never shown as ready. One the hub does not hold gets
+    what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. It is read
+    again `CLAIM_SECONDS` after `asked` (`claim`)."""
+    before = found(connection, repo, number)
+    if before is not None:
+        if before["mergeable_current"]:
+            put(connection, repo, number, {"mergeable_current": False}, before=before, now=now)
+        return True
+    if listed is None:
+        return False
+    values: dict[str, Any] = {
+        "title": listed.title,
+        "author": listed.author,
+        "draft": listed.draft,
+        "labels": list(listed.labels),
+        "state": listed.state,
+        "base": listed.base,
+        "head": listed.head,
+        "head_sha": listed.head_sha,
+        "created_at": listed.created_at,
+        "updated_at": listed.updated_at,
+        "merged_at": None,
+        "closed_at": None,
+        "asked_at": asked,
+        "due_at": asked + timedelta(seconds=CLAIM_SECONDS),
+    }
+    put(connection, repo, number, values, before=None, now=now)
+    return True
+
+
+READ: LiteralString = "UPDATE hub.covered_repo SET read_at = %s WHERE id = %s AND state = 'covered'"
+"""GitHub answered a read of one pull request. It says nothing of a failed read of the repository's list, which only the
+next answered list takes back (`LISTED`)."""
 GONE: LiteralString = (
     "UPDATE hub.covered_pull SET state = 'closed', closed_at = %(now)s, changed_at = %(now)s, read_at = %(now)s,"
     " due_at = NULL, merge_ready = false WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
@@ -443,7 +481,8 @@ def write_refused(connection: Any, repo: Repo, error: str, now: datetime) -> Non
 
 
 def write_failed(connection: Any, repo: Repo, code: str, now: datetime) -> None:
-    """A read failed (`code` of the App client): the repository has no current count until one succeeds."""
+    """A read of the repository failed (`code` of the App client, every kind of `core.FAILURES`; any other one is an
+    invalid answer): the repository has no current count until its list is read."""
     known = code if code in core.FAILURES else "invalid_answer"
     due_at = now + timedelta(seconds=CLAIM_SECONDS)
     connection.execute(FAILED, {"id": repo.id, "code": known, "due": due_at})
@@ -491,11 +530,14 @@ PAGES: LiteralString = (
 
 def refresh(context: Any, org_id: UUID) -> None:
     """Take over what the links, tasks and review records of the platform say of the open pull requests, `PAGE` per
-    transaction."""
+    transaction; the review records only while the hub keeps them (`outside.kept`)."""
+    from agent_hub.records import outside  # noqa: PLC0415 - the records import the pulls area
+
     with transaction(context.pool) as connection:
         ids = [row[0] for row in connection.execute(PAGES, (org_id,)).fetchall()]
     for start in range(0, len(ids), PAGE):
         asked = {"ids": ids[start : start + PAGE]}
         with transaction(context.pool) as connection:
             connection.execute(TASKS, asked)
-            connection.execute(RECORDED, {**asked, "now": context.clock(), "every": READ_SECONDS})
+            if outside.kept():
+                connection.execute(RECORDED, {**asked, "now": context.clock(), "every": READ_SECONDS})
