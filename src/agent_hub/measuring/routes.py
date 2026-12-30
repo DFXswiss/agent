@@ -3,7 +3,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/measuring-runs?before&nights_before` | `org:member`: read resource `org.measuring_runs` |
+| `GET /v1/orgs/{org}/measuring-runs?before&nights_before&nights_sort` | `org:member`: read of `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
 | `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
@@ -38,6 +38,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, settings, sources, store
@@ -156,14 +157,17 @@ async def get_runs(
     *,
     before: str | None = None,
     nights_before: str | None = None,
+    nights_sort: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
     run, night = _cursor("before", before), _cursor("nights_before", nights_before)
+    if nights_sort is not None and nights_sort not in views.SORTS:
+        raise HubError("request_invalid", detail={"pointers": ["/nights_sort"]})
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         runs, following = read.runs(connection, org_id, run)
-        nights, earlier = read.nights(connection, org_id, night)
+        nights, earlier = read.nights(connection, org_id, night, oldest=nights_sort == views.OLDEST)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
         setting = settings.read(connection, org_id)
         return {

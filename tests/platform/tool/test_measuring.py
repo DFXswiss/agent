@@ -62,7 +62,9 @@ def test_list_shows_the_nights_without_a_run(tool: Tool, hub: HubFake, org: str)
     code, shown = tool.run("measure", "list", "--org", org)
     assert (code, shown["nights"], shown["next_nights_before"]) == (0, [night], RUN)
     assert tool.run("measure", "list", "--org", org, "--nights-before", RUN)[0] == 0
-    assert [query for _body, query in asked] == [{}, {"nights_before": RUN}]
+    assert tool.run("measure", "list", "--org", org, "--nights-before", RUN, "--nights-sort", "oldest")[0] == 0
+    ordered = {"nights_before": RUN, "nights_sort": "oldest"}
+    assert [query for _body, query in asked] == [{}, {"nights_before": RUN}, ordered]
     assert tool.run("measure", "list", "--org", org, "--nights-before", "x")[1]["argument"] == "nights_before"
 
 

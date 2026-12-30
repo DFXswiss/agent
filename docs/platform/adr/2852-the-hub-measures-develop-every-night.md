@@ -33,8 +33,10 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
    Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
    The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
-   The job opens the row of the coming night of each measured repository beforehand, so the first pass after an outage also names the nights the hub was down, the last 30 at most.
+   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first.
+   A pass starts the runs before it records anything: a record that fails is logged, takes no start away and is made up for by a later pass ("What a pass could not record").
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
+   A repository that leaves the measured ones before a night and is back only after its window has no such night: the pass that finds it gone keeps the time with the coming night, and only a pass that finds it back before the window ended takes that away.
    A night whose run failed or was stopped has a run and is no night without one; an environment without a night keeps none.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
@@ -119,6 +121,53 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish`: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
+
+### The rows of the nights
+
+A pass of the job `measuring.night` meets a row of `hub.measuring_night` in one of these states, also one an earlier version of the hub wrote or a rollback left (point 2).
+The window is ahead until 05:00 of the night, so a night that is under way counts as ahead.
+"Closed" stands for a closed row with or without `reason` and with or without `left_at`.
+"Away" is a repository this pass does not find among the measured ones.
+
+| Window | Row | Repository | What the pass does |
+|---|---|---|---|
+| ahead | none | measured | opens the row |
+| ahead | none | away | nothing |
+| ahead | open | measured | nothing |
+| ahead | open | away | sets `left_at` |
+| ahead | open, `left_at` | measured | empties `left_at` |
+| ahead | open, `left_at` | away | nothing |
+| ahead | closed | measured | opens it, empties `reason` and `left_at` |
+| ahead | closed | away | nothing |
+| passed | none, after an open row without `left_at` | measured | adds it, 30 a pass |
+| passed | none, any other | any | nothing |
+| passed | open, the night had a run | any | closes it without a reason |
+| passed | open | measured | closes it with `waits`, else `no_pass` |
+| passed | open, a later row exists | away | closes it with `waits`, else `no_pass` |
+| passed | open, no later row | away | closes it with `waits`, else without a reason |
+| passed | open, `left_at` | any | closes it with `waits`, else without a reason |
+| passed | closed | any | nothing |
+| passed, ahead for a kept pass | any | as the kept pass saw it | first the lines "ahead" for the kept pass, then the lines "passed" |
+| any, a kept pass cannot be written | any | any | nothing |
+
+A pass within the window also writes why no run of a measured repository began to `waits` of its open row, in place of what stood there.
+While more than 30 nights are missing, the newest one a pass adds stays open for the next pass.
+
+### What a pass could not record
+
+A pass that cannot record what it saw keeps it in the process, and every later pass writes what is kept before its own, the oldest night first (`agent_hub.measuring.observed`).
+Such a write does what the pass would have done at its time, so only it may still write a night that has passed, and only with what a pass saw before 05:00 of that night.
+While a kept pass is not written, no later one is: a night is named later, never lost or closed without what was seen of it.
+Of the passes between two ends of a window the hub keeps the repositories they found measured and the newest reason of each, for at most 31 nights.
+
+- Reading the measured repositories fails: the pass saw nothing and starts nothing, as if it had not been.
+- A start fails: the reason is `start_failed`; when its run exists all the same, the night closes without a reason.
+- A record fails, at a lock or with any other error: it is kept and written by a later pass.
+- The answer to the commit of a record is lost: it is written once more, which changes nothing.
+- The process ends: what is kept is lost.
+  A night with a row then closes with the reason recorded before or with `no_pass`, and without a reason when it had a run; one without a row is added when an open row before it exists.
+  A repository whose every pass was lost before its first row begins with the night after, and a night closed too early by the hub before `left_at` keeps its reason once its window has passed.
+- More than 31 nights are kept: the log names what was seen of the oldest one, which then ends as after the end of the process.
 
 ## Consequences
 

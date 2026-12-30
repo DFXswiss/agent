@@ -76,7 +76,7 @@
   "filter.reason": "Reason",
   "night.reason.no_task": "The task the VMs belong to was not named.",
   "night.reason.run_under_way": "Another run of the repository was still under way.",
-  "night.reason.not_read": "The hub had not read the state of develop.",
+  "night.reason.not_read": "The hub had not read develop, its lists or another repository the run needs.",
   "night.reason.lists_not_read": "The hub could not read the repository's lists.",
   "night.reason.lists_moved": "The lists on develop were just changing.",
   "night.reason.start_failed": "The start failed with an error of the hub.",

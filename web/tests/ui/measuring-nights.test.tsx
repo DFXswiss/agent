@@ -1,6 +1,7 @@
 // U-WEB-ui-measuring-nights (ADR-2852, 06-web.md section 5.5b): the nights without a measuring run in jsdom against the
 // core test world and a fake hub - the card of the page with the newest ones and the way to every one, each reason in a
-// sentence, the list page with its search, filters, order and further pages, and an organization without a setting.
+// sentence, the list page with its search, filters and further pages in the two orders of the hub, and an organization
+// without a setting.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -12,19 +13,23 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { nightRow, OLDER, OLDEST, RUN, runPage, TASK } from '../core/measuring/answers';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 const Pages = () => useRoutes(routes);
 const API = { repo: null, alias: 'api' };
 
 /** The page over a hub that answers `answer.now`, or refuses while it is null, and `further` for a further page of the
- *  nights; `reads` are the places asked for. */
+ *  nights; `reads` are the places asked for, `sorts` the orders. */
 async function open(first: unknown, page = '', further: unknown = runPage([]), locale: 'de' | 'en' = 'en') {
   const t = await taskWorld({});
   const answer = { now: first };
   const reads: (string | null)[] = [];
+  const sorts: (string | null)[] = [];
   t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
-    const before = new URLSearchParams(target.split('?')[1] ?? '').get('nights_before');
+    const asked = new URLSearchParams(target.split('?')[1] ?? '');
+    const before = asked.get('nights_before');
     reads.push(before);
+    sorts.push(asked.get('nights_sort'));
     if (answer.now === null) throw new HubError('unavailable', 503);
     return before === null ? answer.now : further;
   });
@@ -38,7 +43,7 @@ async function open(first: unknown, page = '', further: unknown = runPage([]), l
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return { t, answer, reads };
+  return { t, answer, reads, sorts };
 }
 
 const shown = () => screen.getAllByTestId('measuring.night').map((night) => night.textContent);
@@ -89,7 +94,7 @@ describe('the list of every night without a run', () => {
   it.each([
     ['no_task', 'Die Aufgabe, zu der die VMs gehören, war nicht festgelegt.'],
     ['run_under_way', 'Ein anderer Lauf des Repositorys war noch im Gang.'],
-    ['not_read', 'Der Hub hatte den Stand von develop nicht gelesen.'],
+    ['not_read', 'Der Hub hatte develop, die Listen dort oder ein weiteres nötiges Repository nicht gelesen.'],
     ['lists_not_read', 'Der Hub konnte die Listen des Repositorys nicht lesen.'],
     ['lists_moved', 'Die Listen auf develop änderten sich gerade.'],
     ['start_failed', 'Der Start scheiterte an einem Fehler des Hubs.'],
@@ -122,15 +127,39 @@ describe('the list of every night without a run', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'had not read' } });
     await waitFor(() => expect(shown()).toHaveLength(1));
     expect(shown()[0]).toContain('api');
+    // the hub names no number of the nights, so the page states none, narrowed or whole
+    expect(screen.queryByTestId('measuring.nights.all.count')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(shown()).toHaveLength(3));
+    expect(screen.queryByTestId('measuring.nights.all.count')).toBeNull();
   });
 
-  it('orders by repository over the whole list, which it reads to its end', async () => {
+  it("keeps the hub's order over its pages, the newest first for an address that names an unknown one", async () => {
     const further = runPage([], { nights: [nightRow(OLDEST, API)] });
     const first = runPage([], { nights: [nightRow(TASK), nightRow(RUN)], next_nights_before: RUN });
-    const { reads } = await open(first, '/nights/all?sort=repo', further);
+    const { reads, sorts } = await open(first, '/nights/all?sort=repo', further);
+    expect(await screen.findAllByTestId('measuring.night')).toHaveLength(2);
+    readOn('measuring.nights.all.rows');
     await waitFor(() => expect(shown()).toHaveLength(3));
-    expect(shown()[0]).toContain('api');
     expect(reads).toEqual([null, RUN]);
+    expect(sorts).toEqual(['newest', 'newest']);
+    expect(shown().map((night) => night?.includes('front-api'))).toEqual([true, true, false]);
+    expect(screen.getByTestId('measuring.nights.all.sort')).toHaveValue('newest');
+  });
+
+  it('asks the hub for the oldest first and for the further pages of that order', async () => {
+    const further = runPage([], { nights: [nightRow(TASK)] });
+    const { answer, reads, sorts } = await open(runPage([], { nights: [nightRow(TASK)] }), '/nights/all', further);
+    expect(await screen.findAllByTestId('measuring.night')).toHaveLength(1);
+    answer.now = runPage([], { nights: [nightRow(OLDEST, API), nightRow(RUN)], next_nights_before: RUN });
+    fireEvent.change(screen.getByTestId('measuring.nights.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    readOn('measuring.nights.all.rows');
+    await waitFor(() => expect(shown()).toHaveLength(3));
+    expect(reads).toEqual([null, null, RUN]);
+    expect(sorts).toEqual(['newest', 'oldest', 'oldest']);
+    expect(shown().map((night) => night?.includes('front-api'))).toEqual([false, true, true]);
+    expect(screen.getByTestId('measuring.nights.all.sort')).toHaveValue('oldest');
   });
 
   it('says that the first read failed, and that no night passed without a run', async () => {

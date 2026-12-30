@@ -13,8 +13,11 @@ import {
   stopRun,
   taskIn,
 } from '../../../src/core/measuring/runs';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
 import { nightRow, OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
+
+const OLDEST_FIRST = { sort: 'oldest', text: '', filters: {} } as const;
 
 async function served(answer: unknown) {
   const t = await taskWorld();
@@ -54,6 +57,25 @@ describe('the reads of the measuring runs', () => {
     await loadNights(t.context, t.org, page.next);
     const path = `/v1/orgs/${t.org}/measuring-runs`;
     expect(asked).toEqual([path, `${path}?nights_before=${OLDER}`]);
+  });
+
+  it('reads the nights in the order asked for, page by page', async () => {
+    const { t, asked } = await served(runPage([], { nights: [nightRow(OLDER)], next_nights_before: OLDER }));
+    expect(await loadNights(t.context, t.org, null, OLDEST_FIRST)).toMatchObject({ next: OLDER, viewed: true });
+    await loadNights(t.context, t.org, OLDER, OLDEST_FIRST);
+    const path = `/v1/orgs/${t.org}/measuring-runs`;
+    expect(asked).toEqual([`${path}?nights_sort=oldest`, `${path}?nights_before=${OLDER}&nights_sort=oldest`]);
+  });
+
+  it('reads the nights of a hub from before their orders without one', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+      if (target.includes('nights_sort')) throw new HubError('request_invalid', 400);
+      return runPage([], { nights: [nightRow(OLDER)] });
+    });
+    const page = await loadNights(t.context, t.org, null, OLDEST_FIRST);
+    expect(page.nights).toHaveLength(1);
+    expect(page.viewed).toBe(false);
   });
 
   it('reads an answer of a hub from before the nights', async () => {
