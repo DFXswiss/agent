@@ -788,8 +788,16 @@ def _merge_signs(body: Mapping[str, Any]) -> bool:
     return any(isinstance(body.get(name), str) and SHA.fullmatch(body[name]) for name in ("sha", "merge_commit_sha"))
 
 
+RATE_LIMIT_STATUSES = frozenset({403, 429})
+"""The statuses GitHub answers its primary or secondary rate limit with."""
+
+
 def _rate_limited(answer: httpx.Response) -> bool:
-    """A `403` of GitHub's primary or secondary rate limit, which refuses nothing about the merge."""
+    """A `403` or `429` of GitHub's primary or secondary rate limit, which refuses nothing about the merge. Any other
+    status - a `422` that refuses the enqueue, say - is GitHub's answer to the call whatever its headers tell of the
+    quota, so it keeps its status and cause (Review 2 of #4445 at 3f45d4e5, finding 5)."""
+    if answer.status_code not in RATE_LIMIT_STATUSES:
+        return False
     return answer.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in answer.headers
 
 

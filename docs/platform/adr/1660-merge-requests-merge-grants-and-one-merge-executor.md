@@ -80,10 +80,11 @@ What existed before this decision:
 - At most one live request (`queued` or `running`) of an organization exists per pull request: a second one is `conflict` reason `duplicate`, whoever of the organization asks.
 - Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one, and one that waits in its base's merge queue (section 4), is marked `cancel_requested`, and the executor honours that before its write or by taking it out of the merge queue first.
-  One that waits after a refusal that may hide a merge (`merge_unconfirmed`, `merge_unconfirmed_workflows`) is marked as well and keeps waiting for the hub's facts: `merged` where they show the merge, else `cancelled` at the latest after 10 minutes (`CONFIRM_SECONDS`), also behind a freeze and without a writer, since it writes nothing to GitHub (follow-up of #4428, Review 1 of #4445).
+  One that waits after a refusal that may hide a merge (`merge_unconfirmed`, `merge_unconfirmed_workflows`) is marked as well and keeps waiting for the hub's facts: `merged` where they show the merge, else `cancelled` at the latest after 10 minutes (`CONFIRM_SECONDS`), also behind a freeze and without a writer, since it writes nothing to GitHub (follow-up of #4428, Review 1 of #4445); one without a cancel is settled the same way, behind a freeze and without a writer, and ends `failed` instead (Review 2 of #4445).
   Meanwhile a new request for the pull request is refused `duplicate`, but the merge a person's own account writes (ADR-3726) ends such a stopped request `cancelled` with the reason `superseded` and takes its place at once, since GitHub would let the person merge; GitHub then judges the write.
   The person's request is marked (`unconfirmed_at`): where GitHub refuses the write, it waits up to 10 minutes after GitHub's answer for the hub's facts, ends `merged` where they show a merge of the head, else `refused` with GitHub's reason; every other refusal of a person's merge ends it at once (Review 1 of #4445 at 3807646f).
   The person's next own merge of the pull request never waits for that: it ends the waiting request `refused` with GitHub's reason and carries the mark on to its own request.
+  A cancel of the person's request before its write only marks it, since it carries the uncertainty on: it ends `merged` by the facts or `cancelled` after the same 10 minutes, and the person's next own merge ends it `cancelled` with `superseded` at once (Review 2 of #4445 at 3f45d4e5; the table of section 4, "The states of a request that may hide a merge").
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue
@@ -184,6 +185,36 @@ What existed before this decision:
   | The hub starts again | the same, read from the database alone |
 
   None of these rows ends `refused`, reads GitHub or writes to it again.
+
+  **The states of a request that may hide a merge** (Review 2 of #4445 at 3f45d4e5; this table is the rule, `agent_hub.merging.executor`, `agent_hub.merging.requests` and `agent_hub.personacts.settle` carry it out, and `tests/platform/hub/merging/test_uncertain_table.py` drives every order of its events against a model of this table alone).
+  The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked; `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written; `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
+  The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
+  Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit (KONZEPT E-93); nothing else ever ends a request `merged`.
+
+  | State | Event | The one outcome |
+  | --- | --- | --- |
+  | `W`, `S`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass, whatever else holds |
+  | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
+  | `S` | the wait passed without proof | `cancelled` with `cancelled` |
+  | `W` | a cancel | `S`; nothing ends before the wait |
+  | `W`, `S` | the organization is frozen, or no writer is available | settled all the same: no write reaches them (`_settle_waiting`; for `W` without a cancel new with Review 2 of #4445, before it waited for ever without a writer) |
+  | `W`, `S` | the hub stops while it holds the claim; its lease runs out; the hub starts again | back to its state with its waiting reason and no attempt, then the rows above, from the database alone |
+  | `W`, `S` | another request of its base runs under a lease that holds | waits until that request ends or its lease runs out (120 seconds at most) |
+  | `W`, `S` | another request of its base crashed and its lease ran out | that lease is taken back in the next pass, also without a writer (`_EXPIRED`), then the rows above (before Review 2 of #4445 the lease held the base for ever without a writer) |
+  | `W` | a person's own merge of the pull request is ordered | refused `duplicate`; `W` stays |
+  | `S` | a person's own merge is ordered, through the act route or by approving the release text again, also the text and with the key whose order `S` is | `S` ends `cancelled` with `superseded`; `P` takes its place (before Review 2 of #4445 approving the same text again was refused `key_used` or `request_ordered`) |
+  | `P` | a cancel before the act is written | `P+c`: only marked; the act is never written (before Review 2 of #4445 it ended `cancelled` at once and the uncertainty was lost) |
+  | `P+c` | the wait passed without proof | `cancelled` with `cancelled` |
+  | `P+c`, or `Pw` refused by GitHub | the person orders their own merge again | it ends (`P+c`: `cancelled` with `superseded`, new with Review 2 of #4445; `Pw`: `refused` with GitHub's reason), and the new `P` carries the uncertainty on |
+  | `P`, unwritten and not marked | the person orders again | refused `duplicate`: the act may still be written |
+  | `Pw` refused or unclear | the wait passed without proof | `refused` with GitHub's reason (`act_refused`, `act_unclear`, ...) |
+  | `Pw` reported merged | `settle.CONFIRM` passed without proof | `refused` with `act_unconfirmed` |
+  | `P` | no answer of the act within `store.ANSWER_WITHIN` | the wait from then, then `refused` with `act_unanswered` |
+  | `Pw` | a cancel | only marked; the rows of `Pw` decide |
+
+  Properties that hold for every order of these events: a merge proven before the request ended is recorded `merged` on exactly one request of the pull request; without proof no request is ever recorded `merged`; every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze; the executor sends no second write for a request that may have merged.
+  The person's own write in place of `S` is the person's own act through their own account, which the owner's rule of 2026-12-28 allows wherever GitHub does: GitHub's expected head and its refusal of a merged pull request judge it, so a pull request is never merged twice.
+  A proof that arrives only after the request ended is no longer recorded on a request: the reader keeps the pull request merged, and auto-merge orders nothing for it (above).
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
 - A row that follows a refusal of GitHub, of the merge call or of the enqueue, also keeps GitHub's HTTP status (`github_status`) and the class of its reason (`github_cause`, addendum of 2026-12-29).
@@ -212,7 +243,7 @@ What existed before this decision:
 
 - `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it with who set it and when.
 - The freeze holds no free text: the hub keeps no text a person typed in the clear, so why it was frozen is said where people talk.
-- While frozen, the executor claims nothing of the organization but its requests that wait in a merge queue, which it takes out of the queue (section 4), and those a cancel stopped while they wait for the hub's facts, settled without a write (section 2), new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
+- While frozen, the executor claims nothing of the organization but its requests that wait in a merge queue, which it takes out of the queue (section 4), and those that wait for the hub's facts after a refusal that may hide a merge, a cancel marked or not, settled without a write (section 4), new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
 - Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well, and the executor checks it for every request of the hub's own paths (section 4).
 
 ### 7. Staged behind safe defaults
@@ -221,7 +252,7 @@ What existed before this decision:
 - Its writer is `agent_hub.merging.github_writer.AppWriter` with the one existing GitHub App of DFX Agent (`dfx-agent`, App 6080269; the owner's decision of 2026-12-19, superseding a separate merge App of D-1 of ADR-1316).
   It holds no key and exchanges no token: it asks the hub's shared credential provider (`merging.policy.TokenSource`, `merging.jobs.tokens_of`; without it the writer stays fail-closed) for a token of exactly the request's repository and exactly the operation's permissions.
   `READ` serves its reads, `WRITE` (`contents` and `pull_requests` write) the merge and the merge queue's mutations; never an installation-wide token, also not as a fallback.
-  The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is, but one a cancel stopped while it waits for the hub's facts, which it settles without a write (section 2).
+  The job wires the writer once at its first pass; without the shared provider it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is, but one that waits for the hub's facts after a refusal that may hide a merge, which it settles without a write (section 4), and a running request whose lease ran out, which it returns to the queue, since such a lease holds its base for nobody (Review 2 of #4445 at 3f45d4e5).
 - It is the hub's one GitHub merge writer: a person's request, auto-merge, a merge order and the coordinator reach GitHub only through the executor and this writer (section 3).
   No other module of the hub holds a merge writer, a merge token or a variable of its own for one, and there is no App, installation or key of its own for merging: the provider holds the hub's key of App 6080269.
 - The process writes of the working mode `coordinator` (the owner's decision of 2026-12-21 quoted in the header, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) take this credential path - the hub's shared credential provider of App 6080269 - but not this writer:

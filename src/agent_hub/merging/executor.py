@@ -64,16 +64,20 @@
   was unclear and GitHub's queue no longer held it, `queue_refused`) is decided by the hub's own facts alone, as
   `agent_hub.personacts.settle` decides a person's merge: the reader's row merged at exactly the pinned head and the
   mirror of GitHub's deliveries with its merge commit (`_MERGED_KNOWN`) end it `merged`; until they do it waits
-  `queued` with `UNCONFIRMED` (no attempt, no write, looked at in the executor's passes, `_unconfirmed_waits`), and
-  after `CONFIRM_SECONDS` without them it ends `failed` (`MERGE_UNCONFIRMED`) - `cancelled` where a cancel marked it,
-  which never ends it before, even frozen or without a writer (`STOPPED`) -, never `refused` (Review 1 of #4332 at
+  `queued` with `UNCONFIRMED` (no attempt, no write, looked at in every pass, also frozen or without a writer,
+  `_settle_waiting`, `_unconfirmed_waits`), and after `CONFIRM_SECONDS` without them it ends `failed`
+  (`MERGE_UNCONFIRMED`) - `cancelled` where a cancel marked it, which never ends it before (`WAITING`) -, never
+  `refused` (Review 1 of #4332 at
   c75779de): the time the hub keeps of its read is the time it wrote the facts, not the time GitHub was asked, so an
   open row read before the merge may look newer than the answer, and no read of the hub's facts can rule a merge out.
   One rule decides every end of such a request (`_conclude`, `_unsettled_end`; the table of ADR-1660 section 4, Review 2
   of #4332 at ac68ad7f): a refusal of any check or of GitHub, also outside the known scope, of a request with an attempt
   is never recorded either, it waits as above; the wait counts from `unconfirmed_at`, which no claim, lease expiry or
   restart moves, and a lease that runs out keeps its waiting reason and adds no attempt (`_EXPIRED`), so nothing but
-  the hub's facts or the end of the wait ever settles it.
+  the hub's facts or the end of the wait ever settles it. The whole table of its states and events, with the one
+  outcome of each cell and the request of a person's own account that takes its place, stands in ADR-1660 section 4
+  ("The states of a request that may hide a merge"); `tests/platform/hub/merging/test_uncertain_table.py` drives every
+  order of its events against a model of that table alone.
   Auto-merge counts that end as unclear against the head and orders it again on the same facts while it is open, so
   `automerge.store.MAX_REFUSALS` bounds the requests of one head.
   The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
@@ -225,59 +229,82 @@ _EXPIRED = (
     " ELSE 'lease_expired' END"
     " WHERE state = 'running' AND lease_until < %(now)s"
 )
-_EXPIRED_WAITING = f"{_EXPIRED} AND reason IN ({_WAITING_REASONS}) RETURNING {C}"
-"""`_EXPIRED` of the requests that wait for the hub's facts alone, which no write reaches: run before
-`_settle_stopped` in every pass, also without a writer, so a stop of the hub during `_confirmed` never leaves such a
-request `running` past its lease, holding its base (Review 1 of #4445 at ef785eed)."""
 _EXPIRED = f"{_EXPIRED} RETURNING {C}"
 """A running request whose lease ran out goes back to `queued`: with one more attempt and `lease_expired`, but one in
 the merge queue keeps its reason, and one that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`, a
 crash while `_confirmed` held it) keeps its waiting reason without an attempt, so the next claim settles it by the
-hub's facts alone and never reads or writes at GitHub (Review 2 of #4332 at ac68ad7f, finding 1)."""
+hub's facts alone and never reads or writes at GitHub (Review 2 of #4332 at ac68ad7f, finding 1). It runs first in
+every pass, also without a writer and for every organization: a lease that ran out holds its base for nobody, and
+taking it back reads and writes nothing at GitHub, so a request that crashed in an earlier process never holds the
+settlement of a waiting request of its base (`_settle_waiting`; Review 2 of #4445 at 3f45d4e5, finding 2). By
+`merge_request_leased`."""
 _WAIT_BEGAN = "SELECT coalesce(unconfirmed_at, updated_at) FROM hub.merge_request WHERE id = %s"
 """When the request began to wait after a refusal that may hide a merge (`unconfirmed_at`, set once by
 `_wait_unconfirmed`; one that waited from before migration `20261229183000_merge_request_unconfirmed_at` counts from its
 last change): the primary key, one row."""
-STOPPED = f"(q.cancel_requested AND q.enqueued_at IS NULL AND q.reason IN ({_WAITING_REASONS}))"
-"""A queued request a cancel marked while it waits after a refusal that may hide a merge (`requests.cancel`): settled
-by the hub's facts alone (`_confirmed`), never read or written at GitHub, so neither a freeze (`_DUE`) nor a missing
-writer (`_settle_stopped`) holds it: it ends `merged`, or `cancelled` once `CONFIRM_SECONDS` passed (Review 1 of
-#4445). One in the merge queue (`enqueued_at`) is taken out of it by the writer first, as before."""
+WAITING = (
+    f"q.state = 'queued' AND q.enqueued_at IS NULL AND q.person_act IS NULL AND q.reason IN ({_WAITING_REASONS})"
+)
+"""A queued request that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`), a cancel marked or not
+(`requests.cancel`): settled by the hub's facts alone (`_confirmed`), never read or written at GitHub, so neither a
+freeze nor a missing writer holds it (`_settle_waiting`): it ends `merged`, or once `CONFIRM_SECONDS` passed `cancelled`
+after a cancel and `failed` without one (the table of ADR-1660 section 4; Review 1 of #4445, Review 2 of #4445 at
+3f45d4e5). One in the merge queue (`enqueued_at`) is taken out of it by the writer first, as before. Word for word the
+predicate of the partial index `merge_request_waiting` (migration `20261230013000_merge_request_waiting`), so the
+statements of `_settle_waiting` read only the waiting requests, never the ordinary backlog."""
+_WAITING_DUE = f"{WAITING} AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s)"
+"""A waiting request (`WAITING`) a pass may take: not one looked at within `FACTS_RECHECK_SECONDS` (`_claim` moves
+`looked_at` of one whose facts settle nothing yet)."""
 _DUE = (
     "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
     f" OR (q.cancel_requested AND q.looked_at < q.updated_at AND coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})))"
-    f" AND (q.enqueued_at IS NOT NULL OR {STOPPED} OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f"
+    " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f"
     " WHERE f.org_id = q.org_id AND f.frozen))"
 )
 """A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
 one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look (not one waiting for the hub's
 facts, which a cancel does not settle: its look would find it due again at once and hold its base's other requests
 back, `_claim`), and none of a frozen organization but those in the merge queue, which the pass takes out of it
-(module docstring, "In the merge queue"), and those a cancel stopped while they wait for the hub's facts (`STOPPED`),
-which no write reaches. Never a merge the person's own account writes (`person_act`, ADR-3726), which
+(module docstring, "In the merge queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
+`_settle_waiting` takes in every pass. Never a merge the person's own account writes (`person_act`, ADR-3726), which
 `agent_hub.personacts.settle` ends."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
 _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 """The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at
 longest ago (index `merge_request_next`), so a request in the merge queue never holds the others back."""
-_BASES = (
-    f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_DUE} AND (NOT %(stopped)s OR {STOPPED})"
-    " AND (%(orgs)s::uuid[] IS NULL OR q.org_id = ANY(%(orgs)s::uuid[]))"
+_NOT_RUNNING = (
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request r WHERE r.org_id = q.org_id AND r.repo = q.repo"
     " AND r.base = q.base AND r.state = 'running')"
+)
+_BASES = (
+    f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_DUE}"
+    " AND (%(orgs)s::uuid[] IS NULL OR q.org_id = ANY(%(orgs)s::uuid[]))"
+    f"{_NOT_RUNNING}"
     f" GROUP BY q.org_id, q.repo, q.base ORDER BY min({_SINCE}), q.org_id, q.repo, q.base"
     " LIMIT %(limit)s"
 )
 """The bases a pass may claim, the most due request first (`_DUE`, `_RANK`): a base with a running request takes no
 place, so it starves no other of the pass; only of the organizations the writer can write for now
 (`policy.writable_orgs`, None for a writer without such a limit), so a request of an organization whose installation
-is not ready is neither claimed nor put back nor audited, and takes no place of a ready one; with `stopped` only the
-bases of requests a cancel stopped (`STOPPED`, `_settle_stopped`)."""
+is not ready is neither claimed nor put back nor audited, and takes no place of a ready one."""
 _OLDEST = (
     f"SELECT {C} FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
-    f" AND {_DUE} AND (NOT %(stopped)s OR {STOPPED}) ORDER BY {_RANK}, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
+    f" AND {_DUE} ORDER BY {_RANK}, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
 )
-"""The next request of one base (`_DUE`, `_RANK`); with `stopped` only one a cancel stopped (`STOPPED`)."""
+"""The next request of one base (`_DUE`, `_RANK`)."""
+_WAITING_BASES = (
+    f"SELECT q.org_id, q.repo, q.base FROM hub.merge_request q WHERE {_WAITING_DUE}{_NOT_RUNNING}"
+    " GROUP BY q.org_id, q.repo, q.base ORDER BY min(q.created_at), q.org_id, q.repo, q.base LIMIT %(limit)s"
+)
+"""The bases of the waiting requests a pass may take (`_WAITING_DUE`), of every organization, the oldest first: read
+by the partial index `merge_request_waiting` alone, so its cost follows the number of waiting requests, never the
+ordinary backlog of the queue (Review 2 of #4445 at 3f45d4e5, finding 1); a base with a running request takes no place
+(`merge_request_running`)."""
+_OLDEST_WAITING = (
+    f"SELECT {C} FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
+    f" AND {_WAITING_DUE} ORDER BY q.created_at, q.id LIMIT 1 FOR UPDATE SKIP LOCKED"
+)
+"""The oldest waiting request of one base (`_WAITING_DUE`), by `merge_request_waiting` in its order."""
 _RUNNING = "SELECT 1 FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'running'"
 _ORDER_OPEN = "SELECT 1 FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s AND ended_at IS NULL"
 _SWITCH_OFF = "SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s AND NOT enabled"
@@ -578,19 +605,20 @@ def _running(connection: Connection, row: tuple[Any, ...], now: datetime) -> tup
 
 
 def _claim(
-    pool: Pool, now: datetime, org: UUID, repo: str, base: str, *, stopped: bool = False
+    pool: Pool, now: datetime, org: UUID, repo: str, base: str, *, waiting: bool = False
 ) -> tuple[Any, ...] | None:
     """Claim the oldest queued request of one base of an organization (module docstring), None when none may run;
-    with `stopped` only one a cancel stopped while it waits for the hub's facts (`STOPPED`). A request that waits in
+    with `waiting` only one that waits for the hub's facts (`WAITING`, `_OLDEST_WAITING`). A request that waits in
     the merge queue is only looked at: it stays `queued`, and only its `looked_at` moves - a bump column of its row
     history, so waiting adds no version (migration `20261219035921_merge_request_enqueued`)."""
     with pool.connection() as connection, connection.transaction():
         if not _lock_base(connection, org, repo, base):
             return None
         recheck = now - timedelta(seconds=RECHECK_SECONDS)
-        params = {"org": org, "repo": repo, "base": base, "recheck": recheck, "stopped": stopped}
+        params = {"org": org, "repo": repo, "base": base, "recheck": recheck}
+        oldest = _OLDEST_WAITING if waiting else _OLDEST
         for _ in range(PENDING_PER_BASE + 1):
-            row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one
+            row = connection.execute(oldest, params).fetchone()  # of a frozen organization only an enqueued one
             if row is None:
                 return None
             if row[ENQUEUED_AT] is not None:
@@ -1408,37 +1436,39 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
     return "unclear"
 
 
-def _expire(pool: Pool, clock: Callable[[], datetime], statement: str) -> int:
-    """Return the running requests whose lease ran out to the queue (`_EXPIRED`, `_EXPIRED_WAITING`), each audited
-    `lease_expired`; how many."""
+def _expire(pool: Pool, clock: Callable[[], datetime]) -> int:
+    """Return the running requests whose lease ran out to the queue (`_EXPIRED`), each audited `lease_expired`; how
+    many."""
     moved = 0
     with pool.connection() as connection, connection.transaction():
         now = clock()
-        for expired in connection.execute(statement, {"now": now}).fetchall():
+        for expired in connection.execute(_EXPIRED, {"now": now}).fetchall():
             requests.audit(connection, expired, "lease_expired", now=now, actor=None)
             moved += 1
     return moved
 
 
-def _settle_stopped(pool: Pool, clock: Callable[[], datetime]) -> int:
-    """Settle the requests a cancel stopped while they wait for the hub's facts (`STOPPED`), of every organization,
-    also a frozen one and without an available writer (Review 1 of #4445): each is claimed only once its facts show the
-    merge or `CONFIRM_SECONDS` passed (`_unconfirmed_waits`), and `_confirmed` ends it `merged` or `cancelled` by the
-    hub's own rows alone - no assessor, no writer, no read or write at GitHub. So a stopped request never stays live
-    behind a freeze or a missing writer, holding its pull request against a new request (`duplicate`). The number of
-    requests it carried to a new state."""
+def _settle_waiting(pool: Pool, clock: Callable[[], datetime]) -> int:
+    """Settle the requests that wait for the hub's facts after a refusal that may hide a merge (`WAITING`), a cancel
+    marked or not, of every organization, also a frozen one and without an available writer (Review 1 of #4445; Review
+    2 of #4445 at 3f45d4e5): each is claimed only once its facts show the merge or `CONFIRM_SECONDS` passed
+    (`_unconfirmed_waits`), and `_confirmed` ends it `merged`, `cancelled` or `failed` by the hub's own rows alone - no
+    assessor, no writer, no read or write at GitHub. So such a request never waits for ever behind a freeze or a missing
+    writer, holding its pull request against a new request (`duplicate`). Its statements read the partial index
+    `merge_request_waiting` alone (`_WAITING_BASES`, `_OLDEST_WAITING`). The number of requests it carried to a new
+    state."""
     with pool.connection() as connection:
-        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS), "orgs": None}
-        bases = connection.execute(_BASES, {**params, "stopped": True}).fetchall()
+        params = {"limit": BASES_PER_PASS, "recheck": clock() - timedelta(seconds=RECHECK_SECONDS)}
+        bases = connection.execute(_WAITING_BASES, params).fetchall()
     moved = 0
     for org, repo, base in bases:
-        claimed = _claim(pool, clock(), org, repo, base, stopped=True)
+        claimed = _claim(pool, clock(), org, repo, base, waiting=True)
         if claimed is None:
             continue
         try:
             _confirmed(pool, clock, claimed)
         except Exception:  # one request's failure never stops the pass; `_EXPIRED` keeps its waiting reason
-            LOG.exception("merging.execute stopped request failed")
+            LOG.exception("merging.execute waiting request failed")
         moved += 1
     return moved
 
@@ -1451,24 +1481,22 @@ def run_pass(
     writer: Writer | None = None,
 ) -> int:
     """One pass of the executor (module docstring); the number of requests it carried to a new state. First it returns
-    the requests that wait for the hub's facts and whose lease ran out (`_EXPIRED_WAITING`) and settles those a cancel
-    stopped (`_settle_stopped`), which no write reaches. Else, without an available writer, it claims nothing and
-    changes nothing: every other queued request waits as it is (ADR-1660 section 7)."""
+    every request whose lease ran out (`_EXPIRED`) and settles those that wait for the hub's facts (`_settle_waiting`),
+    which no write reaches, both also without a writer. Else, without an available writer, it claims nothing and
+    changes nothing more: every other queued request waits as it is (ADR-1660 section 7)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
-    moved = _expire(pool, clock, _EXPIRED_WAITING) + _settle_stopped(pool, clock)
+    moved = _expire(pool, clock) + _settle_waiting(pool, clock)
     if not found_writer.available():
         return moved
     orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
     if orgs is not None and not orgs:
         return moved
-    moved += _expire(pool, clock, _EXPIRED)
     with pool.connection() as connection:
         params = {
             "limit": BASES_PER_PASS,
             "recheck": clock() - timedelta(seconds=RECHECK_SECONDS),
             "orgs": None if orgs is None else sorted(orgs),
-            "stopped": False,
         }
         bases = connection.execute(_BASES, params).fetchall()
     for org, repo, base in bases:

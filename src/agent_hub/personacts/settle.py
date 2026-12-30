@@ -15,6 +15,10 @@ the person's account and reports a plain outcome. Whether GitHub merged, only th
   Each pass first ends the acts without an outcome (`store.unanswered`, every kind of act) and marks the rights that
   became too old (`rights.expire`), so the pages show both as they are stored (KONZEPT E-101).
 - `refused` `act_unconfirmed`, when the executor reported the merge and the facts did not show it within `CONFIRM`.
+- `cancelled`, for a request that took the place of one whose merge may have gone through and that a cancel marked
+  before its write (`merging.requests.cancel`): it carries that uncertainty on, so it waits `UNCLEAR` from its mark
+  (`unconfirmed_at`) for the facts of that merge and ends `merged` with them, else `cancelled` (`withdrawn`; Review 2
+  of #4445 at 3f45d4e5, finding 3). The cancel holds its write back for good (`release.held`).
 
 After each refusal the same release text may be approved again (`release.review.RENEWABLE`).
 """
@@ -39,8 +43,8 @@ CONFIRM = timedelta(minutes=30)
 PER_PASS = 50
 DUE = (
     "SELECT m.id, a.outcome, a.outcome_at, CASE WHEN p.state = 'merged' AND p.head_sha = m.head_sha"
-    " THEN g.merge_sha END, m.unconfirmed_at IS NOT NULL FROM hub.merge_request m JOIN hub.person_act a"
-    " ON a.id = m.person_act"
+    " THEN g.merge_sha END, m.unconfirmed_at, m.cancel_requested AND a.written_at IS NULL"
+    " FROM hub.merge_request m JOIN hub.person_act a ON a.id = m.person_act"
     " LEFT JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo AND r.unlisted_at IS NULL"
     " AND r.coordinated"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
@@ -57,6 +61,12 @@ _REFUSED = (
     "UPDATE hub.merge_request SET state = 'refused', reason = %s, blockers = ARRAY[%s::text], updated_at = %s,"
     f" ended_at = %s WHERE id = %s RETURNING {requests.COLUMNS}"
 )
+_CANCELLED = (
+    "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
+    f" WHERE id = %s RETURNING {requests.COLUMNS}"
+)
+"""End a request a cancel marked before its write (`withdrawn`): the primary key."""
+CANCELLED = "cancelled"
 
 
 def refusal(outcome: str | None, at: datetime | None, now: datetime, *, hides: bool = False) -> str | None:
@@ -71,18 +81,33 @@ def refusal(outcome: str | None, at: datetime | None, now: datetime, *, hides: b
     return outcome
 
 
+def withdrawn(began: datetime, now: datetime) -> str | None:
+    """Why a request a cancel marked before its write ends now, None while it waits: it took the place of one whose
+    merge may have gone through (`merging.requests.cancel`, `unconfirmed_at` = `began`), so it waits `UNCLEAR` from
+    then for the facts of that merge and ends `cancelled` without them; the cancel holds its write back for good
+    (`release.held`), so no outcome of the act can show a merge of its own (Review 2 of #4445 at 3f45d4e5, finding 3)."""
+    return CANCELLED if began + UNCLEAR <= now else None
+
+
 def settle(connection: Connection, now: datetime) -> int:
     """End every waiting request whose merge is known (module docstring); how many ended."""
     ended = 0
-    for ident, outcome, at, sha, hides in connection.execute(DUE, (PER_PASS,)).fetchall():
-        reason = None if sha is not None else refusal(outcome, at, now, hides=hides)
+    for ident, outcome, at, sha, began, marked in connection.execute(DUE, (PER_PASS,)).fetchall():
+        withdrawing = bool(marked) and began is not None
         if sha is not None:
+            state, result = "merged", "ok"
             row = connection.execute(_MERGED, (sha, now, now, ident)).fetchone()
-        elif reason is not None:
-            row = connection.execute(_REFUSED, (reason, reason, now, now, ident)).fetchone()
+        elif withdrawing:
+            if withdrawn(began, now) is None:
+                continue
+            state, result = CANCELLED, "denied"
+            row = connection.execute(_CANCELLED, (now, now, ident)).fetchone()
         else:
-            continue
-        state, result = ("merged", "ok") if reason is None else ("refused", "denied")
+            reason = refusal(outcome, at, now, hides=began is not None)
+            if reason is None:
+                continue
+            state, result = "refused", "denied"
+            row = connection.execute(_REFUSED, (reason, reason, now, now, ident)).fetchone()
         if row is not None:  # the row is locked, so it is there
             requests.audit(connection, row, state, now=now, actor=None, result=result)
             ended += 1
