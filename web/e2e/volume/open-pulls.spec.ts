@@ -53,9 +53,11 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
     path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
   });
-  // figures only, no pull request; the seed's two open release pull requests are the core repository's
+  // figures only, no pull request; the seed's two open release pull requests are the core repository's. The figure is the
+  // one of the kinds: "release" is a next step as well
   const page = volume.page;
-  await expect(page.locator('[data-testid="pulls.count"][data-id="release"]')).toHaveAttribute('data-count', '2');
+  const releases = page.getByTestId('pulls.one.kinds').locator('[data-testid="pulls.count"][data-id="release"]');
+  await expect(releases).toHaveAttribute('data-count', '2');
   await expect(page.getByTestId('pulls.every.row')).toHaveCount(0);
   await expect(page.getByTestId('pulls.item')).toHaveCount(0);
 });
