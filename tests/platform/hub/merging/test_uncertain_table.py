@@ -155,8 +155,8 @@ class Executed:
         """End what the order left live, so the next order starts on its own."""
         desk = self.checkpoints.outbox.desk
         desk.execute(
-            "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now(), lease_until = NULL,"
-            " claim_id = NULL WHERE state IN ('queued', 'running')"
+            "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', ended_at = now(),"
+            " lease_until = NULL, claim_id = NULL WHERE state IN ('queued', 'running')"
         )
         desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
 

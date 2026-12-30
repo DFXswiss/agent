@@ -85,7 +85,8 @@ def withdrawn(began: datetime, now: datetime) -> str | None:
     """Why a request a cancel marked before its write ends now, None while it waits: it took the place of one whose
     merge may have gone through (`merging.requests.cancel`, `unconfirmed_at` = `began`), so it waits `UNCLEAR` from
     then for the facts of that merge and ends `cancelled` without them; the cancel holds its write back for good
-    (`release.held`), so no outcome of the act can show a merge of its own (Review 2 of #4445 at 3f45d4e5, finding 3)."""
+    (`release.held`), so no outcome of the act can show a merge of its own (Review 2 of #4445 at 3f45d4e5, finding
+    3)."""
     return CANCELLED if began + UNCLEAR <= now else None
 
 

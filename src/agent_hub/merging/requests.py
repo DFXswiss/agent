@@ -528,8 +528,8 @@ _PERSON_WAITING = (
     " OR (m.cancel_requested AND a.written_at IS NULL))"
 )
 """A person's request that carries the uncertainty of the request it replaced (`unconfirmed_at`) and only waits for the
-hub's facts: GitHub refused its write, or a cancel marked it before any write (`cancel`, `_WRITTEN`; Review 2 of #4445 at
-3f45d4e5, finding 3)."""
+hub's facts: GitHub refused its write, or a cancel marked it before any write (`cancel`, `_WRITTEN`; Review 2 of #4445
+at 3f45d4e5, finding 3)."""
 _REFUSED_WAITING = (
     f"SELECT m.id, a.outcome IN ({_WROTE_NOTHING}), a.outcome, m.unconfirmed_at FROM hub.merge_request m"
     " JOIN hub.person_act a ON a.id = m.person_act"
