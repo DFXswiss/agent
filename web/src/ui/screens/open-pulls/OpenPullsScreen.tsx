@@ -681,6 +681,8 @@ function All({ org }: { readonly org: string }) {
       filters={filters}
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
+      // the age filter stands outside the shell
+      narrowedBy={age ?? ''}
       getKey={(item) => item.repo}
       Row={OpenPullLine}
       rowAttributes={(item) => ({ 'data-repo': item.repo })}

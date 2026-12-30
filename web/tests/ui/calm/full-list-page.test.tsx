@@ -233,6 +233,86 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('subs.all.count')).toHaveTextContent(/^1 Eintrag$/);
   });
 
+  describe('what a screen reader hears of a changed list', () => {
+    const region = () => screen.getByTestId('calm.list.changed');
+
+    it.each([
+      ['en', 'Search', 'The list was updated.', 'No entry matches this selection.'],
+      ['de', 'Suchen', 'Die Liste wurde aktualisiert.', 'Kein Eintrag passt zu dieser Auswahl.'],
+    ] as const)('says every search, filter and order, without a number (%s)', (locale, field, changed, none) => {
+      mount(page({ text, sorts: SORTS, filters: FILTERS, matches }), locale, '/all');
+      const stands = region();
+      expect(stands).toHaveAttribute('aria-live', 'polite');
+      // the first list is no change
+      expect(stands).toBeEmptyDOMElement();
+      const heard: Element[] = [];
+      const says = (words: string) => {
+        // the same region, and each time a node of its own: the same words twice are heard twice
+        expect(region()).toBe(stands);
+        expect(stands.textContent).toBe(words);
+        expect(heard).not.toContain(stands.firstElementChild);
+        heard.push(stands.firstElementChild!);
+      };
+      const search = (value: string) =>
+        fireEvent.change(screen.getByRole('searchbox', { name: field }), { target: { value } });
+      search('z');
+      says(changed);
+      search('zen');
+      says(changed);
+      search('nichts');
+      expect(screen.getByTestId('calm.list.none')).toHaveTextContent(none);
+      says(none);
+      search('nichts da');
+      says(none);
+      search('');
+      says(changed);
+      fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
+      says(changed);
+      fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'used' } });
+      says(changed);
+      // blanks search nothing: no change
+      search(' ');
+      expect(stands.firstElementChild).toBe(heard.at(-1));
+    });
+
+    it('says the answer of a list that is read again, and nothing while it is read', () => {
+      const props: Partial<FullListPageProps<Sub>> = { sorts: SORTS, empty: <p data-testid="page.waiting">Reading</p> };
+      const view = mount(page({ ...props, items: [], ready: false }));
+      const stands = region();
+      expect(stands).toBeEmptyDOMElement();
+      view.update(page(props));
+      expect(stands).toBeEmptyDOMElement();
+      view.update(page({ ...props, items: [], ready: false }));
+      expect(stands).toBeEmptyDOMElement();
+      view.update(page(props));
+      expect(region()).toBe(stands);
+      expect(stands).toHaveTextContent(/^The list was updated\.$/);
+    });
+
+    it('hears a filter outside the shell, which takes the number away as one of the shell', () => {
+      const view = mount(page());
+      expect(screen.getByTestId('calm.list.count')).toBeInTheDocument();
+      view.update(page({ narrowedBy: '3d' }));
+      expect(region()).toHaveTextContent(/^The list was updated\.$/);
+      expect(screen.queryByTestId('calm.list.count')).toBeNull();
+      const row = screen.getAllByTestId('row.name')[0]!.closest('[aria-setsize]');
+      expect(row).toHaveAttribute('aria-setsize', '-1');
+      // none is left: the caller's words stand on the page
+      view.update(page({ narrowedBy: '7d', items: [] }));
+      expect(screen.getByTestId('page.empty')).toBeInTheDocument();
+      expect(region()).toHaveTextContent(/^No entry matches this selection\.$/);
+    });
+
+    it('goes from "none loaded so far" to "none" once the last page is read', () => {
+      const props: Partial<FullListPageProps<Sub>> = { text, hasMore: true, onLoadMore: vi.fn() };
+      const view = mount(page(props), 'en', '/all');
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nothing' } });
+      expect(region()).toHaveTextContent(/^No entry loaded so far matches this selection\.$/);
+      view.update(page({ ...props, hasMore: false }));
+      expect(region()).toHaveTextContent(/^No entry matches this selection\.$/);
+    });
+  });
+
   it('says "1 entry" in English', () => {
     mount(page({ items: [SUBS[0]!] }));
     expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 entry$/);

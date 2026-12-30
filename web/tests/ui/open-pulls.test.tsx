@@ -1152,7 +1152,7 @@ describe('one entry "Pull Requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
     expect(await screen.findByTestId('open-pulls.repo.capped')).toHaveTextContent(
-      'Only the newest 1,000 open pull requests are loaded',
+      /^Only the newest open pull requests are loaded; the order covers those\.$/,
     );
     expect(reads).toBe(20);
     // no count of the whole list

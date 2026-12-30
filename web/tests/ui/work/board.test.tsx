@@ -634,6 +634,8 @@ describe('the full list of a column and the list of the lanes', () => {
     expect(screen.getByTestId('board.page.link')).toHaveTextContent(/SEC-31\s*Card form/);
     readOn('board.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(2));
+    // the lane narrows the column: no number of its cards read
+    expect(screen.queryByTestId('board.page.count')).toBeNull();
     const targets = w.t.client.of(`GET /v1/orgs/${w.t.org}/boards/${BOARD}/columns/${TODO}/cards`);
     expect(new URLSearchParams(targets[0]!.target.split('?')[1]).get('lane')).toBe('none');
     expect(new URLSearchParams(targets[1]!.target.split('?')[1]).get('cursor')).toBe('c1');
@@ -797,6 +799,7 @@ describe('the full list of a column and the list of the lanes', () => {
     const first = await open(`/columns/${TODO}?qf=${F1}`, CARDS);
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
     expect(screen.getAllByTestId('board.page.item').map((item) => item.dataset.task)).toEqual([A]);
+    expect(screen.queryByTestId('board.page.count')).toBeNull();
     expect(w.t.client.of(CARDS).every((call) => filtered(call.target))).toBe(true);
     first.dispose();
     cleanup();

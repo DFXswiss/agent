@@ -199,6 +199,8 @@ export function RepoPullsScreen() {
       back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       listId="open-pulls.repo"
       items={items}
+      // the age filter stands outside the shell; the hub's count stays in the introduction
+      narrowedBy={age ?? ''}
       getKey={(item) => String(item.number)}
       Row={OpenPullRow}
       rowAttributes={(item) => ({ 'data-number': String(item.number) })}
@@ -220,7 +222,7 @@ export function RepoPullsScreen() {
           )}
           {answer !== null && capped && (
             <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
-              {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              {t('repos.open.repo.capped')}
             </p>
           )}
         </>

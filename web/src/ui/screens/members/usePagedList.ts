@@ -2,7 +2,8 @@
 // and – whenever `version` changes (a change, a revocation, the presence poll), and on `reload` – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
-// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. The hub's number of the list
+// shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. After a cursor the hub refused,
+// `loadMore` reads that range again instead of sending the same cursor. The hub's number of the list
 // (`total`) and what else it says of it (`meta`) belong to the rows of the same answer, so they are never those of another
 // list or of a dropped answer.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -104,8 +105,15 @@ export function usePagedList<T, M = unknown>(
   }, [read, id, version, active, turn]);
   const current = loaded?.read === read ? loaded : null;
   const next = current?.next ?? null;
+  // the hub refused the cursor `next` itself: asked again, it would refuse it for ever
+  const refused = current?.stopped === true && current.code === 'request_invalid';
   // offered only while `next` is set (the end of the windowed list asks)
   const loadMore = useCallback(() => {
+    // so "Try again" reads the range loaded so far from its beginning, which brings a cursor of the hub of now
+    if (refused) {
+      reload();
+      return;
+    }
     const request = latest.current;
     setLoading(true);
     read(next!)
@@ -132,7 +140,7 @@ export function usePagedList<T, M = unknown>(
       .finally(() => {
         if (!left.current) setLoading(false);
       });
-  }, [read, id, next]);
+  }, [read, id, next, refused, reload]);
   return {
     rows: current?.rows ?? null,
     code: current?.code ?? null,

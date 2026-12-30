@@ -396,7 +396,7 @@
   "every.uncounted": "Repositories without a current read: {count}. Their pull requests are not in the list until the hub reads them again.",
   "every.empty": "No open pull request matches.",
   "every.release.empty": "No open release pull request matches.",
-  "every.capped": "The list shows the first {count} pull requests; choose a filter to see the rest.",
+  "every.capped": "The list shows only its first pull requests; choose a filter to see the rest.",
   "every.filter.repo": "Repository",
   "every.filter.state": "State",
   "every.filter.age": "Age",

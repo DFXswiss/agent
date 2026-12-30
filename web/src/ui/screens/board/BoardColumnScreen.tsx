@@ -200,6 +200,8 @@ function ColumnList({ column }: { readonly column: string }) {
       searchPlaceholder={t('board.page.search')}
       listId="topic.board.cards"
       items={rows}
+      // the lane and the quick filters of the board narrow the list outside the shell
+      narrowedBy={`${lane ?? ''} ${query ?? ''}`.trim()}
       getKey={keyOf}
       Row={Row}
       // the texts are selected for exactly these rows in the same render (`textsOf`)

@@ -396,7 +396,7 @@
   "every.uncounted": "Repositories ohne aktuellen Lesestand: {count}. Ihre Pull Requests stehen erst in der Liste, wenn der Hub sie wieder liest.",
   "every.empty": "Kein offener Pull Request passt.",
   "every.release.empty": "Kein offener Release-Pull-Request passt.",
-  "every.capped": "Die Liste zeigt die ersten {count} Pull Requests; wähle einen Filter, um den Rest zu sehen.",
+  "every.capped": "Die Liste zeigt nur ihre ersten Pull Requests; wähle einen Filter, um den Rest zu sehen.",
   "every.filter.repo": "Repository",
   "every.filter.state": "Zustand",
   "every.filter.age": "Alter",

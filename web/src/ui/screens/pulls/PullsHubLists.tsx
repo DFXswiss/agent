@@ -170,6 +170,8 @@ function LinkListPage({
       sorts={sorts}
       listId="pulls"
       items={entries}
+      // the age filter stands outside the shell; the hub's total stays in the introduction
+      narrowedBy={age ?? ''}
       getKey={linkKey}
       Row={LinkRow}
       tableHead={<PullHead />}
@@ -318,6 +320,8 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       sorts={sorts}
       listId="pulls.people"
       items={entries}
+      // the age filter stands outside the shell
+      narrowedBy={age ?? ''}
       getKey={(entry) => entry.person}
       Row={PersonRow}
       text={(entry) => entry.name}

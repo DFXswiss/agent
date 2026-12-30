@@ -69,6 +69,11 @@ describe('the page of the whiteboard of a task', () => {
     expect(shown()).toEqual(['ref-2', 'ref-1', 'ref-0']);
     search('PLAN');
     await waitFor(() => expect(shown()).toEqual(['ref-1', 'ref-0']));
+    // no number of the hits, to a screen reader neither (E-101)
+    expect(screen.getAllByTestId('whiteboard.item')[0]!.closest('[aria-setsize]')).toHaveAttribute(
+      'aria-setsize',
+      '-1',
+    );
     search('bob');
     await waitFor(() => expect(shown()).toEqual(['ref-2']));
     search('nowhere');

@@ -12,6 +12,7 @@
   "list.over": "mehr als {count}",
   "list.count": "{count} Einträge",
   "list.count.one": "1 Eintrag",
+  "list.changed": "Die Liste wurde aktualisiert.",
   "list.none": "Kein Eintrag passt zu dieser Auswahl.",
   "list.none.loaded": "Kein bisher geladener Eintrag passt zu dieser Auswahl.",
   "filter.label": "Filter",

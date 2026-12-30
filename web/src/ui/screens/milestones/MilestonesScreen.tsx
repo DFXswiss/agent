@@ -601,6 +601,8 @@ export function MilestonesAllScreen() {
       back={{ to: milestonePath(org), label: t('milestone.title') }}
       listId="milestones"
       items={rows}
+      // the task of the address narrows the list outside the shell
+      narrowedBy={taskValue}
       getKey={rowKey}
       Row={MilestoneRow}
       rowAttributes={rowAttributes}

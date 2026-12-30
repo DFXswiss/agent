@@ -1804,20 +1804,28 @@ describe("the actions of the organization's subscriptions", () => {
       expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', SEAT);
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
-      const region = screen.getByTestId('subscriptions.unfigured.status');
-      expect(region).toBeEmptyDOMElement();
-      expect(region).toHaveAttribute('role', 'status');
+      expect(screen.getByTestId('subscriptions.unfigured.status')).toBeEmptyDOMElement();
+      const region = screen.getByTestId('subscriptions.unfigured.changed');
+      expect(region).toHaveAttribute('aria-live', 'polite');
+      // no number of the rows, to a screen reader neither: the hub names none
+      expect(bare()[0]!.closest('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
       choose('openai');
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
       expect(router.state.location.search).toBe('?provider=openai');
+      const heard = region.firstElementChild;
+      expect(heard).toHaveTextContent(/^The list was updated\.$/);
       choose('claude');
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([SEAT]));
+      // the same words for the next choice stand in a node of their own, so they are heard again
+      expect(region).toHaveTextContent(/^The list was updated\.$/);
+      expect(region.firstElementChild).not.toBe(heard);
       // which category one counts in is the hub's word
       await router.navigate(`${ALL}?category=view`);
       await waitFor(() => expect(bare()).toHaveLength(0));
       expect(screen.getByTestId('subscriptions.unfigured.none')).toHaveTextContent('No entry loaded so far');
       // said in the live region that stood there before
-      expect(screen.getByTestId('subscriptions.unfigured.none').parentElement).toBe(region);
+      expect(screen.getByTestId('subscriptions.unfigured.changed')).toBe(region);
+      expect(region).toHaveTextContent(/^No entry loaded so far matches this selection\.$/);
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
       const search = screen.getByRole('searchbox');
@@ -1880,7 +1888,11 @@ describe("the actions of the organization's subscriptions", () => {
       await waitFor(() => expect(shown()).toEqual([MINE]));
       // which category a new one counts in and how many wait the hub has not said yet
       await w.router.navigate(`${ALL}?category=view`);
-      expect(await screen.findByText('No entry loaded so far matches this selection.')).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent(
+          'No entry loaded so far matches this selection.',
+        ),
+      );
       await w.router.navigate(`${ALL}?waiting=1`);
       await waitFor(() => expect(shown()).toEqual([A]));
       expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent('It is not known');

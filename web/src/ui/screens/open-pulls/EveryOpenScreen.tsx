@@ -125,13 +125,15 @@ export function EveryOpenScreen() {
           )}
           {answer !== null && capped && (
             <p className="text-sm text-gray-600" data-testid="pulls.open.capped">
-              {t('pulls.every.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              {t('pulls.every.capped')}
             </p>
           )}
         </>
       }
       listId={release ? 'open-pulls.every.release' : 'open-pulls.every'}
       items={answer?.pulls ?? []}
+      // the age filter stands outside the shell; the hub's total stays in the introduction
+      narrowedBy={age ?? ''}
       getKey={(item) => item.id}
       Row={OpenRow}
       tableHead={<Head />}

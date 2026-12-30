@@ -154,6 +154,8 @@ function LanesList() {
       back={{ to: `${boardPath}${boardSearch(params)}`, label: t('board.page.back') }}
       listId="topic.board.lanes"
       items={items}
+      // the quick filters of the board narrow the list outside the shell
+      narrowedBy={query ?? ''}
       getKey={keyOf}
       Row={Row}
       sorts={sorts}
