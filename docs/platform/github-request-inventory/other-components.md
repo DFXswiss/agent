@@ -32,7 +32,7 @@ Top-level directories and files:
 - `e2e/`: calls GitHub only in the live test (rows X-195 to X-199); every other scenario runs against the doubles.
 - `examples/`: no request (`P1`: 0 files).
 - `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
-- `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
+- `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index, and `macos-menu-bar/` only runs `agent-platform`).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
 - `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233, X-251 and X-252 below).
 - `skills/`: no request (`P1`: 0 files).

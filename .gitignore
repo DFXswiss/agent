@@ -31,6 +31,9 @@ src/agent_hub/static/*
 native/opaque/target/
 .opaque-wheel/
 
+# The macOS menu bar app (native/macos-menu-bar): the build folder of swift build and swift test
+native/macos-menu-bar/.build/
+
 # The seconds per test file a shard of platform-runner.yml measures (PYTEST_SHARD_REPORT, scripts/pytest_shard.py)
 shard-times.json
 
