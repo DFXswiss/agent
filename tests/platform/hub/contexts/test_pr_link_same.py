@@ -1012,7 +1012,7 @@ def test_the_job_reads_a_workgroup_newer_than_the_statistics_by_the_keys_of_its_
             ("facts", linkstates._facts_sql(), params),
             ("groups", linkstates._GROUPS, params),
             ("kept", linkstates._KEPT, params),
-            ("ended", linkstates._ended_sql(), {**params, "outcomes": ["merged"] * len(keys)}),
+            ("ended", linkstates._ended_sql(), params),
             ("left", linkstates._LEFT, params),
             ("make", linkstates._MAKE, params),
             ("lock", linkstates._LOCK.format(table="pr_link"), params),

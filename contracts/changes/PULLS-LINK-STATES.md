@@ -2,7 +2,7 @@
 
 The owner's order of 2026-12-29: the page "Pull Requests" is a correct overview, every figure says exactly what its label says and leads to a list that shows exactly the rows it counts.
 It carries out KONZEPT E-101 for the links of a workgroup: a background job works out every state, age class and figure and stores it, and a request selects and sorts stored rows.
-PULLS-OVERVIEW-FIGURES.md does the same for the organization's lists over the core repositories; both use the same words for the age class and for a total that is null.
+PULLS-OVERVIEW-FIGURES.md does the same for the organization's lists over the core repositories; both use the same words for the age class.
 
 There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as they are.
 
@@ -80,8 +80,8 @@ Each figure is the `total` of the list with its filter: `kept=conflict`, `kept=u
 
 ## Total
 
-`total` is an integer or null, on the first page of a request with `total`.
-It is the stored figure with exactly the filters of the request.
+`total` is an integer on the first page of a request with `total`: the stored figure with exactly the filters of the request.
+Where none is stored the field is absent, never null: a web client of before this change, still open in a tab, takes a null `total` for an answer it cannot read, and an absent one for a list without a number.
 A figure is stored for the workgroup and for each responsible person, each with every age (none, `24h`, `3d`, `7d`), for
 
 - `state=open`, alone or with one value of `kept` or of `auto`;
@@ -90,17 +90,16 @@ A figure is stored for the workgroup and for each responsible person, each with 
 
 The list of a task without `state` has a stored total of its own: the task's links and the links of closed tasks it is the watching task of.
 A link a device made counts in it after the next pass, some seconds later, so until then a page may hold a link more than the total; a client never shows fewer than it loaded.
-It is null for a task no pass has counted yet, as for one that never had a link.
+It is absent for a task no pass has counted yet, as for one that never had a link.
 
-Every other list answers null: `kept` together with `auto`, a task's list with `state` and the list of every link.
+Every other list answers without it: `kept` together with `auto`, a task's list with `state` and the list of every link.
 A client shows that there is more, never the number of the rows it loaded as the number of all.
 A page without a total goes on by `next_cursor`.
 The bound of 10,001 is gone for the stored figures: they are exact.
 
 ## Order of the releases
 
-Every change of a field is additive except the null `total`, so the web client of this change accepts it.
-Hub and web ship in one hub image and one release.
+Every change of a field is additive, so a client of before reads every answer: hub and web ship in one hub image and one release, and an open tab keeps the web client of before until it is loaded again.
 
 ## Hub
 
@@ -108,20 +107,25 @@ Hub and web ship in one hub image and one release.
 - A changed input of a link that has not ended shows after the next pass of the job, some seconds later, and so does a closed pull request that was opened again.
   What else changes of an ended link without a member's request (its kept watch state, the person of its task) follows within the job's walk over the ended links, 1,000 of them in a pass.
 - The rows and the figures of one answer agree: whoever writes the one writes the other in the same transaction.
-- A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total in their own transaction.
+- A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
   When a removed link stood for its pull request, one of the links left does from then on.
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
-- The end a device reports ends the pull request in the lists and figures in the report's own transaction; the rest of the row follows in the next pass, and so does a pull request reported as opened again.
-- The person of a task and the auto-merge switch of a workgroup touch every link of it, so their change shows after the next pass.
+- The end a device reports ends the pull request in the lists and figures before the report is answered, and a pull request reported as opened again takes its state then, too; the rest of an ended row follows in the next pass.
+- A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.
+  When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states.
+- The auto-merge switch of a workgroup and its merge account change the shown auto-merge, its filter and the figures of the 500 newest links that go on in their own transaction, and of any more in the pass the change wakes.
+- What the conflict watch of a device reports (a conflict, its end, who was told, an auto-merge attempt) stands in the lists and figures after the next pass, which such a report wakes.
+  The live frame `pr_watch` is sent at once with the new state, so for that moment, usually below a second, a list may still answer the state of before; the pass follows within 10 s at the latest.
+- A changed person of a task shows on its links after the next pass.
 - Before the hub serves its first request after the deployment, a job works out every link of before; when it cannot, the hub does not start.
 
 ## Clients
 
-- The web client of this change reads a null `total`, shows a `total` as the exact number it is (its bound of 10,000 is gone), says "more" without a number in the head of a task whose total is null, and shows no new field; the page is rebuilt on them by a pull request of its own.
+- The web client of this change shows a `total` as the exact number it is (its bound of 10,000 is gone), says "more" without a number in the head of a task whose list has no total, and shows no new field; the page is rebuilt on them by a pull request of its own.
 - `agent-platform pr list` prints the stored state and its reason; `pr list --unknown` against an older hub lists nothing and says why in its field `unknown`.
 
 ## Fixtures
 
 - `workgroup-pr-links.request`: `valid/unknown.json`, `invalid/reason-merged.json`.
-- `workgroup-pr-links.response`: `valid/states.json`, `valid/total-not-stored.json`, `invalid/state-merged.json`, `invalid/unknown-reasons-partial.json`.
+- `workgroup-pr-links.response`: `valid/states.json`, `valid/total-not-stored.json`, `invalid/state-merged.json`, `invalid/total-null.json`, `invalid/unknown-reasons-partial.json`.
 - `workgroup-pr-link.response`: `valid/state.json`, `invalid/age-one-day.json`.

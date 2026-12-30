@@ -413,8 +413,7 @@ def test_the_renames_of_one_request_read_their_watch_rows_once(
 
     monkeypatch.setattr(watch, "watches", counted)
     renamed = request(1)
-    # one read for the frames, and one for the rows the lists show (`linkstates.renew`): never one a link
-    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])] * 2
+    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])]
     sent = {frame[2]["tag"]: frame[2] for frame in renamed.frames}
     assert (len(renamed.frames), set(sent)) == (2, {TAG, OTHER})
     assert sent[TAG]["watch"] is None

@@ -86,6 +86,19 @@ describe('the lists on the screen', () => {
     expect(totals).toEqual([10_000, 12_345]);
   });
 
+  it('reads a list without a stored total, and refuses a null one as the web client of before did', async () => {
+    const t = await taskWorld();
+    const search = linkSearch({ limit: 10 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c' }));
+    await loadQuery(t.context, t.org, t.wg, search);
+    expect(list()).toMatchObject({ status: 'ready', nextCursor: 'c' });
+    expect(list()?.total ?? null).toBeNull();
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total: null }));
+    await loadQuery(t.context, t.org, t.wg, search);
+    expect(list()?.status).not.toBe('ready');
+  });
+
   it('reads as many pages again as the list holds, and shows them at once', async () => {
     const t = await taskWorld();
     const rows = await Promise.all(

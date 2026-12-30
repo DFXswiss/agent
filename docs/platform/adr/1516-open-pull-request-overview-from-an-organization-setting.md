@@ -351,7 +351,8 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).
 - A merge is final: it ends the pull request whatever a newer or better row still says, so no row that says open hides it.
 - The job `contexts.link_states` works out the state, the age class, the responsible person, what a row shows (watch, `untold`, auto-merge, obligation) and every figure in the background and stores them; a request selects and sorts stored rows ([KONZEPT E-101](../KONZEPT.md#e-101)).
-- Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an end for their own.
+- Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an outcome for their own.
+  Nobody waits for that lock under the global audit lock: a change whose transaction writes under the audit lock stores the states in a transaction of its own after its commit.
   So a list and its figures agree in every snapshot, and no transaction is long.
 - The links of before are worked out by the job `contexts.link_states_fill` and not by the migration, which would hold every writer of a link back for the time of its batches.
   The job runs before the hub serves its first request, waits for another process instead of skipping, and stops the start when a link stays without a state.

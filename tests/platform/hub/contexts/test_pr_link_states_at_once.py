@@ -1,9 +1,15 @@
-"""U-HUB-contexts (contracts/changes/PULLS-LINK-STATES.md, "Hub"): a member's change of a link and the end a device
-reports leave the stored states, the figures and the totals of the tasks' lists right in their own transaction. Every
-test reads with the next request, without a pass of the job `contexts.link_states` in between."""
+"""U-HUB-contexts (contracts/changes/PULLS-LINK-STATES.md, "Hub"): a member's change of a link and the outcome a device
+reports leave the stored states, the figures and the totals of the tasks' lists right before they are answered. The
+tests read with the next request, without a pass of the job `contexts.link_states` in between; the last ones hold the
+order of the locks and what happens when the states cannot be stored with the change."""
 
 from __future__ import annotations
 
+import logging
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
@@ -13,6 +19,8 @@ import pytest
 from agent_hub.contexts import linkstates, same
 from agent_hub.contexts.linkstates import rows_of
 from agent_hub.crypto.ids import uuid7
+from agent_hub.tasks import completion
+from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts.support import (
     INVOLVED,
     Checkpoints,
@@ -36,9 +44,9 @@ def remove(checkpoints: Checkpoints, link: str) -> None:
 
 
 def total(checkpoints: Checkpoints, task: str, **query: str) -> tuple[int | None, int]:
-    """The stored total of a task's list, and the number of its rows."""
+    """The stored total of a task's list (None: the answer has none), and the number of its rows."""
     listing = page(checkpoints, task=task, total="true", limit="200", **query)
-    return listing["total"], len(listing["items"])
+    return listing.get("total"), len(listing["items"])
 
 
 def adopt(checkpoints: Checkpoints, link: str, task: str, session: str) -> None:
@@ -96,7 +104,7 @@ def test_links_marked_same_are_one_pull_request_at_once(checkpoints: Checkpoints
 
 
 def test_a_named_pull_request_changes_its_reason_at_once(checkpoints: Checkpoints) -> None:
-    """The first `BATCH` links of a naming in its own transaction, the others in the pass it wakes; a rename takes the
+    """The first `BATCH` links of a naming before its answer, the others in the pass it wakes; a rename takes the
     state of the pull request it named before."""
     task, _session = checkpoints.outbox.session()
     names = linkstates.BATCH + 2
@@ -147,6 +155,37 @@ def test_an_auto_merge_setting_changes_the_figure_at_once(checkpoints: Checkpoin
         assert listing["counts"]["waiting"] == waiting
         assert listing["items"][0]["auto_merge"] == answer
         assert len(page(checkpoints, state="open", auto="waiting")["items"]) == waiting
+
+
+def test_the_switch_of_the_workgroup_changes_its_links_and_the_figure_at_once(checkpoints: Checkpoints) -> None:
+    """Off and on again without a pass; then a pass finds nothing to change, so the switch stored what it works out."""
+    task, _session = checkpoints.outbox.session()
+    waiting, stopped, untied = (linked(checkpoints, task, number) for number in (1, 2, 3))
+    for link in (waiting, stopped):
+        tied(checkpoints, link)
+    merge_account(checkpoints)
+    auto_state(checkpoints, waiting, "waiting", "checks")
+    auto_state(checkpoints, stopped, "stopped", "stopped")
+    stored_states(checkpoints)
+    scene = checkpoints.scene
+    target = f"/v1/workgroups/{scene.wg}/auto-merge"
+    account = scene.admin.browser.get(target).json()["identity_id"]
+
+    def shown() -> tuple[int, dict[str, Any], list[str]]:
+        listing = page(checkpoints, state="open")
+        reasons = {row["tag"]: row["auto_merge"]["reason"] for row in listing["items"]}
+        return listing["counts"]["waiting"], reasons, tags(page(checkpoints, state="open", auto="waiting"))
+
+    on = (1, {waiting: "checks", stopped: "stopped", untied: "not_read_yet"}, [waiting])
+    nothing: list[str] = []
+    off = (0, {waiting: "workgroup_off", stopped: "stopped", untied: "workgroup_off"}, nothing)
+    assert shown() == on
+    for enabled, expected in ((False, off), (True, on)):
+        body = {"enabled": enabled, "identity_id": account}
+        assert error(scene.admin.browser.put(target, json=body))[0] == 200
+        assert shown() == expected
+        assert link_pass(checkpoints) == 0
+        assert shown() == expected
 
 
 @pytest.mark.parametrize("outcome", ["merged", "closed"])
@@ -209,8 +248,8 @@ def test_a_pass_never_writes_back_what_it_read_before_a_members_change(checkpoin
 
 
 def test_the_total_of_a_tasks_list_is_stored_and_counts_exactly_its_rows(checkpoints: Checkpoints) -> None:
-    """The task's own links and those of a closed task it is the watching task of; null before a pass counted it and
-    with `state`; a link that moves to another task counts there."""
+    """The task's own links and those of a closed task it is the watching task of; no total before a pass counted it
+    and with `state`; a link that moves to another task counts there."""
     old, _session = checkpoints.outbox.session()
     task, session = checkpoints.outbox.session()
     desk = checkpoints.outbox.desk
@@ -222,7 +261,7 @@ def test_the_total_of_a_tasks_list_is_stored_and_counts_exactly_its_rows(checkpo
     first = page(checkpoints, task=task, total="true", limit="10")
     assert (len(first["items"]), first["next_cursor"] is None, first["total"]) == (10, False, 12)
     assert total(checkpoints, task, state="unknown") == (None, 12)
-    assert page(checkpoints, total="true")["total"] is None  # the list of every link
+    assert "total" not in page(checkpoints, total="true")  # the list of every link
     desk.execute("UPDATE hub.pr_link_task_total SET links = 747 WHERE task_id = %s", task)
     assert total(checkpoints, task) == (747, 12)  # the stored number, nothing counted at the request
 
@@ -267,3 +306,140 @@ def test_a_row_says_whether_its_opening_is_githubs(checkpoints: Checkpoints) -> 
     stored_states(checkpoints)
     found: dict[str, Any] = {row["tag"]: row["opened_known"] for row in page(checkpoints, state="open")["items"]}
     assert found == {read: True, own: False}
+
+
+def two_reported_links(checkpoints: Checkpoints) -> str:
+    """The links `TAG` and `OTHER` of one session, both open and stored; the session."""
+    _task, session = checkpoints.outbox.session()
+    for link in (TAG, OTHER):
+        assert device_link(checkpoints, session, tag=link)[0] == 200
+    stored_states(checkpoints)
+    assert agreed(checkpoints) == sorted([TAG, OTHER])
+    return str(session)
+
+
+def test_a_pull_request_reported_as_opened_again_is_open_at_once(checkpoints: Checkpoints) -> None:
+    """Also an end another report took back before its state was stored ends nothing: the outcome of the link counts."""
+    session, hub = two_reported_links(checkpoints), checkpoints.outbox.hub
+    assert report(checkpoints, item(session, "closed"))[0] == 200
+    assert agreed(checkpoints) == [OTHER]
+    assert report(checkpoints, item(session, "open"))[0] == 200
+    assert agreed(checkpoints) == sorted([TAG, OTHER])
+    late = {UUID(checkpoints.scene.wg): {(1, TAG): True}}  # the storing of the first report, after the second one
+    linkstates.store_report(hub.pool, late, now=hub.clock(), online=90)
+    assert agreed(checkpoints) == sorted([TAG, OTHER])
+
+
+def test_a_report_and_a_members_change_of_another_link_never_wait_for_each_other(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The member's request holds the lock of the figures and will take the audit lock; the report holds the audit lock
+    by then. A report that waited for the lock of the figures would close the circle: PostgreSQL ends one of the two."""
+    session, scene = two_reported_links(checkpoints), checkpoints.scene
+    before = next(row for row in page(checkpoints, state="open")["items"] if row["tag"] == OTHER)["person_id"]
+    other = next(who.id for who in (scene.reader, scene.writer) if who.id != before)
+    figures_held, audit_held = threading.Event(), threading.Event()
+    renew, record = linkstates.renew, completion._record
+
+    def renewing(*values: Any, **named: Any) -> None:  # of the member alone: a reported end is stored without it
+        figures_held.set()
+        assert audit_held.wait(20)
+        renew(*values, **named)
+
+    def recording(*values: Any, **named: Any) -> Any:  # the report, right after it took the audit lock
+        assert figures_held.wait(20)
+        audit_held.set()
+        return record(*values, **named)
+
+    monkeypatch.setattr(linkstates, "renew", renewing)
+    monkeypatch.setattr(completion, "_record", recording)
+    with ThreadPoolExecutor(max_workers=2) as both:
+        assigned = both.submit(put_person, checkpoints, OTHER, other)
+        reported = both.submit(report, checkpoints, item(session, "merged"))
+        assert (assigned.result(60)[0], reported.result(60)[0]) == (200, 200)
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == [OTHER]
+    assert page(checkpoints, state="open")["items"][0]["person_id"] == other
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["busy", "broken"])
+@pytest.mark.parametrize("change", ["report", "auto-merge", "pulls"])
+def test_a_change_whose_states_cannot_be_stored_with_it_stands_and_wakes_the_job(
+    checkpoints: Checkpoints,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    change: str,
+    broken: bool,
+) -> None:
+    """Another writer keeps the lock of the figures, or the database fails: the request is answered all the same, the
+    lists keep the state of before with its figures, and the pass it wakes stores the new one."""
+    session, hub, writer = two_reported_links(checkpoints), checkpoints.outbox.hub, checkpoints.scene.writer.browser
+    merge_account(checkpoints)
+    renaming = "UPDATE hub.pr_link_pull SET source = 'member', named_by = %s"  # a member renames only a member's name
+    checkpoints.outbox.desk.execute(renaming, checkpoints.scene.writer.id)
+    link_pass(checkpoints)
+    name = {"epoch": 1, "tag": TAG, "repo": "example-org/example-repo", "number": 77}
+    target = f"{path(checkpoints)}/1/{TAG}/auto-merge"
+    changes: dict[str, Callable[[], Any]] = {
+        "report": lambda: report(checkpoints, item(session, "merged")),
+        "auto-merge": lambda: error(writer.put(target, json={"setting": "on"})),
+        "pulls": lambda: error(writer.post(f"{path(checkpoints)}/pulls", json={"items": [name]})),
+    }
+    query = "SELECT (to_jsonb(s))::text FROM hub.pr_link_state s WHERE tag = %s"
+    before = checkpoints.outbox.desk.rows(query, TAG)
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    with hub.pool.connection() as holder, holder.transaction():
+        if broken:
+            monkeypatch.setattr(linkstates, "_ALONE", "SELECT 1 / 0, %s::text")
+        else:
+            linkstates.hold(holder, UUID(checkpoints.scene.wg))
+        with caplog.at_level(logging.INFO, logger="agent_hub.contexts"):
+            assert changes[change]()[0] == 200
+    assert woken == [linkstates.JOB]
+    told = [record.levelno for record in caplog.records if record.name == "agent_hub.contexts"]
+    assert told == [logging.ERROR if broken else logging.INFO]
+    assert checkpoints.outbox.desk.rows(query, TAG) == before
+    assert agreed(checkpoints) == sorted([TAG, OTHER])
+    link_pass(checkpoints)
+    assert checkpoints.outbox.desk.rows(query, TAG) != before
+    agreed(checkpoints)
+
+
+def test_all_workgroups_of_a_report_share_its_time(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first workgroup uses the time up, so the second one is left to the pass: a report never waits once for each
+    of its workgroups."""
+    two_reported_links(checkpoints)
+    hub, wg = checkpoints.outbox.hub, UUID(checkpoints.scene.wg)
+    ended = "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()"
+    checkpoints.outbox.desk.execute(ended)
+    waits: list[tuple[UUID, int]] = []
+    woken: list[str] = []
+    afterwards = linkstates._afterwards
+
+    def slow(pool: Any, each: UUID, work: Callable[[Any], None], wait_ms: int) -> None:
+        waits.append((each, wait_ms))
+        afterwards(pool, each, work, wait_ms)
+        time.sleep(linkstates.HOLD_WAIT_MS / 1000)
+
+    monkeypatch.setattr(linkstates, "_afterwards", slow)
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    other = UUID(str(uuid7()))
+    reported = {other: {(1, TAG): True}, wg: {(1, TAG): True, (1, OTHER): True}}
+    linkstates.store_report(hub.pool, reported, now=hub.clock(), online=90)
+    assert ([each for each, _wait in waits], len(woken)) == ([other], 2)
+    assert 0 < waits[0][1] <= linkstates.HOLD_WAIT_MS
+    assert agreed(checkpoints) == sorted([TAG, OTHER])  # as before the report
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == []
+
+
+def test_a_watch_report_that_changed_a_state_wakes_the_job(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_pr_watch.scene(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    for state, wakes in (("clean", 1), ("clean", 1), ("conflict", 2), ("conflict", 2), ("clean", 3)):
+        assert test_pr_watch.report(checkpoints, test_pr_watch.item(state))[0] == 200
+        assert woken == [linkstates.JOB] * wakes, state

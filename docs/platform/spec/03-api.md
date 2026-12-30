@@ -1090,7 +1090,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `kept` (`conflict`, `untold`, `checking`, `clean`, `unknown`: no state kept yet) and `auto` (`waiting`, `merging`, `stopped`) keep only the links whose row shows that value, in the rows, `next_cursor` and `total`; `counts`, `stale_people` and `open_people` stay those of every open link of the `person` and `age`.
     A cursor belongs to the order it was answered for (another one: `400 request_invalid` at `/cursor`).
     A link whose state changes between two pages can be in both (`need`) or in none of them (`need`, `kept`, `auto`); a client keeps one row per link.
-    `total=true` adds `total` to the first page: the stored figure with exactly the filters of the list, or null where none is stored (**Stored states** below).
+    `total=true` adds `total` to the first page: the stored figure with exactly the filters of the list; where none is stored the field is absent (**Stored states** below).
     `people` (1–50) answers only that many persons of `stale_people` and `open_people`, with `stale_people_total` and `open_people_total`, and gives each person of `open_people` its `stale` links.
     A malformed value of one of them is `400 request_invalid` at its name
   - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`, `watch`, `untold`, `auto_merge` and `obligation` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
@@ -1102,9 +1102,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `counts`, `stale_people`, `open_people`, their totals and `total` are rows of `hub.pr_link_figure`, stored for everybody and for each responsible person with each age: `open` alone or with one `kept` or one `auto`, `unknown` alone or with one `reason`, `obligation`.
     `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
     `total` of a task's list without `state` is its row of `hub.pr_link_task_total`.
-    `total` is null for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
+    `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
     A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
-    A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the end a device reports store the states they touch and the figures in their own transaction, for about 10 links a request: the next request shows them
+    A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end: the next request shows them
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.

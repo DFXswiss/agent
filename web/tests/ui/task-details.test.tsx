@@ -162,14 +162,15 @@ describe('the sub-line of the head', () => {
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
   });
 
-  /** The sub-line of a task whose list answers four links, `total` and `cursor`, as the hub sends them. */
+  /** The sub-line of a task whose list answers four links and `cursor`, with `total` where the hub stored one. */
   async function listed(total: number | null, cursor: string | null) {
     const t = await taskWorld();
     const row = taskRow(t, { number: 42 }) as TaskRow;
     const items = await Promise.all(
       [1, 2, 3, 4].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number }, linkedBy: t.me.id })),
     );
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: cursor, total }));
+    const stored = total === null ? {} : { total };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: cursor, ...stored }));
     await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
     mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
     return screen.getByTestId('task.subline.more');

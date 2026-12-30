@@ -1178,7 +1178,7 @@ def list_links(
     The first page of a workgroup's open list also carries `counts` and, with `by_person` (the feature
     `pulls_stale_by_person`, which adds the stored `person_id` to every row), `stale_people` and with `open_people_too`
     (the feature `pulls_one_page`) `open_people`, at most `first_people` persons each. With `total` the first page of
-    any list says how many links it holds, null where no figure with exactly its filters is stored (`_total`). The
+    any list says how many links it holds, unless no figure with exactly its filters is stored (`_total`). The
     caller reads from one snapshot, so the rows and the figures agree."""
     place = None if cursor is None else _place(cursor, choice.sort)
     of_workgroup = task_id is None and choice.state is not None
@@ -1200,8 +1200,8 @@ def list_links(
         answer["counts"] = counts(connection, wg_id, choice)
         if by_person:
             answer.update(people(connection, wg_id, choice, limit=first_people, open_too=open_people_too))
-    if total:
-        answer["total"] = _total(connection, wg_id, choice, task_id)
+    if total and (stored := _total(connection, wg_id, choice, task_id)) is not None:
+        answer["total"] = stored  # absent without a stored one: a web client of before takes null for a broken answer
     return answer
 
 

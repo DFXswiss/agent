@@ -142,7 +142,6 @@ from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
-from agent_hub.contexts import linkstates
 from agent_hub.contexts.store import mark_frame, mark_frames
 from agent_hub.contexts.watch import HUB_OUTCOME
 from agent_hub.crypto.encoding import format_time
@@ -824,6 +823,10 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     return closed
 
 
+Reported = dict[UUID, dict[tuple[int, str], bool]]
+"""The links whose outcome a report changed, by workgroup: `(epoch, tag)` with whether the link has an outcome now."""
+
+
 def report(
     connection: Connection,
     view: DeviceView,
@@ -834,6 +837,7 @@ def report(
     effects: Effects,
     root_key: bytes | None = None,
     booking: bool = False,
+    reported: Reported | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
@@ -841,9 +845,16 @@ def report(
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own, and the reads that do not depend on one
     another go out together, so the page waits for the database a fixed number of times, whatever the number of its
-    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms)."""
+    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). The links whose outcome changed go into `reported`:
+    the caller stores their states and the figures after the commit (`agent_hub.contexts.linkstates.store_report`), not
+    in this transaction, which holds the global audit lock from its first write on."""
     with connection.pipeline():
-        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking)
+        body, changed = _report(
+            connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking
+        )
+    if reported is not None:
+        reported.update(changed)
+    return body
 
 
 def _report(
@@ -856,7 +867,8 @@ def _report(
     effects: Effects,
     root_key: bytes | None,
     booking: bool = False,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Reported]:
+    """The answer of `report` and the links whose outcome it changed."""
     scopes, facts = _links(connection, view, device, items, root_key=root_key)
     every = sorted({scope[2] for scope in scopes if scope is not None})
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
@@ -893,7 +905,6 @@ def _report(
     # the obligations, steps and facts of every item in one statement each, and a fix pull request that merged closes
     # what it fixed; its reads go out before the audit rows are appended, whose read of the chain's head waits anyway
     settling = obligations.settle_page_sent(connection, kept, tasks, now)
-    linkstates.store_ends(connection, _ends(changed, ordered))
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     held = settling()
     verdicts = complete_all(connection, tasks, now, effects, held=held, locked=locked, close_at_most=CLOSE_IN_REQUEST)
@@ -912,23 +923,16 @@ def _report(
         answers[index]["read_reviews"] = True
         if index in fell_back:
             answers[index]["review2_fallback"] = fell_back[index]
-    return {"items": answers, **({"core_repos": core} if core else {})}
+    return {"items": answers, **({"core_repos": core} if core else {})}, _changed(changed, ordered)
 
 
-def _ends(
-    changed: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]
-) -> dict[UUID, dict[tuple[int, str], str]]:
-    """The links whose outcome this report changed to an end, by workgroup, for the states the lists read
-    (`linkstates.store_ends`); a pull request reported as opened again takes its state in the next pass."""
-    written = {(row.wg_id, row.detail["epoch"], row.target_id) for row in changed}
-    found: dict[UUID, dict[tuple[int, str], str]] = {}
+def _changed(audited: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]) -> Reported:
+    """The links whose outcome this report changed (`Reported`); the last item of a link decides, as in `_record`."""
+    written = {(row.wg_id, row.detail["epoch"], row.target_id) for row in audited}
+    found: Reported = {}
     for item, (_org, wg_id, _task) in ordered:
-        if (wg_id, item.epoch, item.tag) not in written:
-            continue
-        if item.outcome in FINAL_OUTCOMES:
-            found.setdefault(wg_id, {})[(item.epoch, item.tag)] = item.outcome
-        else:  # the last item of a link decides, as in `_record`
-            found.get(wg_id, {}).pop((item.epoch, item.tag), None)
+        if (wg_id, item.epoch, item.tag) in written:
+            found.setdefault(wg_id, {})[(item.epoch, item.tag)] = item.outcome in FINAL_OUTCOMES
     return found
 
 

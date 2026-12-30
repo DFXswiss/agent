@@ -213,7 +213,8 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
   return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
 }
 
-/** A total of a list answer: absent (not asked for, a later page) or a count. */
+/** A total of a list answer: absent (not asked for, a later page, no stored figure with exactly the filters of the list,
+ *  PULLS-LINK-STATES) or a count. */
 const isTotal = (value: unknown): value is number | undefined =>
   value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
 
@@ -364,8 +365,7 @@ async function readLinks(
     counts === undefined ||
     stalePeople === undefined ||
     openPeople === undefined ||
-    // null: no stored figure has exactly these filters (PULLS-LINK-STATES)
-    !(body.total === null || isTotal(body.total)) ||
+    !isTotal(body.total) ||
     !isTotal(body.open_people_total)
   ) {
     throw new HubError('unavailable', 200);

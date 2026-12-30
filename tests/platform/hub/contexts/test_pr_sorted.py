@@ -130,7 +130,7 @@ def test_every_order_and_filter_answers_the_rows_that_show_the_value(checkpoints
         first, found = every_page(checkpoints, 4, state="open", total="true", **chosen)
         assert [row["tag"] for row in found] == expected, chosen
         # a stored figure counts each filter alone; for both together none is stored (KONZEPT E-101: no count here)
-        assert first["total"] == (None if kept and auto else len(expected)), chosen
+        assert first.get("total") == (None if kept and auto else len(expected)), chosen
         for name in ("counts", "stale_people", "open_people"):
             assert first[name] == whole[name], (chosen, name)
 
@@ -194,7 +194,7 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
 def test_the_total_of_every_list(checkpoints: Checkpoints) -> None:
     """`total` is the stored figure of a workgroup's list by state, on the first page alone, also when the page holds
     every row, and the stored total of a task's list; the list of every link and a task's lists by state have no stored
-    number, so theirs is null."""
+    number, so their answer has no `total`: a web client of before takes a null one for a broken answer."""
     plain = scene_of_links(checkpoints)[0]
     whole, rows = every_page(checkpoints, 200, total="true", state="open")
     first, paged = every_page(checkpoints, 2, total="true", state="open")
@@ -202,7 +202,7 @@ def test_the_total_of_every_list(checkpoints: Checkpoints) -> None:
     of_task = read(checkpoints, total="true", task=plain, limit="200")[1]
     assert of_task["total"] == len(of_task["items"]) > 0
     for query in ({}, {"task": plain, "state": "open"}, {"task": plain, "state": "unknown"}):
-        assert read(checkpoints, total="true", **query)[1]["total"] is None, query
+        assert "total" not in read(checkpoints, total="true", **query)[1], query
     for query in ({}, {"state": "open"}, {"task": plain}):
         assert "total" not in read(checkpoints, **query)[1]
     for state in ("obligation", "unknown"):

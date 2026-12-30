@@ -444,16 +444,17 @@ def named_by_member(
     now: datetime,
     effects: Effects | None = None,
     online_seconds: int = 0,
+    named: list[tuple[int, str]] | None = None,
 ) -> dict[str, int]:
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
     counts `{named, unchanged, kept, no_link}` of the items. Its locks in the one order (module docstring, "Locks"):
     the request's links `FOR UPDATE` in key order in one statement (`_LINKS`, as a person's unlink locks its link
     before the audit lock), their tasks and the form of every name read and checked, then the audit lock, then the
-    names lock, then the naming rows `FOR UPDATE` in key order in one statement (`_Plan`). The lock of the stored states
-    (`agent_hub.contexts.linkstates.hold`) is taken before the audit lock: the states of the links named first and the
-    figures change in this transaction (`linkstates.renew`), the others in the pass the route wakes. The items
-    are decided in the request's order as `name` decides one, and written with one statement each for the new names, the
-    renames, their watch rows and the audit rows (`append_audits`), so the names lock is held for a few statements only.
+    names lock, then the naming rows `FOR UPDATE` in key order in one statement (`_Plan`). The items are decided in the
+    request's order as `name` decides one, and written with one statement each for the new names, the renames, their
+    watch rows and the audit rows (`append_audits`), so the names lock is held for a few statements only. The links
+    named go into `named`: the caller stores their states and the figures after the commit, when neither lock is held
+    any more (`agent_hub.contexts.linkstates.store_later`).
     A rename sets the link's watch row `checking` again and clears the old pull request's cause: its `pr_watch` frame,
     with the link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into
     `effects`, sent after the commit."""
@@ -470,10 +471,6 @@ def named_by_member(
     pulls = [(repo_name(item.repo), item.number) for item in linked_items]
     if any(repo is None or not 1 <= number <= NUMBER_MAX for repo, number in pulls):
         raise HubError("request_invalid", detail={"pointers": ["/items"]})
-    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
-
-    if linked_items:
-        linkstates.hold(connection, wg_id)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     counts = {"named": 0, "unchanged": 0, "kept": 0, "no_link": len(items) - len(linked_items)}
     if not linked_items:
@@ -481,12 +478,12 @@ def named_by_member(
     lock_names(connection)
     plan = _Plan.of(connection, wg_id, linked_items)
     audits: list[AuditRow] = []
-    changed: list[tuple[int, str]] = []
     for item, (repo, number) in zip(linked_items, pulls, strict=True):
         result = plan.name((item.epoch, item.tag), (cast(str, repo), number))
         counts[result] += 1
         if result == "named":
-            changed.append((item.epoch, item.tag))
+            if named is not None:
+                named.append((item.epoch, item.tag))
             audits.append(
                 AuditRow(
                     at=now,
@@ -504,7 +501,6 @@ def named_by_member(
             )
     plan.write(connection, wg_id, org_id, user, now)
     if audits:
-        linkstates.renew(connection, wg_id, changed, now=now, online=online_seconds)
         append_audits(connection, audits)
     if effects is not None and plan.renamed:
         from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pulls area

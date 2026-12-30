@@ -23,8 +23,8 @@ also when no report arrives after its agent went idle (`completion.pulls_ended`)
 and keeps it beside the booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books only while `pr_outcomes_book` is on
 (second slice, `agent_hub.tasks.hub_booking`).
 
-`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS` and after a member's change
-of a link, stores the state of each linked pull request and the figures of each workgroup's links
+`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS` and after a member's or
+a device's change of a link, stores the state of each linked pull request and the figures of each workgroup's links
 (`agent_hub.contexts.linkstates`). `contexts.link_states_fill` works out the links nobody looked at yet, once before the
 hub serves requests: it fails, and the hub does not start, while some stay without a state."""
 

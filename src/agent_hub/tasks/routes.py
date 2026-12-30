@@ -62,6 +62,7 @@ from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import figures
+from agent_hub.contexts import linkstates
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db import snapshot
@@ -1088,10 +1089,12 @@ async def close_task(context: Context, principal: CurrentPrincipal, task: str, b
 
 
 def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -> dict[str, Any]:
-    """`POST /v1/device/pr-outcomes` in one transaction; its effects after the commit (`agent_hub.tasks.completion`)."""
+    """`POST /v1/device/pr-outcomes` in one transaction (`agent_hub.tasks.completion`); after its commit the states and
+    figures of the links it changed (`linkstates.store_report`), then its effects, whose frames let a client read."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     now, effects = context.clock(), Effects()
+    reported: completion.Reported = {}
     with context.pool.connection() as connection, connection.transaction():
         view = device_view_read(connection, device, context.config.platform_root_key)
         body = completion.report(
@@ -1103,7 +1106,9 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
             effects=effects,
             root_key=context.config.platform_root_key,
             booking=context.config.features.enabled(PR_OUTCOMES_BOOK),
+            reported=reported,
         )
+    linkstates.store_report(context.pool, reported, now=now, online=context.config.device_online_seconds)
     effects.flush()
     return body
 

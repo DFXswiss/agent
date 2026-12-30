@@ -2256,7 +2256,11 @@ def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUI
 def set_release(
     connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup)."""
+    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup). What the lists
+    show of the workgroup's links and the figures change in this transaction
+    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
@@ -2278,6 +2282,8 @@ def set_release(
         " identity_id = EXCLUDED.identity_id, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
         (wg, org, enabled, identity_id, user, now),
     )
+    linkstates.hold(connection, wg)
+    linkstates.renew_auto(connection, wg)
     append_audit(
         connection,
         AuditRow(
@@ -2346,7 +2352,7 @@ def set_link(
     conditions: Conditions | None,
     now: datetime,
     session: bool = False,
-    online_seconds: int = 0,
+    touched: list[tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write` or an active admin of the
     organization, `agent_hub.merging.grants.may_ask`, as for a merge request). The setting replaces the previous one;
@@ -2363,10 +2369,9 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
-    the setting stays as it is. What the lists show of the changed links and the figures change in this transaction
-    (`agent_hub.contexts.linkstates.renew`), whose lock is taken before the audit lock."""
-    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
-
+    the setting stays as it is. The changed links go into `touched`: the caller stores what the lists show of them and
+    the figures after the commit, when the audit lock is not held any more
+    (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -2375,7 +2380,6 @@ def set_link(
         raise HubError("not_found")
     if session and (setting != OFF or conditions is not None):
         raise HubError("mode_needs_instruction")
-    linkstates.hold(connection, wg)
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the report's order (module)
     key: Key = (str(wg), epoch, tag)
     stored = connection.execute(
@@ -2419,8 +2423,8 @@ def set_link(
     if not changed and not restart and not taken_back and not woken:
         unchanged()
         return view(link)
-    touched = [(epoch, tag), *((int(other[0]), str(other[1])) for other in taken_back)]
-    linkstates.renew(connection, wg, touched, now=now, online=online_seconds)
+    if touched is not None:
+        touched += [(epoch, tag), *((other[0], other[1]) for other in taken_back)]
     for other_epoch, other_tag, other_task, other_conditions in taken_back:
         # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
         found = conditions_of(other_conditions)

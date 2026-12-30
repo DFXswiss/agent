@@ -48,13 +48,27 @@ same transaction, under one lock per workgroup (`hold`). The job does it for `CH
 transactions are short. A link a device made is counted by nothing until a pass worked it out, and an input that
 changes without a member's request moves row and figures together in a pass.
 
-**A member's change** (`renew`: a link made or removed, its assigned person, links marked same, a named pull request, an
-auto-merge setting) works out the pull requests it touches and stores their rows and the figures in its own transaction,
-so the read after it is right without a pass. Its share is one batch (`BATCH` links, or one pull request with more): a
-request that names more leaves the rest to the pass it wakes. The end a device reports is stored the same way in one
-statement a workgroup (`store_ends`). A pass that read its facts before such a change was committed never writes the old
-values back: it keeps the version of each row it read (`Fact.version`) and leaves a pull request with a row written
-since to the next pass (`_keep`); `renew` writes its rows also where no value changed, so their version always moves.
+**A change of a request** is stored before the request is answered, so the read after it is right without a pass:
+
+- in its own transaction, right before its audit row: a link made or removed, its assigned person, links marked same
+  (`renew`), the workgroup's auto-merge switch and merge account (`renew_auto`, the newest `SWITCHED` links);
+- in a transaction of its own after the commit (`store_later`, `store_report`): a named pull request, a link's
+  auto-merge setting and the outcomes a device reports, whose own transactions write under the global audit lock. When
+  another writer keeps the lock for longer than `HOLD_WAIT_MS` or the storing fails, the request's change stands and
+  the pass it wakes stores it.
+
+The share of a request is one batch (`BATCH` links, or one pull request with more), of a report every end: what a
+request names beyond it follows in the pass it wakes.
+
+**Locks.** `hold` is taken after locks of links and right before the audit lock, or as the first lock of a transaction,
+and never by a transaction that holds the audit lock: every writer of the hub queues for that one, and the holder of
+`hold` may wait for it itself.
+
+**The last writer is right.** Whoever stores reads the facts in statements after `hold` was granted, so it sees every
+change whose storing held the lock before it, and a change committed later is stored later. A pass reads its facts
+without the lock; it never writes them over a newer row: it keeps the version of each row it read (`Fact.version`) and
+leaves a pull request with a row written since to the next pass (`_keep`). `renew` writes its rows also where no value
+changed, so their version always moves.
 
 **The total of a task's list** (`_TOTALS`) is counted for the tasks of the rows a transaction changed: the links of the
 task and the links of closed tasks it is the watching task of (`watcher_id`). A link a device made since counts after
@@ -78,13 +92,14 @@ import functools
 import json
 import logging
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
+from psycopg_pool import PoolTimeout
 
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
@@ -119,6 +134,11 @@ BATCH = 10
 """The links of one statement: whole pull requests, so a batch ends with the last link of one. Few, because the rows of
 a link, about 20 of its involvement among them, lie anywhere in their tables and may have to come from the disk
 (docs/platform/hub-call-inventory/V36.PR4393.md)."""
+SWITCHED = 500
+"""The links whose auto-merge a change of the workgroup's switch stores in its own transaction (`renew_auto`)."""
+HOLD_WAIT_MS = 30
+"""The longest a request waits for `hold` after its commit, a report for all its workgroups together (`store_report`):
+with the slowest report measured at the volume of the tests, 52 ms, it stays within 100 ms (ADR-1191)."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
 LOCK_KEY = 1516_0101
@@ -358,24 +378,24 @@ def age_class(opened: datetime, now: datetime) -> int:
     return max((hours for hours in age.AGES.values() if opened < now - timedelta(hours=hours)), default=0)
 
 
-def _rank(row: Row, sealed: bool) -> int:
+def _rank(kept: str | None, untold: bool, auto: str | None, sealed: bool) -> int:
     """The place in the order `need`: a conflict, a link past the bound, a stopped auto-merge, a state not known yet or
     a link no client can open, then the clean ones."""
     ranks = (
-        (0, row.kept == "conflict"),
-        (1, row.untold),
-        (2, row.auto == automerge.STOPPED),
-        (3, row.kept in ("checking", "unknown") or not sealed),
+        (0, kept == "conflict"),
+        (1, untold),
+        (2, auto == automerge.STOPPED),
+        (3, kept in ("checking", "unknown") or not sealed),
     )
     return next((rank for rank, holds in ranks if holds), 4)
 
 
-def _auto(link: Fact, view: Mapping[str, Any] | None) -> str | None:
+def _auto(acts: bool, view: Mapping[str, Any] | None) -> str | None:
     """The filter `auto` of an open link by the auto-merge its row shows (`automerge.view`, nothing for a link with an
-    outcome): `waiting` only for what the hub can act on."""
+    outcome): `waiting` only for what the hub can act on (`Fact.acts`)."""
     state = None if view is None else view["state"]
     if state == automerge.WAITING:
-        return automerge.WAITING if view is not None and link.acts and view["reason"] not in HELD_REASONS else None
+        return automerge.WAITING if view is not None and acts and view["reason"] not in HELD_REASONS else None
     return state if state in (automerge.MERGING, automerge.STOPPED) else None
 
 
@@ -410,8 +430,8 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
             kept = (seen.get("watch") or {}).get("state")
             kept = kept if kept in ("conflict", "checking", "clean") else "unknown"
             untold = seen.get("untold") is not None
-            row = replace(row, kept=kept, untold=untold, auto=_auto(link, seen.get("auto_merge")))
-            row = replace(row, rank=_rank(row, link.sealed))
+            auto = _auto(link.acts, seen.get("auto_merge"))
+            row = replace(row, kept=kept, untold=untold, auto=auto, rank=_rank(kept, untold, auto, link.sealed))
         found.append(row)
     return found
 
@@ -535,8 +555,8 @@ figure `people` is the number of persons with an open pull request, of one perso
 
 def hold(connection: Connection, wg: UUID) -> None:
     """Wait for the workgroup's other writers of counted rows and keep them out until the caller's transaction ends;
-    in a statement of its own, so the next one sees what the one before wrote. Taken after the locks of links and
-    before the audit lock; whoever holds it takes no lock of a link."""
+    in a statement of its own, so the next one sees what the one before wrote. Taken after the locks of links and never
+    under the audit lock (module docstring, "Locks"); whoever holds it takes no lock of a link."""
     connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"pr_link_state:{wg}",))
 
 
@@ -687,7 +707,7 @@ def renew(
 ) -> None:
     """Work out the links `keys` with every link of their pull requests as the caller's transaction sees them, and store
     their rows, the workgroup's figures and the totals of `tasks` besides those of the rows (module docstring, "A
-    member's change"). The caller has `hold`, taken before the audit lock."""
+    change of a request"). The caller has `hold`, and not the audit lock."""
     connection.execute(store.NO_JIT)
     batch = next(_batches(connection, wg, keys[:BATCH]), [])
     groups = _work_out(connection, wg, batch, now, online)[0] if batch else []
@@ -695,13 +715,54 @@ def renew(
 
 
 @functools.cache
+def _going_sql() -> str:
+    """The newest links of a workgroup that go on, with what the filter `auto` and the rank of each depend on besides
+    its auto-merge; the last column is `Fact.acts`."""
+    return (
+        "SELECT s.epoch, s.tag, s.state = 'open' AND s.counted, s.kept, s.untold, l.sealed IS NOT NULL,"
+        f" EXISTS (SELECT 1 FROM ({merge_requests.NEWEST_ROW}) nr JOIN hub.core_repo r ON r.id = nr.repo_id"
+        " AND r.unlisted_at IS NULL AND r.coordinated JOIN hub.core_pull c ON c.repo_id = r.id"
+        " AND c.number = nr.number) FROM (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s AND state <> 'ended'"
+        " AND person_id IS NOT NULL ORDER BY opened_at DESC LIMIT %(most)s) s"
+        " JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = s.epoch AND l.tag = s.tag"
+    ).format(alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
+
+
+_SWITCH = (
+    "UPDATE hub.pr_link_state s SET shown = jsonb_set(s.shown, '{auto_merge}', n.view), auto = n.auto, rank = n.rank"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[], %(views)s::jsonb[], %(autos)s::text[], %(ranks)s::smallint[])"
+    f" n(epoch, tag, view, auto, rank) WHERE s.wg_id = {_WG} AND s.epoch = n.epoch AND s.tag = n.tag"
+    " AND (s.shown->'auto_merge', s.auto, s.rank) IS DISTINCT FROM (n.view, n.auto, n.rank)"
+)
+
+
+def renew_auto(connection: Connection, wg: UUID) -> None:
+    """Store the auto-merge of the workgroup's links that go on after its switch or its merge account changed: what
+    each row shows, its filter and its rank, by the job's rules, and the figures. The newest `SWITCHED` links in the
+    caller's transaction, more in the pass it wakes. The caller has `hold`, and not the audit lock."""
+    connection.execute(store.NO_JIT)
+    going = connection.execute(_going_sql(), {"wg": wg, "most": SWITCHED}, prepare=False).fetchall()
+    merges = automerge.views(connection, wg, [(row[0], row[1]) for row in going])
+    rows: list[tuple[Any, ...]] = []
+    for epoch, tag, listed, kept, untold, sealed, acts in going:
+        view = merges[epoch, tag]
+        auto = _auto(acts, view) if listed else None
+        rows.append((epoch, tag, json.dumps(view), auto, _rank(kept, untold, auto, sealed) if listed else 5))
+    if rows:
+        names = ("epochs", "tags", "views", "autos", "ranks")
+        values = {name: [row[place] for row in rows] for place, name in enumerate(names)}
+        connection.execute(_SWITCH, {"wg": wg, **values}, prepare=False)
+        figures(connection, wg)
+
+
+@functools.cache
 def _ended_sql() -> str:
     """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge ends each of
-    its links, a close only where no link of it goes on. A row nobody worked out yet takes the link's person with it,
-    for the figures per person. What else the rows show follows in the next pass."""
+    its links, a close only where no link of it goes on. The outcome is the link's as it stands now, so an end another
+    report took back since is not stored. A row nobody worked out yet takes the link's person with it, for the figures
+    per person. What else the rows show follows in the next pass."""
     return (
-        "WITH told AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[], %(outcomes)s::text[])"
-        " k(epoch, tag, outcome)),"
+        f"WITH told AS MATERIALIZED (SELECT l.epoch, l.tag, l.outcome FROM {_LINKS} l WHERE l.outcome IS NOT NULL),"
         " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, k.outcome, m.reported,"
         f" m.person_id FROM told k JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
         " CROSS JOIN LATERAL (SELECT m.epoch, m.tag, bool_and(m.outcome IS NOT NULL OR EXISTS (SELECT 1"
@@ -739,16 +800,61 @@ leaves the list and the total of the task that was watching it. `num_nonnulls` k
 of all watched links: the asked links are looked up by their keys."""
 
 
-def store_ends(connection: Connection, ends: Mapping[UUID, Mapping[Key, str]]) -> None:
-    """Store the ends `merged` and `closed` a device reported (`agent_hub.tasks.completion`) by workgroup, with the
-    figures and the totals of the tasks that watched such a link, in the caller's transaction, after its writes of the
-    links and before the audit lock. No answer is read, so a pipeline does not wait here."""
-    for wg in sorted(ends):
-        hold(connection, wg)
-        params = {**_params(wg, list(ends[wg])), "outcomes": list(ends[wg].values())}
-        connection.execute(_ended_sql(), params, prepare=False)
-        connection.execute(_LEFT, params, prepare=False)
-        figures(connection, wg)
+_ALONE = (
+    "SELECT pg_catalog.set_config('lock_timeout', %s, true), pg_catalog.set_config('synchronous_commit', 'off', true)"
+)
+
+
+def _afterwards(pool: Any, wg: UUID, work: Callable[[Connection], None], wait_ms: int) -> None:
+    """`work` under `hold` in a transaction of its own, after the commit of the change it stores; it holds no other lock
+    while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: when the lock stays
+    taken or the database fails, the pass woken here stores it. The rows are derived, so the commit does not wait for
+    the disk: what a crash loses, the first pass after it works out again."""
+    try:
+        with transaction(pool) as connection:
+            connection.execute(_ALONE, (f"{wait_ms}ms",))
+            connection.execute(store.NO_JIT)
+            hold(connection, wg)
+            work(connection)
+    except psycopg.errors.LockNotAvailable:
+        LOG.info("%s stores a change of workgroup %s: another writer held the lock", JOB, wg)
+    except (psycopg.Error, PoolTimeout):
+        LOG.exception("%s stores a change of workgroup %s: it could not be stored with it", JOB, wg)
+    wake()
+
+
+def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, online: int) -> None:
+    """`renew` for the links `keys` a member's committed request changed (module docstring, "A change of a request"),
+    and the pass for those beyond its share; nothing without a link."""
+    if keys:
+        _afterwards(pool, wg, functools.partial(renew, wg=wg, keys=keys, now=now, online=online), HOLD_WAIT_MS)
+
+
+def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now: datetime, online: int) -> None:
+    """Store the outcomes a device's committed report changed (`agent_hub.tasks.completion.report`), by workgroup one
+    transaction: each link with whether it has an outcome now. The ends in one statement each with the figures and the
+    totals of the tasks that watched such a link, a link reported as open again like a member's change (`renew`). All
+    workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
+
+    def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> None:
+        if ended:
+            params = _params(wg, ended)
+            connection.execute(_ended_sql(), params, prepare=False)
+            connection.execute(_LEFT, params, prepare=False)
+        if again:
+            renew(connection, wg, again, now=now, online=online)
+        else:
+            figures(connection, wg)
+
+    until = time.monotonic() + HOLD_WAIT_MS / 1000
+    for wg, links in reported.items():
+        left = round((until - time.monotonic()) * 1000)
+        if left <= 0:  # and no wait of 0 ms, which PostgreSQL takes for one without an end
+            LOG.info("%s stores the rest of a report from workgroup %s on: its time is over", JOB, wg)
+            wake()
+            return
+        ended, again = ([key for key, end in links.items() if end is kind] for kind in (True, False))
+        _afterwards(pool, wg, functools.partial(work, wg=wg, ended=ended, again=again), left)
 
 
 def refresh(
@@ -958,5 +1064,5 @@ def fill(context: Any) -> int:
 
 
 def wake() -> None:
-    """Begin the next pass now, after the commit of a member's change of a link."""
+    """Begin the next pass now, after the commit of a change of a link."""
     wake_job(JOB)

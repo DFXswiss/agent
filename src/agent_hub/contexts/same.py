@@ -57,9 +57,12 @@ Lock order of the writers of a pull request's links (stated here alone):
    read, never between the read and the delete or the mark.
 2. The link rows, `FOR UPDATE` in one statement, in `wg_id, epoch, tag COLLATE "C"` order (`_MEMBERS`, `_HOLD`);
    `POST /v1/device/pr-outcomes` locks its page in the same order (`agent_hub.tasks.completion`).
-3. The lock of the workgroup's stored states and figures (`agent_hub.contexts.linkstates.hold`), by a person's unlink
-   before the delete; the job that takes it too holds no lock of a link then.
-4. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`).
+3. The lock of the workgroup's stored states and figures (`agent_hub.contexts.linkstates.hold`), by a member's request
+   that makes, removes, assigns or marks links, right before the audit lock; an unlink takes it before the delete.
+   Every other writer takes it as the first lock of a transaction of its own, so nobody waits for it under the audit
+   lock: the job, and after their commit a naming, an auto-merge setting and the outcome report.
+4. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`). The outcome report
+   takes it before the rows of its page, as every writer of a task's rows does (`agent_hub.sessions.taskstate`).
 
 A writer that changes no mark takes no workgroup lock: an involvement row without `aliases` (`new_link`), a person's
 new link and the outcome report add an unmarked link or a fact of a link, and never remove a link, change a mark or

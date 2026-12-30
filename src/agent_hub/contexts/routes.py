@@ -565,6 +565,8 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     answer, first = await _device_work(context, principal, work)
     if first is not None:
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
+    if counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+        linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
@@ -958,13 +960,16 @@ async def put_pr_link_assignee(
 
 def _name_pulls(context: HubContext, user: UUID, wg: UUID, body: NamingRequest, now: datetime) -> dict[str, int]:
     items = [linked.Naming(item.epoch, item.tag, item.repo, item.number) for item in body.items]
-    effects, online = Effects(), context.config.device_online_seconds
+    effects, online, named = Effects(), context.config.device_online_seconds, list[tuple[int, str]]()
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        found = linked.named_by_member(connection, user, wg, items, now=now, effects=effects, online_seconds=online)
+        found = linked.named_by_member(
+            connection, user, wg, items, now=now, effects=effects, online_seconds=online, named=named
+        )
         if found["named"] == 0:
             unchanged()
-    effects.flush()  # the frames of renamed links, after the commit
+    linkstates.store_later(context.pool, wg, named, now=now, online=online)
+    effects.flush()  # the frames of renamed links, after the commit and once the lists hold what they say
     return found
 
 
@@ -975,9 +980,7 @@ async def post_pr_link_pulls(
     """A member names the pull requests of the workgroup's links in the clear (ADR-1316 D-2,
     `agent_hub.pulls.linked.named_by_member`): `{named, unchanged, kept, no_link}`."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
-    answer = await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
-    linkstates.wake()
-    return answer
+    return await asyncio.to_thread(_name_pulls, context, user, wg_id, body, context.clock())
 
 
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------

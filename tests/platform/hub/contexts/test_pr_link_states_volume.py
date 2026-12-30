@@ -3,7 +3,9 @@ at the volume of the largest organization (`test_pr_links_timing.seed`: 6,000 li
 the first fill after the deployment, which works out every link, a pass that finds nothing to change, and one in which
 every open pull request crosses an age bound. The slowest statement is the row `WORK contexts.link_states`
 (`measured-work.csv`). Beside a fill, members link, assign and unlink pull requests: each of these transactions, with
-its wait for the job's locks, stays below 100 ms (ADR-1191)."""
+its wait for the job's locks, stays below 100 ms (ADR-1191). And `POST /v1/device/pr-outcomes` with as many reported
+ends as a request may hold, each of a link with a stored row: the slowest request at the hub is the row
+`WORK pr_outcomes.page_at_volume`, the slowest statement or wait the row `WORK pr_outcomes.statement_at_volume`."""
 
 from __future__ import annotations
 
@@ -19,14 +21,21 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import store as automerge
 from agent_hub.contexts import linkstates, store
 from agent_hub.contexts.linkstates import LinkStates
 from agent_hub.db.pool import transaction
+from agent_hub.http import timing
+from agent_hub.tasks import completion
 from tests.platform.hub import statement_budget
-from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, TASKS, seed
+from tests.platform.hub.autofix.test_autofix_timing import Timer
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints, merge_account
+from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, SEEDED, TASKS, seed
+from tests.platform.hub.contexts.test_pr_outcomes import item, report
 from tests.platform.hub.contexts.test_pr_stale_people import BODY, tag
 from tests.platform.hub.measured import measured
+from tests.platform.hub.quiet import quiet
 
 CONFIG = SimpleNamespace(device_online_seconds=90)
 BOUND_SECONDS = 0.1
@@ -94,6 +103,80 @@ def test_the_statements_of_a_pass_over_a_large_workgroup(checkpoints: Checkpoint
     assert run(a_pass, "nothing changed") == 0
     assert run(a_pass, "every open pull request crosses a bound", 200) >= opened
     assert stored(checkpoints, 168) == [(opened,)]
+
+
+def test_the_switch_of_a_large_workgroup(checkpoints: Checkpoints, large: int) -> None:
+    """The workgroup's auto-merge switched off and on with every open link stored in the same transaction."""
+    hub, scene, now = checkpoints.outbox.hub, checkpoints.scene, datetime.now(UTC)
+    linkstates.fill(SimpleNamespace(pool=hub.pool, clock=lambda: now, config=CONFIG))
+    merge_account(checkpoints)
+    wg, admin = UUID(scene.wg), UUID(scene.admin.id)
+    [(account,)] = checkpoints.outbox.desk.rows("SELECT identity_id FROM hub.auto_merge_release WHERE wg_id = %s", wg)
+    taken: list[float] = []
+    for turn in range(20):
+        began = time.perf_counter()
+        with transaction(hub.pool) as connection:
+            automerge.set_release(connection, admin, wg, enabled=bool(turn % 2), identity_id=account, now=now)
+        taken.append((time.perf_counter() - began) * 1000)
+    taken.sort()
+    print(f"switch of {large} open links: median {taken[10]:.1f} ms, slowest {taken[-1]:.1f} ms")
+    assert stored(checkpoints, 0) == [(large,)]
+
+
+REPORTING = 10
+"""The sessions, each of a task of its own, that report the open links."""
+
+
+def test_full_reports_of_ends_in_a_large_workgroup(
+    checkpoints: Checkpoints, large: int, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reports of `MAX_ITEMS` ends each until every open link has ended, merged with a missing review and closed by
+    turns; every link has its stored row, every report ends pull requests of all the sessions."""
+    hub, desk, now = checkpoints.outbox.hub, checkpoints.outbox.desk, datetime.now(UTC)
+    sessions = [checkpoints.outbox.session() for _ in range(REPORTING)]
+    query = "SELECT tag FROM hub.pr_link WHERE outcome IS NULL AND linked_by IS NULL ORDER BY tag"
+    links = [str(row[0]) for row in desk.rows(query)]
+    owners = [sessions[place % REPORTING] for place in range(len(links))]
+    desk.execute(
+        "UPDATE hub.pr_link l SET task_id = n.task, session_id = n.session"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) n(tag, task, session) WHERE l.tag = n.tag",
+        *(links, [task for task, _session in owners], [session for _task, session in owners]),
+    )
+    linkstates.fill(SimpleNamespace(pool=hub.pool, clock=lambda: now, config=CONFIG))
+    assert (len(links), stored(checkpoints, 0)) == (large, [(large,)])
+    quiet(migrated_db, *SEEDED)
+    timer, figures = Timer(hub.app.middleware_stack), timing.Timings()
+    monkeypatch.setattr(hub.app, "middleware_stack", timer)
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    storing: list[float] = []
+    store_report = linkstates.store_report
+
+    def timed(*values: Any, **named: Any) -> None:
+        began = time.perf_counter()
+        store_report(*values, **named)
+        storing.append((time.perf_counter() - began) * 1000)
+
+    monkeypatch.setattr(linkstates, "store_report", timed)
+    reviews = {"review1": "ok", "review2": "missing"}
+    for first in range(0, len(links), completion.MAX_ITEMS):
+        items = [
+            item(owners[place][1], "closed", tag=links[place])
+            if place % 2
+            else {**item(owners[place][1], "merged", tag=links[place]), "reviews": reviews}
+            for place in range(first, first + completion.MAX_ITEMS)
+        ]
+        status, answer = report(checkpoints, *items)
+        assert (status, [each["found"] for each in answer["items"]]) == (200, [True] * completion.MAX_ITEMS)
+        assert stored(checkpoints, 0) == [(large - first - completion.MAX_ITEMS,)]
+    owed = "SELECT links FROM hub.pr_link_figure WHERE figure = 'obligation' AND age_hours = 0 AND links > 0"
+    assert max(desk.rows(owed)) == (large // 2,)
+    assert len(timer.seen) == len(storing) == large // completion.MAX_ITEMS
+    kept = [each for each in figures.snapshot().statements if each.owner == "POST /v1/device/pr-outcomes"]
+    longest = max(kept, key=lambda each: each.largest)
+    what = f"the slowest of {len(timer.seen)} reports of {completion.MAX_ITEMS} ends, {LINKS} links"
+    measured("pr_outcomes.page_at_volume", max(timer.seen), what)
+    measured("pr_outcomes.statement_at_volume", longest.largest, f"of {len(kept)} shapes: {longest.shape.text[:60]!r}")
+    print(f"storing the ends: median {sorted(storing)[len(storing) // 2]:.1f} ms, slowest {max(storing):.1f} ms")
 
 
 def test_members_write_beside_the_fill(checkpoints: Checkpoints, large: int) -> None:

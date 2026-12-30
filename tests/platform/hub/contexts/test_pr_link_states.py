@@ -484,7 +484,7 @@ def test_a_request_answers_the_stored_rows_and_figures_as_they_stand(checkpoints
             assert page(checkpoints, state="open", kept="unknown", **query)["total"] == of("unread")
             for state in ("waiting", "merging", "stopped"):
                 assert page(checkpoints, state="open", auto=state, **query)["total"] == of(state)
-            assert page(checkpoints, state="open", kept="clean", auto="waiting", **query)["total"] is None
+            assert "total" not in page(checkpoints, state="open", kept="clean", auto="waiting", **query)
             assert page(checkpoints, state="unknown", **query)["total"] == of("unknown")
             for reason in NO_REASONS:
                 assert page(checkpoints, state="unknown", reason=reason, **query)["total"] == of(reason)
