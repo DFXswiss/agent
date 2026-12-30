@@ -107,7 +107,7 @@ def test_a_pass_of_the_job_and_the_answer_with_its_row_stay_within_100_ms_per_st
         + "".join(
             f"\nE-87 slowest statement of {part}: {kept.largest * 1000:.1f} ms: {kept.shape.text[:120]!r}"
             for part, kept in (
-                (JOB, max((kept for kept in statements if kept.owner == JOB), key=lambda kept: kept.largest)),
+                (JOB, max((kept for kept in statements if kept.owner.endswith(JOB)), key=lambda kept: kept.largest)),
                 ("all", slowest),
             )
         )

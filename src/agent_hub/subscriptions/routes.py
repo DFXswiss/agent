@@ -26,8 +26,8 @@ the rule is not asked. Its field `overview` is the row the job `subscriptions.ov
 (`agent_hub.subscriptions.overview`, ADR-4570), absent without a fresh one. The request itself reads and computes no
 figure: it leaves an order or fetches the answer of one (`agent_hub.subscriptions.orders`). So do the two reads of the
 token use per hour (`_hours`), of which the workspace's checks the membership in every request, and the caller's own,
-before it hands out an answer, that the caller may still see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
-its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
+before it hands out an answer, that the caller may still see all it shows. A page of the hours from before
+SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
 reads waits for the disk: an answer holds no figure whose read is not on the disk yet, so its audit row commits without
 waiting (`ANSWERED`, ADR-063 section 3 as amended on 2026-12-28), and whether an order's reads are on the disk is known
 from memory (`orders.durable`).

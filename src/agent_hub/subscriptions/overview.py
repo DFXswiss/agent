@@ -158,7 +158,7 @@ class Shared:
         return self._again[key]
 
 
-def _judge(
+def _judge(  # noqa: PLR0917 - the parts the decision finds the organization by
     connection: Connection, org: UUID, admin: Sequence[str], key: str, variant: str, platform: PlatformState | None
 ) -> UUID:
     """The organization whose figure judges a session of the private organization `org` on the subscription `key`, as
