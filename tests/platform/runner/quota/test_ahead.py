@@ -20,7 +20,7 @@ from agent_runner.sessions.records import time_text
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, WALL
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND
-from .test_login_refusals import all_waiting_rows, lose_one_answer
+from .test_login_refusals import all_waiting_rows, lose_one_answer, refuse_one_write
 from .test_passing_renewal_failures import EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
 
 
@@ -66,14 +66,14 @@ def test_a_renewal_that_is_only_due_waits(store_dsn: str, kind: str, owner: str,
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
 
 
-@pytest.mark.parametrize("rounds", [0, ahead.MOST_ROUNDS], ids=["regular", "owed"])
+@pytest.mark.parametrize("rounds", [0, 1, ahead.MOST_ROUNDS], ids=["regular", "between", "owed"])
 @pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
 def test_a_slow_read_of_another_subscription_holds_a_new_login_up_once(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, rounds: int
 ) -> None:
     """Two subscriptions are due and the first one's read is slow when the third one's login is noticed: that one is
     read next, the second one with the regular round after it - also when the slow read is of the round that makes up
-    for the ones before it (Review 2 of #4453)."""
+    for the ones before it (Review 2 of #4453), or of the one before that (Review 2 of #4462)."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused = set()
@@ -250,24 +250,54 @@ def test_a_login_stored_again_under_the_version_of_a_renewal_is_read_at_once(
 
 
 @EVERY_LOGIN
-@pytest.mark.parametrize("noticed", [False, True], ids=["found", "noticed"])
-def test_a_renewal_whose_answer_was_lost_is_no_new_login(store_dsn: str, kind: str, owner: str, noticed: bool) -> None:
-    """The hub stored the renewal. The device finds it with the next try of its write, or reads the record before."""
+@pytest.mark.parametrize("before", ["found", "noticed", "failed-again"])
+def test_a_renewal_whose_answer_was_lost_is_no_new_login(store_dsn: str, kind: str, owner: str, before: str) -> None:
+    """The hub stored the renewal. The device finds it with the next try of its write, or reads the record before; then
+    the next try may fail as well (Review 1 of #4462)."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         lose_one_answer(scene)
         await _renewed(scene, provider)
         assert await all_waiting_rows(scene) == 1
-        if noticed:
+        at = NOW + 1
+        if before != "found":
             await scene.notice()
-            await scene.tick(NOW + 1)
+            await scene.tick(at)
             assert "access-1" not in provider.reads
-        await scene.tick(NOW + renewal.RETRY_S + 1)
-        await scene.tick(NOW + renewal.RETRY_S + 2)
+        if before == "failed-again":
+            refuse_one_write(scene)
+            at += renewal.RETRY_S
+            await scene.tick(at)
+            await scene.tick(at + 1)
+            assert await all_waiting_rows(scene) == 1
+            assert "access-1" not in provider.reads
+        await scene.tick(at + renewal.RETRY_S)
+        await scene.tick(at + renewal.RETRY_S + 1)
         assert await all_waiting_rows(scene) == 0
         assert (provider.asked, "access-1" in provider.reads) == (1, False)
         ahead.of(scene.env.context).waiting.clear()
-        await scene.tick(NOW + renewal.RETRY_S + 3)
+        await scene.tick(at + renewal.RETRY_S + 2)
+        assert provider.reads[-1:] == ["access-1"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
+
+
+@EVERY_LOGIN
+def test_a_record_stored_again_with_the_tokens_of_a_waiting_renewal_is_a_new_login(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """Review 2 of #4462: the hub did not take the renewal, and then its tokens were stored as another login."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        refuse_one_write(scene)
+        await _renewed(scene, provider)
+        assert await all_waiting_rows(scene) == 1
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "1"), version=2, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        await scene.tick(NOW + renewal.RETRY_S + 1)
+        await scene.tick(NOW + renewal.RETRY_S + 2)
+        assert await all_waiting_rows(scene) == 0
         assert provider.reads[-1:] == ["access-1"]
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
