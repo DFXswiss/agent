@@ -24,7 +24,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, LiteralString, cast
+from typing import Any, LiteralString, NamedTuple, cast
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
@@ -126,8 +126,9 @@ _VALUES = (
     "read_at",
     "asked_at",
     "due_at",
+    "generation",
 )
-_SILENT = frozenset({"created_at", "updated_at", "rollup", "changed_at", "read_at", "asked_at", "due_at"})
+_SILENT = frozenset({"created_at", "updated_at", "rollup", "changed_at", "read_at", "asked_at", "due_at", "generation"})
 """What moves without a change a list shows."""
 _NEW: Mapping[str, Any] = {
     "mergeable": None,
@@ -142,11 +143,13 @@ _NEW: Mapping[str, Any] = {
     "read_at": None,
     "asked_at": None,
     "due_at": None,
+    "generation": 0,
 }
 _NAMES: LiteralString = (
     "title, author, draft, labels, state, base, head, head_sha, created_at, updated_at, merged_at, closed_at,"
     " mergeable, mergeable_current, ci, rollup, comments, review1_result, review1_head_sha, review1_on_head,"
-    " review2_result, review2_head_sha, review2_on_head, merge_ready, release, changed_at, read_at, asked_at, due_at"
+    " review2_result, review2_head_sha, review2_on_head, merge_ready, release, changed_at, read_at, asked_at, due_at,"
+    " generation"
 )
 _FOUND: LiteralString = "SELECT " + _NAMES + " FROM hub.covered_pull WHERE repo_id = %s AND number = %s FOR UPDATE"
 _PUT: LiteralString = (
@@ -156,7 +159,8 @@ _PUT: LiteralString = (
     " %(base)s, %(head)s, %(head_sha)s, %(created_at)s, %(updated_at)s, %(merged_at)s, %(closed_at)s, %(mergeable)s,"
     " %(mergeable_current)s, %(ci)s, %(rollup)s, %(comments)s, %(review1_result)s, %(review1_head_sha)s,"
     " %(review1_on_head)s, %(review2_result)s, %(review2_head_sha)s, %(review2_on_head)s, %(merge_ready)s, %(release)s,"
-    " %(changed_at)s, %(read_at)s, %(asked_at)s, %(due_at)s) ON CONFLICT ON CONSTRAINT covered_pull_number"
+    " %(changed_at)s, %(read_at)s, %(asked_at)s, %(due_at)s, %(generation)s)"
+    " ON CONFLICT ON CONSTRAINT covered_pull_number"
     " DO UPDATE SET ("
     + _NAMES
     + ") = (EXCLUDED.title, EXCLUDED.author, EXCLUDED.draft, EXCLUDED.labels, EXCLUDED.state, EXCLUDED.base,"
@@ -164,7 +168,8 @@ _PUT: LiteralString = (
     " EXCLUDED.closed_at, EXCLUDED.mergeable, EXCLUDED.mergeable_current, EXCLUDED.ci, EXCLUDED.rollup,"
     " EXCLUDED.comments, EXCLUDED.review1_result, EXCLUDED.review1_head_sha, EXCLUDED.review1_on_head,"
     " EXCLUDED.review2_result, EXCLUDED.review2_head_sha, EXCLUDED.review2_on_head, EXCLUDED.merge_ready,"
-    " EXCLUDED.release, EXCLUDED.changed_at, EXCLUDED.read_at, EXCLUDED.asked_at, EXCLUDED.due_at) RETURNING id"
+    " EXCLUDED.release, EXCLUDED.changed_at, EXCLUDED.read_at, EXCLUDED.asked_at, EXCLUDED.due_at,"
+    " EXCLUDED.generation) RETURNING id"
 )
 
 
@@ -237,9 +242,12 @@ DUE: LiteralString = (
     " AND p.due_at <= %(now)s AND p.repo_id = ANY(%(repos)s) ORDER BY p.due_at, p.id LIMIT %(limit)s"
 )
 CLAIM: LiteralString = (
-    "UPDATE hub.covered_pull SET asked_at = %(now)s, due_at = %(again)s WHERE repo_id = %(repo)s"
-    " AND number = %(number)s AND state = 'open'"
+    "WITH claimed AS (UPDATE hub.covered_pull SET asked_at = %(now)s, due_at = %(again)s WHERE repo_id = %(repo)s"
+    " AND number = %(number)s AND state = 'open')"
+    " SELECT p.generation FROM hub.covered_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
+"""Claim the open pull request and answer the `generation` of its row, open or ended, in one statement: the claim does
+not change it. No row: the hub does not hold the pull request."""
 OPEN: LiteralString = (
     "SELECT p.number, p.updated_at, p.head_sha, p.mergeable, p.mergeable_current, p.rollup, p.comments,"
     " p.read_at IS NOT NULL FROM hub.covered_pull p WHERE p.repo_id = %s AND p.state = 'open'"
@@ -274,11 +282,22 @@ def due(
     return [(cast(UUID, repo), int(number)) for repo, number in connection.execute(DUE, asked).fetchall()]
 
 
-def claim(connection: Any, repo: Repo, number: int, now: datetime) -> datetime:
-    """GitHub is asked for the pull request now; the time it is due again unless the read is written."""
+class Claim(NamedTuple):
+    """What a read knows of the stored pull request when GitHub is asked (`claim`)."""
+
+    again: datetime
+    """When it is due again unless the read is written."""
+    generation: int = 0
+    """How many `pull_request` deliveries had written the row (`delivery`), 0 also for one the hub does not hold. A
+    delivery that comes while GitHub answers counts it up, so the answer finds another number and is not written:
+    GitHub's `updated_at` has the precision of a second and does not tell the two apart."""
+
+
+def claim(connection: Any, repo: Repo, number: int, now: datetime) -> Claim:
+    """GitHub is asked for the pull request now; what the answer is compared with when it is written (`Claim`)."""
     again = now + timedelta(seconds=CLAIM_SECONDS)
-    connection.execute(CLAIM, {"repo": repo.id, "number": number, "now": now, "again": again})
-    return again
+    row = connection.execute(CLAIM, {"repo": repo.id, "number": number, "now": now, "again": again}).fetchone()
+    return Claim(again, 0 if row is None else int(row[0]))
 
 
 @dataclass(frozen=True)
@@ -358,17 +377,25 @@ STALE: LiteralString = (
 when a delivery asked for it meanwhile (`LEAST` passes over the null of a claim nothing followed)."""
 
 
-def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, again: datetime, now: datetime) -> None:
+def overtaken(before: Mapping[str, Any] | None, claim: Claim) -> bool:
+    """Whether a `pull_request` delivery wrote the row since the read was claimed: its `generation` is no longer the
+    claim's. So it is for a row that came with a delivery while the first read of the pull request ran."""
+    return before is not None and before["generation"] != claim.generation
+
+
+def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, claim: Claim, now: datetime) -> None:
     """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
     (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
     `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
 
     A delivery that came while GitHub answered may hold a newer state than the answer: one that closed the pull request,
-    or one with a new head. The answer is older when its `updated_at` is before the stored one, as a delivery is
-    (`agent_hub.pulls.covered.delivery`). Nothing of it is written then, so no closed pull request comes back and no
-    head goes back; an open one is read again (`STALE`)."""
+    or one with a new head. The answer is the older one when a delivery wrote the row since the claim (`overtaken`),
+    whatever the two say of `updated_at`, which has the precision of a second; and when its `updated_at` is before the
+    stored one, as a delivery is (`agent_hub.pulls.covered.delivery`). Nothing of it is written then, so no closed pull
+    request comes back and no head goes back; an open one is read again (`STALE`)."""
+    again = claim.again
     before = found(connection, repo, pull.number)
-    if before is not None and before["updated_at"] > pull.updated_at:
+    if before is not None and (overtaken(before, claim) or before["updated_at"] > pull.updated_at):
         later = asked + timedelta(seconds=READ_SECONDS)
         given = {"repo": repo.id, "number": pull.number, "asked": asked, "again": again, "later": later}
         connection.execute(STALE, given)
@@ -412,13 +439,22 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, agai
 
 
 def write_unread(
-    connection: Any, repo: Repo, number: int, listed: Pull | None, *, asked: datetime, now: datetime
+    connection: Any,
+    repo: Repo,
+    number: int,
+    listed: Pull | None,
+    *,
+    asked: datetime,
+    now: datetime,
+    claim: Claim | None = None,
 ) -> bool:
     """The full read GitHub was asked for at `asked` failed; whether the hub holds the pull request. A stored one keeps
     its state, with a merge state that is not current, so it is never shown as ready. One the hub does not hold gets
     what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. So does one the
     hub holds as ended that GitHub lists as open again (reopened), unless the stored state is the newer one: its
-    repository would count as read completely without it. It is read again `CLAIM_SECONDS` after `asked` (`claim`)."""
+    repository would count as read completely without it. The stored state is the newer one when its `updated_at` is
+    the later, and when a delivery wrote the row since the failed read was claimed (`claim`, `overtaken`): the list is
+    older than that delivery, also at the same `updated_at`. It is read again `CLAIM_SECONDS` after `asked`."""
     before = found(connection, repo, number)
     reopened = (
         before is not None
@@ -426,6 +462,7 @@ def write_unread(
         and listed is not None
         and listed.state == "open"
         and listed.updated_at >= before["updated_at"]
+        and not (claim is not None and overtaken(before, claim))
     )
     if before is not None and not reopened:
         if before["mergeable_current"]:
@@ -463,15 +500,17 @@ next answered list takes back (`LISTED`), and nothing of whether the count is cu
 GONE: LiteralString = (
     "UPDATE hub.covered_pull SET state = 'closed', closed_at = %(now)s, changed_at = %(now)s, read_at = %(now)s,"
     " due_at = NULL, merge_ready = false WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
-    " AND due_at IS NOT DISTINCT FROM %(again)s"
+    " AND due_at IS NOT DISTINCT FROM %(again)s AND generation = %(generation)s"
 )
 
 
-def write_gone(connection: Any, repo: Repo, number: int, *, again: datetime, now: datetime) -> None:
+def write_gone(connection: Any, repo: Repo, number: int, *, claim: Claim, now: datetime) -> None:
     """GitHub answered that it has no such pull request (moved with its repository, or removed): it is open no more.
-    Not when something came for it since the read was claimed (`due_at` is no longer the claim's `again`): a delivery
-    may have stored a newer state than this answer, so the read it asked for decides."""
-    connection.execute(GONE, {"repo": repo.id, "number": number, "now": now, "again": again})
+    Not when something came for it since the read was claimed - `due_at` is no longer the claim's `again`, or a
+    delivery wrote the row (`generation` is no longer the claim's): a delivery may have stored a newer state than this
+    answer, so the read that delivery made due decides (`delivery`, `soon`)."""
+    values = {"repo": repo.id, "number": number, "now": now, "again": claim.again, "generation": claim.generation}
+    connection.execute(GONE, values)
 
 
 LISTED: LiteralString = (

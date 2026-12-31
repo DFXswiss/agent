@@ -61,6 +61,17 @@ A request reads that one row by its key and counts and lists no repository itsel
 The lists hold as many names as the contracts allow, 500 unreadable and 1,000 pending ones, while the two numbers count all of them.
 GitHub's archive flag reaches the job with the list of what the installation reaches, from the one App of the platform and from the separate reader App alike, so an archived repository is `archived` with either and is never read.
 
+That list is asked for every 300 seconds, so it is only the safety net for the archive.
+The event is GitHub's `repository` delivery with the action `archived` or `unarchived`, which the relay hands on like every delivery of an owner webhook (`src/agent_hub/webhooks/relay.py`, `repository_told` in `src/agent_hub/pulls/covered/delivery.py`):
+
+- In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
+- After the commit, in the same pass of the relay, the figures of the organization are settled and its browsers get the frame `pulls` of the live connection.
+  The page then reads the figures and the states again through the Agent API.
+- The row keeps when the delivery was received (`archive_told_at`).
+  The list of the installations changes the archive state of such a row only with an answer GitHub was asked for at least 60 seconds after that time, so an older list never undoes the delivery, and a later one corrects a delivery that never came.
+- The scope keeps the facts of a list together with its names, under the same check of the number of the ask (`Scope._publish` in `src/agent_hub/github_access.py`).
+  Of two asks that end in the other order the later one decides both, and a dropped or failed answer changes neither.
+
 A stored delivery can name a repository by a name it no longer has.
 The hub therefore takes GitHub's ID of the repository from the delivery.
 A name is `retired` when its ID is reached, listed as a core repository, or delivered later under another name.
@@ -109,8 +120,13 @@ A reconciliation that leaves new pull requests for a later pass stores that on t
 The reader takes at most 30 new pull requests a pass, and only those of installations whose budget admits a read now, so a paused installation never takes the places of the others.
 
 A full read answers after it was asked, and a delivery can arrive in between.
-The read of a pull request is therefore stored only where it is not older than the stored row (`updated_at`); an older answer changes nothing and the pull request is read again.
+The read of a pull request is therefore stored only where it is not older than the stored row; an older answer changes nothing and the pull request is read again.
+GitHub's `updated_at` has the precision of a second and does not tell a delivery from an answer of the same second.
+Every `pull_request` delivery that writes a row therefore counts the row's `generation` up, and a read keeps the number it found when GitHub was asked.
+Its answer is the older one when the number moved since, or when its `updated_at` is before the stored one.
+A delivery of a pull request the hub does not hold yet is stored as well, also an ended one, so a first read that is on its way finds the row and writes nothing over it.
 A pull request GitHub no longer finds is marked closed only when nothing arrived for it since the read was claimed.
+A failed read stores the list's state of a reopened pull request only when no delivery wrote the row since that read was claimed.
 
 A failure stays where it happened:
 

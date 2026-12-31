@@ -25,13 +25,16 @@ FACTS_OF = repos.facts_of
 
 
 class Installed:
-    """What `github_access.InstalledRepositories` is to a scope: the answer, and beside it the facts of that answer."""
+    """What `github_access.InstalledRepositories` is to a scope: the names, with the facts of the same answer."""
 
     def __init__(self, facts: dict[str, RepositoryFacts]) -> None:
         self.facts = facts
 
     def __call__(self) -> frozenset[str]:
         return frozenset(self.facts)
+
+    def answer(self) -> tuple[frozenset[str], dict[str, RepositoryFacts]]:
+        return frozenset(self.facts), self.facts
 
 
 @pytest.fixture
@@ -521,6 +524,8 @@ def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(
     installed = Installed({"third-org/app": fact(github_id=72, archived=True)})
     scope = github_access.Scope(ORG, installed)
     monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    assert repos.facts_of() == {}  # the scope holds the facts of the answer it took, and it took none yet
+    scope.refresh_installed()
     assert repos.facts_of() == installed.facts
     assert covered.pass_() > 0
     assert covered.states()["third-org/app"] == "archived"

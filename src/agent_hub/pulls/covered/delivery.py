@@ -5,10 +5,17 @@ theirs. `from_delivery` stores what it carries and makes the pull request due fo
 all of it:
 
 - `pull_request`: the fields of the payload, so an opened, closed or moved pull request shows at once. A new head has no
-  check, no merge state and no review yet. One the hub does not hold is added only while it is open.
+  check, no merge state and no review yet. One the hub does not hold is added as well, also an ended one: its first
+  full read may be on its way with an older answer, which then finds the row and its `generation` and writes nothing
+  (`store.write_read`). Every such write counts the row's `generation` up.
 - a review, a review comment, a comment of a pull request, a check or a status: only the mark for the next read.
 - a push needs none: a new head comes with its own `pull_request` delivery, and the reconciliation compares the merge
   states after the base moved.
+- `repository` with the action `archived` or `unarchived` (`repository_told`): the repository's rows take GitHub's word
+  at once - an archived one is read and counted no more, one that is no longer archived is read anew - and with them
+  what the page says of the repositories outside its figures (`shown.keep_outside`). The relay then tells the browsers
+  (`agent_hub.webhooks.relay`). The minute job `pulls.covered_repos` compares the same against the list of what the
+  installations reach and stays the safety net for a delivery that never came.
 
 A delivery older than what is stored changes nothing. The delivery itself writes to no other table.
 """
@@ -18,11 +25,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString
+from uuid import UUID
 
-from agent_hub.pulls import handoff
+from agent_hub.pulls import handoff, shown
 from agent_hub.pulls.covered import store
-from agent_hub.webhooks.deliveries import repo_of
+from agent_hub.webhooks.deliveries import action_of, repo_of
 
 LOG = logging.getLogger("agent_hub.pulls")
 CHECKS = frozenset({"check_run", "check_suite", "status"})
@@ -59,11 +67,10 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
         store.mark(connection, repo, [number], now)
         return
     before = store.found(connection, repo, number)
-    if before is None and fields["state"] != "open":
-        return
     if before is not None and before["updated_at"] > fields["updated_at"]:
         return
     values: dict[str, Any] = {name: fields[name] for name in _FIELDS}
+    values["generation"] = (0 if before is None else before["generation"]) + 1
     if before is not None and before["head_sha"] != fields["head_sha"]:
         values |= store.NO_CHECKS
     elif before is not None and before["base"] != fields["base"]:
@@ -98,3 +105,61 @@ def from_delivery_safely(connection: Any, event: str, payload: Mapping[str, Any]
             from_delivery(connection, event, payload, now)
     except Exception as exc:
         LOG.warning("pulls.covered event=%s seq=%d failed (%s)", event, seq, type(exc).__name__)
+
+
+# ------------------------------------------------------------------------------------- a repository GitHub (un)archived
+
+ARCHIVE_ACTIONS: Mapping[str, bool] = {"archived": True, "unarchived": False}
+"""The actions of a `repository` delivery that say whether the repository is archived, each with what it says."""
+TOLD: LiteralString = (
+    "WITH old AS (SELECT c.id, c.state, CASE WHEN %(archived)s AND c.state IN ('covered', 'forbidden') THEN 'archived'"
+    " WHEN NOT %(archived)s AND c.state = 'archived' THEN 'covered' ELSE c.state END AS next"
+    " FROM hub.covered_repo c WHERE c.full_name = %(name)s"
+    " AND (c.archive_told_at IS NULL OR c.archive_told_at <= %(at)s) ORDER BY c.id FOR UPDATE)"
+    " UPDATE hub.covered_repo c SET archived = %(archived)s, archive_told_at = %(at)s, state = old.next,"
+    " due_at = CASE WHEN old.next = old.state THEN c.due_at ELSE %(now)s END,"
+    " reconciled_at = CASE WHEN old.next = old.state THEN c.reconciled_at END,"
+    " incomplete_since = CASE WHEN old.next = old.state THEN c.incomplete_since END,"
+    " read_error = CASE WHEN old.next = old.state THEN c.read_error END,"
+    " read_failure = CASE WHEN old.next = old.state THEN c.read_failure END"
+    " FROM old WHERE c.id = old.id RETURNING c.org_id, old.next <> old.state"
+)
+"""GitHub's word of the delivery received at `at` on every row of the repository, one per organization that knows it,
+unless a later delivery was taken over already. A row that is read (`covered`, `forbidden`) becomes `archived`, and an
+`archived` one `covered`, which starts anew as in `repos.KEEP`: due at once, and counted only after its next complete
+reconciliation. A row of another state (`not_installed`, `retired`) keeps it and takes the word for the pass that covers
+it again (`repos._state`). `archive_told_at` holds the word against an older list of the installations
+(`repos._with`)."""
+
+
+def repository_told(
+    connection: Any, action: str | None, payload: Mapping[str, Any], received: datetime, now: datetime
+) -> list[UUID]:
+    """Take over a `repository` delivery the hub received at `received`, in the caller's transaction (module docstring):
+    the organizations of which a repository changed its state, each with its stored row of the repositories outside the
+    figures brought up to date in the same transaction. None for another action or a repository no row names."""
+    full_name = repo_of(payload)
+    archived = ARCHIVE_ACTIONS.get(action or "")
+    if full_name is None or archived is None:
+        return []
+    asked = {"name": full_name, "archived": archived, "at": received, "now": now}
+    rows = connection.execute(TOLD, asked).fetchall()
+    changed = sorted({UUID(str(org)) for org, moved in rows if moved}, key=str)
+    for org in changed:
+        shown.keep_outside(connection, org)
+    return changed
+
+
+def repository_told_safely(
+    connection: Any, event: str, payload: Mapping[str, Any], at: datetime, now: datetime
+) -> list[UUID]:
+    """`repository_told` for a delivery of `event`, in a savepoint: a failure rolls back what it wrote alone and is
+    logged, and the job `pulls.covered_repos` brings what the delivery said with the next list of the installations."""
+    if event != "repository":
+        return []
+    try:
+        with connection.transaction():
+            return repository_told(connection, action_of(payload), payload, at, now)
+    except Exception as exc:
+        LOG.warning("pulls.covered event=repository failed (%s)", type(exc).__name__)
+        return []

@@ -12,6 +12,8 @@ installations reach (`hub.installation_reach`):
    delivered later under another name is an old name of that repository, and is retired (`_take_names`).
 3. **The set** (`settle`): every reached repository of these owners that is no listed core repository is `covered`, or
    `archived` by GitHub's word. A core repository keeps its own reader and is `retired` here in the same pass.
+   GitHub's word of the archive comes at once with its `repository` delivery (`delivery.repository_told`); this pass
+   compares it with the list of the installations as the safety net and never lets an older list undo it (`_with`).
 
 Only a complete answer of this process takes a repository away (`Reach.complete`): a failed ask, an answer that may lack
 an installation and an empty one take nothing. No row is ever deleted. A row that is `retired` or `not_installed` is
@@ -28,7 +30,7 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -302,17 +304,24 @@ class Row:
     default_branch: str | None = None
     state: str = NOT_INSTALLED
     read_at: datetime | None = field(default=None, compare=False)
+    told_at: datetime | None = field(default=None, compare=False)
+    """When the hub received the `repository` delivery that said `archived` (`delivery.repository_told`); None while
+    none did."""
 
 
 ROWS: LiteralString = (
-    "SELECT full_name, github_id, private, archived, default_branch, state, read_at FROM hub.covered_repo"
-    " WHERE org_id = %s"
+    "SELECT full_name, github_id, private, archived, default_branch, state, read_at, archive_told_at"
+    " FROM hub.covered_repo WHERE org_id = %s"
 )
+TOLD_SECONDS = 60
+"""How much later than a `repository` delivery GitHub must have been asked for the list of an installation before that
+list says again whether the repository is archived: its answer is not built at the instant of the request."""
 KEEP: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, private, archived, default_branch, state,"
-    " due_at, first_seen_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived, v.default_branch,"
-    " v.state, %(now)s, %(now)s FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, full_name text, github_id bigint,"
-    " private boolean, archived boolean, default_branch text, state text) ORDER BY v.full_name"
+    " due_at, first_seen_at, archive_told_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived,"
+    " v.default_branch, v.state, %(now)s, %(now)s, v.told_at FROM jsonb_to_recordset(%(rows)s) AS v(id uuid,"
+    " full_name text, github_id bigint, private boolean, archived boolean, default_branch text, state text,"
+    " told_at timestamptz) ORDER BY v.full_name"
     " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
@@ -321,9 +330,11 @@ KEEP: LiteralString = (
     " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
     " read_error = CASE WHEN c.state = EXCLUDED.state THEN c.read_error END,"
     " read_failure = CASE WHEN c.state = EXCLUDED.state THEN c.read_failure END"
+    " WHERE c.archive_told_at IS NOT DISTINCT FROM EXCLUDED.archive_told_at"
 )
 """Write the rows that changed. One that enters another state starts anew: due at once, and counted only after its next
-complete reconciliation."""
+complete reconciliation. A row a `repository` delivery wrote since the pass read it (`archive_told_at` is no longer what
+the pass saw, `v.told_at`) is left as that delivery wrote it: the next pass decides with its word."""
 LOCK: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('covered_repo:' || %s::uuid, 0))"
 )
@@ -358,14 +369,21 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
 
 
 def _with(row: Row, fact: Any) -> Row:
-    """`row` with GitHub's facts of the repository (`dfx_app.provider.RepositoryFacts`); as it is without any."""
+    """`row` with GitHub's facts of the repository (`dfx_app.provider.RepositoryFacts`); as it is without any.
+
+    Whether it is archived a `repository` delivery may have said since (`Row.told_at`): the row then keeps that word
+    against a list GitHub was asked for before the delivery came, or less than `TOLD_SECONDS` after it, or at a time
+    nobody kept (`RepositoryFacts.asked_at`). So an older list of the installations never takes a newer delivery's word
+    back, and a list that is newer corrects a delivery that never came."""
     if fact is None:
         return row
+    asked = getattr(fact, "asked_at", None)
+    newer = row.told_at is None or (asked is not None and asked >= row.told_at + timedelta(seconds=TOLD_SECONDS))
     return replace(
         row,
         github_id=fact.github_id,
         private=fact.private,
-        archived=fact.archived,
+        archived=fact.archived if newer else row.archived,
         default_branch=fact.default_branch or row.default_branch,
     )
 
@@ -379,6 +397,7 @@ def _written(row: Row, now: datetime) -> dict[str, Any]:
         "archived": row.archived,
         "default_branch": row.default_branch,
         "state": row.state,
+        "told_at": None if row.told_at is None else row.told_at.isoformat(),
     }
 
 
@@ -405,8 +424,8 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
 def facts_of() -> Mapping[str, Any]:
     """GitHub's facts of the reached repositories by name, as this process last read them with the list of what its
     installation reaches: from the provider of the one App, else from the scope of the reader App
-    (`github_access.InstalledRepositories.facts`). Either way the archive flag is among them, so an archived repository
-    is named `archived` and never read. Empty before the first answer."""
+    (`github_access.Scope.facts`: the facts of the very answer whose names the scope holds). Either way the archive
+    flag is among them, so an archived repository is named `archived` and never read. Empty before the first answer."""
     from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports the access module
 
     provider = shared.current()

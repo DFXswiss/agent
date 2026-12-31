@@ -198,6 +198,9 @@ class Reader:
     """The repositories the budget held in the pass before."""
     outside_due: bool = True
     """Whether a pass changed which repositories are outside the figures since that was stored (`_keep_outside`)."""
+    claims: dict[tuple[UUID, int], store.Claim] = field(default_factory=dict)
+    """The claim of each full read that runs, by repository and number (`read_pull`): a read that fails compares what
+    it stores with it (`_read`, `store.write_unread`). Gone with the read's end."""
 
     async def run(self, context: Any) -> int:
         """One pass (module docstring); how many requests of it GitHub answered in full."""
@@ -298,8 +301,10 @@ class Reader:
             await self.read_pull(context, repo, number)
             return
         except Refused:
+            self.claims.pop((repo.id, number), None)
             raise
         except Exception as error:
+            claim = self.claims.pop((repo.id, number), None)
             code, kind = failure_of(error), type(error).__name__
             if code is None:
                 raise
@@ -307,7 +312,8 @@ class Reader:
             node = None if waiting is None else waiting.nodes.get(number)
             listed = None if node is None else from_list(node)
             with transaction(context.pool) as connection:
-                if not store.write_unread(connection, repo, number, listed, asked=asked, now=context.clock()):
+                at = context.clock()
+                if not store.write_unread(connection, repo, number, listed, asked=asked, now=at, claim=claim):
                     raise
                 self._written(connection, repo, number)
         LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
@@ -365,14 +371,16 @@ class Reader:
         """Read one pull request in full and store it."""
         asked = context.clock()
         with transaction(context.pool) as connection:
-            again = store.claim(connection, repo, number, asked)
+            claim = store.claim(connection, repo, number, asked)
+        self.claims[repo.id, number] = claim  # for a read that fails from here on (`_read`)
         pull = await self._pull(repo, number)
         with transaction(context.pool) as connection:
             if pull is None:
-                store.write_gone(connection, repo, number, again=again, now=context.clock())
+                store.write_gone(connection, repo, number, claim=claim, now=context.clock())
             else:
-                store.write_read(connection, repo, pull, asked=asked, again=again, now=context.clock())
+                store.write_read(connection, repo, pull, asked=asked, claim=claim, now=context.clock())
             self._written(connection, repo, number)
+        self.claims.pop((repo.id, number), None)
 
     def _written(self, connection: Any, repo: store.Repo, number: int) -> None:
         """A pull request a reconciliation lacked is stored; with the last one the reconciliation is complete."""

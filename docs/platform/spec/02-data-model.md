@@ -2850,6 +2850,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `reconciled_at` is the start of the newest complete reading of its open pull requests, `interval_seconds` and `due_at` its lane and next reading.
     Since migration `20261231013000_covered_follow_up`: `incomplete_since` timestamptz NULL, the start of a reading whose list GitHub answered and that still lacks the first full read of a pull request the hub did not hold; null once a reading is complete.
     While it is set the repository has no current count.
+    Since migration `20261231160000_covered_told`: `archive_told_at` timestamptz NULL, when the hub received the newest `repository` delivery of the actions `archived` or `unarchived` it took over for the repository; `archived` holds its word.
+    The list of what the installations reach changes `archived` only with an answer GitHub was asked for after that time.
     None of the four tables references a table of the core repositories, and only a display reads them.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
@@ -2863,6 +2865,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one row per pull request the hub saw open in such a repository, with the columns of `core_pull` the page reads under the same names, written from the deliveries (`agent_hub.pulls.covered.delivery`) and by the job `pulls.covered_read`.
     `read_at` is null until the first full read, `asked_at` is when the hub last asked GitHub for it, and `due_at` when it does so next.
     `responsible_task` is for display only; no row of `core_pull_task` is written.
+    Since migration `20261231160000_covered_told`: `generation` bigint (>= 0, default 0), how many `pull_request` deliveries wrote the row.
+    A full read writes its answer only while the number is the one it found when GitHub was asked, since `updated_at` does not tell a delivery from an answer of the same second.
     No text of a comment or a review and no code is stored (E-67).
     Never deleted; every change is kept in `row_history` (trigger `covered_pull_history`, E-66), except one of `responsible_task`, `changed_at`, `read_at`, `asked_at` or `due_at` alone.
     Exported with its organization.

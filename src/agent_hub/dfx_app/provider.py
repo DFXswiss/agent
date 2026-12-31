@@ -142,6 +142,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any
 
@@ -391,6 +392,10 @@ class RepositoryFacts:
     private: bool | None
     archived: bool
     default_branch: str | None
+    asked_at: datetime | None = field(default=None, compare=False)
+    """When the ask of GitHub that said it began, by the hub's clock; None where the reader of the list keeps none. A
+    `repository` delivery the hub received later says the newer word of `archived`
+    (`agent_hub.pulls.covered.repos`, ADR-4518)."""
 
 
 def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
@@ -1128,6 +1133,7 @@ class DfxAppProvider:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
         (`installed_repositories`); None for an answer that is not complete or a token that is not exactly the asked
         one. A failed request raises its `DfxAppError`."""
+        began = datetime.fromtimestamp(self._clock(), UTC)  # of every fact of this ask (`RepositoryFacts.asked_at`)
         status, _headers, body = self._send(
             "POST",
             f"/app/installations/{installation_id}/access_tokens",
@@ -1168,7 +1174,7 @@ class DfxAppProvider:
                 name = repo.get("full_name") if isinstance(repo, dict) else None
                 if isinstance(name, str) and name.lower().partition("/")[0] == owner:
                     found.add(name.lower())
-                    facts[name.lower()] = _repository_facts(repo)
+                    facts[name.lower()] = replace(_repository_facts(repo), asked_at=began)
             if len(repos) < 100:
                 break
         del token

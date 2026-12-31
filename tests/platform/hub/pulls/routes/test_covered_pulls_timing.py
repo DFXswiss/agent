@@ -9,13 +9,18 @@ Measured, `ROUNDS` times each, every single request through the hub app as a mem
 - every statement of the hub behind them and of the jobs `coordinator.next_steps` and `pulls.open_history`: the first
   fill, a pass with every covered row due, one with nothing due, and a snapshot with its settlement.
 
-Each request and each statement holds the bound; no percentile and no second round excuses one."""
+Each request and each statement holds the bound; no percentile and no second round excuses one.
+
+A second scene adds 30,000 ended pull requests and 1,700 repositories outside the figures and measures `open-counts` and
+`states` as whole requests at the hub, for an admin with the stored lists at their bounds and for a member (ADR-4518
+section 7); it prints its figures and judges no time."""
 
 from __future__ import annotations
 
 import time
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -145,6 +150,100 @@ def questions(desk: Desk) -> list[tuple[str, dict[str, str]]]:
     found += [("open-list", {"repo": repo}) for repo in ("example-org/core-1", "example-org/other-1")]
     found += [("open-history", {"days": "30"}), ("open-history", {"days": "30", **scope}), ("states", {})]
     return found
+
+
+UNREADABLE, PENDING, ENDED_MORE, WHOLE_ROUNDS = 600, 1100, 225, 20
+"""More repositories outside the figures than the answers name (500 and 1,000), further ended pull requests per covered
+repository (30,000 in all with the seed's), and how often each actor asks."""
+OUTSIDE = f"""
+INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, changed_at, ci, merge_ready, release, read_at, closed_at)
+SELECT {V7}, %(org)s, r.id, 100000 + n, 'Ended ' || n, 'author-1', false, ARRAY['label'], 'closed', 'develop',
+  'ended-' || n, repeat('c', 40), %(now)s, %(now)s, %(now)s, 'none', false, false, %(now)s, %(now)s
+FROM hub.covered_repo r CROSS JOIN generate_series(1, {ENDED_MORE}) n WHERE r.org_id = %(org)s;
+INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, archived, default_branch, state, read_at,
+  reconciled_at, interval_seconds, due_at, first_seen_at)
+SELECT {V7}, %(org)s, 'example-org/away-' || r, 9000 + r, false, r %% 2 = 0, 'develop',
+  CASE WHEN r %% 2 = 0 THEN 'archived' ELSE 'not_installed' END, NULL, NULL, 1800, %(now)s, %(now)s
+FROM generate_series(1, {UNREADABLE}) r;
+INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, archived, default_branch, state, read_at,
+  reconciled_at, interval_seconds, due_at, first_seen_at)
+SELECT {V7}, %(org)s, 'example-org/new-' || r, 20000 + r, false, false, 'develop', 'covered', NULL, NULL, 300,
+  %(now)s, %(now)s FROM generate_series(1, {PENDING}) r
+"""
+"""After `SEED`: the ended pull requests of the 120 counted covered repositories, then the repositories the hub cannot
+read and those it has not read completely yet, none of which has a pull request."""
+WHOLE = ("open-counts", "states")
+
+
+def whole_requests(desk: Desk, browser: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, tuple[float, float, str]]:
+    """`WHOLE_ROUNDS` times `open-counts` and every page of `states` as `browser`, each request whole. Per route the
+    slowest single request as the hub measured it (`agent_hub.http.timing`, the figure of its line `hub.request`,
+    ADR-1191), and its slowest single statement with its text, in ms."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    for _ in range(WHOLE_ROUNDS):
+        for route in WHOLE:
+            after: str | None = None
+            while True:
+                asked = {} if after is None else {"after": after}
+                response = browser.get(f"/v1/orgs/{desk.scene.org}/pulls/{route}", params=asked)
+                assert response.status_code == 200, response.text
+                after = response.json().get("next")
+                if after is None:
+                    break
+                after = str(after)
+    snapshot = figures.snapshot()
+    assert snapshot.failures == 0
+    found: dict[str, tuple[float, float, str]] = {}
+    for route in WHOLE:
+        [request] = [one for one in snapshot.routes if one.route.endswith(f"/pulls/{route}")]
+        statements = [one for one in snapshot.statements if f"/pulls/{route}" in one.owner]
+        slowest = max(statements, key=lambda one: one.largest)
+        text = " ".join(slowest.shape.text.split())[:110]
+        found[route] = (request.largest * 1000, slowest.largest * 1000, f"{request.count} requests; {text}")
+    return found
+
+
+@pytest.mark.timing
+def test_the_counts_and_the_states_as_whole_requests_with_every_list_at_its_bound(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4615: the figures of ADR-4518 section 7 were those of statements, not of whole calls. Here
+    `GET /v1/orgs/{org}/pulls/open-counts` and `GET /v1/orgs/{org}/pulls/states` are measured as whole requests at the
+    hub, at 150 counted repositories with 1,000 open and 30,000 ended pull requests and 1,700 more repositories outside
+    the figures, so the lists of an admin's answer stand at their bounds of 500 and 1,000 names; once for an admin, who
+    gets the stored lists, and once for a member, who gets the numbers alone. The figures are printed; the test judges
+    no time (ADR-3753) and asserts what holds on every machine: the answers stand at their bounds."""
+    monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)
+    seeded(desk, owner, migrated_db)
+    for statement in OUTSIDE.split(";"):
+        owner.execute(statement, {"org": desk.scene.org, "now": desk.hub.clock()})
+    quiet(migrated_db, "hub.covered_repo", "hub.covered_pull")
+    while a_pass(desk, "next_steps"):
+        pass
+    keep = getattr(shown, "keep_outside", None)  # the row the job `pulls.covered_repos` stores for the requests
+    if keep is not None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            keep(connection, UUID(str(desk.scene.org)))
+    quiet(migrated_db, *STORED, "hub.covered_cursor")
+    actors = {"admin": desk.scene.admin.browser, "member": desk.scene.reader.browser}
+    path = f"/v1/orgs/{desk.scene.org}/pulls/"
+    for route in WHOLE:
+        admin, member = (actors[who].get(path + route).json() for who in ("admin", "member"))
+        assert (admin["unreadable_total"], admin["pending_total"]) == (UNREADABLE, PENDING), route
+        assert (len(admin["unreadable"]), len(admin["pending"])) == (500, 1000), route
+        assert (member["unreadable_total"], member["pending_total"]) == (UNREADABLE, PENDING), route
+        assert (member["unreadable"], member["pending"]) == (None, None), route
+    counts = actors["member"].get(path + "open-counts").json()
+    assert (counts["total"], len(counts["repos"])) == (CORE_OPEN + COVERED_OPEN, CORE + COVERED)
+    lines = []
+    for who, browser in actors.items():
+        for route, (request, slowest, said) in whole_requests(desk, browser, monkeypatch).items():
+            took = f"slowest request {request:.1f} ms, slowest statement {slowest:.1f} ms"
+            lines.append(f"{who} {route}: {took} ({said})")
+    print("\nwhole requests at the hub:\n" + "\n".join(lines))
+    job_summary("`routes/test_covered_pulls_timing.py` (whole requests at the hub): " + "; ".join(lines))
 
 
 @pytest.mark.timing

@@ -10,17 +10,20 @@ of the core repositories, `/pulls/summary`, names the same ones as before."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import every, history, shown, states
+from agent_hub.pulls import every, frames, history, shown, states
+from agent_hub.webhooks import relay
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -360,6 +363,78 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
         "example-org/closed": "not_installed",
         "example-org/secret": "forbidden",
     }
+
+
+def repository_delivery(desk: Desk, seed: CoveredSeed, hook: UUID, name: str, action: str, *, seq: int) -> None:
+    """A `repository` delivery of an owner webhook as `POST /v1/github/webhooks` stores it, received now."""
+    body = json.dumps({"action": action, "repository": {"id": 4711, "full_name": name}}).encode()
+    row = {"seq": seq, "delivery_id": f"told-{seq}", "hook_id": hook, "event": "repository", "action": action}
+    stored = {"repository": name, "headers": Jsonb({}), "body": body, "size": len(body), "digest": b"\x00" * 32}
+    seed.insert("github_delivery_raw", {**row, **stored, "received_at": desk.hub.clock()})
+
+
+def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browsers_are_told(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4615 (the merge blocker): the archive state of a repository under the reader App changed only with
+    the list of what the installations reach, every 300 s, and the minute job. The relay takes GitHub's `repository`
+    delivery of the actions `archived` and `unarchived`: in the pass that relays it the repository's state, the stored
+    row of the repositories outside the figures and the figures change, and the organization's browsers get the frame
+    `pulls` of the live connection. No clock moves and no job with an interval runs between the delivery and the
+    answers; the frame is sent after the commit, so the read it asks for finds all of it."""
+    org = str(desk.scene.org)
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    seed.covered_pull(seed.covered("example-org/kept"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    before = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (before["total"], before["unreadable_total"], before["pending_total"]) == (2, 0, 0)
+    context = desk.hub.app.state.hub
+    sent: list[tuple[str, Any]] = []
+
+    def answered(_audience: Any, frame: str, body: Any) -> None:
+        """What a browser reads when the frame reaches it: the figures and the states, as they are at that moment."""
+        counts = get(desk, counts_path(desk), actor=desk.scene.admin)
+        states_now = ask(desk, "states", desk.scene.admin)
+        sent.append((frame, {"body": body, "counts": counts, "states": states_now}))
+
+    monkeypatch.setattr(frames, "publish", answered)
+
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
+    assert relay.drain(context) == 1
+    [(frame, read)] = sent
+    assert (frame, read["body"]) == ("pulls", {"org_id": org})
+    counts, said = read["counts"], read["states"]
+    assert (counts["total"], [one["repo"] for one in counts["repos"]]) == (1, ["example-org/kept"])
+    named = [{"name": "example-org/tool", "reason": "archived"}]
+    assert (counts["unreadable_total"], counts["unreadable"], counts["pending_total"]) == (1, named, 0)
+    assert {row["repo"] for row in said["pulls"]} == {"example-org/kept"}
+    assert {field: said[field] for field in shown.OUTSIDE} == {field: counts[field] for field in shown.OUTSIDE}
+    assert get(desk, counts_path(desk))["unreadable_total"] == 1  # a member reads the number, without a name
+
+    sent.clear()
+    repository_delivery(desk, seed, hook, "example-org/tool", "unarchived", seq=2)
+    assert relay.drain(context) == 1
+    [(frame, read)] = sent
+    assert (frame, read["body"]) == ("pulls", {"org_id": org})
+    counts = read["counts"]
+    # read anew at once, and counted again only with its next complete reconciliation: until then it is pending
+    waiting = [{"name": "example-org/tool", "reason": "not_read_yet"}]
+    assert (counts["unreadable_total"], counts["unreadable"]) == (0, [])
+    assert (counts["pending_total"], counts["pending"], counts["total"]) == (1, waiting, 1)
+    row = desk.fleet.rows(
+        "SELECT state, archived, due_at, reconciled_at FROM hub.covered_repo WHERE full_name = 'example-org/tool'"
+    )
+    assert row == [("covered", False, desk.hub.clock(), None)]
+    # a delivery that changes no state tells nobody
+    sent.clear()
+    repository_delivery(desk, seed, hook, "example-org/tool", "unarchived", seq=3)
+    repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=4)
+    assert relay.drain(context) == 2
+    assert sent == []
 
 
 def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(

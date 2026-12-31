@@ -6140,6 +6140,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `reason` is `not_read_yet`, `read_failing` (the newest try failed) or `budget_pause` (the hub waits for GitHub's rate limit).
   - The request works none of these four fields out: it reads the one row the job `pulls.covered_repos` stored in its newest pass (`hub.covered_cursor`, at most 60 seconds old; ADR-1191).
     The reader of the covered repositories stores the same row at the end of every pass that changed such a state, so no answer names a repository pending that it counts.
+    A `repository` delivery of GitHub with the action `archived` or `unarchived` changes the repository's state and that row in the relay's transaction of the delivery; after its commit the hub settles the organization's figures and sends the frame `pulls`, so the page reads all of it again at once (ADR-4518 section 2).
     Before the first pass of an organization the numbers are 0 and the lists empty.
     `unreadable` names the first 500 and `pending` the first 1,000 by name, the bounds of the contract, while the two numbers count all of them.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**

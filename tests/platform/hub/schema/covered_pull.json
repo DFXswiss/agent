@@ -33,7 +33,8 @@
     ["changed_at", "timestamp with time zone"],
     ["read_at", "timestamp with time zone"],
     ["asked_at", "timestamp with time zone"],
-    ["due_at", "timestamp with time zone"]
+    ["due_at", "timestamp with time zone"],
+    ["generation", "bigint"]
   ],
   "unique": [
     "repo_id, number"
@@ -52,7 +53,8 @@
     ["ci", "'none'::text"],
     ["comments", "0"],
     ["merge_ready", "false"],
-    ["release", "false"]
+    ["release", "false"],
+    ["generation", "0"]
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -66,7 +68,8 @@
   "notes": {
     "columns": [
       "the display state of one pull request of a covered repository, with the columns of hub.core_pull a list reads",
-      "(ADR-4518, migration 20261230120622_covered_pulls)"
+      "(ADR-4518, migration 20261230120622_covered_pulls)",
+      "migration 20261231160000_covered_told: how many pull_request deliveries wrote the row"
     ],
     "plaintext_allowed": [
       "the pull requests of the covered repositories, in the clear as those of the core repositories: the title (300",

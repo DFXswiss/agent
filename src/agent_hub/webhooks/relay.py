@@ -15,6 +15,10 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   signs of the default branch's ancestry are kept, as for an event of `deliveries.EVENTS` (`_signs`, `handoff.signs`:
   a `repository` delivery of a repository created again names another GitHub ID), except for an `app` hook while
   `APP_HOOK_HANDOFF` is off (ADR-695 addendum of 2026-12-30, follow-up of #4526, point S3);
+- a `repository` delivery of the actions `archived` and `unarchived` also changes the covered repository at once
+  (`_told`, `agent_hub.pulls.covered.delivery.repository_told`, ADR-4518), under the same condition as the signs: its
+  state, and the stored row of the repositories outside the figures, in the step's transaction; after the commit the
+  figures of its organizations are settled and their browsers get the frame `pulls` (`_tell`), in the same pass;
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
   end of a pass;
@@ -62,7 +66,7 @@ from agent_hub import github_echo
 from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
-from agent_hub.pulls import handoff, page_link
+from agent_hub.pulls import frames, handoff, page_link
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
 from agent_hub.stream.publish import hint
@@ -99,6 +103,9 @@ class Step:
     reads: list[handoff.Read] = field(default_factory=list)
     arrival: github_echo.Arrival | None = None
     received_at: datetime | None = None
+    told: list[UUID] = field(default_factory=list)
+    """The organizations of which a covered repository changed its state with this delivery (`_told`): their browsers
+    are told after the commit (`_tell`)."""
 
 
 def _arrival(stored: store.Stored, payload: dict[str, Any]) -> github_echo.Arrival | None:
@@ -131,15 +138,23 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 
 
 def _hand_on(
-    connection: Any, stored: store.Stored, now: datetime, *, count_contained: bool = False
+    connection: Any,
+    stored: store.Stored,
+    now: datetime,
+    *,
+    count_contained: bool = False,
+    told: list[UUID] | None = None,
 ) -> tuple[bool, list[handoff.Read], github_echo.Arrival | None]:
     """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; with the delivery's
     arrival for the echo of the hub's own writes while its switch is on (ADR-2032 S1b), whether it reached the feed or
-    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
+    not. `count_contained`: the switch `task_todos` (`handoff.write_pull`). `told` takes the organizations of which a
+    covered repository changed its state (`_told`)."""
     standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
         if stored.kind != store.APP or APP_HOOK_HANDOFF:  # its signs all the same (`_signs`)
             _signs(connection, stored, now)
+            if told is not None:
+                told += _told(connection, stored, now)
         return False, [], None
     payload = _payload(stored.body)
     if payload is None:  # the request stored only a JSON object; a row of another writer is handed to nobody
@@ -170,6 +185,40 @@ def _signs(connection: Any, stored: store.Stored, now: datetime) -> None:
         return
     with connection.transaction():
         handoff.signs(connection, stored.event, payload, now)
+
+
+def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
+    """What a `repository` delivery of an owner webhook says of a covered repository GitHub archived or took out of
+    the archive (`covered.repository_told`, ADR-4518): the repository's state and the stored row of the repositories
+    outside the figures change in this step's transaction, and the organizations of which one changed are answered.
+    Guarded in a savepoint of its own (`repository_told_safely`); any other delivery changes nothing here."""
+    if stored.event != "repository":
+        return []
+    payload = _payload(stored.body)
+    if payload is None:
+        return []
+    return covered.repository_told_safely(connection, stored.event, payload, stored.received_at, now)
+
+
+def _tell(context: Any, orgs: list[UUID]) -> None:
+    """Tell the browsers of `orgs` that a covered repository changed its state, after the step's commit and in the same
+    pass, so no interval of a job lies between GitHub's delivery and the page: the figures of each organization are
+    settled at once (`nextstore.settle_between`), then each gets the frame `pulls` of the Agent API's live connection
+    (`agent_hub.pulls.frames`) and reads the repositories and the figures again. Guarded: a failure is logged and
+    never reaches the relay, whose step is committed; the next pass of `coordinator.next_steps` settles the figures
+    then."""
+    if not orgs:
+        return
+    from agent_hub.coordinator import nextstore  # noqa: PLC0415 - only this rare step needs the coordinator's store
+
+    try:
+        nextstore.settle_between(context, orgs)
+    except Exception as error:
+        LOG.warning("webhooks.relay figures of a repository delivery failed (%s)", type(error).__name__)
+    try:
+        frames.send(orgs)
+    except Exception as error:
+        LOG.warning("webhooks.relay frame of a repository delivery failed (%s)", type(error).__name__)
 
 
 def _page_switch(context: Any) -> None:
@@ -214,13 +263,14 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     position, stored = store.next_step(connection)
     if stored is None:
         return Idle(position)
+    told: list[UUID] = []
     try:
-        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained)
+        fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained, told=told)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads, arrival, stored.received_at)
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -255,6 +305,7 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             break
         relayed += 1
         handoff.enqueue(step.reads)
+        _tell(context, step.told)
         _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
         unhinted += step.fed
         if unhinted >= HINT_EVERY:
