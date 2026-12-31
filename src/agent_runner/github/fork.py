@@ -111,16 +111,18 @@ NOT_READY = "GitHub has not finished creating the fork yet."
 NOTICE = (
     "This branch is in the fork {fork}, not in {repo}. The platform starts no light checks for a pull request from a"
     " fork, so its heavy runs stay refused and the hub does not merge it. What helps: an admin of the organization"
-    " enables a company GitHub account (a GitHub App) that may write {repo} for this workgroup, or an owner of {repo}"
-    " gives the acting GitHub account write access; then make the branch again with github.create_branch, take the"
-    " change over and open the pull request from it. Say this in your answer now; do not wait for the checks."
+    " enables a company GitHub account (a GitHub App) that may write the repository for this workgroup, or an owner of"
+    " the repository gives the acting GitHub account write access; then make the branch again with"
+    " github.create_branch, take the change over and open the pull request from it. Say this in your answer now; do"
+    " not wait for the checks."
 )
+"""At most 1024 characters with the longest names of a repository (`ops/objects.json#/$defs/fork_notice`)."""
 
 
 def notice(repo: str, fork: str) -> dict[str, str]:
     """The fields of a result whose branch is in a fork: the fork and, in words, what will not run for it and what
     helps (HOT-33 addendum of 2026-12-31), so the session never waits for checks that nothing starts."""
-    return {"fork": fork, "fork_notice": NOTICE.format(repo=repo, fork=fork)[:1024]}
+    return {"fork": fork, "fork_notice": NOTICE.format(repo=repo, fork=fork)}
 
 
 def rights(answer: Mapping[str, Any]) -> str:

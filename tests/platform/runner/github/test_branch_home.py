@@ -81,6 +81,8 @@ def test_without_an_account_that_may_write_the_fork_is_used_and_says_what_will_n
         assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
         assert "starts no light checks" in made["fork_notice"]
         assert "What helps:" in made["fork_notice"]
+        sha = ok(await committed(r, sid, "changed\n"), "github.commit")["commit_sha"]
+        assert ok(await pushed(r, sid, sha), "github.push")["fork"] == FORK
         assert WORK not in refs(github, REPO)
         pull = ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")
         assert pull["fork_notice"] == made["fork_notice"]
