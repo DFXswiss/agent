@@ -108,6 +108,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
 - **A1, confirming a further agent.**
   Place: `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/scope.py:81`; the commands `pair`, `agents confirm` and `recover`.
   Blocks: `POST /v1/me/agents` for every agent of an account with a passkey, also after the confirmation.
+  In the session of the hosted orchestrator the tool refuses `pair`, `register` and `recover` altogether (`src/agent_platform/relay.py:68` to `:70`).
   Set by: [ADR-056](056-delegated-agent-access.md) section 4a, [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, [ADR-563](563-one-account-model.md) section 10.4.
 - **A2, revoking agents.**
   Place: `agents/scope.py:82` and `:83`.
@@ -119,7 +120,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   Set by: ADR-082 sections 6.4 and 8, [ADR-320](320-hosted-orchestrator.md) section 2, [ADR-763](763-one-hosted-orchestrator-per-user.md).
 - **A4, adding a passkey.**
   Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`; the command `passkey add` only opens the settings page.
-  Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent.
+  Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent, and in the session of the hosted orchestrator the command as well (`src/agent_platform/relay.py:76`).
   Set by: ADR-056 section 4, ADR-563 section 10.5.
 - **A5, removing a passkey.**
   Place: `agents/scope.py:85`.
@@ -215,6 +216,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
 - **D4, the laptop bridge from the hosted orchestrator.**
   Place: `hostbridge/service.py:350`.
   Blocks: `PUT /v1/me/host`, `POST /v1/me/host/poll`, `POST /v1/me/host/answer` and `PUT /v1/workgroups/{wg}/host`.
+  In its session the tool refuses `host on`, `off`, `release`, `confirm`, `allow` and `revoke` as well (`src/agent_platform/relay.py:84` to `:89`).
   Set by: ADR-904 section 4, ADR-1528 section 3.
 - **D5, showing the password of the organization's mail provider login.**
   Place: `credentials/routes.py:860`, `src/agent_platform/account.py:71`.
@@ -261,6 +263,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
 - **D15, sign-in pages the tool opens and waits for.**
   Place: `src/agent_platform/creds.py`, `devicereq.py`, `mailboxes.py` and `telegrambot.py`.
   Blocks: the agent gets no address and code it could finish the sign-in with.
+  In the session of the hosted orchestrator the tool refuses `claude`, `program login`, `vault telegram` and `mailbox signin` altogether (`src/agent_platform/relay.py`).
   A click an agent sends with `subscriptions check --click` is refused by the tool, or dropped by the device with only a line in its log (`src/agent_runner/login/requests.py:372`).
   The silence is the platform's own defect; that the provider asks for a human is section 6.
   Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
@@ -281,6 +284,7 @@ Until the pull request that opens the step lands, the code still behaves as the 
 - [ADR-432](432-any-number-of-orchestrators.md), that an agent never confirms a pairing; [ADR-563](563-one-account-model.md) sections 10.4 and 10.5.
 - [ADR-320](320-hosted-orchestrator.md) section 2 and [ADR-763](763-one-hosted-orchestrator-per-user.md), the approval of the hosted orchestrator by the person's browser alone.
 - [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 1 to 6 and 10; [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 2, 4, 5, 13 and 16.
+- [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 2, that an approving review for a release needs the person's own passkey.
 - [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3; [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 5 and gap G1.
 - [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22; [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md), that only a person sets a merge order.
 - [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), that the hub takes the merge constraints only from an event the person signed; #4743 repairs it.

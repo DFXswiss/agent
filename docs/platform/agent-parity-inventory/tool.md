@@ -150,7 +150,7 @@ No command answers `ok: true` when a part of its effect was refused (`refusals.p
 `cli.execute` closes every answer with the ledger of the run; a write the hub refused and no code names becomes an entry of `refused` by itself.
 `tests/platform/tool/test_refusal_guard.py` holds the source and every writing command to it, and a new command fails there until it is covered.
 
-- `wgsettings.py`: `wg settings` and `wg repos` name a refused `PUT …/merge-constraints` in a field at most; `unintended` (U10), repaired by the pull request of `fix/settings-constraints-publication`.
+- `wgsettings.py`: `wg settings` and `wg repos` name a refused `PUT …/merge-constraints` in a field at most; `unintended` (U10), repaired by #4743.
 
 ### What stays `ok: true`
 

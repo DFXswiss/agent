@@ -2541,7 +2541,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: action:telegram-link
   - Way without a person: `telegram link` gives the code and the link to the bot; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706): Telegram names the bot only the account that sent it;
-    it needs the hosted orchestrator, whose session the passkey of the person's browser approves (hosted-orchestrator-start: the handover is signed with the user's identity key, which no agent holds), so an account of an agent alone gets the error no_device with the reason no_orchestrator
+    it needs the hosted orchestrator, whose session the passkey of the person's browser approves (hosted-orchestrator-start: the handover is signed with the user's identity key, which no agent holds), so an account of an agent alone gets the error no_device with the reason no_orchestrator – defect to be opened, group A, ADR-4749 A3
   - Kind: outside
 - Step: next:wait_needs_request
   - Way without a person: `telegram link` answers the code at once, without a wait, and the agent follows the request with `telegram link --request <request_id> --wait 60`; the code is sent to the bot from the Telegram account to be linked, an account at Telegram outside the platform (ADR-706)
@@ -2635,7 +2635,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
   - Kind: person
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A1, A6, A11 and D4
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)

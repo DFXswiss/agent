@@ -14,6 +14,8 @@ No instruction applies a required status check to a `develop` branch, and a pers
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for section 2: the platform changes no ruleset, and a person whom GitHub lets pass a required check, `agent/approval` included, does so on the platform as well.
 The person's own GitHub account writes that merge or that approving review; the App passes no rule.
 It submits an approving review in one case only: for a release a person approved with their passkey, in that person's name ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7, amended on 2026-12-28).
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 2 is superseded where the approving review for a release needs the person's own passkey; the approval of their agent with full access, given with its own signature, has the same effect, and so has an approving review it gives in the person's name on their order.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, B1, C1 and C2).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-19](../KONZEPT.md#e-19), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
