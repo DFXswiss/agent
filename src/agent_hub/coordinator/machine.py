@@ -41,8 +41,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; while the hub leads and its closing record alone counts (`Facts.records_decide`), `done` at
    once, since that job would hold no work (`store._closing_records` keeps the record); `failure` - the job
-   `fix_checks`; still pending or none - `checks`, and `asked` after `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
-   red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
+   `fix_checks`; still pending or none - `checks`, and `asked` after `CHECKS_WAIT`. With the
+   triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose red runs the hub may
+   re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
    still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`. While the
    hub's writer re-runs red checks itself (`Facts.hub_reruns`, ADR-1661 step 5) it alone does: the machine orders no
    job `rerun`, waits as long for that re-run and then orders the fix (`_hub_retries`). Rows of the list of test runs
@@ -1260,8 +1261,8 @@ class State:
     """The start is late (module docstring, "A late start is an error"): its cause, one of `LATE_CAUSES`; None while it
     is not."""
     hub_since: datetime | None = None
-    """Since when the finished head waits for the hub's own Ready or merge with nothing that holds it (`_finished`), later
-    by the time its facts were stale; a new step clears it."""
+    """Since when the finished head waits for the hub's own Ready or merge with nothing that holds it (`_finished`),
+    later by the time its facts were stale; a new step clears it."""
     stale_since: datetime | None = None
     """Since when the facts of the finished head are stale without a break, while the hub leads and the step is `done`
     (`_fresh`)."""
