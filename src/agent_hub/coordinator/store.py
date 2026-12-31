@@ -236,6 +236,18 @@ def driven_by_other(*, task: str, repo: str, repo_id: str, number: str) -> str:
     )
 
 
+def led(repo_id: str, number: str) -> str:
+    """The SQL condition that the hub leads the core pull request `(repo_id, number)` (SQL expressions of the outer
+    query): an open task in the mode, of a workgroup with the setting on (`hubleads`), has a link of `_TASK_LINK` to it
+    that it did not hand back. Not a format string."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
+        " JOIN hub.task lt ON lt.id = ct.task_id JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
+        f" WHERE ct.repo_id = {repo_id} AND ct.number = {number} AND lt.state <> 'closed' AND tm.mode = '{MODE}'"
+        f" AND tm.state = 'on' AND {hubleads.on('lt.wg_id')} AND {_TASK_LINK}{UNHANDED})"
+    )
+
+
 def drives_open(task: str, *, changed: bool = False) -> str:
     """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
     query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back and drives
@@ -1388,8 +1400,14 @@ def _held(
         return found
     from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
 
-    hold_read, hold = finish.hold_of(connection, task_id, pull[10], int(pull[2]), str(pull[23]), kept=kept)
-    return replace(found, hold_read=hold_read, hold=hold, requests=finish.requests_of(kept) if hold_read else None)
+    repo, number = pull[10], int(pull[2])
+    held = finish.hold_of(connection, task_id, repo, number, str(pull[23]), kept=kept)
+    more: dict[str, Any] = {}
+    if held.read and held.hold is None and not found.draft:
+        more = finish.merging_of(connection, repo, number)
+    requests = finish.requests_of(kept) if held.read else None
+    named: dict[str, Any] = {"hold_read": held.read, "hold": held.hold, "session_ready": held.session_ready}
+    return replace(found, requests=requests, **{**named, **more})
 
 
 def _hub_reruns(
@@ -2120,9 +2138,8 @@ def _newest_decision(
     if not alone:
         why = start_reason_of(connection, task_id) if found is None else machine.NO_WHY
         after = machine.decide(found, before, now, lambda: UUID(uuid7()), why)
-    hides = found is not None and machine.hidden(found, after)
-    start = was or machine.State()
-    return Decision(None, {}, start, after, hidden=hides, anew=was is None, taken=taken is not None)
+    decision = _decision(None, {}, was, after, start=before, found=found)
+    return replace(decision, taken=taken is not None)
 
 
 def _from(value: dict[str, Any] | None, *, over: bool) -> machine.State | None:
@@ -2152,16 +2169,16 @@ def _other_decision(
     turn runs, kept from a decision that judges it (`first_seen`). `over` as for `_from`."""
     found = read()[0]
     was, known, taken = _of_other(found, kept, elsewhere, now, over=over)
-    decided: machine.State | None = machine.rebuilt(kept.get(key) or {}, found, now) if was is None else was
+    start = machine.rebuilt(kept.get(key) or {}, found, now) if was is None else was
+    decided: machine.State | None = start
     if not alone:
-        decided = machine.decide(found, cast(machine.State, decided), now, lambda: UUID(uuid7()))
+        decided = machine.decide(found, start, now, lambda: UUID(uuid7()))
     if not known:
         decided = None if alone else first_seen(cast(machine.State, decided), found)
     if decided is None:
         return None
-    hides = machine.hidden(found, decided)
-    before = was or machine.State()
-    return Decision(key, {"number": found.number}, before, decided, hidden=hides, anew=was is None, taken=taken)
+    decision = _decision(key, {"number": found.number}, was, decided, start=start, found=found)
+    return replace(decision, taken=taken)
 
 
 def _backs(
@@ -2442,31 +2459,41 @@ def _closing_records(
     name: str,
     failures: failing.Failures,
 ) -> list[Decision]:
-    """The hub's closing record of each new closing job of the pass (`agent_hub.records.hub_records.closing`), in the
-    transaction that keeps the job, while `pull_records` and `pull_records_closing` are on: one statement per new
-    closing job, at most one per pull request of the task; a head that has its closing record already gets none. The
-    decisions without those whose record failed: the job names the record, so it is kept only with it. `name` is the
-    key of the task's newest pull request in `failures`."""
+    """The hub's closing record of each head the pass closed (`agent_hub.records.hub_records.closing`) - by a new
+    closing job, or without one while the hub leads (`_closed_now`) -, in the transaction that keeps the state, while
+    `pull_records` and `pull_records_closing` are on: one statement per closed head, at most one per pull request of
+    the task; a head that has its closing record already gets none. The decisions without those whose record failed: the
+    head is closed, with a job that names the record or without one, only together with it. `name` is the key of the
+    task's newest pull request in `failures`."""
     if not kinds.stored(switches, "closing"):
         return decisions
     records: dict[str, Callable[[], object]] = {}
     for item in decisions:
-        order, was = item.after.order, item.before.order
-        new = order is not None and order.kind == machine.CLOSING and (was is None or was.id != order.id)
-        if new and item.after.repo is not None and item.after.number is not None:
-            closing = cast(machine.Order, order)
+        carried = _closed_now(item)
+        if carried is not None and item.after.repo is not None and item.after.number is not None:
             records[item.key or name] = partial(
                 hub_records.closing,
                 connection,
                 task=task_id,
                 repo=item.after.repo,
                 number=item.after.number,
-                head=closing.head,
-                carried=closing.carried,
+                head=cast(str, item.after.head),
+                carried=carried,
                 at=now,
             )
     written = failures.each(records)
     return [item for item in decisions if (item.key or name) in written or (item.key or name) not in records]
+
+
+def _closed_now(item: Decision) -> tuple[str | None, str | None] | None:
+    """The older heads the reviews of the head were carried over from when this decision closed it: by a new job
+    `closing`, or, while the hub leads and the records decide, by the step `done` without one (`Decision.carried`);
+    else None."""
+    order, was = item.after.order, item.before.order
+    if order is not None and order.kind == machine.CLOSING:
+        return order.carried if was is None or was.id != order.id else None
+    closed = item.before.closed_head and item.before.head == item.after.head
+    return item.carried if item.after.closed_head and not closed else None
 
 
 _ENTERED = (
@@ -2630,9 +2657,10 @@ class Decision:
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
     that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`),
     whether stale facts hide its job from the device (`machine.hidden`), whether the state before is another task's
-    (`_taken_over`), the time a state kept for another task keeps (`_closed`, `_kept_as`), and whether its kept state
-    could not be read and is given up (`machine.rebuilt`): its state before is then the empty one. The new state of one
-    taken over or given up is always written."""
+    (`_taken_over`), the time a state kept for another task keeps (`_closed`, `_kept_as`), whether its kept state could
+    not be read and is given up (`machine.rebuilt`): its state before is then the empty one; and what a closing record
+    of its head without a job names (`machine.closed_carried`). The new state of one taken over or given up is always
+    written."""
 
     key: str | None
     extra: dict[str, int]
@@ -2644,6 +2672,27 @@ class Decision:
     taken: bool = False
     at: str | None = None
     anew: bool = False
+    carried: tuple[str | None, str | None] | None = None
+
+
+def _decision(
+    key: str | None,
+    extra: dict[str, int],
+    was: machine.State | None,
+    after: machine.State,
+    *,
+    start: machine.State,
+    found: machine.Facts | None,
+) -> Decision:
+    """The decision `after` with what its facts `found` say of it: without facts it hides and closes nothing. `was` is
+    the kept state, None for one that is given up (`Decision.anew`), and `start` the state it was decided from: a head
+    closed there already, also in a given up state (`machine.rebuilt`), is not closed again."""
+    before, anew = was or machine.State(), was is None
+    if found is None:
+        return Decision(key, extra, before, after, anew=anew)
+    closed = start.closed_head and start.head == after.head
+    carried = None if closed else machine.closed_carried(found, after)
+    return Decision(key, extra, before, after, hidden=machine.hidden(found, after), anew=anew, carried=carried)
 
 
 def _started(before: machine.State, after: machine.State) -> bool:

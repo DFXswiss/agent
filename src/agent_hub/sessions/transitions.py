@@ -549,7 +549,7 @@ def apply(
     if found is None:
         raise HubError("not_found")
     if state == FAILED and checked in model_kinds.REASONS:
-        model_retry.lock_owner(connection, found[1])  # before the task lock, as the credential write (ADR-079)
+        model_retry.lock_owner(connection, found[1])  # audit lock, owner, then the task, as the login's write
     task = cast(TaskRow, lock_task(connection, found[0]))
     session = cast(SessionRow, lock_session(connection, session_id))
     if reported_by is not None and str(session.device_id) != str(reported_by):

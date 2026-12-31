@@ -181,10 +181,17 @@ def announced(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def _alert(outbox: Outbox, seq: int) -> Any:
-    """An item that waits for the audit lock, so it never shares a part with an event."""
+    """An item that waits for the audit lock; with `apart` it never shares a part with an event."""
     return outbox.audit(seq, "runner.alert", ALERT, target_kind="device")
 
 
+@pytest.fixture
+def apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An `audit` item stands apart from events, as every item does that is none of `FREE_KINDS`."""
+    monkeypatch.setattr(process, "FREE_KINDS", process.FREE_KINDS - {"audit"})
+
+
+@pytest.mark.usefixtures("apart")
 @pytest.mark.parametrize("moment", ["while the first part runs", "between two parts"])
 def test_two_pushes_with_other_bytes_under_one_origin_seq_store_one_event(
     outbox: Outbox, announced: list[str], monkeypatch: pytest.MonkeyPatch, moment: str
@@ -229,6 +236,7 @@ def test_two_pushes_with_other_bytes_under_one_origin_seq_store_one_event(
     assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
 
 
+@pytest.mark.usefixtures("apart")
 @pytest.mark.parametrize("conflict", [True, False], ids=["another event", "the same event and one more"])
 def test_a_part_acknowledges_nothing_behind_it_that_another_push_stored_meanwhile(
     outbox: Outbox, monkeypatch: pytest.MonkeyPatch, conflict: bool
@@ -273,6 +281,7 @@ def test_a_part_acknowledges_nothing_behind_it_that_another_push_stored_meanwhil
     assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
 
 
+@pytest.mark.usefixtures("apart")
 def test_a_part_that_fails_leaves_the_parts_before_it_acknowledged_and_nothing_of_itself(
     outbox: Outbox, announced: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,6 +332,7 @@ def test_the_failure_of_the_first_part_is_the_answer_and_stores_nothing(
     assert outbox.desk.rows(EVENTS, outbox.desk.wg) == []
 
 
+@pytest.mark.usefixtures("apart")
 @pytest.mark.parametrize("audited", [False, True], ids=["one part", "two parts"])
 def test_nothing_behind_the_end_of_a_push_is_stored_or_announced(
     outbox: Outbox, announced: list[str], audited: bool
@@ -349,6 +359,7 @@ def test_nothing_behind_the_end_of_a_push_is_stored_or_announced(
     assert announced == [first["header"]["id"], later["header"]["id"]]
 
 
+@pytest.mark.usefixtures("apart")
 def test_a_push_of_more_parts_than_allowed_ends_early_and_goes_on_with_the_next(
     outbox: Outbox, announced: list[str]
 ) -> None:

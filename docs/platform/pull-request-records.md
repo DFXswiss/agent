@@ -270,10 +270,11 @@ Each kind has its own switch, `pull_records_closing` and `pull_records_notice` (
 
 Who writes which record, each in the transaction that writes what it records, in one statement:
 
-- `closing`, the hub: the coordinator's step that orders the closing job of a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`).
-  Its codes are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
-  It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
-  Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
+- `closing`, the hub: the coordinator's step that closes a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`): with a closing job, or without one while the hub leads the pull request and `records_decide` is on, because that job would hold no work.
+  A draft whose Ready is left to its session still gets that job ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+  The codes of the record are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
+  It is kept once per pull request and head (`pull_record_closing_once`); a second closing of the same head writes nothing.
+  Only a task in the working mode `coordinator` has this step, so only such a task gets a closing record.
 - `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
   The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the wait, when it has a login's form.
   The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
