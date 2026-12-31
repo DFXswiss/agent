@@ -277,7 +277,10 @@ async def sync(run: Any) -> int:
                 break
         uploads = await plan(run, conn, seen, held)
     if stored:
+        from agent_runner.operations import pipeline  # noqa: PLC0415 - as `reconcile.wraps`
+
         run.sync.pusher.notify()
+        pipeline.keys_stored(run.context)
     if uploads:
         await upload(run, uploads)
     return stored
