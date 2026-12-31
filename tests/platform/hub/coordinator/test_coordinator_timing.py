@@ -810,15 +810,15 @@ def _lanes(owner: psycopg.Connection[Any], tasks: list[UUID], reviews: int, now:
 
 
 @pytest.mark.timing
-def test_the_sessions_with_their_lanes_stay_below_100_ms(
+def test_the_sessions_with_their_lanes_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The two statements that tell a review a review started (`store.Subagent.lane`), each below 100 ms in every one of
-    `CALLS` calls (ADR-1191 section 6), with their plans printed: the subagents of one task as the machine reads them
-    (`store._SUBAGENTS`), 2,000 with 1,000 lanes; and the sessions of a page of `nextstore.PAGE` tasks as the job of the
-    pull request pages reads them (`nextstep._SESSIONS`), every task with a job that rests, 40 subagents and 20 running
-    lanes, the most this statement reads for each. Beside them `ENDED_SESSIONS` ended sessions of other tasks and
-    `TRANSITIONS` transitions of other sessions."""
+    """The two statements that tell a review a review started (`store.Subagent.lane`), each within the maximum in every
+    one of `CALLS` calls (ADR-1191 section 6), with their plans printed: the subagents of one task as the machine
+    reads them (`store._SUBAGENTS`), 2,000 with 1,000 lanes; and the sessions of a page of `nextstore.PAGE` tasks as
+    the job of the pull request pages reads them (`nextstep._SESSIONS`), every task with a job that rests, 40
+    subagents and 20 running lanes, the most this statement reads for each. Beside them `ENDED_SESSIONS` ended
+    sessions of other tasks and `TRANSITIONS` transitions of other sessions."""
     _jobs(ops)
     task, session = _on(ops)
     now = _now(ops)

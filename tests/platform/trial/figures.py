@@ -131,7 +131,7 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         ),
         "routes_ms": routes,
         "routes_not_timed": untimed(process, routes),
-        "statements_over_100_ms": len(process.notes.slow),
+        "statements_over_maximum": len(process.notes.slow),
         "slowest_statements": process.notes.slow[:10],
         "github_requests": sum(requests.values()),
         "github_unchanged": crew.github.unchanged,

@@ -10,16 +10,18 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from agent_hub.pulls.list_entries import DEFAULT_MAX_MS
 from tests.platform.trial.actors import Explained, Work
 from tests.platform.trial.clock import START
 from tests.platform.trial.github import BOT, JOBS, OUTSIDE, Pull, Repo
 
 UNNAMED_MINUTES = 10
-CALL_MS = 100
-"""The most a call of the hub and a statement behind it may take (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""
+CALL_MS = int(DEFAULT_MAX_MS)
+"""The most a call of the hub and a statement behind it may take where its endpoint has no higher maximum: the default
+of the list of the response times (`CONTRIBUTING.md`, "Every hub call within its maximum", ADR-4525)."""
 EXEMPT: Mapping[str, int] = {}
-"""The routes with another maximum than `CALL_MS`: only the owner exempts a call (ADR-1191 section 5), and none of the
-routes of a trial is exempt."""
+"""The routes with another maximum than `CALL_MS`: a higher one needs its reason in the list (ADR-4525), and none of
+the routes of a trial has one."""
 TEXTS = (".md", ".csv")
 """The files whose conflict keeps the reviews (`docs/a38.md`, "A head that only takes the base branch in")."""
 
@@ -144,8 +146,8 @@ def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequenc
 def slow(load: Mapping[str, Any]) -> list[str]:
     """The statements, calls and passes over their maximum."""
     found = []
-    if load["statements_over_100_ms"]:
-        found.append(f"{load['statements_over_100_ms']} statements over {CALL_MS} ms")
+    if load["statements_over_maximum"]:
+        found.append(f"{load['statements_over_maximum']} statements over their maximum")
     for route, taken in load["routes_ms"].items():
         if taken["max"] > maximum(route):
             found.append(f"route over {maximum(route)} ms: {route}: {taken['max']} ms ({taken['over']} calls)")

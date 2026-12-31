@@ -271,7 +271,7 @@ def _merged(
 
 def _result(**changed: Any) -> dict[str, Any]:
     """What a trial without any trouble measured, with `changed`."""
-    load: dict[str, Any] = {"statements_over_100_ms": 0, "routes_ms": {}, "job_pass_ms": {}}
+    load: dict[str, Any] = {"statements_over_maximum": 0, "routes_ms": {}, "job_pass_ms": {}}
     nothing: dict[str, Any] = {
         "doubled_writes": [],
         "writes_outside": [],
@@ -467,14 +467,14 @@ def test_an_error_is_explained_only_while_its_disturbance_runs() -> None:
 
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:
     load = {
-        "statements_over_100_ms": 1,
-        "routes_ms": {"GET /x": {"max": 101.0, "over": 1}, "GET /y": {"max": 99.0, "over": 0}},
+        "statements_over_maximum": 1,
+        "routes_ms": {"GET /x": {"max": 501.0, "over": 1}, "GET /y": {"max": 499.0, "over": 0}},
         "job_pass_ms": {"slow": {"max": 61_000.0, "interval": 60_000.0}, "fast": {"max": 1.0, "interval": 60_000.0}},
     }
     work, repo = _merged(CLEAN)
     assert _verdict(work, repo, load=load) == [
-        "1 statements over 100 ms",
-        "route over 100 ms: GET /x: 101.0 ms (1 calls)",
+        "1 statements over their maximum",
+        "route over 500 ms: GET /x: 501.0 ms (1 calls)",
         "a pass longer than its interval: slow: 61000.0 of 60000.0 ms",
     ]
     assert invariants.broken(_result(load=load), [work], repo, beside=True) == []
