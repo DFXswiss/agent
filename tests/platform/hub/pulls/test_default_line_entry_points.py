@@ -723,7 +723,7 @@ def test_review_2_of_4558_point_3_a_break_by_another_id_keeps_the_tip_so_the_nex
     the chain and wrote NULL over the kept branch and tip, so the next read found no kept tip, counted as the first read
     of all and confirmed the new chain at once. Now the break keeps the stored branch and tip: it still voids every
     answer and is a sign, and the next read is measured against the kept tip, which the new repository does not contain,
-    so it breaks again; only the read after it confirms. Red on develop: the tip became NULL and the next read proved."""
+    so it breaks again; only the read after it confirms. Red on develop: the tip became NULL, the next read proved."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     assert proof(scene, A) is not None
