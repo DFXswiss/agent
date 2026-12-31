@@ -215,7 +215,9 @@ def test_a_crash_between_or_within_ticks_loses_and_doubles_nothing(rig: Rig, mon
         session_env.desired = {"billing": {"api": 1, "active": False}}
         assert await meter.tick(env.context, service) == 9
         items = [found for kind, found in await pk.kit.outbox() if kind == "runtime"]
-        assert [len(item.get("ticks", [])) for item in items] == [24, 24, *[0] * 9]
+        # the tick after a crash holds the time of those that died, so the two items have 23 ticks: 130 s and 120 s
+        assert [len(item.get("ticks", [])) for item in items] == [23, 23, *[0] * 9]
+        assert [item["runtime_ms"] for item in items[:2]] == [130_000, 120_000]
         assert all(SCHEMAS.errors("outbox/objects.json#/$defs/body_runtime", item) == [] for item in items)
         assert {item["session_id"] for item in items} == {sid}
         assert [items[0]["from"], *(item["to"] for item in items)] == [

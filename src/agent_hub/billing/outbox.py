@@ -284,16 +284,22 @@ def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUI
     return None
 
 
-def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
-    """The runtime charge of one `runtime` item (module docstring)."""
-    ids = served_bearer(item, body)
+def _measured_ticks(item: ItemContext, body: RuntimeBody) -> list[ticks.Tick]:
+    """The ticks of a `runtime` item, refused when its interval or its ticks cannot be."""
     start, end = moment(body.from_), moment(body.to)  # the handlers behind this one read them as checked
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
-    measured = ticks.of(start, end, body.runtime_ms, body.ticks)
-    if measured is None:
+    found = ticks.of(start, end, body.runtime_ms, body.ticks)
+    if found is None:
         raise HubError("request_invalid")
+    return found
+
+
+def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
+    """The runtime charge of one `runtime` item (module docstring)."""
+    ids = served_bearer(item, body)
+    measured = _measured_ticks(item, body)
     if ids is None:
         # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
         # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
