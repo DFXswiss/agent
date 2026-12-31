@@ -15,8 +15,8 @@ of a resting session on one device, `LAGGING` of them stored `idle` against the 
 tasks without one; `HISTORY` ended sessions that were once placed on the same device; `ROWS` ended operations.
 
 Both statements start from the running operations (the partial index `operation_task_running`): the search never
-walks the resting tasks of the hub, and the read of a device never walks the sessions the device ever had
-(`session_device`).
+walks the resting tasks of the hub, and the read of a device with a history never walks the sessions the device ever
+had (`session_device`).
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `tests/platform/hub/sessions/test_task_works_timing.py` seeds its rows."""
@@ -209,10 +209,12 @@ def test_the_statements_that_follow_a_device_and_a_batch_under_the_audit_lock_at
             "DEVICE_TASKS": _plan(connection, session_signals.DEVICE_TASKS, (device,)),
             "DEVICE_TASKS (no session)": _plan(connection, session_signals.DEVICE_TASKS, (other,)),
         }
-        for plan in plans.values():
+        for name, plan in plans.items():
             assert not [scan for scan in SCANNED if scan in plan], plan
             assert "operation_task_running" in plan, plan  # it starts from the running operations
-            assert "session_device" not in plan, plan  # never from the sessions the device ever had
+            # never from the sessions the device ever had; a device without a session has none to walk, and there the
+            # planner may read the empty range of `session_device` first
+            assert name.endswith("(no session)") or "session_device" not in plan, plan
         # what the statements find
         found = _lagging(connection)
         assert len(found) == jobs.BATCH
