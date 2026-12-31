@@ -3716,23 +3716,27 @@ so no stored time can hold the facts of a pull request back for ever."""
 
 
 def keep(
-    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None
-) -> bool:
+    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None,
+    proven_at: datetime | None = None,
+) -> bool:  # fmt: skip
     """Keep the facts of a build (`built`), with the merge commit's checks as `hub.core_check` rows, or the failure
     that left none (`failure`); the facts of the last build stay beside a failure, and the decision takes no facts of
-    a row with a failure (`kept`). False when a build of a newer state is kept already (`_NEWER`): then nothing is
-    written."""
+    a row with a failure (`kept`). `proven_at`: until when the facts prove that a workflow has no run (`_proven_at`),
+    None for facts that prove nothing of it. False when a build of a newer state is kept already (`_NEWER`): then
+    nothing is written."""
     if built is not None:
         merged = built.checked.merge
         done = connection.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-            " merge_sha, failure, built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s)"
+            " merge_sha, failure, built_at, source_read_at, proven_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s, %s)"
             " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,"
             " facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, merge_sha = EXCLUDED.merge_sha,"
-            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at"
+            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at,"
+            " proven_at = EXCLUDED.proven_at"
             + _NEWER,
             (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts),
-             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at),
+             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at, proven_at),
         )  # fmt: skip
         if done.rowcount and merged is not None:
             _merge_checks(connection, org_id, pull, merged, now)
@@ -4507,9 +4511,20 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     return True
 
 
+def _proven_at(job: _Job) -> datetime:
+    """Until when the facts of the build prove that a workflow of the head has no run (`prflow.plan.Assessment`). The
+    mirror answers the workflow runs only where the ledger proves them (`heldchecks.Head.flows`), and then no lost
+    delivery hides before `Mirrored.proven_at`, however long the ledger's walk took; else GitHub itself was asked, after
+    the build was taken."""
+    held = job.held
+    if isinstance(held, mirrored.Mirrored) and held.head is not None and held.head.flows:
+        return min(held.proven_at, job.at)
+    return job.at
+
+
 def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None) -> bool:
     """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
-    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure)
+    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=_proven_at(job))
     outcome = buildhours.KEPT if built is not None else buildhours.FAILED
     if failure == "moved":
         outcome = buildhours.MOVED

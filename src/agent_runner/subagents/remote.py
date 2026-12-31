@@ -709,9 +709,26 @@ class Remote:
         the child started (any state but `requested`), as a local start answers once the start ran. A child whose
         device failed it (`failed`, e.g. `agent_start_failed` after `PARAMS_WAIT_S`) or that ended fails the request -
         unless a device refused it for capacity and the hub lists its next attempt (`retries`): the request then follows
-        the attempt and answers the first child's ID."""
+        the attempt and answers the first child's ID. While it waits, the request's `pending` answer says why
+        (`_say_waiting`)."""
         await self.c.turns.record_request(ctx.operation, child.session_id, child.parent_id)
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
+        try:
+            return await self._started(ctx.operation.id, child)
+        finally:
+            self._say_waiting(ctx.operation.id, None)
+
+    def _say_waiting(self, operation_id: str, said: str | None) -> None:
+        """Hand the sentence why the start of a request waits to the pipeline (`Pipeline.start_wait`), None once it
+        waits no more; without a pipeline nobody is told."""
+        from agent_runner.operations import pipeline  # noqa: PLC0415 - the pipeline imports the extension points
+
+        found = pipeline.existing(self.env.context)
+        if found is not None:
+            found.start_wait(operation_id, said, self.wait_s)
+
+    async def _started(self, operation_id: str, child: RemoteChild) -> dict[str, Any]:
+        """The wait of `start`."""
         asked = child.session_id
         while True:
             here = await self._here(child.session_id)
@@ -747,6 +764,10 @@ class Remote:
                 raise OperationFailed("upstream_error", message=unserved or START_FAILED)
             if state != "requested":
                 return {"session_id": asked}
+            code = retries.listed_reason(entry or {}, child.session_id, self.line)
+            self._say_waiting(
+                operation_id, retries.CAUSE_STARTING if code is None else retries.cause_of(code, None, waiting=True)
+            )
             await self.c.sleep(self.wait_s)
 
     def _own(self, child: RemoteChild, parent: Any) -> None:

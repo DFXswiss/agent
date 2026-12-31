@@ -310,8 +310,9 @@ class Assessment:
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
     proven_at: datetime | None = None
-    """Until when the facts of the head prove what GitHub did not show, a lost delivery included (`facts.UNSEEN`); None
-    where the assessment is not of fresh facts. Only the recovery with `NO_RUN` and the question after it ask it."""
+    """Until when the facts of the head prove what GitHub did not show, a lost delivery included (`prflow.facts`); None
+    where the assessment is not of fresh facts, or of ones that name no such time. Only the recovery with `NO_RUN` and
+    the question after it ask it."""
 
     @property
     def review2_holds(self) -> bool:
