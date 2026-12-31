@@ -249,10 +249,11 @@ def test_a_review_2_that_may_run_is_not_ordered_again_while_a_light_check_runs_a
     assert machine.rebuilt({**broken, "step": "review_2"}, other, NOW).step == "review_1"
 
 
-def test_the_helper_of_a_clean_review_1_is_no_review_2_when_the_state_cannot_be_read() -> None:
+@pytest.mark.parametrize("minutes", [9, 0], ids=["before the result", "with the result"])
+def test_the_helper_of_a_clean_review_1_is_no_review_2_when_the_state_cannot_be_read(minutes: int) -> None:
     """Review 1 has its result, its helper still runs, and a light check is pending. Red before: the helper was taken
     for a Review 2, and once it ended Review 2 was ordered before the check was green."""
-    began, broken = NOW - timedelta(minutes=9), {"repo": REPO, "number": 7, "head": HEAD, "step": "review_1"}
+    began, broken = NOW - timedelta(minutes=minutes), {"repo": REPO, "number": 7, "head": HEAD, "step": "review_1"}
     ended = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending")
     runs = replace(ended, reviewing_since=began, helper_busy_since=began)
     found = machine.rebuilt(broken, runs, NOW)

@@ -1562,8 +1562,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     if first is None or first.result != NO_DEFECT:
         return replace(state, step=REVIEW_1)
     # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
-    # or was awaited then, though one runs again now. A review older than the result of Review 1 is that run itself
-    runs = facts.reviewing_since is not None and facts.reviewing_since >= first.at
+    # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
+    # carried one too, is that run itself
+    runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
     given = runs or (same and _second_given(value))
     second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
