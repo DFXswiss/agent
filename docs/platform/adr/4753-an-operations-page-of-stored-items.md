@@ -23,7 +23,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 2. **The hub gives an existing state a colour and finds no state of its own.**
    A device has the state of the platform overview (`fleet_state`), the volume the thresholds of its alert rules, the backup and the waiting subscriptions the states of their health routes.
 3. **The colour is stored with its end, and old data is never green.**
-   The writers turn expired rows grey, the route serves an expired row grey, and the page and the agent tool turn it grey at its `stale_at`.
+   The writers turn expired rows grey, the route serves an expired row grey, and a page that stays open turns it grey at its `stale_at`.
    E-101 forbids a request to work out a state.
    Comparing the stored end with the clock is none: the route of the platform overview does the same with the age of its stored answer (`outdated`).
 4. **The numbers per colour and the order are stored.**
@@ -31,6 +31,7 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 5. **A change is an event.**
    It wakes the collection after its commit, and the frame `platform_operations` goes to the people with a live platform role.
    The interval of 15 seconds only renews measurements.
+   A renewed measurement of the same state sends no frame but moves the end of the colour, so a shown page reads once more five seconds before the first end it knows.
 6. **Two pages.**
    The landing page shows the numbers and the ten worst items, the list page every item by kind, as the rules of the calm pages want it.
 7. **No feature switch.**

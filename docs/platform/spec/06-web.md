@@ -721,6 +721,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/fleet/:device/orgs`
   - Screen: every organization one device serves, with search (§7.6, ADR-796)
   - Right: platform:admin
+- Route: `/platform/operations`
+  - Screen: the state of every item in operation: the number per colour and the worst ones (§7.7, ADR-4753)
+  - Right: platform:admin
+- Route: `/platform/operations/all`
+  - Screen: its full list: every item, by kind or the worst first, with search (§7.7, ADR-4753)
+  - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
   - Right: anon
@@ -5207,6 +5213,25 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Live like the monitoring: the overview is read again every 15 s while the page is visible (and when it becomes
   visible); a value is greyed once the client clock is past the hub's `stale_at` of its sample (60 s after it), with its
   age counted every second in its own cell.
+
+### 7.7 Operations page (`/platform/operations`, `platform:admin`)
+
+The page shows at a glance what works and what does not: one row per item the hub stored (`GET /v1/platform/operations`, `08-monitoring.md` §8, ADR-4753).
+
+- **Figures**: how many items are red, yellow, green and grey, as the hub counted them (`summary`).
+  They show a dash while the hub holds no current count, and the page never counts itself.
+- **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
+  The full list stands by kind, or with the worst first (`?sort=`), and has a search.
+- **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
+  A colour never stands alone.
+  A kind or a state the client does not know gets a neutral word, never the raw code.
+- **Old or missing data is grey, never green.**
+  A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state.
+- **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
+  A renewed measurement of the same state sends no frame, so a shown page reads once more five seconds before the first `stale_at` it holds; a hidden one does not.
+- **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where the reasons of its state stand.
+- **Empty and refused**: without a row the page says that there is no item yet.
+  Without the right it shows the notice about the missing right and drops what it read before.
 
 ## 8. Integrations and settings
 

@@ -1074,6 +1074,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberAccessScreen.tsx',
   },
+  // every item of the operations page (06-web.md section 7.7)
+  '/platform/operations/all': {
+    landing: '/platform/operations',
+    module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',
+  },
   '/platform/invites/all': {
     landing: '/platform/invites',
     module: 'src/ui/screens/platform-invites/PlatformInvitesAllScreen.tsx',

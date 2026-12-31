@@ -1524,14 +1524,14 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
 - The route serves a row whose `stale_at` has passed grey and leaves the summary out once it is old, so also a stopped job leaves no green behind.
-- The page and the agent tool turn a row grey at its `stale_at` on the hub's clock.
+- The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
 Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
 
 ### 8.4 The event
 
 An item that appears, leaves or changes its name, state, colour or figures sends the frame `platform_operations` without content to every person with a live platform role, after the commit.
-A renewed measurement of the same state sends nothing.
+A renewed measurement of a state that still held sends nothing; one of a row that had expired does, because an open page shows that row grey.
 A change the hub learns of wakes the collection after its own commit: a device that comes or goes, an operator's change of a device, an enrolment, a new state of the backup or of the waiting subscriptions.
 So it reaches an open page in under a second (KONZEPT E-105).
 The interval of 15 seconds renews the measurements and samples what announces nothing, the data volume and the capacity of a device.

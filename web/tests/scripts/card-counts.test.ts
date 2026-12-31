@@ -14,6 +14,11 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
   ['src/ui/screens/members/InviteSection.tsx', 'testId="members.invites"', 'the invitations are read in pages'],
   ['src/ui/screens/members/OpenInvites.tsx', 'testId={PREFIX}', 'the invitations are read in pages'],
   ['src/ui/screens/platform-invites/PlatformInvitesScreen.tsx', 'testId="platform-invites.list"', 'read in pages'],
+  [
+    'src/ui/screens/platform-operations/PlatformOperationsScreen.tsx',
+    'testId="platform-operations.list"',
+    'the first ten items only, the link names the number of the hub',
+  ],
   ['src/ui/settings/sections/billing/index.tsx', 'testId="billing.history"', 'the newest credits only'],
   ['src/ui/task-tabs/history/HistoryTab.tsx', "title={t('ticketing.history.heading')}", 'its link names it'],
   ['src/ui/task-tabs/operations/OperationsTab.tsx', 'testId="operations"', 'the operations are read in pages'],

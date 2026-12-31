@@ -24,8 +24,8 @@ with the clock, as the fleet does for its stored answer (`outdated`); it derives
 answer, so a page that stays open turns grey at the same moment without asking.
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every person with a live platform role
-when an item appeared, left, or changed its name, state, colour or figures; a renewed measurement of the same state
-sends nothing (KONZEPT E-105).
+when an item appeared, left, or changed its name, state, colour or figures, and when a row that had expired is renewed,
+for an open page shows that one grey; a renewed measurement of a state that still held sends nothing (KONZEPT E-105).
 """
 
 from __future__ import annotations
@@ -151,8 +151,9 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given]
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
-    expired = [key for key, row in others.items() if row[4] != GREY and row[6] <= now]
-    changed = bool(gone or expired) or any(
+    ended = [key for key, row in stored.items() if row[4] != GREY and row[6] <= now]
+    expired = [key for key in ended if key in others]
+    changed = bool(gone or ended) or any(
         stored.get(item.key, ())[:6] != (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value))
         for item in items
     )
