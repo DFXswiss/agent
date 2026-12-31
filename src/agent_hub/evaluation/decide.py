@@ -40,7 +40,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
    `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions)
    with the condition that holds the head (`tree.HOLD`, `_hold`: no page and no command calls a pull request merge ready
-   while the decision holds it, `agent_hub.pulls.review_source.held_by`),
+   while the decision holds it: the job `evaluation.hold`, which each pass begins, stores it for them,
+   `agent_hub.evaluation.hold`),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
    them, for the page alone, stands the view of the merge conditions (`view_of`, KONZEPT E-101): the outcomes on the
@@ -114,6 +115,7 @@ from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Generation, Pinned
+from agent_hub.pulls.review_source import HOLD_JOB
 
 LOG = logging.getLogger("agent_hub.evaluation")
 
@@ -457,12 +459,12 @@ def _hold(
 ) -> dict[str, Any] | None:
     """The condition that holds the head, as every page and the command line name it (`tree.held`), from the same row
     the decision is on. It is only the name of the first blocker: one that cannot be given is left out, a page then says
-    that the hub has not judged the head (`agent_hub.pulls.review_source.held_by`), and the decision stays."""
+    that the hub has not judged the head (`agent_hub.evaluation.hold`), and the decision stays."""
     facts = row[4] if isinstance(row[4], dict) else {}
     try:
         details = tree.details_of(facts.get(check_details.KEY))
         count = row[OPEN_BLOCKERS] if classes else None
-        return tree.held(rules, blockers, base=base, now=now, details=details, count=count)
+        return tree.held(rules, blockers, base=base, now=now, facts_at=row[7], details=details, count=count)
     except Exception as error:
         LOG.warning("evaluation.decide hold repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
         return None
@@ -798,4 +800,5 @@ def sweep(context: Any) -> dict[str, int]:
         ended = end(connection, now)
     if ended:
         counted[ENDED] = counted.get(ENDED, 0) + ended
+    wake(HOLD_JOB)  # what the pages show follows these decisions at once (`agent_hub.evaluation.hold`)
     return counted

@@ -1,5 +1,5 @@
-"""The stored merge decision of the pull requests of a test, as the job `evaluation.decide` leaves it: what a page calls
-ready to merge follows it (`agent_hub.pulls.review_source.held_by`)."""
+"""The stored merge decision of the pull requests of a test, as the job `evaluation.decide` leaves it, and what the job
+`evaluation.hold` stores after it: what a page calls ready to merge follows it (`agent_hub.evaluation.hold`)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,15 @@ from typing import Any, LiteralString
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.evaluation import decide
+from agent_hub.evaluation import hold as holding
+from agent_hub.mergepolicy import engine
+from agent_hub.pulls import overview
+
 JUDGE: LiteralString = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules) SELECT p.repo_id, p.number, p.org_id,"
-    " p.head_sha, p.head_sha, %s, %s::text[], 'test', %s, %s, p.changed_at, %s FROM hub.core_pull p"
+    " p.head_sha, p.head_sha, %s, %s::text[], '" + engine.VERSION + "', %s, %s, p.changed_at, %s FROM hub.core_pull p"
     " WHERE p.merge_ready AND (%s::uuid IS NULL OR p.repo_id = %s) AND (%s::integer IS NULL OR p.number = %s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET (head_sha, assessed_sha, verdict, blockers, assessed_at,"
     " facts_built_at, source_changed_at, rules) = (EXCLUDED.head_sha, EXCLUDED.assessed_sha, EXCLUDED.verdict,"
@@ -42,3 +47,16 @@ def judge(
     condition `hold`; `built_at` is the age of its facts (`now` without one)."""
     rules = Jsonb({} if hold is None else {"hold": hold})
     return (verdict, list(blockers), now, built_at or now, rules, repo, repo, number, number)
+
+
+def settle(connection: Any, now: datetime, hub: holding.Hub | None = None, *, records: bool = False) -> int:
+    """What a pass of the job `evaluation.hold` stores at `now` on a hub whose gates are open and whose executor merges
+    (or on `hub`), by its own statements in the caller's transaction; how many rows it changed."""
+    params, after, count = holding.asked(hub or holding.Hub(records=records), now), decide.FIRST, 0
+    connection.execute(overview.NO_JIT)
+    while True:
+        changed, last, _built = holding.page(connection, params, after)
+        count += sum(holding.write(connection, item) for item in changed)
+        if last is None:
+            return count
+        after = (last[2], last[3])

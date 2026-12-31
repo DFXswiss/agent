@@ -29,7 +29,7 @@ def answer(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         readable_task(connection, user, task_id)
         records = context.config.features.enabled(RECORDS_DECIDE)
-        return {"glance": read.glance(connection, task_id, now=context.clock(), records=records)}
+        return {"glance": read.glance(connection, task_id, records=records)}
 
     return snapshot.read(context.pool, work)
 

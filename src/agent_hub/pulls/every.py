@@ -13,7 +13,7 @@ KONZEPT E-101) and works out nothing:
 - `state` (`shown.STATES`), `blockers` (`shown.BLOCKERS`), `next` (`shown.NEXT`) and `age`, the largest choice of
   `agent_hub.pulls.age.AGES` it is open for longer than;
 - `merge_hold`, the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are
-  clean (`agent_hub.pulls.review_source.held_by`), else null;
+  clean (`agent_hub.evaluation.hold`), else null;
 - the responsible task and its responsible person, only for a task in a workgroup the caller reads
   (`overview.READABLE`); a task of another workgroup is named only as there (`task_hidden`), never with its number or
   person;

@@ -35,6 +35,7 @@ from uuid import UUID
 
 from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
+from agent_hub.pulls.review_source import HOLD_JOB
 
 JOB = "pulls.ready"
 """The job `announce` wakes."""
@@ -163,7 +164,8 @@ def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
-    now as well: a new head, a review or a new definition changes their checks. After the commit of the change."""
+    now as well: a new head, a review or a new definition changes their checks. So does what holds their merge, which
+    the pages show (`agent_hub.evaluation.hold`). After the commit of the change."""
     to = _RELAY[0]
     if to is not None:
         to(keys)
@@ -171,6 +173,7 @@ def announce(keys: Iterable[Key]) -> None:
     TOLD.tell(keys)
     wake(JOB)
     wake(PLAN_JOB)
+    wake(HOLD_JOB)
 
 
 def again(key: Key, *, steady: bool = False) -> None:
