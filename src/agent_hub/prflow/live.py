@@ -180,7 +180,7 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
+from .plan import BASE_MERGE, CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -270,6 +270,12 @@ def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
     """The intent is the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`). It and the
     recovery of a lost start never stand for each other, so a head gets one start for one reason (`_time_limited`)."""
     return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
+
+
+def recovers(kind: str, detail: Mapping[str, Any]) -> bool:
+    """The intent is the one recovery of a lost start in a repository whose other retries are a person's: that of a head
+    the hub made by taking the base in (`plan.BASE_MERGE`). It is checked and sent like every other recovery."""
+    return kind == "ci_recover" and detail.get(BASE_MERGE) == "true"
 
 
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
@@ -605,9 +611,10 @@ class GitHubWriter:
             "ci_approve": lambda found: self._posted(found, "approve"),
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
-        # The one retry that is the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`).
-        manual = light.manual_retry(write.repo) and not restarts(write.kind, write.detail)
-        if write.kind in {"ci_rerun", "ci_recover"} and manual:
+        # The two that are the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`), and the
+        # recovery of a head the hub made itself (`BASE_MERGE`).
+        own = restarts(write.kind, write.detail) or recovers(write.kind, write.detail)
+        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo) and not own:
             raise WriteRefused("manual_retry")
         # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):

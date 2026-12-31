@@ -832,6 +832,96 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
 
 
+TIP = "c" * 40
+
+
+def _taken_in(owner: psycopg.Connection[Any], scene: Scene, case: str) -> None:
+    """The hub took the base in at `OTHER` with the tip `TIP` (`hub.base_take`), but for the case `pushed`; the call of
+    `unsent` never left the hub."""
+    if case == "pushed":
+        return
+    state, reason = ("unsent", "writer_unavailable") if case == "unsent" else ("sent", None)
+    owner.execute(
+        "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base,"
+        " common, own, round, state, reason, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, %s, p.number, p.base,"
+        " %s, %s, %s, ARRAY['a.py'], NULL, 1, %s, %s, now(), now() + interval '30 minutes' FROM hub.core_pull p"
+        " WHERE p.repo_id = %s",
+        (uuid7(), uuid7(), AGENT, OTHER, TIP, "d" * 40, state, reason, scene.repo),
+    )
+
+
+def _merged_facts(
+    owner: psycopg.Connection[Any], scene: Scene, case: str = "made", *, minutes: int = 10, **changes: Any
+) -> None:
+    """The facts of `HEAD`, a merge of `TIP` into `OTHER`, that stay fresh until `minutes` + 10 from now, as the reader
+    builds them again in time (`hubfacts.MAX_AGE_S`)."""
+    _facts(owner, scene, **changes)
+    parents = [TIP, OTHER] if case == "other parents" else [OTHER, TIP]
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s, built_at = built_at + %s, source_read_at = source_read_at"
+        " + %s WHERE repo_id = %s",
+        (json.dumps({"base_state": {"parents": parents}}), *[timedelta(minutes=minutes)] * 2, scene.repo),
+    )
+
+
+@pytest.mark.parametrize("case", ["made", "pushed", "unsent", "other parents"])
+def test_a_lost_start_of_the_hub_s_base_merge_ends_in_one_new_start_or_a_visible_reason(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """ADR-1660 section 4: in DFXswiss/agent, whose retries are a person's, the start was sent and GitHub shows no run.
+    A head the hub made by taking the base in gets one start more after `plan.CI_WAIT_SECONDS`, and the question
+    `ci_lost` once that one brought no run either; every other head gets the question at once, as before."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _taken_in(owner, scene, case)
+    _merged_facts(owner, scene, case)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=570)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    assert _asked(owner, scene) == []  # the safe wait
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=600, last=660)
+    made = case == "made"
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch", *(["ci_recover"] if made else [])]
+    assert _asked(owner, scene) == ([] if made else ["ci_lost"])
+    _merged_facts(owner, scene, case, minutes=25)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=690, last=1800)
+    assert len(dispatcher.writes) == (2 if made else 1)  # never a third one
+    assert _asked(owner, scene) == ["ci_lost"]
+
+
+@pytest.mark.parametrize("seen", ["before the wait ends", "after the new start was planned"])
+def test_a_late_run_of_the_hub_s_base_merge_is_never_doubled(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    seen: str,
+) -> None:
+    """The answer was lost, but GitHub made the run: the hub plans no second start, or drops the planned one before its
+    claim, since only fresh facts without a run send it (`dispatch._deciding`)."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _taken_in(owner, scene, "made")
+    _merged_facts(owner, scene)
+    dispatcher = Dispatching(listed=LISTED)
+    last = 600 if seen.startswith("after") else 570
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=last)
+    planned = owner.execute("SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ci_recover'").fetchone()
+    assert planned == (int(last == 600),)
+    _merged_facts(owner, scene, light_missing=False)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=last + 30, last=840)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    assert _asked(owner, scene) == []
+
+
 @pytest.mark.parametrize("change", ["off", "unled"])
 def test_a_second_start_planned_while_the_hub_led_is_stale_once_it_no_longer_leads(
     writer: psycopg.Connection[Any],

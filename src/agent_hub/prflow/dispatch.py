@@ -58,8 +58,9 @@ repository on the head branch with the inputs `head`, `pr` and, where the workfl
 provider's role `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata`
 and `contents` read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or
 variable. A recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry` - but
-the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`, `plan.Done.leads`) -,
-GitHub's refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown
+the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`, `plan.Done.leads`) and the one
+recovery of a head the hub made itself by taking the base in (`plan.BASE_MERGE`), sent only while fresh facts show no
+run of it (`_deciding`) -, GitHub's refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown
 with it. A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call
 happens in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
 
@@ -349,8 +350,10 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     """The assessor of one pending start: the kept facts of any age for a head whose light checks never ran
     (`start.StartAssessor`). The second start after a time limit (`live.restarts`) is decided on fresh facts alone:
     kept ones name a run that was seen `pending`, which would spend the start as `stale` without sending it, and those
-    of an earlier head name it `missing`. Without fresh facts it waits for a later pass."""
-    return FactsAssessor(records=True) if live.restarts(str(row[4]), row[6]) else StartAssessor()
+    of an earlier head name it `missing`. Without fresh facts it waits for a later pass. So does the recovery of a head
+    the hub made by taking the base in (`live.recovers`): only a fresh read proves that its start brought no run."""
+    fresh = live.restarts(str(row[4]), row[6]) or live.recovers(str(row[4]), row[6])
+    return FactsAssessor(records=True) if fresh else StartAssessor()
 
 
 def run_pass(

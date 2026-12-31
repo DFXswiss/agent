@@ -320,6 +320,17 @@ What existed before this decision:
   Other authors and the repositories outside the core list keep the rule of before.
   A request of a person is never held by it; it takes the place of a request of the hub that waits here, which ends `cancelled` with `superseded`.
 - **When**: right before the write, after every other check of this section held, so no condition is weakened and nothing is written into a head that may not be merged.
+  That includes the check `heavy test rows` ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)): while it is red, open or not judged, the assessment refuses the merge before the base is looked at.
+- **The rows of the heavy runs stay valid**: a base merge by itself makes no run due again.
+  `scripts/due_tests.py` counts the files the head changes against its merge base with the base, which is the taken tip afterwards, so only the pull request's own files touch a run, and the rows its commits entered still count.
+  What the base brings can hold the new head for a reason of its own, and that check is not weakened for it:
+  - the base has a newer row of the same run that failed (`state_of`);
+  - the base changed the definition of the runs, so the pull request's files touch a run without a row (`touched`);
+  - the base has a run without any row, which holds every pull request that contains it (`scripts/list_checks.py`, `own`).
+
+  Such a head waits like every other head with that check, with its visible reason and the job that exists for it.
+- **A lost start of the light checks** of a head the hub made this way is sent once more, 10 minutes after the first and only while fresh facts show no run of the head.
+  After another 10 minutes without a run, the question `ci_lost` and the entry of the light checks on the commit say so ([ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
 - **From the hub's own rows** ([E-93](../KONZEPT.md#e-93)): the pull reader keeps, with the facts of a head, the tip of the base, the merge base, the files both sides changed, the head's parents and whether GitHub verified its commit (`base_state`).
   GitHub cuts the files of a comparison at 300; a list that long is not used, and the directories of the pull request's own files at both commits decide.
   A state that does not read is never taken for an answer: the request waits and shows it.

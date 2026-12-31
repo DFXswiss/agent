@@ -54,6 +54,9 @@ them:
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
+  In such a repository a lost start gets no recovery but the question at once. The one exception is a head the hub made
+  itself when it took the base in (`Done.base_merge`, ADR-1660 section 4): no session pushed it and none looks after
+  it, so it gets the same one recovery, with the detail `BASE_MERGE` = `true`, and the question after that.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
@@ -208,6 +211,9 @@ RECORDS = "records"
 TIME_LIMIT = "time_limit"
 """The detail `reason`, and a component of the attempt, of the `ci_recover` that starts a light run once more which only
 its time limit ended (module docstring); it is no recovery of a lost start (`Done.recovered`)."""
+BASE_MERGE = "base_merge"
+"""The mark of the `ci_recover` of a head the hub made by taking the base in, in a repository whose other retries are a
+person's (`Done.base_merge`). No `reason`: it is the recovery of a lost start like any other (`Done.recovered`)."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -370,6 +376,9 @@ class Done:
     false, every plan is as before."""
     restarted_at: datetime | None = None
     """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
+    base_merge: bool = False
+    """The view's head is a base merge the hub made itself (`agent_hub.merging.basetake.made`), so its lost start is
+    recovered in every repository (`BASE_MERGE`). Read only where that decides something (`store.read_done`)."""
 
 
 @dataclass(frozen=True)
@@ -666,7 +675,9 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if done.dispatched_at is not None:
         if now - done.dispatched_at < timedelta(seconds=CI_WAIT_SECONDS):
             return
-        kind = None if done.recovered or light.manual_retry(view.repo) else "ci_recover"
+        manual = light.manual_retry(view.repo)
+        kind = None if done.recovered or (manual and not done.base_merge) else "ci_recover"
+        marked |= {BASE_MERGE: "true"} if manual and kind is not None else {}
     if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:
         # nothing helped, or every attempt of the start or the recovery was lost (`TRIES`): no other one follows
         want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))

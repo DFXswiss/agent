@@ -80,6 +80,7 @@ from .events import LEFT_LIMIT, View
 from .plan import (
     AGAIN_TRIES,
     CARRIED,
+    CI_WAIT_SECONDS,
     LIMITED_TRIES,
     RECORDED,
     RECORDS,
@@ -381,6 +382,19 @@ def _waits(rows: Sequence[Any], again: frozenset[str], limited: Mapping[str, int
     return found
 
 
+def _base_merge(connection: Connection[Any], pull: Pull, started: datetime | None, now: datetime | None) -> bool:
+    """`plan.Done.base_merge`, asked only where it decides something: in a repository whose retries are a person's, of a
+    head whose start of `started` was not recovered (None else) and brought no run within the planner's wait. So no
+    other pull request costs a statement."""
+    from agent_hub.merging import basetake  # noqa: PLC0415 - the merging area imports this one
+
+    if started is None or now is None or pull.light_seen or not light.manual_retry(pull.view.repo):
+        return False
+    if now - started < timedelta(seconds=CI_WAIT_SECONDS):
+        return False
+    return basetake.made(connection, pull.repo_id, pull.view.number, pull.view.head_sha)
+
+
 def read_done(
     connection: Connection[Any],
     pull: Pull,
@@ -448,10 +462,12 @@ def read_done(
     status = carried[-1].get("description") if carried else None
     reached = [str(row[0]) in again for row in statuses if row[6] or str(row[0]) in again]
     last = holding[-1] if holding else None
+    recovered = any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci)
+    started = dispatched[-1] if records and dispatched and not recovered else None
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,
-        recovered=any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci),
+        recovered=recovered,
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
         transitions=sum(1 for row in every if row[1] in ("ready", "draft_hold")),
@@ -472,6 +488,7 @@ def read_done(
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
+        base_merge=_base_merge(connection, pull, started, now),
     )
 
 

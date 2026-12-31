@@ -114,6 +114,15 @@ _STATE = (
 (`merge_request_merged_base`): unique keys, at most one row."""
 _TAKES = "SELECT id, base_tip, round, state, reason FROM hub.base_take WHERE pull_id = %s AND head_sha = %s"
 """The base merges ordered for one head: a prefix of `base_take_once`, at most `ROUNDS` rows and one."""
+_MADE = (
+    "SELECT 1 FROM hub.core_pull_facts f JOIN hub.core_pull p ON p.repo_id = f.repo_id AND p.number = f.number"
+    " JOIN hub.base_take t ON t.pull_id = p.id AND t.state = 'sent'"
+    " AND t.head_sha = f.facts -> '" + basestate.KEY + "' -> 'parents' ->> 0"
+    " AND t.base_tip = f.facts -> '" + basestate.KEY + "' -> 'parents' ->> 1"
+    " WHERE f.repo_id = %(repo)s AND f.number = %(number)s AND f.head_sha = %(head)s"
+)
+"""The call that made a head (`made`): the unique keys of the facts, the pull request and `base_take_once`, so at most
+one row."""
 _PLACES = (
     "SELECT t.id, t.pull_id, t.own FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
     " WHERE t.org_id = %(org)s AND t.repo = %(repo)s AND t.base = %(base)s AND " + holds("%(now)s::timestamptz") + ""
@@ -224,6 +233,13 @@ def _own(connection: Connection, pull: UUID, state: basestate.Known) -> int:
     head, tip = state.parents
     found = connection.execute(_TAKES, (pull, head)).fetchall()
     return max((int(each[2]) for each in found if each[1] == tip and each[3] == "sent"), default=0)
+
+
+def made(connection: Connection, repo_id: UUID, number: int, head: str) -> bool:
+    """Whether the hub made this head of the pull request by taking the base in: the kept parents of exactly the head
+    are the head and the base tip of a call it sent. Its light checks are then the hub's own matter, also where a lost
+    start is a person's elsewhere (`prflow.plan.BASE_MERGE`). False while the parents are not read."""
+    return connection.execute(_MADE, {"repo": repo_id, "number": number, "head": head}).fetchone() is not None
 
 
 def _busy(connection: Connection, repo_id: UUID, number: int, pull: UUID, head: str) -> bool:

@@ -249,6 +249,19 @@ def test_a_start_the_hub_may_not_send_is_refused_before_any_request(
     assert provider is None or provider.calls == []
 
 
+@pytest.mark.parametrize("kind", ["ci_recover", "ci_rerun"])
+def test_where_retries_are_a_person_s_only_the_recovery_of_the_hub_s_own_base_merge_is_sent(kind: str) -> None:
+    provider = Provider()
+    write = dataclasses.replace(_write(kind, repo=AGENT), detail={"records": "true", "base_merge": "true"})
+    if kind == "ci_recover":
+        _dispatcher(provider).write(write)
+        assert [path for _, path, _ in provider.calls] == [_path(AGENT, "platform-pr-check.yml")]
+    else:
+        with pytest.raises(WriteRefused, match=r"^manual_retry$"):
+            live.GitHubWriter(Dispatcher._call(Client(provider.calls, {})), {}).write(write)
+        assert provider.calls == []
+
+
 @pytest.mark.parametrize(
     ("answer", "code"),
     [

@@ -135,6 +135,24 @@ def test_agent_budget_allows_the_first_dispatch_but_no_retry_or_recovery() -> No
     assert kinds(current, assessment(light="pending")) == ["status"]
 
 
+def test_the_lost_start_of_a_head_the_hub_made_itself_is_recovered_once_in_every_repository() -> None:
+    """ADR-1660 section 4: after a base merge of the hub nobody looks after the head. One start more after the wait,
+    then the question; a run that waits or goes gets none, and elsewhere the recovery stays as it was."""
+    agent, missing = view(repo="DFXswiss/agent"), assessment(light="missing", review2="missing")
+    lost = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS), records=True, base_merge=True)
+    [recover, _status] = plan(agent, missing, FULL, lost, now=NOW, budget=10).intents
+    assert recover.kind == "ci_recover"
+    assert recover.detail == {"cycle": "0", "records": "true", planner.BASE_MERGE: "true"}
+    assert planner.hub_starts(recover)
+    assert kinds(agent, missing, done=lost, now=NOW - timedelta(seconds=1)) == ["status"]
+    recorded = replace(lost, keys=frozenset({recover.key}))
+    assert kinds(agent, missing, done=recorded) == ["status"]  # planned once, then waited for
+    assert kinds(agent, missing, done=replace(recorded, recovered=True)) == ["ask", "status"]
+    assert kinds(agent, assessment(light="pending"), done=lost) == ["status"]
+    [elsewhere, _status] = plan(view(), missing, FULL, lost, now=NOW, budget=10).intents
+    assert elsewhere.detail == {"cycle": "0", "records": "true"}
+
+
 @pytest.mark.parametrize("repo", ["DFXswiss/backend", "dfxswiss/BACKEND"])
 def test_where_the_platform_runs_the_light_checks_no_workflow_is_started_recovered_or_re_run(repo: str) -> None:
     """#7172 of DFXswiss/backend: the platform runs its light checks itself (`light.PLATFORM`; the CI controller starts
@@ -403,7 +421,8 @@ def test_the_marked_start_of_the_light_checks_waits_only_for_its_own_attempts() 
 
 
 class Kept:
-    """The rows of `store._DONE` as a connection answers them, the newest first."""
+    """The rows of `store._DONE` as a connection answers them, the newest first; its head is no base merge of the hub
+    (`basetake.made`, the one statement that takes a single row)."""
 
     def __init__(self) -> None:
         self.rows: list[tuple[Any, ...]] = []
@@ -413,6 +432,9 @@ class Kept:
 
     def fetchall(self) -> list[tuple[Any, ...]]:
         return self.rows[::-1]
+
+    def fetchone(self) -> None:
+        return None
 
 
 @pytest.mark.parametrize(

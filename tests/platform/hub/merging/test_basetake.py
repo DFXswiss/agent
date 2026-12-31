@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import basestate
+from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, executor, policy, requests
 from tests.platform.hub.contexts.support import Checkpoints
@@ -270,6 +271,24 @@ def test_the_base_is_taken_in_once_and_the_new_head_merges(world_: World) -> Non
     world_.step()
     assert _ended(world_, new) == ("merged", None)
     assert not world_.leads(1)
+    assert len(world_.calls) == 1
+
+
+@pytest.mark.parametrize("rows", ["failure", check_rules.OPEN, "pending"])
+def test_the_base_is_not_taken_in_while_the_heavy_rows_are_not_green(world_: World, rows: str) -> None:
+    """The check `heavy test rows` is a check of the head like every other (ADR-3478): red, open or not judged it keeps
+    the kept fact `checks` from `success`, so the assessment refuses the merge before the base is looked at."""
+    assert check_rules.checks_with_rows("success", rows) != "success"
+    world_.engine.refuse = ("checks",)
+    held = _behind(world_, "a.py")
+    for _ in range(3):
+        world_.step()
+    assert _ended(world_, held) == ("refused", "assessment_failed")
+    assert (world_.calls, world_.takes(), world_.writer.calls) == ([], [], [])
+    assert check_rules.checks_with_rows("success", "success") == "success"
+    world_.engine.refuse = ()
+    world_.request(1, "-green")
+    world_.finish()
     assert len(world_.calls) == 1
 
 

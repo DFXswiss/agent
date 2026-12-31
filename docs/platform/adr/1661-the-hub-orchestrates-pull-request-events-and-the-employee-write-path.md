@@ -479,6 +479,11 @@ The start of the light checks was refused before any request, counted as carried
     Together in one budget, a refusal after 23 starts that expired took the last attempt, and neither a start, a recovery nor a question followed it.
     The wait after each one follows its number in this budget, whether it was a dispatch or the recovery and whatever starts lie between them (#3643).
     So the waits sum up to at least 61 minutes, longer than the hourly quota lasts.
+- Amended on 2026-12-31 (#4680): a head the hub made itself by taking the base in ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) gets the one recovery `ci_recover` also in DFXswiss/agent.
+  - Reason: no session pushed that head and none looks after it, so a start whose answer was lost would leave it without light checks.
+  - The hub knows such a head by its parents, which are the head and the base tip of a base merge it sent (`basetake.made`); every other head of that repository keeps the rule of before.
+  - It follows `CI_WAIT_SECONDS` after the start, once per head and open cycle, and is sent only while fresh facts show no run (`dispatch._deciding`), so no head gets two runs.
+  - Without a run after it the question `ci_lost` follows as everywhere, and the entry of the light checks on the commit says that GitHub shows no run.
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
