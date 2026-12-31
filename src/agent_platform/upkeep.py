@@ -25,7 +25,9 @@ every ten minutes. The tool has no background of its own besides `claude watch`,
 When nothing is owed nothing is sent; the reads are those that find it out (the user's orgs, their verified logs, the
 wraps; the platform log only for an admin of an org with platform devices or for an org with a support release; one
 `GET /v1/orgs/{org}/catch-up` per org, and `GET /v1/orgs/{org}` for an org with a support release).
-A failing step never fails the command: the result gets `upkeep` only when a step did something or failed, with
+A failing step never stops the command, but the command does not answer success then: the step stands in `refused` as
+`upkeep.<step>` (`agent_platform.refusals`: `ok: false`, `partly_refused`, everything the command did stays in the
+answer). The result gets `upkeep` only when a step did something or failed, with
 `removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `rotated` (`{org_id,
 scope, scope_id, epoch}`), `unassigned_devices`, `credentials` (the check's result when it rotated, is blocked or
 waits), `resigned` (`{agents, <name>_resealed?, <name>_rewrap_error?}` when replaced agents were handled),
@@ -41,7 +43,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import credkey, keywraps, membership, revoke, selfadd, trust
+from agent_platform import credkey, keywraps, membership, refusals, revoke, selfadd, trust
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 
@@ -49,7 +51,9 @@ Report = dict[str, Any]
 
 
 def _note(report: Report, step: str, org: str | None, error: PlatformError) -> None:
+    """A step that failed: in the report, and in `refused` of the command it ran around (`agent_platform.refusals`)."""
     where = {} if org is None else {"org_id": org}
+    refusals.refuse(f"upkeep.{step}", error, **where)
     report.setdefault("errors", []).append({"step": step, **where, "error": error.code, **error.fields})
 
 

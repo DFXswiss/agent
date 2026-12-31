@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
@@ -298,6 +299,7 @@ def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str,
         except PlatformError as error:
             if not unknown_field(error) or not (left_out or "expected_sig" in put):
                 raise
+            refusals.settled(error)  # the same write goes again without the field, or fails as a whole
         if not left_out:
             raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
         without = left_out.pop(0)
@@ -352,12 +354,14 @@ def discard(
         except PlatformError as error:
             if not older(error):
                 raise
+            refusals.settled(error)  # asked again without the compared record, as an older hub takes it
     query = f"?{urlencode(state)}" if state else ""
     try:
         return account.call("DELETE", f"/v1/subscriptions/{segment(record_id)}{query}").get("kind")
     except PlatformError as error:
         if _hub_error(error) != "not_found":
             raise
+        refusals.settled(error)  # gone already; what the caller answers for it, the caller decides
     if by_kind:
         raise PlatformError("hub_refused", reason=REMOVAL_OUTDATED)
     return None

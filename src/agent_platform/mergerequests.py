@@ -44,10 +44,10 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import personacts, pulls, pullstate
+from agent_platform import personacts, pulls, pullstate, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import REQUEST_ENDED, PlatformError
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -395,6 +395,9 @@ def merge_request(
         head,
     ):
         raise unverified("response_invalid")
+    if found["state"] in ("refused", "failed", "cancelled"):  # a repetition of a key gets the request as it ended
+        why = PlatformError("hub_refused", reason=found.get("reason") or found["state"], next=REQUEST_ENDED)
+        refusals.not_done("merge_request", why, request_id=found["id"], state=found["state"])
     return {"wg_id": wg, "idempotency_key": chosen, "request": found}
 
 
@@ -451,6 +454,7 @@ def _history(account: Account, wg: str, request: dict[str, Any]) -> dict[str, An
             code = error.fields.get("hub_error")
             if error.code != "hub_refused" or code not in ("forbidden", "not_found"):
                 raise
+            refusals.not_read("history", error, request_id=request["id"])
             return {"history": None, "history_refused": str(code)}
         page, after = answer.get("rows"), answer.get("next_before")
         if not isinstance(page, list) or not (after is None or (isinstance(after, str) and 0 < len(after) <= 256)):
@@ -501,7 +505,11 @@ def merge_cancel(account: Account, wg: str, request: str) -> dict[str, Any]:
     if not is_uuid7(request):
         raise PlatformError("invalid_argument", reason="request")
     answer = call(account, "POST", f"{_requests(wg)}/{segment(request)}/cancel", {})
-    return {"wg_id": wg, "request": request_of(answer.get("request", answer))}
+    found = request_of(answer.get("request", answer))
+    if found["state"] in ENDED and found["state"] != "cancelled":  # it ended before the cancellation took hold
+        why = PlatformError("hub_refused", reason="request_ended", next=REQUEST_ENDED)
+        refusals.not_done("merge_cancel", why, request_id=found["id"], state=found["state"])
+    return {"wg_id": wg, "request": found}
 
 
 def _grants(wg: str) -> str:

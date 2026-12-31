@@ -80,7 +80,7 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import orgsubs, relay, subscriptions, trust
+from agent_platform import orgsubs, refusals, relay, subscriptions, trust
 from agent_platform.account import Account, unverified, user_identity_only
 from agent_platform.credentials import ReadFirst, read_record, valid_kas
 from agent_platform.errors import PlatformError, for_org
@@ -311,7 +311,8 @@ def own_kas(account: Account, org: str, me: dict[str, Any] | None = None) -> dic
     version = header.get("version") if isinstance(header, dict) else None
     try:
         repair = None if opened else Resigner(account).hint(record).get("next")
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("own_kas", error)
         return None
     admin = org in _admin_orgs(me) if me is not None else True
     return {"version": version, "next": own_step(admin, org, repair)}
@@ -600,6 +601,7 @@ def move(account: Account, args: Any) -> dict[str, Any]:
         found = fetch(account, org)
         header = None if found is None else found["record"].get("header")
         stored = {"version": header.get("version")} if isinstance(header, dict) else None
+        refusals.not_done("move", PlatformError("not_found", reason="org_kas_missing"), org_id=org)
         return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
 
 
@@ -617,11 +619,13 @@ def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
         if not org_kas_on(account):
             return
         me = account.me()
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("own_kas", error)
         return  # an ancillary read: the list stays the one of before when the switch or the profile cannot be read
     try:
         org: str | None = team_org(account, me)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("own_kas", error)
         org = None
     admin = org in _admin_orgs(me) if org is not None else _team_admin(me)
     for entry in rows:

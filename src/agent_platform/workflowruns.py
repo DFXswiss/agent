@@ -28,10 +28,10 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import personacts, prmerge
+from agent_platform import personacts, prmerge, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.errors import PlatformError
+from agent_platform.errors import RUN_REFUSED, PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.pullstate import Hub
@@ -126,7 +126,12 @@ def _ask(account: Account, org: str, body: dict[str, Any], key: str | None) -> d
         found = account.call("POST", path, {**body, "idempotency_key": chosen})
     except PlatformError as error:
         raise refusal(error) from None
-    lines = [line(found), f"  > the hub sends it within seconds: workflow-run show {found.get('id')} --org {org}"]
+    lines = [line(found)]
+    if found.get("state") in ("refused", "unsettled"):  # a repetition of a key gets the request as it ended
+        why = PlatformError("hub_refused", reason=str(found.get("reason") or found["state"]), next=RUN_REFUSED)
+        refusals.not_done(f"workflow_{body['action']}", why, request_id=found.get("id"), state=found["state"])
+    else:
+        lines.append(f"  > the hub sends it within seconds: workflow-run show {found.get('id')} --org {org}")
     return {"org_id": org, "idempotency_key": chosen, "request": found, "lines": lines}
 
 

@@ -45,7 +45,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import prmerge, pulls, sessions, taskci
+from agent_platform import prmerge, pulls, refusals, sessions, taskci
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
@@ -209,6 +209,7 @@ def ci_start(
         named = error.fields.get("wg_id") if error.fields.get("reason") == ELSEWHERE else None
         if wg is not None or not isinstance(named, str) or named == place:
             raise
+        refusals.settled(error)  # sent once more below to the workgroup the hub names
         place = named  # the hub knows whose session created the pull request; the task's workgroup was a guess
         start = _send(account, place, body)
     shown = f"{repo}#{number}"

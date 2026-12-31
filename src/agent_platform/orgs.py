@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import vmsize
+from agent_platform import refusals, vmsize
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
 from agent_platform.deviceretire import retired_devices
@@ -148,7 +148,8 @@ def org_list(account: Account) -> dict[str, Any]:
         org = str(item["org_id"])
         try:
             name = account.names(org).org
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("org_name", error, org_id=org)
             name = None
         orgs.append(
             {
@@ -517,12 +518,13 @@ def org_join(account: Account, link: str, given_display_name: str | None) -> dic
         try:
             answer = account.call("POST", f"/v1/orgs/{segment(org)}/log", built.body(events))
             require_head(answer, built.log)
-        except PlatformError:
+        except PlatformError as refusal:
             # an `accept` the hub stored although its answer got lost (also of an earlier attempt) or that won a
             # race: the membership says so and the verified log must hold this invitation accepted by this user
             if not _member(account, org):
                 raise
             joined_log(account, org, secrets.invite_id, cast(dict[str, Any], package["head"]))
+            refusals.settled(refusal)  # the verified log holds the acceptance
             return result
         account.remember(org, built.log)
         return result
@@ -995,12 +997,18 @@ def wg_agent_default(
 
 
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:
-    """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`."""
+    """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`. The assignment stands without
+    it, so a missing key or a refused wrap is named in `refused` (`org catch-up` makes it up)."""
     try:
         epoch, key = account.cred_key()
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("cred_wrap", error, device_id=device)
         print("agent-platform: no verified credential key to share with the device", file=sys.stderr)
         return False
     record = make_wrap(account.signer, WrapSlot(CRED, account.user_id, epoch, device), b64u_decode(kem, 32), key)
-    account.call("POST", "/v1/wraps", {"wraps": [record]})
+    try:
+        account.call("POST", "/v1/wraps", {"wraps": [record]})
+    except PlatformError as error:
+        refusals.refuse("cred_wrap", error, device_id=device)
+        return False
     return True

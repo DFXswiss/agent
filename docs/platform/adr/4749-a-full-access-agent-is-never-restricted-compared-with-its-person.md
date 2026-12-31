@@ -248,10 +248,6 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   Place: `src/agent_platform/creds.py`, `devicereq.py`, `mailboxes.py` and `telegrambot.py`.
   Blocks: the agent gets no address and code it could finish the sign-in with.
   Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
-- **D16, rows of the matrix that do not say what the tool does.**
-  Place: the rows `deploy-pending` and `situation-view`.
-  Blocks: the rows deny a command that exists in whole or in part.
-  Set by: no decision.
 
 ### 5. Superseded decisions
 

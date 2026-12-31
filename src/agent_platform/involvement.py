@@ -42,7 +42,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import tasks
+from agent_platform import refusals, tasks
 from agent_platform.account import Account, KeyRing
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, open_item, pull, rows_of
@@ -531,7 +531,8 @@ def _tasks(
 def record_ask(account: Account, wg: str, pull_request: tuple[str, int], task: str) -> dict[str, Any]:
     """The `asked` row of a person who asked `task` of workgroup `wg` to work on the pull request (`pr
     fix-conflicts`): `{recorded}`, with the failure's `code` when it could not be recorded - the instruction was sent
-    already, so no failure here (finding the organization, the key or the hub's answer) fails the command."""
+    already, so a failure here (finding the organization, the key or the hub's answer) is the missing part `asked` of
+    the command's answer (`agent_platform.refusals`), which keeps what was sent."""
     try:
         org = find_org(account, wg)
         epoch = seal_epoch(account.org_log(org).state, WG, wg)
@@ -553,6 +554,7 @@ def record_ask(account: Account, wg: str, pull_request: tuple[str, int], task: s
         body = {"id": uuid7(), "epoch": epoch, "tag": tag, "sealed": sealed, "task_id": task, "role": "asked"}
         account.call("POST", f"/v1/workgroups/{segment(wg)}/pr-involvement", body)
     except PlatformError as error:
+        refusals.refuse("asked", error, wg_id=wg, task_id=task)
         return {
             "recorded": False,
             "code": str(error.fields.get("hub_error") or error.fields.get("reason") or error.code),

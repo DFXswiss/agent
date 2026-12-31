@@ -25,7 +25,7 @@ from __future__ import annotations
 import shlex
 from typing import Any
 
-from agent_platform import membership
+from agent_platform import membership, refusals
 from agent_platform.account import Account, LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
@@ -46,20 +46,22 @@ def _orgs(account: Account) -> list[str]:
 
 
 def _states(account: Account, orgs: list[str] | None = None) -> dict[str, OrgState]:
-    """The verified state of every organization of the user (`orgs`, else `GET /v1/me`) whose log can be read now."""
+    """The verified state of every organization of the user (`orgs`, else `GET /v1/me`) whose log can be read now; one
+    that cannot may be waiting for the confirmation too, so the answer names it (`not_read`)."""
     found: dict[str, OrgState] = {}
     for org in _orgs(account) if orgs is None else orgs:
         try:
             found[org] = account.org_log(org).state
-        except (PlatformError, KeyError, TypeError):
-            continue
+        except PlatformError as error:
+            refusals.not_read("unconfirmed_orgs", error, org_id=org)
     return found
 
 
 def _name(account: Account, org: str) -> str | None:
     try:
         return account.names(org).org
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("org_name", error, org_id=org)
         return None
 
 

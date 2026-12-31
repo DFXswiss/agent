@@ -46,7 +46,7 @@ from urllib.parse import unquote, urlsplit
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_platform import delegate
+from agent_platform import delegate, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
@@ -296,6 +296,7 @@ def _found_or_join(
             found = org_join(account, invite, member)
             joined = {"org_id": found["org_id"], "role": found["role"]}
     except PlatformError as error:
+        refusals.refuse("organization", error)
         return {"org_id": None, "org_failure": error.code, "next": NEXT_ORG_PENDING}
     finally:
         account.close()

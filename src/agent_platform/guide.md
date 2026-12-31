@@ -11,7 +11,9 @@ them to type commands.
 Every command prints one JSON object.
 `"ok": true` means done.
 `"ok": false` comes with `"error"` (a fixed code) and
-`"next"` (what to do).
+`"next"` (what to do), and the exit code is 1.
+With `partly_refused` a part is missing and the rest stands, with `not_done` the act itself did not happen: `refused` names each step with its reason and its own `next`.
+`not_read` names what a true answer could not read.
 Secrets (an invitation link, an API key, a prompt text) go on stdin, never on the command line;
 `--text -` reads the text from stdin.
 Ids are the `*_id` values other commands return.
@@ -1427,6 +1429,8 @@ It answers `unclear` when the hub did not answer as expected (a request may exis
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
 The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
+`merged` and `pending` answer `ok: true`; a merge that is blocked, failed, cancelled or unclear answers `ok: false` with `not_done`, with `--all` `partly_refused`, and `refused` names each such pull request with its step.
+A draft and a release pull request that `--all` never asks for are listed and are no failure.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
@@ -2861,7 +2865,7 @@ a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
 to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
 When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
-`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them, and in `asked` the hub's list of those that wait for your user, each with its page (`url`);
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
 Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
@@ -3183,7 +3187,7 @@ every organization of your user, the keys it could read change and your user's c
 While the hub decides the revocation by your user's step confirmation (switch `step_confirmation`, an account with a
 passkey), `agents revoke --all` and revoking yourself send the confirmed request first and write nothing before the
 decision; your user's other clients and the web then remove the revoked agents from the organizations
-(`cleanup: other_clients`).
+(`cleanup: other_clients`; `left` names each organization with its agents and the step that does it at once).
 What an agent read
 before stays readable for it.
 
@@ -3563,6 +3567,7 @@ does the same around its commands, so you never need to ask for it:
 - `status` and `claude watch` (the background service) do both.
 
 A result names what was done under `upkeep`, only when something was done or failed.
+A step of it that failed stands in `refused` and makes the answer `partly_refused`: your command itself went through, so do not repeat it; take the entry's `next`.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.

@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_platform import devices, membership
+from agent_platform import devices, membership, refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -297,8 +297,15 @@ def device_add(
         try:
             run_admin(machine, True, (str(package_path), feed.package_sha256, str(request)), way)
         except PlatformError:
-            # A cancelled or failed dialog leaves no open invitation behind (best effort; it expires in an hour).
-            membership.follow_up(lambda: membership.invite_revoke(account, chosen_org, str(invitation["invite_id"])))
+            # A cancelled or failed dialog leaves no open invitation behind; one that stays open (it expires in an
+            # hour) is named in `refused` of the failure
+            invite = str(invitation["invite_id"])
+            membership.follow_up(
+                "withdraw_invitation",
+                lambda: membership.invite_revoke(account, chosen_org, invite),
+                org_id=chosen_org,
+                invite_id=invite,
+            )
             raise
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -330,7 +337,7 @@ def name_device(account: Account, machine: Machine, org: str, device: str) -> st
     """The new device's label from this Mac's hardware (`Machine.hardware_name`), written while it has none: the
     label a person set is never replaced: any `device.profile` event of the device counts, also one that cannot be
     verified (`devices.labelled`). None when nothing was written (a label exists or cannot be ruled out, no name is
-    known, or the write was refused; the runner's proposal then reaches the next admin client,
+    known, or the write was refused, which `refused` names; the runner's proposal then reaches the next admin client,
     `devices.label_unnamed`).
 
     The org log is read again first: the account holds it from the invitation, and the device's `accept` came after."""
@@ -345,7 +352,8 @@ def name_device(account: Account, machine: Machine, org: str, device: str) -> st
         return None
     try:
         devices.device_rename(account, device, name, org)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("name", error, org_id=org, device_id=device)
         return None
     return name
 
@@ -365,6 +373,8 @@ def readiness(machine: Machine, state: dict[str, Any]) -> dict[str, Any]:
     golden = str(state.get("golden", "unknown"))
     ready = golden in READY_GOLDEN
     waiting = golden in PENDING_GOLDEN or golden == ON_DEMAND_GOLDEN
+    if not ready and not waiting:  # still preparing is a wait the answer states; a failed build is none
+        refusals.refuse("golden", PlatformError("install_failed", reason="golden_failed"))
     step = {} if ready else {"next": NEXT_PREPARING if waiting else NEXT_GOLDEN_FAILED}
     return {"device_id": state.get("device_id", ""), "golden": golden, "ready": ready, **step}
 

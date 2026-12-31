@@ -186,12 +186,14 @@ def model_set(account: Account, kind: str, text: str) -> dict[str, Any]:
 
 
 def model_remove(account: Account, kind: str) -> dict[str, Any]:
-    """`credentials provider remove` (module docstring); `404` counts as done."""
+    """`credentials provider remove` (module docstring); nothing was removed when the hub holds no such key
+    (`not_found`)."""
     try:
         account.call("DELETE", f"{LIST_PATH}/{kind}")
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
+        raise PlatformError("not_found", reason="provider_key", kind=kind) from None
     return {"removed": True, "kind": kind}
 
 

@@ -45,6 +45,7 @@ from urllib.parse import urlencode
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_platform import communityfmt as fmt
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree, text_argument
 from agent_platform.errors import PlatformError, unanswered
@@ -211,6 +212,7 @@ def _bootstrap(account: Account, retry: bool) -> Key:
     except PlatformError as error:
         if _hub_error(error) != "community_epoch_exists" or not retry:
             raise
+        refusals.settled(error)  # another client made the epoch: its key is asked for instead
         return _flow(account, _read(account), retry=False)
     return Key(CREATED, 1, secret)
 
@@ -247,6 +249,7 @@ def _reject(account: Account) -> None:
         # `not_found`: the wrap is gone already (replaced or rejected by another client of the user)
         if _hub_error(error) != "not_found":
             raise
+        refusals.settled(error)
 
 
 def _open(  # noqa: PLR0917
@@ -519,7 +522,9 @@ def community_serve(account: Account) -> dict[str, Any]:
                 kem_pub = b64u_decode(cast(dict[str, Any], request).get("kem_pub"), 32)
                 wrap = fmt.wrap_community_key(kem_pub, epoch=epoch, recipient=str(request_id), key=key.secret)
             except (CryptoError, ValueError):
-                # an entry that cannot be sealed is skipped (14-community.md section 4.2)
+                # an entry that cannot be sealed is skipped (14-community.md section 4.2) and gets no key: named; the
+                # ones the hub skips below were answered by another client meanwhile
+                refusals.refuse("community_request", unverified("header_invalid"), request=str(request_id))
                 result["skipped"] += 1
                 continue
             sig = fmt.sign_community_wrap(account.signer.sig, epoch=epoch, recipient=str(request_id), wrap_text=wrap)

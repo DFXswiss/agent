@@ -4510,6 +4510,17 @@ def cmd_run(args: list[str]) -> None:
     cmd_close_step(close_args)
 
 
+def _print_scanned(lines: list[str], none: str | None) -> None:
+    """The lines of a scan, one per handled row, or `none` (None: nothing). A row whose act failed ends its line with `error`: the
+    other rows are done and stay done, and the command fails, so nobody takes the scan for a success."""
+    if not lines and none is not None:
+        print(none)
+    for line in lines:
+        print(line)
+    if any(line.endswith(" error") for line in lines):
+        raise SystemExit(1)
+
+
 def cmd_github(args: list[str]) -> None:
     if not args or args[0] != "pending":
         die("Usage: agent github pending")
@@ -4517,12 +4528,7 @@ def cmd_github(args: list[str]) -> None:
 
     store = open_store()
     try:
-        lines = scan_github(store, run_argv)
-        if not lines:
-            print("github pending none")
-            return
-        for line in lines:
-            print(line)
+        _print_scanned(scan_github(store, run_argv), "github pending none")
     finally:
         store.close()
 
@@ -4703,12 +4709,7 @@ def cmd_mail(args: list[str]) -> None:
     store = open_store()
     try:
         if args[0] == "pending":
-            lines = scan_mail(store, run_argv)
-            if not lines:
-                print("mail pending none")
-                return
-            for line in lines:
-                print(line)
+            _print_scanned(scan_mail(store, run_argv), "mail pending none")
             return
         lines = scan_mail_ingest(store, run_argv)
         if not lines:
@@ -5270,9 +5271,7 @@ def cmd_watch(args: list[str]) -> None:
             from .error_fix_act import scan_error_fix
             from .runtime import run_argv
 
-            lines = scan_error_fix(store, run_argv)
-            for line in lines:
-                print(line)
+            _print_scanned(scan_error_fix(store, run_argv), None)
             return
         from .pending import scan_pending
 
@@ -5281,11 +5280,7 @@ def cmd_watch(args: list[str]) -> None:
             lines = scan_pending(store, hub)
         finally:
             hub.close()
-        if not lines:
-            print("pending none")
-            return
-        for line in lines:
-            print(line)
+        _print_scanned(lines, "pending none")
     finally:
         store.close()
 

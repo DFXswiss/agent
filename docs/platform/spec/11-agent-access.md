@@ -569,6 +569,13 @@ deletes both files.
 Every command prints exactly one JSON object on stdout: `{"ok":true,…}` or
 `{"ok":false,"error":"<code>","next":"<what to do>"}`; exit code 0 or 1; a top-level handler turns every unexpected
 failure into `{"ok":false,"error":"internal"}` without a traceback.
+No command answers `ok: true` when a part of its effect was refused (`agent_platform/refusals.py`).
+A command that goes on after a refusal keeps every field of what was done and answers `ok: false` with `partly_refused`, or with `not_done` when the act asked for did not happen.
+Its list `refused` holds one entry `{step, error, next}` per missing step, with `hub_error`, `status` and `reason` where the hub sent them and the place (`org_id`, `wg_id`, `task_id`).
+A write the hub refused and no code of the command names becomes an entry by itself, with its method and path as the step.
+What an answer shows but could not read stands the same way in `not_read` and leaves `ok: true`.
+An act that waits by design (a merge request in the queue, a Ready handed to its session, a page opened for a person) is `ok: true` and names the state it reached, never the end.
+`tests/platform/tool/test_refusal_guard.py` holds every writing command to this.
 No output, log or error ever contains a token,
 key, claim or the secret of an invitation, except the one field `invite_link` of `org invite`, which is marked
 `"secret_fields":["invite_link"]` and meant only for the invitee (and of `register --remote`, meant only for the
@@ -780,7 +787,7 @@ commands and options as `agent-platform <group> --help` lists them):
     an automatic login of the second program is sent with `extended`, also `program login --mode automatic`, so a check for humans waits for the person (`verify` with `next`);
     No subscription is stored without its account's address (ADR-1892 §6e): every write that creates, uploads, moves or newly releases a record brings it sealed for the owner (`address`) and for the organizations whose members see the record (`addresses`).
     No record exists before its login completed: `add` and `add-many` send `claude.login` or `program.login` with everything the record is to hold (`name`, `note`, `mailbox`), and the device stores it with the address the login itself names; a login that fails leaves nothing behind.
-    The use of `--org` (`orgs`) is set once the login is done (`use` in the result); while it still runs, or when that write failed (`use_failed` with its error), `then` names the command that sets it (`subscriptions use --id … --org …`).
+    The use of `--org` (`orgs`) is set once the login is done (`use` in the result); while it still runs, or when that write failed (`use_failed` with its error, and `partly_refused` with the step `use`), `then` names the command that sets it (`subscriptions use --id … --org …`).
     `use` of a record from before whose account nobody names is `invalid_argument` `address_unknown` (a login stores it), and a transfer's item of such a record fails with `address_unknown`.
     A required organization whose current member key the caller does not hold is `hub_refused` `address_key_missing` with its `org_id`, and the hub's refusal of a write without an address is `hub_refused` `address_required`; each has its own next step.
     `claude login` in the mode `manual` and `credentials set-subscription` with a token that names no address need `--email` the same way.
@@ -941,7 +948,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Names of the organization (`agent_platform/orgname.py`, twin of `web/src/core/org/orgname.ts`): `create` names the default workgroup like the organization, the private organization of `register` and its default workgroup are "Privat <display name>";
     `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays);
     `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization;
-    for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it)
+    for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view is answered whole all the same, and a write that failed stands in `refused` with the step `org_names`)
 - Command: `org unique-name --org [--set NAME | --clear]` (ADR-2813)
   - Effect: the organization's unique name in its links (`agent_platform.orguniquename`): without an option its entry of `GET /v1/me` as `unique_name`, `former_names` and `address`; `--set` and `--clear` (admins) send `PUT /v1/orgs/{org}/unique-name` and answer the state after it.
     The hub decides the form and who may hold a name: `params_invalid` at `/unique_name` is `invalid_argument` `unique_name_invalid`, `409 conflict` is `hub_refused` with `reason` `name_taken` or `names_limit`, `403` is `not_admin`; a hub from before the names is `hub_outdated` with nothing sent.
@@ -1295,7 +1302,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the read is `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (`#` as `%23`, 1 to 50 times, `org:member`), whose items name each pull request in lower case in the order asked;
     every opened link then carries its pull request's `auto_fix` (`setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` and `auto_fix_step`, null for one the hub's central state does not hold, for a locked link and while the feature is off;
     `show` carries the same three fields for the pull request itself;
-    an `auto_fix` of another form is null and counted as `auto_fix_unverified`, an answer that names other pull requests is `response_invalid`, and a read that fails is `auto_fix_error` with its code and never fails the command;
+    an `auto_fix` of another form is null and counted as `auto_fix_unverified`, an answer that names other pull requests is `response_invalid`, and a read that fails is `auto_fix_error` with its code and stands in `not_read`, which leaves `ok: true`;
     `auto_fix_step` is the step that unblocks a blocked state, `{reason, text, url}`: the reason of the hub's `step {reason, url}` (else of the state), the tool's fixed text of that reason and the hub's link in the clear as it is (for a fork the GitHub App's install link);
     no read names anything to the hub for the hub to read GitHub, because the hub reads GitHub itself;
     `auto-fix` names the pull request in each organization of its links (`pulls`, each `{org_id, pull, auto_fix, auto_fix_line, auto_fix_step}`, with the found `links`): without a setting by the read, with `on` or `off` by `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}`;
@@ -1384,7 +1391,7 @@ the user may send and the `CK` check; after it, catch-up wrapping of every org; 
 `claude watch` run both.
 A scope whose rotation is still owed is never sealed under (`rotation_pending`).
 The result
-names what was done under `upkeep` (only when something was done or failed).
+names what was done under `upkeep` (only when something was done or failed), and a step that failed also stands in `refused` (`partly_refused`).
 In the `CK` check an org whose log does
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a
 loss a rotation handled is kept in `state.json` (`handled_losses`) and not rotated for again, like the browser's
@@ -1394,7 +1401,7 @@ or an active agent of the user wrapped to the tool's agent, never under one only
 of the user's orgs does not verify, an epoch above that bound makes the rotation wait (`reason: cred_epoch_unjudged`).
 A
 retry of `pair --wait` that finds the pairing gone after a claim was sent is `pairing_failed` with
-`reason: claim_lost` (the user disconnects that agent in the settings).
+`reason: claim_lost` (another agent of the account revokes that one with `agents revoke --id`, or the user disconnects it in the settings).
 
 Notification (hub, `agents/notify.py`): every account-changing action of an agent – passkey removed, recovery code
 replaced, identity-bundle slot replaced, agent revoked, role or access changed or member removed, credential
@@ -1531,7 +1538,7 @@ so a client part that holds it is `not_evaluable` (03-api.md §4.6).
 
 Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_timeout`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
-`setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
+`setup_token_failed`, `no_org`, `no_device`, `not_admin`, `partly_refused`, `not_done`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,
 `device_request_failed`, `hub_too_old`, `pairing_pending`, `no_pending_pairing`, `pairing_busy`, `already_paired` (ADR-082 §9.14), `last_admin`, `not_found`, `credentials_blocked`,
 `rotation_pending`, `community_key_missing`, `not_own_account` (KOR-62), `mac_unsupported`, `release_unavailable`,
 `admin_cancelled`, `install_failed`, `device_installed`, `not_installed` (KOR-59), `github_login_missing` (KOR-65),

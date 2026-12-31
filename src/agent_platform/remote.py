@@ -33,8 +33,8 @@ before the confirmation or the claim (`pairing_timeout`: the hub answers `pairin
 for a retry.
 Before it claims, the tool marks the pending pairing (`claim_sent`): when a retry then finds the pairing gone
 (`pairing_unknown`), the claim may have succeeded at the hub with its answer lost, so the hub may list an active agent
-without local state. That is `pairing_failed` with `reason: claim_lost`, whose next step asks the user to disconnect
-that agent in the settings (`errors.NEXT_FOR_REASON`), not a timeout.
+without local state. That is `pairing_failed` with `reason: claim_lost`, whose next step lets another
+agent of the account revoke that one (`agents revoke --id`, `errors.NEXT_FOR_REASON`), not a timeout.
 Outputs never contain the handover, the secret `r`, the claim or a private key; the texts of `next` are fixed here.
 """
 

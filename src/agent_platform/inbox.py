@@ -57,7 +57,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import weblinks
+from agent_platform import refusals, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.agentnames import AUTOMATIC_EMPTY, actor_text, labeled, task_names
 from agent_platform.commands import Context, Tree
@@ -548,7 +548,8 @@ def _main_text(account: Account, org: str, wg: object, agent: dict[str, Any]) ->
     task = str(agent["task_id"])
     try:
         return labeled(task_names(account, org, wg, task).get(task, AUTOMATIC_EMPTY), agent["main_handle"])
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("main_agent", error, task_id=task)
         return None
 
 

@@ -32,7 +32,7 @@ from __future__ import annotations
 from typing import Any, TypeGuard
 from urllib.parse import urlencode
 
-from agent_platform import weblinks, work
+from agent_platform import refusals, weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid
@@ -146,7 +146,10 @@ def mention(
     try:
         answer = account.call("POST", f"/v1/tasks/{segment(task)}/mentions", {"event_id": sent, "user_ids": named})
     except PlatformError as error:
-        raise _refused(error, "/event_id", "mention_event") from None
+        refusal = _refused(error, "/event_id", "mention_event")
+        if text is not None:  # the text stands: `--event` mentions the people in it without sending it again
+            refusal.fields["event_id"] = sent
+        raise refusal from None
     mentioned, skipped = answer.get("mentioned"), answer.get("skipped")
     if (
         not isinstance(mentioned, list)
@@ -155,6 +158,9 @@ def mention(
         or sorted([*mentioned, *skipped]) != sorted(named)
     ):
         raise unverified("response_invalid")
+    for person in skipped:  # somebody without access to the task's workgroup is not told
+        name = refusals.refuse if mentioned or text is not None else refusals.not_done
+        name("mention", invalid("mention_not_reader"), task_id=task, user_id=person)
     return {"task_id": task, **link, "event_id": sent, "mentioned": mentioned, "skipped": skipped}
 
 

@@ -118,7 +118,17 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, autofix, customfields, ordertodos, removed, stalled, tickets, urgencyhold
+from agent_platform import (
+    attachments,
+    autofix,
+    customfields,
+    ordertodos,
+    refusals,
+    removed,
+    stalled,
+    tickets,
+    urgencyhold,
+)
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -272,7 +282,8 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
     """Rule E-05 (ADR-079 section 4): an admin's task in a workgroup without an assigned device first assigns the first
     certified platform candidate, as the web client does before sending (`ensureDevice`); the device, or None when one
     is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked).
-    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again."""
+    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again. Why none can be assigned
+    stands in `not_read` of the answer: no write was refused, and the task waits for a device by design."""
     state = account.org_log(org).state
     if not state.is_admin(account.user_id):
         return None
@@ -283,11 +294,11 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
         return str(device_assign(account, wg)["device_id"])
     except PlatformError as error:
         # nothing to assign: no candidate, no platform access, or no platform log yet (the hub has none: `not_found`)
-        if error.code == "no_device" or error.fields.get("reason") == "platform_access_denied":
-            return None
-        if error.fields.get("hub_error") == "not_found":
-            return None
-        raise
+        denied = error.code == "no_device" or error.fields.get("reason") == "platform_access_denied"
+        if not denied and error.fields.get("hub_error") != "not_found":
+            raise
+        refusals.not_read("assigned_device", error, wg_id=wg)
+        return None
 
 
 def task_create(
@@ -580,13 +591,14 @@ MODE_REFUSED = "mode_needs_instruction"
 def _posted(account: Account, body: dict[str, object], chosen: dict[str, object], optional: str | None) -> Any:
     """`POST /v1/tasks` with `body`; on the hub's `mode_needs_instruction` once more without `optional`, a mode only
     a default named (`task_create`): the same request, nothing sealed or uploaded again. `chosen` follows the modes
-    sent, for the answer."""
+    sent, for the answer; the mode left out is named in `refused`, the task then exists without it."""
     try:
         return account.call("POST", "/v1/tasks", body)
     except PlatformError as error:
         named = cast(list[str], chosen.get("modes") or [])
         if optional is None or optional not in named or error.fields.get("hub_error") != MODE_REFUSED:
             raise
+        refusals.refuse("mode", error, mode=optional)
     rest = [name for name in named if name != optional]
     for holder in (body, chosen):
         if rest:

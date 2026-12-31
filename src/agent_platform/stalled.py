@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull
@@ -182,7 +183,8 @@ def _person_open(account: Account, org: str, wg: str, operations: Iterable[dict[
             continue
         try:
             state = task_answer(account, requested)["task"].get("state")
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("requested_task", error, task_id=requested)
             continue  # a task the reader cannot read holds nothing
         if state != "closed":
             return True
@@ -234,7 +236,8 @@ class Checker:
             return None
         try:
             found = check(self.account, org, wg, row)
-        except PlatformError:
+        except PlatformError as error:
+            refusals.not_read("stalled", error, task_id=task)
             # a read the hub refused or answered badly (404, 429, 5xx, `response_invalid`) leaves this task unchecked;
             # the list itself stays whole
             self.seen[task] = None

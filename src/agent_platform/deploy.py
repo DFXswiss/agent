@@ -21,7 +21,8 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   entries opened with its reader key and checked by `agent_runner.crypto.deploy.approval`, the copy of the hub's
   reference the approval page follows (the device's signature over the proposal, the gate's parser, expiry,
   supersession by a newer proposal or a deployed status), with label, repository, commit, expiry, the compare link and
-  the signatures on the platform (distinct fingerprints that verify over the text).
+  the signatures on the platform (distinct fingerprints that verify over the text); and in `asked` the hub's list of
+  the requests that wait for the person (`GET /v1/orgs/{org}/deploy-attention`), each with its approval page.
 - `deploy sign <request ID> --key <file> [--wg]`: the same checks for that request and that the key has not signed it,
   then the full text, the compare link and a confirmation read from stdin (the text on stderr); then
   `ssh-keygen -Y sign -f <file> -n dfx-deploy-prd` on this computer, the signature verified again, sealed to the
@@ -51,6 +52,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -58,6 +60,7 @@ from urllib.parse import quote, urlencode
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_platform import refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -973,7 +976,62 @@ def deploy_pending(account: Account, wg: str | None = None, now: datetime | None
             _request_view(place, state) for state in approval.open_requests(box, moment) if not state.request.release
         )
     requests.sort(key=lambda item: (item["not_after"], item["request_id"]))
-    return {"requests": requests, "cut": cut, "targets_cut": targets_cut, "unreadable": unreadable}
+    listed = {(item["target"], item["request_id"]) for item in requests}
+    asked = [{**item, "listed": (item["target"], item["request_id"]) in listed} for item in _attention(account, wg)]
+    return {"requests": requests, "asked": asked, "cut": cut, "targets_cut": targets_cut, "unreadable": unreadable}
+
+
+def _attention(account: Account, wg: str | None) -> list[dict[str, Any]]:
+    """The hub's own list of the open requests that wait for the user, longest waiting first (`GET
+    /v1/orgs/{org}/deploy-attention`, the web client's list; `web/src/core/deploy/attention.ts` is its twin): of every
+    organization, or of the workgroup `wg` alone. An organization whose list cannot be read, or holds a row of another
+    form, is named in `not_read`; the rows before it are kept."""
+    orgs = [str(item["org_id"]) for item in account.me().get("orgs", [])] if wg is None else [_org_of(account, wg)]
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for org in orgs:
+        try:
+            for row in _attention_rows(account, org):
+                if wg in (None, row["wg"]):
+                    found.setdefault((row["target"], row["request_id"]), row)
+        except PlatformError as error:
+            refusals.not_read("deploy_attention", error, org_id=org)
+    return list(found.values())
+
+
+def _attention_rows(account: Account, org: str) -> Iterator[dict[str, Any]]:
+    before: str | None = None
+    passed: set[str] = set()
+    while True:
+        query = urlencode({"limit": PAGE, **({} if before is None else {"before": before})})
+        page = account.call("GET", f"/v1/orgs/{segment(org)}/deploy-attention?{query}")
+        items, following = page.get("items"), page.get("next_before")
+        if not isinstance(items, list) or not (following is None or isinstance(following, str)):
+            raise unverified("response_invalid")
+        for item in items:
+            yield _attention_row(account, item)
+        if following is None:
+            return
+        if following in passed:  # a hub that never ends its list
+            raise unverified("response_invalid")
+        passed.add(following)
+        before = following
+
+
+def _attention_row(account: Account, item: object) -> dict[str, Any]:
+    if not isinstance(item, dict):
+        raise unverified("response_invalid")
+    target, request, wg = item.get("target"), item.get("request"), item.get("wg")
+    known = is_uuid7(target) and is_uuid7(wg) and isinstance(request, str) and REQUEST_ID_RE.fullmatch(request)
+    if not known or item.get("link") != f"/deploy/{target}/{request}":
+        raise unverified("response_invalid")
+    return {
+        "wg": wg,
+        "target": target,
+        "request_id": request,
+        "since": item.get("since"),
+        "not_after": item.get("not_after"),
+        "url": f"{account.origin}{item['link']}",
+    }
 
 
 def _refused(error: approval.Refused) -> PlatformError:

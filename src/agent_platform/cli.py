@@ -40,6 +40,7 @@ from agent_platform import (
     orgname,
     orgs,
     ownlogins,
+    refusals,
     registry,
     relay,
     remote,
@@ -163,7 +164,8 @@ def _with_display_name(result: dict[str, Any], context: Context) -> dict[str, An
     account = Account.open(context.home)
     try:
         result["display_name"] = account.display_name()
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("display_name", error)  # the pairing itself is complete
         result["display_name"] = None
     finally:
         account.close()
@@ -450,16 +452,19 @@ def cmd_org_create(account: Account, args: argparse.Namespace, context: Context)
 
 
 def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    # opening an org writes the user's own name into it if it has none there (ADR-073); the view never fails on it
+    # opening an org writes the user's own name into it if it has none there (ADR-073); a refused write leaves the view
+    # whole and is named in `refused`
     try:
         own_name = names.ensure_own_name(account, args.org)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("own_name", error, org_id=args.org)
         own_name = "failed"
     # an admin's opening names a default workgroup still called "Default" like the org, and a private org still called
     # "Private" (or after a new own name) "Privat <own name>", once (orgname.py)
     try:
         org_names = orgname.ensure_names(account, args.org)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.refuse("org_names", error, org_id=args.org)
         org_names = "failed"
     shown = orgs.org_show(account, args.org)
     unique = orgs.name_fields(orgs.own_entry(account, args.org) or {})  # the name of its links (ADR-2813)
@@ -645,6 +650,7 @@ def _created_before(account: Account, args: argparse.Namespace, error: PlatformE
     answer was lost) the task that exists (`tasks.existing_task`); every other failure stands."""
     if args.id is None or error.fields.get("hub_error") != "id_conflict":
         raise error
+    refusals.settled(error)  # the task exists: the act was done by the earlier attempt
     return tasks.existing_task(account, args.wg, args.id)
 
 
@@ -1633,13 +1639,13 @@ def execute(argv: Sequence[str], environ: Mapping[str, str], stdin: TextIO) -> d
     handler = getattr(args, "handler", None)
     if handler is None:
         return {"ok": True, "help": parser.format_help()}
-    with relay.session_mode(environ):
+    with relay.session_mode(environ), refusals.running() as ledger:
         result = handler(args, Context(environ, stdin))
     if isinstance(result.get("agent_id"), str):
         result = {**result, **keys_of(environ, result["agent_id"])}
     if args.trim is not None:
         result = trimmed(result, args.limit, args.fields, args.trim)
-    return {"ok": True, **result}
+    return ledger.close(result)  # `ok: false` when a part of the effect was refused, whatever `--limit` cut
 
 
 def run(

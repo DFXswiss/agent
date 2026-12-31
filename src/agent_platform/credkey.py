@@ -75,7 +75,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from agent_platform import identities, mailboxes, sublist, subscriptions, vault
+from agent_platform import identities, mailboxes, refusals, sublist, subscriptions, vault
 from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -349,6 +349,8 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     if view.unavailable:
         if force:
             raise view.unavailable[0][1]
+        for org, refusal in view.unavailable:  # whether a rotation is owed is not known: the check did not happen
+            refusals.refuse("credentials", refusal, org_id=org)
         orgs = sorted(org for org, _ in view.unavailable)
         return {"status": "not_owed", "reason": "org_log_unavailable", "orgs": orgs, "lost_devices": []}
     now = datetime.now(UTC)
@@ -376,6 +378,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     if split.unjudged:  # it waits for every log of the user's orgs: an unjudged epoch may open once they are at hand
         if force:
             raise unverified("cred_epoch_unjudged")
+        refusals.refuse("credentials", unverified("cred_epoch_unjudged"))
         return {"status": "not_owed", "reason": "cred_epoch_unjudged", "lost_devices": _devices(groups)}
     opened, dropped, blocked = _open_records(account, view, keys, lost_holders, split)
     if blocked:
@@ -488,6 +491,7 @@ def _post(account: Account, rotation: dict[str, Any]) -> None:
     except PlatformError as error:
         if not sublist.unknown_field(error):
             raise
+        refusals.settled(error)  # an older hub takes the same rotation without the field
         account.call("POST", ROTATE, {name: value for name, value in rotation.items() if name != "replaced"})
 
 
@@ -497,6 +501,7 @@ def _delete(account: Account, kind: str) -> None:
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
+        refusals.settled(error)  # the record to drop is gone already
 
 
 def rotate_credentials(account: Account, *, force: bool = False, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
@@ -524,12 +529,14 @@ def _resign(account: Account, resigner: Resigner) -> dict[str, Any]:
 
 def _further(account: Account, resigner: Resigner) -> dict[str, Any]:
     """The further records of the user after a rotation (`FURTHER`): `<name>_resealed` with the count when some were
-    re-sealed, `<name>_rewrap_error` with the hub's code when one step failed (the next run repeats it)."""
+    re-sealed, `<name>_rewrap_error` with the hub's code when one step failed (the next run repeats it; the command
+    names it in `refused` as `<name>_rewrap`)."""
     result: dict[str, Any] = {}
     for name, follow in FURTHER:
         try:
             resealed = follow(account, resigner)
         except PlatformError as error:
+            refusals.refuse(f"{name}_rewrap", error)
             result[f"{name}_rewrap_error"] = error.fields.get("hub_error", error.code)
             continue
         if resealed:
@@ -572,12 +579,17 @@ def _reseal_vault(account: Account) -> dict[str, Any]:
     try:
         return {"vault_resealed": vault.reseal_personal(account, Resigner(account))}
     except PlatformError as error:
+        refusals.refuse("vault_rewrap", error)
         return {"vault_rewrap_error": error.fields.get("hub_error", error.code)}
 
 
 def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
-    """The check the browser's re-wrap job runs after a membership change (module docstring)."""
-    return rotate_credentials(account, former=former)
+    """The check the browser's re-wrap job runs after a membership change (module docstring); a rotation a record blocks
+    did not happen, so the command it follows names it in `refused`."""
+    result = rotate_credentials(account, former=former)
+    if result["status"] == "blocked":
+        refusals.refuse("credentials", PlatformError("credentials_blocked", kinds=result["kinds"]))
+    return result
 
 
 def _rotate(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

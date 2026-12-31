@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, ordertodos, whiteboards
+from agent_platform import customfields, labels, ordertodos, refusals, whiteboards
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, seal, uuid_argument
@@ -449,7 +449,8 @@ def custom_view(account: Account, org: str, wg: str, task: str, topic: str | Non
         tasks, complete = customfields.topic_scan(account, org, str(topic))
         try:
             doubled = customfields.taken(tasks, own, (task, stored.values)) if complete else None
-        except PlatformError:  # `unique_unchecked`, the only refusal of `taken`
+        except PlatformError as error:  # `unique_unchecked`, the only refusal of `taken`
+            refusals.not_read("not_unique", error, task_id=task)
             doubled = None
     return {
         "fields": customfields.view(defined, topic, stored, doubled),

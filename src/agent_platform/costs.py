@@ -39,6 +39,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.account import Account, Names, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
@@ -169,7 +170,11 @@ class _People:
         if self.found is None:
             try:
                 self.found = self.account.names(self.org)
-            except (PlatformError, KeyError, TypeError):
+            except PlatformError as error:
+                refusals.not_read("names", error, org_id=self.org)
+                self.found = Names()
+            except (KeyError, TypeError):
+                refusals.not_read("names", unverified("response_invalid"), org_id=self.org)
                 self.found = Names()
         return self.found
 

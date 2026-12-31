@@ -76,7 +76,7 @@ from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
-from agent_platform import weblinks
+from agent_platform import refusals, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -329,10 +329,11 @@ def _company_author(account: Account, meta: Meta, revoked: Callable[[], frozense
     user, `revoked_agents` over the user's logs): no device uses it any more (the runner's reader rule), and nobody but
     a device can open it to re-sign it, so the next step is to connect it again into the same record - a GitHub App
     with its App ID and key file (ADR-681), any other company record (only the operator's account can still be one)
-    through the device; nothing for any other record or when the record cannot be read."""
+    through the device; nothing for any other record or when the record cannot be read (named in `not_read`)."""
     try:
         answer = fetch_identity(account, meta.id)
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("company_author", error, identity_id=meta.id)
         return {}
     record = answer.get("record") if answer is not None else None
     header = record.get("header") if isinstance(record, dict) else None
@@ -403,10 +404,12 @@ def github_accounts(account: Account) -> dict[str, Any]:
 
 
 def names(account: Account) -> dict[str, dict[str, Any]]:
-    """The name of every identity the user can see (module docstring); empty when the list cannot be read."""
+    """The name of every identity the user can see (module docstring); empty when the list cannot be read
+    (named in `not_read`)."""
     try:
         listed = github_accounts(account)["identities"]
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("github_accounts", error)
         return {}
     found: dict[str, dict[str, Any]] = {}
     for entry in listed:
@@ -459,7 +462,8 @@ def _revocable(account: Account, identity: str) -> bool:
 
 
 def remove(account: Account, identity: str) -> dict[str, Any]:
-    """`github remove` (module docstring): for an own record whether the token is revoked at GitHub."""
+    """`github remove` (module docstring): for an own record whether the token is revoked at GitHub. Nothing was removed
+    when the hub holds no such record (`not_found`)."""
     uuid_argument(identity)
     identities, _defaults = list_identities(account)
     meta = next((item for item in identities if item.id == identity), None)
@@ -469,6 +473,7 @@ def remove(account: Account, identity: str) -> dict[str, Any]:
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
+        raise PlatformError("not_found", reason="github_identity", identity_id=identity) from None
     result: dict[str, Any] = {"status": "removed", "identity_id": identity}
     if meta is not None:
         result |= {"owner_kind": meta.owner_kind, "primary": meta.primary}
@@ -583,6 +588,7 @@ def _store_once(
         answer = account.call("PUT", f"/v1/github-identities/{segment(record_id)}", put)
     except PlatformError as error:
         if error.fields.get("hub_error") in CONCURRENT:
+            refusals.settled(error)  # `store_company` stores it again, maybe under a new ID, or fails as a whole
             raise _Conflict(expected, _expected(error)) from None
         if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == ROTATE_FIRST:
             # the organization's KAS login has an author that left: a new epoch would leave it unreadable (ADR-418 as
@@ -653,6 +659,8 @@ def _reseal(
         account.call("PUT", f"/v1/github-identities/{segment(meta.id)}", put)
     except PlatformError as error:
         if error.fields.get("hub_error") in CONCURRENT and not (strict and resigning):
+            # another writer stored a newer version meanwhile: it stays under its epoch until the next run
+            refusals.refuse("reseal", error, identity_id=meta.id)
             return False
         raise
     return True

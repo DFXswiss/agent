@@ -91,8 +91,8 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities, orgkas
-from agent_platform.account import Account
+from agent_platform import githubapp, identities, orgkas, refusals
+from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
     CHOOSE_USE,
@@ -278,11 +278,13 @@ def credentials_list(account: Account) -> dict[str, Any]:
 
 
 def credentials_delete(account: Account, kind: str) -> dict[str, Any]:
+    """`credentials delete`; nothing was deleted when the hub holds no such record (`not_found`)."""
     try:
         account.call("DELETE", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
         if error.fields.get("hub_error") != "not_found":
             raise
+        raise PlatformError("not_found", reason="credential", kind=kind) from None
     return {"kind": kind, "deleted": True}
 
 
@@ -744,11 +746,13 @@ def _use_leaves_own(account: Account, kind: str) -> bool:
     """The user's primary record of `kind` does not serve the own sessions (`credentials.serves_own`). A device keeps
     the use at a login, and every runner gives the own sessions no login that leaves them out, so a login would look
     right and serve nobody. False as well when the record is gone or does not open here: the login is stored whatever
-    this read says."""
+    this read says, and the answer names the read that failed (`not_read`)."""
     try:
         record = fetch_record(account, kind)
         body = {} if record is None else opened_body(account, kind, record)[2]
-    except (PlatformError, Unverifiable):
+    except (PlatformError, Unverifiable) as error:
+        failed = error if isinstance(error, PlatformError) else unverified(error.code)
+        refusals.not_read("own_sessions", failed, kind=kind)
         return False
     left = not serves_own(kind, account.user_id, body)
     body.clear()
