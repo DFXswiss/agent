@@ -393,7 +393,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart, only while `pulls_one_page` is off: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-    - where the points begin to count another number of repositories (`coverage` of the hub's answer), the slot says "{n} repositories from here" in the tooltip and the data table, and one sentence beside the chart names the newest such slot; no earlier point is changed (`OpenPullHistory.tsx`)
+    - every point counts the repositories that count now (ADR-1516 section 17), as on the overview below (`OpenPullHistory.tsx`)
   - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
     - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold and leads to its list as well, which says what is missing there
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
@@ -402,7 +402,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" also offers the pull requests without a responsible person (`?person=none`) and those of a workgroup the user does not read (`?person=hidden`), on this page and on the lists of the counted repositories
     - total: one figure of the set filter directly below the filters, whose label names the person and the age
     - main chart: one bar per responsible person with the number at the bar, the largest first (`people` of `open-counts`, `PersonBars.tsx`); the bars add up to the total, and a bar is the link to the list of exactly its pull requests, with the filter set to its person
-    - the course over time stands on no part of this page until its past counts what the filter says
+    - the course over time stands below the bars and lower than they are (ADR-1516 section 17, `OpenPullHistory.tsx`): every point counts what the total counts, for the set person and age, and the last point is the total; its period (24 hours, 7 or 30 days, `?history=`) is its own choice
+    - with a person chosen one sentence beside it says that each pull request counts for the person responsible for it today, also in the past; while the hub counts the past anew the page says so and draws no line
     - workgroup: the tabs stand at the linked ones, which alone depend on a workgroup; a person counts over every workgroup the user reads
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518)
@@ -8007,7 +8008,7 @@ A **list page** is a sub-page whose single purpose is one list.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions and the chart of the section "GitHub quota" below them on the start page whatever that feature (ADR-1189 §11).
-    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
+    It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview, and on the one page below its bars (ADR-796 §10, ADR-1516 §8 and §17).
     It holds as well, by the owner's order of 2026-12-26, for the charts "Capacity over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
   - Criterion: Time for people never shows milliseconds.

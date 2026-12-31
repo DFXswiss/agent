@@ -157,8 +157,8 @@ This section is the owner's decision of 2026-12-19; the semantics were decided b
 ### 8. The open pull requests over time
 
 The owner's order of 2026-12-19 adds a line chart at the very top of the Pull Requests page: how many pull requests were open at each time.
-Superseded 2026-12-31 by section 17 for the one page `/o/:org/pulls`: its chart is counted from the times of the pull requests, not from snapshots.
-What follows here holds for the pages with `pulls_one_page` off and for a client that asks without `form=3`.
+Superseded 2026-12-31 by section 17: the chart is counted from the times of the pull requests, not from snapshots.
+What follows here about the figures holds only for a client that asks without `form=3`; with `pulls_one_page` off the chart keeps its place at the top of the page.
 
 - The figure is an absolute stock: the count of section 3 at that time, never creations, merges, throughput or net changes.
 - The hub holds no reliable history of that stock: it reads a repository only from its listing on, so a pull request closed before that is unknown, and `hub.core_pull` keeps only the newest `closed_at`, so the closed spans of a reopened pull request are lost.
@@ -608,6 +608,7 @@ The page:
 
 - The chart stands below the bars, 140 px high, as wide as its card and drawn by the shared chart ([ADR-3670](3670-every-chart-spans-its-card.md), [ADR-3757](3757-every-chart-fills-the-full-width.md)); below 861 px it has the shared 128 px.
 - It has the choice of its period (24 hours, 7 or 30 days) and no other filter of its own.
+- With `pulls_one_page` off the same chart stands at the top of the former landing page (section 8), without an age.
 - The notes on gaps, on since when the hub counts and on how many repositories count from a day on are gone, because none of it exists any more.
 - With `form=2` or without `form` the read answers as before, for a page that was open during the deployment; the job `pulls.open_history` and its tables stay (E-66).
 
