@@ -263,12 +263,14 @@ class _Meaning:
     def __init__(self, task: Task) -> None:
         self.numbers: dict[int, list[Key]] = {}
         self.heads: dict[str, list[Key]] = {}
-        for item in (*task.pulls, *task.outside):
-            self.numbers.setdefault(item.number, []).append((item.number, item.created))
+        keys: list[Key] = [(pull.number, pull.created) for pull in task.pulls]
+        keys += [(older.number, older.created) for older in task.outside]
+        for key in keys:
+            self.numbers.setdefault(key[0], []).append(key)
         for pull in task.pulls:
             for sha in {sha for _, sha in _heads(pull)}:
                 self.heads.setdefault(sha, []).append((pull.number, pull.created))
-        known = sorted((key for keys in self.numbers.values() for key in keys), key=lambda key: key[1])
+        known = sorted(keys, key=lambda key: key[1])
         self.created = [created for _, created in known]
         self.highest = list(accumulate(known, max))
         """Per creation the pull request with the highest number until then."""
