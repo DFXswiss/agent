@@ -89,6 +89,7 @@ export const AUTO_MERGE_NEXT = [
   'not_mergeable',
   'changes_requested',
   'pr_text',
+  'merge_method',
   'heavy_rows',
   'summary_missing',
   'ready_writer_unavailable',

@@ -297,10 +297,10 @@ def test_the_end_of_a_turn_notes_the_task_for_the_coordinators_step(
     monkeypatch.setattr(noted, "wake", lambda name, **_: woken.append(name))
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     desk.walk(session, "prompt_delivering", "working")
-    assert (noted.NOTED.take(), woken) == ((set(), set()), [])
+    assert (noted.NOTED.take(), woken) == (([], []), [])
     for state in ("idle", "suspended", "failed"):
         desk.transition(session, state, "agent_exited" if state == "failed" else None)
-        assert noted.NOTED.take() == (set(), {UUID(task)})
+        assert noted.NOTED.take() == ([], [UUID(task)])
     assert woken == [noted.JOB] * 3
 
 

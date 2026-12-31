@@ -2131,7 +2131,12 @@ device did not give the session its work VM; `workvm_unavailable` does not count
 VMs are not switched on, not ready or their volume is away, and to a resume whose start failed while that volume was
 away or its instance could not be confirmed gone, which keeps the VM stopped with its disk, and to a new VM whose start
 failed because the network boundary did not hold; the runner's own alert
-`agent-runner-vm-start-failed` fires on the starts that failed), and sessions that ended `failed` with `model_access_unavailable`
+`agent-runner-vm-start-failed` fires on the starts that failed), sessions whose work VM or test VM the hub placed on
+the device, where it started, and whose source gave it up (`hub.work_placement` `cancelled` with the reason `stopped`
+after `started_at`) while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM
+ran and never answered its session; it counts for the device the VM was placed on, since the rows cannot tell a device
+that does not answer from a stream the hub admitted too late, and when every device counts that way none is left out),
+and sessions that ended `failed` with `model_access_unavailable`
 or `combination_unavailable` before they ever worked whose newest access decision on that device named no access,
 held no eligible subscription and excluded one as `runner_refused` by a refusal of the device's runner that held then,
 for a reason of the device - `missing`, `unreadable` or `record_invalid` (a start without a model access
@@ -2142,8 +2147,8 @@ than three; when every such device has that many, all stay eligible.
 A placed test run and a placed work VM do not leave such a device out: it comes after every other one and takes the VM
 when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
-the count of the candidates is read from the session and operation rows (partial indexes, migration
-`20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
+the count of the candidates is read from the session, operation and placement rows (partial indexes, migrations
+`20261211210149_device_start_failures` and `20261231202800_placed_start_failures`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
@@ -5861,7 +5866,10 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     the binding is an organization admin's unverified choice (Review 1 of #2092, `agent_hub.webhooks.store.BOUND_LOCK`); it is checked only after the signature verified and the body was parsed, in the first statement of the store transaction together with the order's lock, and a refusal for it is counted in that transaction:
     a stored delivery makes 10 statements through either kind of hook, a refused one 8, a refusal `installation` of a named installation 9;
     stores the delivery completely and in the clear in one statement - GitHub's headers with the signature, the body byte for byte, its size and SHA-256, event, action, owner and repository (`hub.github_delivery_raw`, rule E-94) - counts it by its event and answers; audit: the generic row;
-    nothing that uses the delivery runs in the request: after the commit the job `webhooks.relay` hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
+    nothing that uses the delivery runs in the request: the store transaction announces the stored delivery, the announcement leaves with the commit over the hub's live bus (the channel `hub_deliveries` of `agent_hub.stream.bus`; no statement of the request in a hub process);
+    the listener of every hub process then wakes the job `webhooks.relay`, whose timed pass every second is only the safety net for a lost announcement (`agent_hub.webhooks.jobs`, ADR-4518 section 2);
+    a pass that handed on its most, 500 deliveries, begins the next pass itself at once, so more stored deliveries than that never wait for the timed pass;
+    the job hands each stored delivery on in the order of arrival, once (ADR-1937 section 4.5):
     a delivery of `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues` or `ping` gets its feed row,
     with the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and every active platform device the hint `github_events`;
     every other event is stored and handed to no reader;
@@ -6228,6 +6236,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `pending_total` and `pending` say the same way which covered repositories the hub has not read completely yet, so none of their pull requests is in this answer, in a list or in a point of the chart.
     `reason` is `not_read_yet`, `read_failing` (the newest try failed) or `budget_pause` (the hub waits for GitHub's rate limit).
   - The request works none of these four fields out: it reads the one row the job `pulls.covered_repos` stored in its newest pass (`hub.covered_cursor`, at most 60 seconds old; ADR-1191).
+    The reader of the covered repositories stores the same row at the end of every pass that changed such a state, so from the end of that pass on no answer names a repository pending that it counts; during the pass, at most 20 seconds, an answer may still name one the pass has just read completely.
+    A `repository` delivery of GitHub with the action `archived` or `unarchived` wakes the relay with its commit and changes the repository's state and that row in the relay's transaction of the delivery; at the end of that pass the hub settles the organization's figures once and sends the frame `pulls`, so the page reads all of it again at once (ADR-4518 section 2).
     Before the first pass of an organization the numbers are 0 and the lists empty.
     `unreadable` names the first 500 and `pending` the first 1,000 by name, the bounds of the contract, while the two numbers count all of them.
   - An open pull request the platform created counts in every repository ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md), contracts/changes/PULLS-CREATED-EVERYWHERE.md).
@@ -6320,6 +6330,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     The reader is `not_configured` and `read_error` null where another organization than the one this hub reads for named an installation of its own; `unreadable` does not name such a repository.
     Until GitHub answered for it, `read_at` is null, `title` says that it is not read yet, `author`, `base` and `head` are `unknown`, and `head_sha` is the registered head or 40 zeros.
     `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
+    The pull requests of a repository that is left out stay on the pages, so a caller that gets 500 repositories takes one the list lacks neither for one the hub does not keep nor for one without that pull request.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.
     Every member gets the two numbers, only an admin the names, an archived repository among them.
     A covered repository the hub has not read completely yet is in `pending` and not in `repos`, and its pull requests are in no page, since the ones stored so far would look like all of them.
@@ -6609,6 +6620,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
     a runner sends `record_version` of a `401`, `403` or `402` in `access_observation` (ADR-818 §6 amendment 2026-12-14) only with `model_fallback.api >= 5`;
+    `model_fallback.child_login:{backoff_s}` (contracts/changes/CHILD-LOGIN-RETRY.md): the hub's schedule of the continuations of a subagent's turn a refused login ended, one continuation per wait; without it the runner continues no such turn;
     `quota_poll_owners` = subscription owners whose quota this device polls (the eligible online device with the newest runner, among equals the one with the smallest ID; among the central executors that take the measurement only, for every owner one of them is eligible for, §4.16a, ADR-538 step P2).
     Among these candidates the one with the fewest of the owner's records it could not open in the last hour comes first (`quota.unopened`, ADR-1027).
     That item is taken from every device that is eligible for the owner, elected or not, because the first one of a round can move the duty; every other `quota` item only from the elected device.
