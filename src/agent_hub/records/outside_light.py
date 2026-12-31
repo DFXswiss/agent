@@ -24,7 +24,8 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
 3. Outside every transaction, the light workflows are dispatched on the head branch with the inputs `head` and `pr`
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
-   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`. When
+   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>`, which is audited once
+   and shown on the pull request's page (`outside_write.tell_refused`), or `failed`. When
    GitHub's answer stopped deciding on the repository after the claim, nothing is sent and the row waits again without
    an outcome (`live.SCOPE_UNKNOWN`, ADR-2842).
 
@@ -50,6 +51,7 @@ from agent_hub.jobs import Job
 from agent_hub.prflow import dispatch, live, store
 from agent_hub.pulls.unchanged import NO_CHANGE_YET
 from agent_hub.records import outside, outside_read, outside_ready, outside_write
+from agent_hub.records import store as records
 
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
@@ -218,6 +220,7 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
             outcome = _carried_out(row, writer)
             with transaction(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
                 connection.execute(OUTCOME, (None if outcome == WAIT else outcome, now, row[0], row[8]))
+                outside_write.tell_refused(connection, row[0], records.LIGHT_REFUSED, outcome, now)
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"
