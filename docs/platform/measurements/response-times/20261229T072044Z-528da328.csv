@@ -1,4 +1,0 @@
-528da328,2026-12-29T07:20:05.046Z,11.1,,GET /v1/device/workgroups/{wg}/audit
-528da328,2026-12-29T07:20:12.319Z,12.5,,GET /v1/device/workgroups/{wg}/metrics
-528da328,2026-12-29T07:19:59.810Z,8.3,,GET /v1/device/workgroups/{wg}/operations
-528da328,2026-12-29T07:20:18.977Z,12.9,,GET /v1/device/workgroups/{wg}/usage
