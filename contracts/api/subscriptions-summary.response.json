@@ -79,6 +79,9 @@
     "urgency_holds": {
       "$ref": "#/$defs/urgency_holds"
     },
+    "overview": {
+      "$ref": "#/$defs/overview"
+    },
     "history_page": {
       "description": "with a course, how much of it the answer holds. This hub sends the whole course in one answer (SUB-SUMMARY-ORDER): `next` null, `counted` equal to `total`, `restarted` false. An earlier hub sent it in pages (SUB-COURSE-PAGED, ADR-2469): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. `prepared` false while the hub still prepares the course of older measurements, so that a step may miss its value (SUB-COURSE-PREPARED; an older hub sends none, its course misses none). A client never shows a course with `next` set or `prepared` false as complete. Absent without a course and from an older hub, whose course is complete.",
       "type": "object",
@@ -168,6 +171,155 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "overview": {
+      "description": "SUB-OVERVIEW (ADR-4570): the figures a small view shows, kept by the hub before anybody asks and shown by a client as they are: over the subscriptions of `workspace` of every provider together, with the switch \"Fable\" off; `at` the time they were computed at. Absent without a kept row younger than five minutes, in a page of one list (`part`), in an answer with `order` and from an older hub; a client then shows none of them and computes none.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "releases": {
+          "description": "the next moments within seven days at which the mean of these subscriptions rises if nothing more is used: when, by how many percentage points and to which share, with one decimal; a rise that rounds to zero counts with the next one; null without a figure. They are the next ones as of `at`, so when the answer is read the first ones can be past",
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "gain_percent": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 100
+                  },
+                  "free_percent": {
+                    "$ref": "#/$defs/percent"
+                  }
+                },
+                "required": [
+                  "at",
+                  "gain_percent",
+                  "free_percent"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 5
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tenths": {
+          "description": "how many of these subscriptions stand in each tenth of the scale, from 0 to below 10 % on; 100 % in the last one, one without a figure in none",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 10,
+          "maxItems": 10
+        },
+        "urgency": {
+          "description": "`paused`: the urgencies of tasks the hub pauses now for the caller's organizations (ADR-1148); `lowest_free_percent`: the lowest of the shares that decide it, null without a fresh figure; `low_runs_again_at`: when all of these shares are at the threshold of `low` again if nothing more is used, null while none is below it and when one of them does not get there within seven days; as of `at`, so it can be past when the answer is read",
+          "type": "object",
+          "properties": {
+            "paused": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "normal",
+                  "high"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "lowest_free_percent": {
+              "$ref": "#/$defs/percent_or_null"
+            },
+            "low_runs_again_at": {
+              "$ref": "#/$defs/time_or_null"
+            }
+          },
+          "required": [
+            "paused",
+            "lowest_free_percent",
+            "low_runs_again_at"
+          ],
+          "additionalProperties": false
+        },
+        "tokens": {
+          "description": "the tokens of `day`, a day of `zone`, until `at` and the average per day of the seven days before it; `providers` the entry of all of them (`provider` null) and one per provider of which the caller has a listed subscription or use, 0 without use; `prepared` false while the hub still sums hours of these days",
+          "type": "object",
+          "properties": {
+            "zone": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$"
+            },
+            "day": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+            },
+            "prepared": {
+              "type": "boolean"
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/provider"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "today": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "average": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "provider",
+                  "today",
+                  "average"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 9
+            }
+          },
+          "required": [
+            "zone",
+            "day",
+            "prepared",
+            "providers"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "at",
+        "releases",
+        "tenths",
+        "urgency",
+        "tokens"
+      ],
+      "additionalProperties": false
+    },
     "urgency_holds": {
       "type": "object",
       "description": "ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md): the thresholds of the urgencies below which the hub holds a task's main session on its organization's subscriptions (`urgent` never), and per organization of the caller that holds at least one task now in the workgroups the caller reads (an organization without such a held task is left out; the most held first, then by organization ID) how many of those tasks it holds and the net free figure of the subscriptions the organization's sessions may use in each variant as the hub keeps it every 60 seconds - the figure the rule judges by, at most about a minute old (null: no figure, or the kept one is five minutes old or older); absent while the hub's feature urgency_quota_pause is off and from an older hub",

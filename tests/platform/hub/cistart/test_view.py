@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -21,3 +21,21 @@ def test_a_reason_the_contract_took_back_is_not_shown(stored: str | None, shown:
     start = (IDENT, IDENT, IDENT, "example-org/example-repo", 7, HEAD, ["unit"], IDENT, "open", None, NOW, None, None)
     facts = ("open", HEAD, False, True, False, stored)
     assert store.view((*start, *facts), NOW)["waiting"] == shown
+
+
+@pytest.mark.parametrize(
+    ("passed", "age"),
+    [
+        (timedelta(0), 0),
+        (timedelta(microseconds=1), 1),
+        (timedelta(milliseconds=5), 5),
+        (timedelta(milliseconds=5, microseconds=1), 6),
+        (timedelta(hours=1), 3_600_000),
+        (timedelta(microseconds=-1), None),
+        (timedelta(hours=-1), None),
+    ],
+)
+def test_the_age_of_a_start_is_never_said_too_low(passed: timedelta, age: int | None) -> None:
+    """A CI controller takes a start for one given after a closure by it, so a part of a millisecond counts as a whole
+    one, and where the hub's clock was set back behind the start there is none."""
+    assert store.age_ms(NOW, NOW + passed) == age

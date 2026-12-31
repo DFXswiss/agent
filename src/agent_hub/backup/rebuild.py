@@ -114,6 +114,7 @@ NOT_PROJECTED = frozenset(
         "session_figure_delta",
         "session_open_count",
         "session_open_delta",
+        "subscription_overview",
         "task_figure",
         *KEPT_COUNTS,
         *KEPT_COSTS,
@@ -142,6 +143,8 @@ fold of the job `analysis.session_figures`, migrations `20261226123000_session_f
 `20261227073010_session_figure_locked`).
 Neither is `task_figure` a projection to compare: the job `consumption.task_figures` computes the figures of the tasks
 again all the time, those of a running session with the hub clock (migration `20261229023000_task_figures`).
+Nor is `subscription_overview`: the job `subscriptions.overview` computes the figures of each person's subscriptions
+again all the time with the hub clock (migration `20261230190000_subscription_overview`).
 Nor are the states and figures of the linked pull requests `pr_link_state`, `pr_link_figure` and `pr_link_task_total`:
 the job `contexts.link_states` works them out again all the time, their ages with the hub clock (migration
 `20261229143000_pr_link_state`). The rebuilder of the organizations deletes and writes the rows of `hub.wg` again, so

@@ -60,8 +60,7 @@ read limits and GitHub edges.
    field `sessions` (`heartbeat.py:SECTIONS`, ADR-028): `[{session_id, state}]` of the sessions on the device that have
    not ended, oldest first. 03-api.md section 6.2 asks for it and the hub checks the field already, so the provider is
    the smaller change than declaring the field reserved.
-   The hub does not act on it (session states reach it through
-   the outbox transitions).
+   The states the hub shows reach it through the outbox transitions; only its watchdog reads the field since 2026-12-31 ([ADR-371](../adr/371-stuck-tasks-the-platform-repairs-itself.md)).
    The register entry of agent-core `spec-deviations.md` (§6.2, "open defect") is to be closed
    by KOR-12.
    The VM test that listed the heartbeat fields now checks its own two providers

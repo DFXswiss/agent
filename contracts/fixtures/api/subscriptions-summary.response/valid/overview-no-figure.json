@@ -1,0 +1,27 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": null,
+  "fable": null,
+  "overview": {
+    "at": "2026-11-21T11:59:20.123Z",
+    "releases": null,
+    "tenths": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "urgency": {
+      "paused": [],
+      "lowest_free_percent": null,
+      "low_runs_again_at": null
+    },
+    "tokens": {
+      "zone": "Europe/Zurich",
+      "day": "2026-11-21",
+      "prepared": false,
+      "providers": [
+        {
+          "provider": null,
+          "today": 0,
+          "average": 0
+        }
+      ]
+    }
+  }
+}

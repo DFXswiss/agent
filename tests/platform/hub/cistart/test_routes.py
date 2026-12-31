@@ -764,6 +764,6 @@ def test_the_starts_of_one_workgroup_keep_none_of_another_one_from_the_page(chec
     shared = cast(DeviceView, SimpleNamespace(assigned=lambda: wgs))
     hub = checkpoints.outbox.hub
     with hub.pool.connection() as connection:
-        page = store.open_starts(connection, shared, hub.clock())
+        page = store.open_starts(connection, shared, hub.clock)
     assert (len(page["reruns"]), page["cut"]) == (store.DEVICE_SHOWN, True)
     assert own["id"] in [item["id"] for item in page["reruns"]]

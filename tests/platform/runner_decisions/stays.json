@@ -216,6 +216,7 @@
     "agent_runner.selfcheck.check": {
       "HOUR_S": "MI-42",
       "OWN_SHARE": "MI-42",
+      "PLANNED_WAIT_S": "MI-42",
       "PROBE_S": "MI-42",
       "RESTART_AFTER_S": "MI-42",
       "SelfCheck._decide": "MI-42"

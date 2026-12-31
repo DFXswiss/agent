@@ -627,7 +627,8 @@ def test_the_work_vm_and_its_files(store_dsn: str, monkeypatch: pytest.MonkeyPat
         assert (stopped.code, stopped.message) == ("workvm_unavailable", executors.NO_VM)
         workvms.error = "workvm_volume_failed"  # the task volume did not open (ADR-776 section 4)
         closed = await _fails(env, op_env)
-        assert (closed.code, closed.message) == ("workvm_unavailable", VOLUME_FAILED)
+        assert (closed.code, closed.message) == ("workvm_unavailable", VOLUME_FAILED.format(where="the work VM"))
+        assert (closed.retryable, closed.cause) == (False, "volume_failed")
         monkeypatch.setattr(executors, "workvms_for", lambda _context: None)
         absent = await _fails(env, op_env)
         assert absent.code == "workvm_unavailable"

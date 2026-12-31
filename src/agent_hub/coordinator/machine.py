@@ -105,6 +105,7 @@ them and then giving the job `ask` ends nothing: every commit of the session sta
 of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
 says so. The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
 Once every light workflow has a run, the wait for the checks and its `CHECKS_WAIT` begin then, not with the step.
+The job for the rows of the heavy runs proves such runs, so its order ends the fork's wait too (`_order`).
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`); while the hub leads only the reviews of this pull request and the state
@@ -1250,7 +1251,8 @@ class State:
     took the job's place in that turn (`store.Working.mixed`)."""
     fork_wait: bool = False
     """`checks` waits for light checks the hub never starts (module docstring, "A branch in a fork"), whatever
-    `wait_reason` a later pass named; a run of them or a new head clears it."""
+    `wait_reason` a later pass named; a run of them clears it, also when a pass sees it only by the job for the rows of
+    the heavy runs, which comes after fully green light checks (`_order`), and so does a new head."""
     held_run: int | None = None
     """The review run whose first job waits for a review that runs already (`_first_review`), beside the reason
     `review_running`: the step may still be the one of Review 1, whose delivered job has the same reason (`_BY_STEP`).
@@ -1639,10 +1641,12 @@ def _hiding(facts: Facts, state: State, now: datetime) -> State:
     """The state whose job stale facts hide (`hidden`): the job waits with their read reason (`Facts.wait`), at most
     `CHECKS_WAIT` after the first pass that saw it hidden. Then it is withdrawn, and the head is in the step `checks` as
     if it had waited there all that time, whose end is the job `ask` (`_checking`), so facts nobody can read hold no
-    pull request without an end. Fresh facts end the wait, and the job is listed again (`_decide`)."""
+    pull request without an end, that of a fork included: the order of the job ended its `fork_wait` (`_order`).
+    While a turn of the session runs, `checks` waits for its end first (`_decide`). Fresh facts end the wait, and the
+    job is listed again."""
     since = state.hidden_since or now
     if now - since > CHECKS_WAIT:
-        return _step(_withdrawn(state), CHECKS, since)
+        return _waiting(_step(_withdrawn(state), CHECKS, since), facts.wait)
     state = _unconfirmed(facts, state, now)
     return _waiting(replace(state, hidden_since=since), facts.wait, since + CHECKS_WAIT)
 
@@ -2876,7 +2880,8 @@ def _ask(state: State, now: datetime, make_id: MakeId, reason: str, **params: An
 
 
 def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: int = 0, **params: Any) -> State:
-    """A new job of `kind` for the head; it replaces the state's previous one."""
+    """A new job of `kind` for the head; it replaces the state's previous one. The job for the rows of the heavy runs
+    comes only after every light check of the head passed, so none waits for its first run any more (`fork_wait`)."""
     order = Order(id=make_id(), kind=kind, head=cast(str, state.head), at=now, **params)
     # a job is the reason now: the wait reason of the step before is cleared
     return replace(
@@ -2887,6 +2892,7 @@ def _order(state: State, now: datetime, make_id: MakeId, kind: str, *, tries: in
         tries=tries,
         order=order,
         rows_got=_had_rows(state),
+        fork_wait=state.fork_wait and not rows_job(order),
         wait_reason=None,
         wait_code=None,
         wait_read=(),
