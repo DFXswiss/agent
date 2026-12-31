@@ -122,6 +122,8 @@ class FakePool:
         self.written_rows = written
         """The `rowcount` of the decision's write: 0 when the guarded write (`decide._WRITE_GUARDED`) stored nothing."""
         self.asked: list[tuple[str, Any]] = []
+        self.kept: tuple[Any, ...] = ("develop", None, None)
+        """The answer of `decide._KEPT_VIEW`: the base of the kept facts, the stored view and the time of its facts."""
 
     @contextmanager
     def connection(self) -> Iterator[Any]:
@@ -136,6 +138,8 @@ class FakePool:
                 pool.asked.append((sql, params))
                 if sql == decide._OPEN:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
+                if sql == decide._KEPT_VIEW:
+                    return SimpleNamespace(fetchone=lambda: pool.kept)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 return SimpleNamespace(rowcount=pool.ended if sql == decide._END else pool.written_rows)
@@ -551,7 +555,9 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert found.stored is False
     assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
     assert len(lost.asked[1][1]) == 17
-    assert (lost.asked[1][1][15].obj, lost.asked[1][1][16]) == (found.rules, rows[42][7])  # type: ignore[index]
+    assert found.rules is not None
+    shown = tree.view(found.rules, "develop")
+    assert (lost.asked[1][1][15].obj, lost.asked[1][1][16]) == (shown, rows[42][7])  # type: ignore[index]
     assert lost.asked[1][1][14] == HEAD  # the head the decision found ready
     assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
     assert lost.asked[1][1][13].obj == found.rules
@@ -668,7 +674,80 @@ def test_facts_too_old_to_decide_on_are_shown_and_decide_nothing(found: tuple[An
         assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "unknown"
     written = pool.written()[0]
     assert (written[4], written[5], written[6]) == (None, "unknown", ["facts"])
-    assert (written[13].obj, written[14]) == (decision.shown, found[7])
+    shown = tree.refreshed(tree.view(decision.shown, "develop"))
+    assert (written[13].obj, written[14]) == (shown, found[7])
+
+
+def test_the_view_of_the_page_is_made_with_the_decision_and_says_itself_what_is_read_again() -> None:
+    """KONZEPT E-101: the job stores the view in the form the page shows, so no request compares an age or picks between
+    two judgements. Facts that decide bring it as they are; the same facts grown too old bring it as read again, with
+    nothing of it held as met and with the view from before for a pull request that ends."""
+    fresh, facts = FakePool([], {}), stored(feature_facts(APP, change_class="tests", draft=True))
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+    fresh.rows = {42: row(facts)}
+    late = FakePool([], {42: aged(facts)})
+    for pool in (fresh, late):
+        with pool.connection() as connection:
+            decide.decided(connection, REPO_ID, 42, NOW, switches)
+    assert decide._KEPT_VIEW not in [sql for sql, _params in fresh.asked], "fresh facts need no second read"
+    assert [sql for sql, _params in late.asked] == [decide._ROW, decide._KEPT_VIEW, decide._WRITE]
+    now, before = fresh.written()[0][13].obj, late.written()[0][13].obj
+    assert (now["refreshing"], now["head"], now["base"], now["stage"]) == (False, HEAD, "develop", "feature")
+    assert (before["refreshing"], before["ended"]) == (True, now)
+    assert {outcome for _code, outcome, _word in before["rules"]}.isdisjoint({"pass", "not_applicable"})
+    outcomes = {code: outcome for code, outcome, _word in before["rules"]}
+    assert (outcomes["draft"], outcomes["pr_text"]) == ("fail", tree.HELD)
+    assert late.written()[0][14] == NOW - HOUR
+
+
+VIEW = tree.view(
+    {"head": HEAD, "stage": "feature", "authorization": None, "rules": [["pr_text", "pass", None]]}, "develop"
+)
+
+
+@pytest.mark.parametrize(
+    ("kept", "expected"),
+    [
+        (("develop", VIEW, NOW - HOUR), (tree.refreshed(VIEW), NOW - HOUR)),
+        (("develop", tree.refreshed(VIEW), NOW - HOUR), (tree.refreshed(VIEW), NOW - HOUR)),
+        ((None, VIEW, NOW - HOUR), (tree.refreshed(VIEW), NOW - HOUR)),
+        (("develop", {**VIEW, "head": OTHER}, NOW - HOUR), (None, None)),
+        (("develop", {**VIEW, "base": "staging"}, NOW - HOUR), (None, None)),
+        (("develop", {key: VIEW[key] for key in ("head", "stage", "rules")}, NOW - HOUR), (None, None)),
+        (("develop", VIEW, None), (None, None)),
+        ((None, None, None), (None, None)),
+    ],
+    ids=["the view before", "already read again", "no facts any more", "another head", "another base",
+         "a row of the hub before", "of the branches alone", "nothing"],
+)  # fmt: skip
+def test_without_readable_facts_the_view_before_of_the_same_head_and_base_stays_with_its_time(
+    kept: tuple[Any, ...], expected: tuple[Any, ...]
+) -> None:
+    decision = decide.decision_of(row(None), APP.name, "develop", NOW)
+    assert decide.view_of(decision, HEAD, "develop", None, kept) == expected
+
+
+def test_facts_built_for_another_base_are_not_shown() -> None:
+    """Their rules on the base would be about the wrong branch: after a move to another base the view starts anew."""
+    decision = decide.decision_of(aged(stored(feature_facts(APP))), APP.name, "develop", NOW)
+    assert decision.shown is not None
+    assert decide.view_of(decision, HEAD, "develop", NOW - HOUR, ("staging", None, None)) == (None, None)
+
+
+@pytest.mark.parametrize(("head", "outcome"), [("staging", "pass"), ("feature/x", "fail")])
+def test_a_new_head_without_facts_shows_what_its_branches_alone_answer(head: str, outcome: str) -> None:
+    """Red before: whether a head branch may be released into its base was unknown until the facts of the head came,
+    although the approval policy of the hub says it. The bases of the other pull requests stand in the trusted
+    configuration of the repository, which comes with the facts, so nothing is said of them."""
+    found = (*row(None)[:1], head, *row(None)[2:])
+    decision = decide.decision_of(found, APP.name, "main", NOW)
+    assert (decision.verdict, decision.blockers, decision.shown) == ("unknown", ("facts",), None)
+    shown, built_at = decide.view_of(decision, HEAD, "main", None, (None, None, None))
+    assert shown is not None
+    assert (shown["head"], shown["base"], shown["stage"], shown["refreshing"]) == (HEAD, "main", None, False)
+    assert {code: result for code, result, _word in shown["rules"]}["release_head"] == outcome
+    assert built_at is None
+    assert decide.decision_of(found, APP.name, "develop", NOW).branches is None
 
 
 @pytest.mark.parametrize(
@@ -682,8 +761,8 @@ def test_facts_too_old_to_decide_on_are_shown_and_decide_nothing(found: tuple[An
     ids=["no facts", "another head", "a failed build", "facts it cannot read"],
 )
 def test_without_readable_facts_of_the_head_a_decision_brings_nothing_to_show(found: tuple[Any, ...]) -> None:
-    """The time of a failed build stands in the row in place of that of its facts, so the write keeps what the decision
-    before stored for the same head (`decide.SHOWN_KEPT`)."""
+    """The time of a failed build stands in the row in place of that of its facts, so the view the decision before
+    stored for the same head stays (`decide.view_of`)."""
     decision = decide.decision_of(found, APP.name, "develop", NOW)
     assert (decision.verdict, decision.blockers, decision.shown) == ("unknown", ("facts",), None)
 

@@ -31,7 +31,7 @@ export interface Entry {
   readonly name: string | null;
   readonly found: { readonly code: string; readonly values: Readonly<Record<string, string>> };
   readonly readAt: string | null;
-  /** What it says is of facts the hub reads again now: it is never met then. */
+  /** What it says is of facts the hub reads again now, as the hub stored it: it is never met then. Never of a group. */
   readonly refreshing: boolean;
   readonly link: EntryLink | null;
   readonly children: readonly Entry[];
@@ -141,12 +141,6 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
   const outdatedSince = outdated ? (factsAt ?? null) : null;
   return { headSha, judged, read: factsAt !== null, outdatedSince, done: done as number, points };
 }
-
-/** Whether an entry runs only because the hub reads its facts again: nothing else of it is on its way. */
-export const isUpdating = (entry: Entry): boolean =>
-  entry.refreshing &&
-  entry.state === 'running' &&
-  entry.children.filter((child) => child.state === 'running').every(isUpdating);
 
 /** Whether the entry counts as fulfilled: met, or without a meaning for this pull request. */
 export const isDone = (entry: Pick<Entry, 'state'>): boolean => entry.state === 'met' || entry.state === 'not_needed';

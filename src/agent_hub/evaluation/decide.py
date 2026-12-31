@@ -41,10 +41,12 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
-   them, for the page alone, stand the outcomes of the rules on the newest kept facts of the head, also of facts too old
-   to decide on, with the time of these facts (`Decision.shown`, `shown_of`, `SHOWN_KEPT`); they change nothing of the
-   decision. A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as
-   `unknown` with `decision_contradictory` first (fail closed).
+   them, for the page alone, stands the view of the merge conditions (`view_of`, KONZEPT E-101): the outcomes on the
+   newest kept facts of the head in the form the page shows them, whether the hub reads these facts again, and their
+   time; it changes nothing of the decision. So no request works any of it out, and the view turns to "read again" with
+   the decision that finds the facts too old, at most one cycle after they are.
+   A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
+   with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
    stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
    one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
@@ -56,7 +58,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the reader waits for it. A write with the switch off (`_WRITE`) leaves `freeze_revision` and `repo_revision` of the
    row as they are, so they do not describe such a decision;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
-   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
+   no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`); their view
+   takes the form it had before the hub read its facts again, since nobody reads them any more.
 
 Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
 own pull request (ADR-1191). While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
@@ -71,7 +74,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import dropwhile
@@ -91,7 +94,7 @@ from agent_hub.features import (
     Switches,
 )
 from agent_hub.mergepolicy import contract, engine, tree
-from agent_hub.mergepolicy.assess import assess
+from agent_hub.mergepolicy.assess import assess, branch_rules
 from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
 
@@ -215,15 +218,16 @@ READY_KEPT = (
 )
 """The head the hub last found ready (`Decision.ready`) as the replacement of a decision keeps it: the new decision's
 own, else the stored one while the same head only waits for GitHub's state (`contract.OPEN_CODES`)."""
-_SHOWN_HEAD = "hub.core_pull_decision.shown_rules ->> 'head' = EXCLUDED.head_sha"
-SHOWN_KEPT = (
-    f"shown_rules = COALESCE(EXCLUDED.shown_rules, CASE WHEN {_SHOWN_HEAD}"
-    " THEN hub.core_pull_decision.shown_rules END), shown_facts_built_at = CASE WHEN EXCLUDED.shown_rules IS NOT NULL"
-    f" THEN EXCLUDED.shown_facts_built_at WHEN {_SHOWN_HEAD} THEN hub.core_pull_decision.shown_facts_built_at END"
+SHOWN_KEPT = "shown_rules = EXCLUDED.shown_rules, shown_facts_built_at = EXCLUDED.shown_facts_built_at"
+"""The view of the page (`view_of`) as the replacement of a decision stores it: always the new one, which already took
+over what the stored one of the same head still says."""
+_KEPT_VIEW = (
+    "SELECT f.base_ref, d.shown_rules, d.shown_facts_built_at FROM (SELECT %(repo)s::uuid AS repo_id,"
+    " %(number)s::integer AS number) k LEFT JOIN hub.core_pull_facts f ON f.repo_id = k.repo_id AND f.number = k.number"
+    " LEFT JOIN hub.core_pull_decision d ON d.repo_id = k.repo_id AND d.number = k.number"
 )
-"""The outcomes the page shows (`Decision.shown`, migration `20261230223000_pull_decision_shown`) as the replacement of
-a decision keeps them: the new decision's own, else the stored ones of the same head with the time of their facts, for
-example after a failed build; those of another head are cleared."""
+"""The base the kept facts were built for and the stored view with the time of its facts, by the pull request's key;
+read only for a head whose facts are not fresh (`view_of`)."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at, rules, ready_sha, shown_rules,"
@@ -306,16 +310,18 @@ one, in whichever order and however concurrently they write: the older one write
 one stays. Nothing waits for a decision but another decision of the same pull request: the freeze route and the reader
 only move the revision of their own row. The parameters are the first eleven values of `_WRITE`, the freeze revision
 (`revision_at`) and the repository's revision (`repo_revision_at`) the decision read, the outcomes of its rules, the
-head it found ready (`Decision.ready`) and the outcomes the page shows with the time of their facts (`Decision.shown`),
-in the order of the columns, each selected by its name."""
+head it found ready (`Decision.ready`) and the view of the page with the time of its facts (`view_of`), in the order of
+the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s,"
-    " ready_sha = NULL WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
+    " ready_sha = NULL, shown_rules = COALESCE(shown_rules -> 'ended', shown_rules)"
+    " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number JOIN hub.core_repo r ON r.id = d.repo_id"
     " WHERE d.verdict <> 'ended' AND (p.state <> 'open' OR r.unlisted_at IS NOT NULL OR NOT r.coordinated)"
     " ORDER BY d.repo_id, d.number LIMIT %s)"
 )
-"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`."""
+"""Step 4: the decisions whose pull request ended, on `core_pull_decision_live`, each with the view it had before the
+hub read its facts again (`tree.refreshed`)."""
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
@@ -345,6 +351,10 @@ class Decision:
     """The outcomes of the rules on the newest kept facts of the head whatever their age, for the page alone
     (`shown_of`): `rules` themselves when the decision judged the head, None when the hub keeps no facts of it. Nothing
     that merges, hands over or orders a Ready reads them."""
+    aged: bool = field(default=False, compare=False)
+    """The decision judged no fresh facts: what `shown` says is read again (`view_of`)."""
+    branches: dict[str, Any] | None = field(default=None, compare=False)
+    """The outcomes the branches alone answer, without any facts of the head (`assess.branch_rules`), for the page."""
 
     def ready(self) -> str | None:
         """The head when the decision found it ready, as `agent_hub.attention.pulls` reads it: nothing is open, or only
@@ -395,6 +405,31 @@ def shown_of(
         return None
 
 
+def view_of(
+    decision: Decision,
+    head_sha: str,
+    base: str,
+    built_at: datetime | None,
+    kept: tuple[str | None, Any, datetime | None],
+) -> tuple[dict[str, Any] | None, datetime | None]:
+    """The view the page shows of the pull request (`tree.view`, `tree.refreshed`) and the time of the facts behind it
+    (KONZEPT E-101): the decision's own outcomes; else, marked as being read again, those of the newest kept facts of
+    exactly the head and base, or those the stored view of the same head and base still names, for example after a
+    failed build; else, without a time, what the branches alone answer. `built_at` is the time of the kept facts, `kept`
+    the row of `_KEPT_VIEW`, read for a decision without fresh facts only."""
+    if decision.shown is not None and not decision.aged:
+        return tree.view(decision.shown, base), built_at
+    facts_base, stored, stored_at = kept
+    if decision.shown is not None and facts_base == base:
+        return tree.refreshed(tree.view(decision.shown, base)), built_at
+    known = stored if stored_at is not None and isinstance(stored, Mapping) and "refreshing" in stored else {}
+    if (known.get("head"), known.get("base")) == (head_sha, base):
+        return tree.refreshed(known), stored_at
+    if decision.branches is not None:
+        return tree.view(decision.branches, base), None
+    return None, None
+
+
 def decision_of(
     row: Sequence[Any],
     repo: str,
@@ -436,6 +471,7 @@ def decision_of(
         return Decision("unknown", None, _blockers((*hub_gates, FAILED)))
     judged = inputs.facts is not None
     shown = rules if judged else shown_of(read, request, now, classes=classes, records=records)
+    of_branches = () if judged else branch_rules(inputs)
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
     blockers: tuple[str, ...] = tuple(engine.failing(found))
     verdict = found.verdict if found.verdict in contract.VERDICTS else "unknown"
@@ -455,6 +491,8 @@ def decision_of(
         rules=rules,
         owned=found.provenance.get("from_owner") is True,
         shown=shown,
+        aged=not judged,
+        branches=tree.of_branches(of_branches, head_sha) if of_branches else None,
     )
 
 
@@ -489,7 +527,11 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     )
     rules = None if decision.rules is None else Jsonb(decision.rules)
     ready = decision.ready()
-    shown = (None, None) if decision.shown is None else (Jsonb(decision.shown), row[7])
+    kept: tuple[Any, ...] = (None, None, None)
+    if decision.shown is None or decision.aged:
+        kept = connection.execute(_KEPT_VIEW, {"repo": repo_id, "number": number}).fetchone()
+    view, view_at = view_of(decision, str(row[2]), str(row[17]), row[7], cast(Any, kept))
+    shown = (None if view is None else Jsonb(view), view_at)
     if not records:
         connection.execute(_WRITE, (*params, rules, ready, *shown))
         return decision

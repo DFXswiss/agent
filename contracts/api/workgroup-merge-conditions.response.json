@@ -52,7 +52,7 @@
       ]
     },
     "facts_built_at": {
-      "description": "When the facts of this head behind the entries were read; null while the hub never read any of it.",
+      "description": "When the facts of this head behind the entries were read, as the hub stored it with them; null while it never read any.",
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/time"
@@ -63,7 +63,7 @@
       ]
     },
     "facts_outdated": {
-      "description": "Whether these facts are too old to decide a merge on and the hub reads them again.",
+      "description": "Whether the hub reads these facts again, as its background stored it with them.",
       "type": "boolean"
     },
     "done": {
@@ -97,7 +97,7 @@
   "additionalProperties": false,
   "$defs": {
     "entry": {
-      "description": "One condition, or a group of conditions with children. kind names its words in the client, key its place in an address, name a name of its own (a check, else null), found the code of what was found and its values, read_at when the hub read or judged it, refreshing whether what it says is of facts the hub reads again now (never met then; of a group, whether one below it is), link where it can be looked at: the pull request, its files, its checks, a check run by its ID, a review record by its run, or the workgroup's settings.",
+      "description": "One condition, or a group of conditions with children. kind names its words in the client, key its place in an address, name a name of its own (a check, else null), found the code of what was found and its values, read_at when the hub read or judged it, refreshing whether what it says is of facts the hub reads again now (never met then, and always false for a group), link where it can be looked at: the pull request, its files, its checks, a check run by its ID, a review record by its run, or the workgroup's settings.",
       "type": "object",
       "properties": {
         "key": {
@@ -166,6 +166,7 @@
           ]
         },
         "refreshing": {
+          "description": "What the entry says is of facts the hub reads again, by the stored flag; always false for a group.",
           "type": "boolean"
         },
         "link": {

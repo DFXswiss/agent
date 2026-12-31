@@ -126,7 +126,8 @@ def check(
 
 
 def review(checkpoints: Checkpoints, run: int, harms: tuple[str, ...] = ()) -> None:
-    """The record of a review run at `HEAD` with a merge blocker per harm."""
+    """The record of a review run at `HEAD` with a merge blocker per harm, its review row and the review columns of the
+    pull request, as `agent_hub.records.store` writes the three."""
     desk, now, ident = checkpoints.outbox.desk, checkpoints.outbox.hub.clock(), uuid7()
     desk.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
@@ -153,6 +154,30 @@ def review(checkpoints: Checkpoints, run: int, harms: tuple[str, ...] = ()) -> N
             desk.org,
             harm,
         )
+    result = "defects" if harms else "no_defect"
+    desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-one', %s, %s)",
+        uuid7(),
+        desk.org,
+        repo_id(checkpoints),
+        NUMBER,
+        ident,
+        run,
+        HEAD,
+        result,
+        len(harms),
+        now,
+        now,
+    )
+    desk.execute(
+        f"UPDATE hub.core_pull SET review{run}_count = 1, review{run}_result = %s, review{run}_head_sha = %s,"
+        f" review{run}_on_head = true WHERE repo_id = %s AND number = %s",
+        result,
+        HEAD,
+        repo_id(checkpoints),
+        NUMBER,
+    )
 
 
 def started(checkpoints: Checkpoints, outcome: str) -> None:
@@ -256,11 +281,11 @@ def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop", m
     `head` and `base` from `minutes` ago; the time of these facts as the answer has it."""
     built = checkpoints.outbox.hub.clock() - timedelta(minutes=minutes)
     decided(checkpoints, {**rules(), "rules": [["facts", "unknown", "not_read_yet"]]}, blockers=("facts",))
-    shown = [*rules()["rules"], ["not_admin", "pass", None]]
+    shown = {**rules(), "head": head, "rules": [*rules()["rules"], ["not_admin", "pass", None]]}
     checkpoints.outbox.desk.execute(
         "UPDATE hub.core_pull_decision SET verdict = 'unknown', assessed_sha = NULL, shown_rules = %s,"
         " shown_facts_built_at = %s WHERE number = %s",
-        Jsonb({**rules(), "head": head, "rules": shown}),
+        Jsonb(tree.refreshed(tree.view(shown, base))),
         built,
         NUMBER,
     )
@@ -299,7 +324,7 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
     asked = [entry(found, tree.PLACES[code]) for code in (constraints.NOT_GREEN, constraints.APPROVALS)]
     assert [(node["state"], node["found"]["code"], node["refreshing"]) for node in asked] == [
         ("running", "checks_green", True),
-        ("open", "approvals_short", True),
+        ("running", "approvals_read", True),
     ]
     unread = [node["kind"] for node in entries(found["points"]) if node["found"]["code"] in ("unread", "never_read")]
     assert unread == []
@@ -354,8 +379,8 @@ def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_
     assert {kind: (node["state"], node["found"]["code"], node["refreshing"]) for kind, node in shown.items()} == {
         "text": ("running", "text_ok", True),
         "green_checks": ("running", "checks_green", True),
-        "github_approvals": ("running", "approvals_reached", True),
-        "extra_approvals": ("running", "approvals_reached", True),
+        "github_approvals": ("running", "approvals_read", True),
+        "extra_approvals": ("running", "approvals_read", True),
     }
     assert {node["read_at"] for node in shown.values()} == {built}
     assert entry(found, "extra")["state"] == "running"
@@ -369,6 +394,25 @@ def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints,
     aged(checkpoints, **changes)
     found = read(checkpoints)
     assert (entry(found, "text")["found"]["code"], found["facts_built_at"]) == ("never_read", None)
+
+
+def test_the_request_shows_the_stored_flag_and_compares_no_time(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the same rows give the same words however long ago the hub wrote them, until the job writes
+    others, and what the job kept for the end of the pull request is not read."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints)
+    desk = checkpoints.outbox.desk
+    first = read(checkpoints)
+    checkpoints.outbox.hub.clock.advance(timedelta(hours=1).total_seconds())
+    later = read(checkpoints)
+    for found in (first, later):
+        text = entry(found, "text")
+        assert (text["state"], text["refreshing"], text["read_at"]) == ("running", True, built)
+        assert (found["facts_built_at"], found["facts_outdated"]) == (built, True)
+    desk.execute("UPDATE hub.core_pull_decision SET shown_rules = shown_rules -> 'ended' WHERE number = %s", NUMBER)
+    fresh = read(checkpoints)
+    assert (entry(fresh, "text")["state"], fresh["facts_outdated"], fresh["facts_built_at"]) == ("met", False, built)
 
 
 def test_the_tree_is_read_in_five_statements_by_key(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

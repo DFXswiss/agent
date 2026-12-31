@@ -25,9 +25,11 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
+from agent_hub.mergepolicy import tree
 from agent_hub.merging import conditions, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.automerge.test_opt_out_timing import TAG
@@ -167,8 +169,11 @@ def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_o
     task = pull(checkpoints, NUMBER)
     facts(checkpoints, not_started=[["report", False]])
     decided(checkpoints, rules(checks=("fail", "pending"), merge_blockers=("fail", None)), blockers=("checks",))
-    # the outcomes to show while the facts are read again: the later calls find the facts expired and show these
-    desk.execute("UPDATE hub.core_pull_decision SET shown_rules = rules, shown_facts_built_at = facts_built_at")
+    # the view of facts the hub reads again, with the one from before: the largest one the job stores
+    shown = tree.refreshed(tree.view(rules(checks=("fail", "pending"), merge_blockers=("fail", None)), "develop"))
+    desk.execute(
+        "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = facts_built_at", Jsonb(shown)
+    )
     for run in (1, 2):
         review(checkpoints, run, ("regression",) * 50)
     started(checkpoints, "done")

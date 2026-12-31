@@ -84,14 +84,16 @@ describe('the tree of the merge conditions', () => {
     expect(screen.getByTestId('merge.conditions.unjudged')).toBeVisible();
   });
 
-  it('says what the hub reads again, with its time, and counts it apart from what is missing', () => {
+  it('says what the hub reads again by the stored flag, with its time, and counts none of it', () => {
     const text = leaf('text', 'running', 'text_ok', { refreshing: true });
     const files = group('files', [
       leaf('migrations', 'running', 'migrations_ok', { refreshing: true }),
       leaf('protected_paths', 'open', 'paths_protected', { refreshing: true }),
     ]);
     const { unmount } = show(pointsWith(text), '/?merge=text', { facts_outdated: true });
-    expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent('9 of 10 met – 1 being refreshed');
+    expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent(
+      '9 of 10 met – open or being refreshed: Title and text',
+    );
     expect(within(row('text')).getByTestId('merge.met')).toHaveTextContent('Being refreshed');
     expect(short('text')).not.toBe('');
     expect(within(item('text')).getByTestId('merge.condition.read_at')).toBeVisible();
@@ -104,12 +106,25 @@ describe('the tree of the merge conditions', () => {
     expect(screen.getByTestId('merge.conditions.facts_at')).toBeVisible();
     expect(screen.queryByTestId('merge.conditions.unjudged')).toBeNull();
     unmount();
-    // a point that fails by these facts is missing; its three counts add up to all points
+    // the head names every point that does not hold and says no number but the one the hub counted
     show(pointsWith(text, files), '/', { facts_outdated: true });
     expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent(
-      '8 of 10 met – missing: Changed files – 1 being refreshed',
+      '8 of 10 met – open or being refreshed: Title and text, Changed files',
     );
     expect(within(row('files')).getByTestId('merge.met')).toHaveTextContent('Not met');
+  });
+
+  it('shows the number of met points and the flags as the hub sent them, also where the entries say another thing', () => {
+    // a count or a flag worked out here would answer 9 points and an entry without the word
+    const text = leaf('text', 'running', 'text_ok', { refreshing: true });
+    show(pointsWith(text), '/', { facts_outdated: true, done: 3 });
+    expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent('3 of 10 met');
+    expect(screen.getByTestId('merge.conditions.head').textContent).not.toMatch(/\d+ being refreshed/);
+    // a group has no flag of its own: it runs although all below it is read again
+    const files = group('files', [leaf('migrations', 'running', 'migrations_ok', { refreshing: true })]);
+    show(pointsWith(files), '/', { facts_outdated: true });
+    const last = screen.getAllByTestId('merge.condition').filter((one) => one.dataset.path === 'files')[1]!;
+    expect(within(last).getAllByTestId('merge.met')[0]).toHaveTextContent('Running');
   });
 
   it('says that a check runs although other entries of its group are read again', () => {

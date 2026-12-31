@@ -6,7 +6,8 @@ hub knows, each with the state the stored decision used.
 - At most three levels and ten entries per level, whatever the number of checks and findings; a group is met only when
   everything below it is.
 - Rules of another commit count for nothing, and what the decision left out is unknown, never met.
-- Without fresh facts the entries show the hub's own rows and the newest facts of the head with their time, never met.
+- Without fresh facts the entries show the hub's own rows and the stored view of the newest facts of the head with their
+  time, never met; the tree takes over from the view what is read again and works none of it out (KONZEPT E-101).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from agent_hub.coordinator import machine
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
+from agent_hub.mergepolicy.contract import Rule
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
@@ -141,6 +143,10 @@ def test_every_place_is_an_entry_of_a_tree() -> None:
 )
 def test_a_failing_rule_opens_its_entry_and_every_group_above(stage: str, code: str) -> None:
     changes: dict[str, Any] = {"rules": rules_of(stage, **{code: ("fail", None)})}
+    if code == "closed":  # the row says it, as it says the draft
+        changes["state"] = "closed"
+    if code == "draft":
+        changes["draft"] = True
     if code == "not_mergeable":
         changes["mergeable"] = "conflict"
     if code == "merge_blockers":
@@ -171,11 +177,11 @@ def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(
     assert found["judged"] is False
     assert found["done"] == 0, "whose pull request it is rests on the decision as well (`Tree.author`)"
     for code in tree.STAGE_RULES[tree.FEATURE]:
-        if code not in ("merge_criteria", *OF_THE_ROW, *OF_THE_LINK):
+        if code not in ("merge_criteria", "merge_blockers", *OF_THE_ROW, *OF_THE_LINK):
             entry = path_of(found, tree.PLACES[code])[-1]
             assert (entry["state"], entry["found"]["code"]) == (tree.UNKNOWN, "never_read"), code
-    for code in OF_THE_ROW:
-        assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the row of the pull request says it"
+    for code in (*OF_THE_ROW, "merge_blockers"):
+        assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the hub's own rows say it"
     assert (found["facts_built_at"], found["facts_outdated"]) == (None, False)
 
 
@@ -188,8 +194,14 @@ def aged(stage: str = tree.FEATURE, *, shown: dict[str, Any] | None = None, **ch
     unread = {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": [["facts", "unknown", "x"]]}
     kept: dict[str, Any] = {"rules": unread, "decision_blockers": ("facts",), "reviewed": ("clean", "clean")}
     of_facts = tuple((code, None) for code in (constraints.UNREAD, constraints.NOT_GREEN, constraints.APPROVALS))
-    kept |= {"shown_rules": shown or rules_of(stage), "shown_at": AGED, "facts": of_facts}
+    base = str(changes.get("base", source(stage).base))
+    kept |= {"shown_rules": view_of(shown or rules_of(stage), base), "shown_at": AGED, "facts": of_facts}
     return source(stage, **{**kept, **changes})
+
+
+def view_of(outcomes: dict[str, Any], base: str = "develop") -> dict[str, Any]:
+    """What the background stores of `outcomes` while the hub reads their facts again, as the route selects it."""
+    return {key: value for key, value in tree.refreshed(tree.view(outcomes, base)).items() if key != "ended"}
 
 
 @pytest.mark.parametrize("stage", list(tree.STAGE_RULES))
@@ -204,6 +216,7 @@ def test_facts_too_old_to_decide_on_are_shown_with_their_time_and_met_by_none(st
     assert (found["facts_built_at"], found["facts_outdated"]) == (format_time(AGED), True)
     for path in walk(found["points"]):
         assert not (path[-1]["refreshing"] and path[-1]["state"] in tree.DONE), path[-1]["kind"]
+        assert not (path[-1]["refreshing"] and path[-1]["children"]), "the flag of a group would be a computation"
     fresh = path_of(found, "fresh_facts")[-1]
     assert (fresh["state"], fresh["found"]["code"]) == (tree.RUNNING, "facts_waiting")
     assert found["done"] == sum(point["state"] in tree.DONE for point in found["points"]) < len(found["points"])
@@ -239,7 +252,7 @@ def test_the_reviews_of_a_head_without_fresh_facts_are_those_of_the_records(
     words: tuple[str, str], shown: tuple[str, str] | None, expected: list[tuple[str, str]]
 ) -> None:
     """Whether a missing Review 2 holds the merge is a setting only a rule knows."""
-    rules = None if shown is None else rules_of(tree.FEATURE, review2=shown)
+    rules = None if shown is None else view_of(rules_of(tree.FEATURE, review2=shown))
     found = answer(replace(aged(reviewed=words, reviews=()), shown_rules=rules))
     given = [path_of(found, f"review{run}_given")[-1] for run in (1, 2)]
     assert [(node["state"], node["found"]["code"]) for node in given] == expected
@@ -247,43 +260,46 @@ def test_the_reviews_of_a_head_without_fresh_facts_are_those_of_the_records(
 
 def test_a_failed_rule_of_aged_facts_stays_open_and_a_newer_red_check_is_shown() -> None:
     red = replace(check("tests", "failure"), read_at=NOW)
-    old = replace(check("extra", "failure"), read_at=AGED)
+    old = replace(check("extra", "failure", ident=8), read_at=AGED)
     found = answer(aged(shown=rules_of(tree.FEATURE, pr_text=("fail", None)), checks=(red, old)))
     text = path_of(found, "text")[-1]
     assert (text["state"], text["found"]["code"], text["refreshing"]) == (tree.OPEN, "text_broken", True)
     assert named(found)["tests"]["state"] == tree.OPEN
-    assert named(found)["extra"]["found"]["code"] == "check_ignored", "the rule of these facts passed without it"
+    extra = named(found)["extra"]
+    assert (extra["state"], extra["found"]["code"], extra["refreshing"]) == (tree.RUNNING, "check_ignored", True), (
+        "only the rule that is read again excused it"
+    )
+    assert named(found)["tests"]["refreshing"] is False, "its row is newer than the facts"
     green = path_of(found, "green_checks")[-1]
     assert (green["state"], green["refreshing"]) == (tree.RUNNING, True)
 
 
-@pytest.mark.parametrize(("word", "state"), [("success", tree.RUNNING), ("none", tree.OPEN)])
-def test_the_green_checks_of_a_direct_change_of_main_are_those_of_its_own_rule(word: str, state: str) -> None:
-    """Its rule passes without any check, the workgroup's constraint asks for green ones."""
+@pytest.mark.parametrize(("word", "code"), [("success", "checks_green"), ("none", "checks_none")])
+def test_the_green_checks_of_a_direct_change_of_main_are_those_of_its_own_rule(word: str, code: str) -> None:
+    """Its rule passes without any check, the workgroup's constraint asks for green ones: the entry says that there are
+    none, and only fresh facts judge it."""
     shown = rules_of(tree.DIRECT, checks_without_ci=("pass", word))
     green = path_of(answer(aged(tree.DIRECT, shown=shown)), "green_checks")[-1]
-    assert (green["state"], green["refreshing"]) == (state, True)
+    assert (green["state"], green["found"]["code"], green["refreshing"]) == (tree.RUNNING, code, True)
 
 
 @pytest.mark.parametrize(
     ("found", "expected"),
     [
-        (source(approvals_at=NOW), (tree.MET, "approvals_reached", False, NOW)),
-        (aged(approvals_at=AGED, approvals_fresh=False), (tree.RUNNING, "approvals_reached", True, AGED)),
-        (aged(approvals_fresh=False), (tree.RUNNING, "approvals_reached", True, AGED)),
-        (aged(approvals_at=AGED, approvals_fresh=False, approvals=0), (tree.OPEN, "approvals_short", True, AGED)),
-        (source(rules=None, approvals_at=AGED, approvals_fresh=False),
-         (tree.RUNNING, "approvals_reached", True, AGED)),
-        (source(rules=None, approvals=None, approvals_fresh=False), (tree.UNKNOWN, "never_read", False, NOW)),
-        (source(state="merged", approvals_at=AGED, approvals_fresh=False),
+        (source(), (tree.MET, "approvals_reached", False, NOW)),
+        (aged(), (tree.RUNNING, "approvals_read", True, AGED)),
+        (aged(approvals=0), (tree.RUNNING, "approvals_read", True, AGED)),
+        (source(rules=None, approvals=None), (tree.UNKNOWN, "never_read", False, NOW)),
+        (source(state="merged", rules=None, shown_rules=tree.view(rules_of(tree.FEATURE), "develop"), shown_at=AGED),
          (tree.MET, "approvals_reached", False, AGED)),
     ],
-    ids=["fresh", "aged", "a failed build since", "aged and too few", "not decided yet", "never read", "merged"],
+    ids=["fresh", "aged", "aged and too few", "never read", "merged"],
 )  # fmt: skip
 def test_the_approvals_a_link_asks_for_are_those_of_the_kept_facts_with_their_time(
     found: tree.Source, expected: tuple[str, str, bool, Any]
 ) -> None:
-    """Review 1 of #4580: red before, approvals of facts of any age were met and read now."""
+    """Red before: approvals of facts of any age were met and read now. While the facts are read again the entry says
+    how many they counted and does not judge them, not even as too few."""
     answered = answer(replace(found, conditions=Conditions(github_approvals=1)))
     assert_shape(answered)
     path = path_of(answered, "extra_approvals")
@@ -293,12 +309,14 @@ def test_the_approvals_a_link_asks_for_are_those_of_the_kept_facts_with_their_ti
     assert (path[-2]["state"] in tree.DONE) is (state == tree.MET), "the group counts it as its entry says"
 
 
-def test_the_groups_of_many_checks_keep_the_mark_of_what_is_read_again() -> None:
+def test_the_checks_of_a_group_keep_the_mark_of_what_is_read_again() -> None:
     names = tuple((f"check {index:03}", False) for index in range(40))
     found = answer(aged(shown=rules_of(tree.FEATURE, checks=RUNNING), details=tree.Details(not_started=names)))
     assert_shape(found)
     entries = path_of(found, "checks")[-1]["children"]
-    assert {entry["refreshing"] for entry in entries if entry["kind"] == "checks_open"} == {True}
+    opened = [entry for entry in entries if entry["kind"] == "checks_open"]
+    assert {entry["refreshing"] for entry in opened} == {False}, "a group carries no mark of its own"
+    assert {check["refreshing"] for entry in opened for check in entry["children"]} == {True}
 
 
 def test_outcomes_of_another_commit_are_never_shown() -> None:
@@ -307,16 +325,53 @@ def test_outcomes_of_another_commit_are_never_shown() -> None:
     assert (found["facts_built_at"], found["facts_outdated"]) == (None, False)
 
 
-def test_a_decision_on_facts_too_old_to_merge_on_is_shown_as_aged() -> None:
-    """The decision of a pass that did not run again yet: a merge would refuse its facts by now."""
-    found = answer(source(expired=True, facts_at=AGED))
-    text = path_of(found, "text")[-1]
-    assert (text["state"], text["refreshing"], text["read_at"]) == (tree.RUNNING, True, format_time(AGED))
-    assert found["facts_outdated"] is True
+def test_only_the_stored_view_says_what_is_read_again_and_never_the_time_of_the_facts() -> None:
+    """KONZEPT E-101: the request compares no age. The job turns the view with its next pass (`decide.view_of`); until
+    then the outcomes stand as they were stored, with the time of their facts."""
+    old = NOW - timedelta(days=2)
+    shown = tree.view(rules_of(tree.FEATURE), "develop")
+    for found in (answer(source(facts_at=old)), answer(source(facts_at=old, shown_rules=shown, shown_at=old))):
+        text = path_of(found, "text")[-1]
+        assert (text["state"], text["refreshing"], text["read_at"]) == (tree.MET, False, format_time(old))
+        assert (found["facts_built_at"], found["facts_outdated"]) == (format_time(old), False)
+
+
+def test_a_view_without_its_flag_or_of_another_base_counts_for_nothing() -> None:
+    """The hub before this form stored the outcomes alone: the decision's own rules count until its next pass."""
+    bare = rules_of(tree.FEATURE, pr_text=("fail", None))
+    for shown in (bare, tree.view(bare, "staging"), tree.view({**bare, "head": OTHER}, "develop")):
+        found = answer(source(shown_rules=shown, shown_at=AGED))
+        assert path_of(found, "text")[-1]["state"] == tree.MET
+        assert found["facts_outdated"] is False
+
+
+def test_the_own_rows_win_over_a_decision_that_is_still_fresh() -> None:
+    """Red before: a draft set back on the same head stayed met, and a review recorded since stayed missing, until the
+    next decision."""
+    rules = rules_of(tree.FEATURE, review1=("fail", "missing"))
+    found = answer(source(rules=rules, draft=True, reviewed=("clean", "defects"), reviews=(tree.Review(1, 0, NOW),)))
+    states = {kind: path_of(found, kind)[-1]["state"] for kind in ("no_draft", "review1_given", "review2_given")}
+    assert states == {"no_draft": tree.OPEN, "review1_given": tree.MET, "review2_given": tree.OPEN}
+    released = answer(source(tree.MAIN, draft=True, reviewed=("defects", "clean")))
+    assert path_of(released, "no_draft")[-1]["state"] == tree.OPEN
+    assert path_of(released, "release_reviews")[-1]["found"]["code"] == "review_blocked"
+
+
+@pytest.mark.parametrize(("outcome", "state"), [("pass", tree.MET), ("fail", tree.OPEN)])
+def test_a_new_head_without_facts_shows_what_its_branches_answer_and_nothing_more(outcome: str, state: str) -> None:
+    rules = tree.of_branches((Rule("release_head", outcome, "policy", "", ""),), HEAD)
+    unread = {"head": HEAD, "stage": tree.MAIN, "authorization": None, "rules": [["facts", "unknown", "x"]]}
+    found = answer(source(tree.MAIN, rules=unread, shown_rules=tree.view(rules, "main")))
+    head = path_of(found, "release_head")[-1]
+    assert (head["state"], head["refreshing"], head["read_at"]) == (state, False, None)
+    assert path_of(found, "path")[-1]["state"] == tree.UNKNOWN, "the path stands in the trusted configuration"
+    assert (found["facts_built_at"], found["facts_outdated"]) == (None, False)
 
 
 def test_a_finished_pull_request_shows_its_last_outcomes_and_reads_nothing_again() -> None:
-    found = answer(aged(state="merged"))
+    """The end of the decision stores the view from before (`decide._END`)."""
+    ended = tree.refreshed(tree.view(rules_of(tree.FEATURE), "develop"))["ended"]
+    found = answer(aged(state="merged", shown_rules=ended))
     text = path_of(found, "text")[-1]
     assert (text["state"], text["refreshing"], found["facts_outdated"]) == (tree.MET, False, False)
 
@@ -527,7 +582,8 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
     for kind, code in (("review2_given", given), ("review2_blockers", named)):
         node = path_of(found, kind)[-1]
         assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, code)
-    assert found["done"] == len(found["points"])
+    left = [point["kind"] for point in found["points"] if point["state"] not in tree.DONE]
+    assert left == ([] if state == "open" else ["ready"]), "its own row says that it is no longer open"
 
 
 def test_a_blocker_of_a_review_that_follows_is_open_while_the_pull_request_is() -> None:

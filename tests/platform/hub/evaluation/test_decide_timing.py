@@ -7,8 +7,9 @@ numbered below the `OPEN` open ones (the read of the open ones must not walk the
 of every open one, and `ENDED_LIVE` live decisions of closed pull requests that the job ends `decide.ENDED_BATCH` at a
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
-one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
-end of the ended decisions - every call, never an average. The reads of the switch `records_decide` join the
+one pull request by its key and of the view its page shows, the write of its decision (a changed verdict, so
+its history row is written too) and the end of the ended decisions - every call, never an average.
+The reads of the switch `records_decide` join the
 organization's freeze and its revision by its key (ADR-2363) and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
 was computed from with the current ones by their keys (the pull request, its repository's revision, its facts and the
@@ -46,17 +47,17 @@ CLOSED = 20_000
 ENDED_LIVE = 2_000
 """Closed pull requests whose decision is still live: more than the job ends in all timed calls together."""
 ORG = UUID("01930000-0000-7000-8000-000000000002")
-RULES = Jsonb(
-    {
-        "head": "a" * 40,
-        "stage": tree.FEATURE,
-        "authorization": "person_order",
-        "rules": [[code, "fail", "missing"] for code in (*tree.FEATURE_RULES, "not_eligible")],
-    }
-)
+OUTCOMES: dict[str, Any] = {
+    "head": "a" * 40,
+    "stage": tree.FEATURE,
+    "authorization": "person_order",
+    "rules": [[code, "fail", "missing"] for code in (*tree.FEATURE_RULES, "not_eligible")],
+}
+RULES = Jsonb(OUTCOMES)
 """The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
-SHOWN = (RULES, None)
-"""What the page shows beside the decision, as many outcomes again (`decide.SHOWN_KEPT`)."""
+VIEW = Jsonb(tree.refreshed(tree.view(OUTCOMES, "develop")))
+SHOWN = (VIEW, None)
+"""The view of the page beside the decision in its largest form, with the one from before (`decide.view_of`)."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -86,9 +87,10 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     # a live decision of every open pull request and of the `ENDED_LIVE` newest closed ones
     owner.execute(
         "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, verdict, blockers, rule_version,"
-        " assessed_at) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'blocked', '{review2,checks}', %s, %s"
+        " assessed_at, shown_rules, shown_facts_built_at)"
+        " SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'blocked', '{review2,checks}', %s, %s, %s, %s"
         " FROM generate_series(%s::integer, %s::integer) AS n",
-        (repo, ORG, engine.VERSION, now, CLOSED - ENDED_LIVE + 1, CLOSED + OPEN),
+        (repo, ORG, engine.VERSION, now, VIEW, now, CLOSED - ENDED_LIVE + 1, CLOSED + OPEN),
     )
     # the review records of runs 1 and 2 of every open pull request at its head (one merge blocker together) and at an
     # older head (three each), #2383
@@ -264,6 +266,9 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         plan = _plan(writer, statement, (repo, middle))
         assert "pull_record_review" in plan or "pull_record_head" in plan  # the head's records by key (#2383)
         _each_call(name, reading(statement))
+    kept = {"repo": repo, "number": middle}
+    assert writer.execute(decide._KEPT_VIEW, kept).fetchone() == ("develop", VIEW.obj, now)
+    _each_call("kept view", lambda: writer.execute(decide._KEPT_VIEW, kept).fetchone())
     _frozen_reads(writer, owner, repo, middle, clock)
     _writes(writer, repo, middle, tuple(found), now, revision=2)  # the freeze revision after the freeze and the thaw
     ended: list[int] = []

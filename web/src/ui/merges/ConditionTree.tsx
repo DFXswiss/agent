@@ -10,8 +10,9 @@
 //   keys, Home and End move through them as in a tree.
 // - The entry opened last stands in the address (`?merge=<keys>`), so a link leads to it.
 // - A row whose state changed since the last answer is marked for a moment.
-// - What the hub reads again now says so ("Being refreshed") with the time of what is shown; it is counted apart from
-//   what is missing and never as met. How that counts stands behind the (i) beside the time.
+// - What the hub reads again now says so ("Being refreshed") with the time of what is shown, by the flag the hub stored
+//   with it. The head then names every point that does not hold as open or being refreshed: which of the two each one is
+//   stands in its rows, and no count of them is made here. What it means stands behind the (i) beside the time.
 // Nothing is judged or computed here beyond picking what is shown.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -22,7 +23,6 @@ import {
   type Entry,
   type EntryState,
   isDone,
-  isUpdating,
   pathOf,
   statesOf,
   withParents,
@@ -118,7 +118,7 @@ function useWords() {
     };
     /** The word of the state. */
     const state = (entry: Entry): string =>
-      t(isUpdating(entry) ? 'merge.tree.refreshing' : `merge.tree.state.${entry.state}`);
+      t(entry.refreshing && entry.state === 'running' ? 'merge.tree.refreshing' : `merge.tree.state.${entry.state}`);
     return { name, found, short, state };
   }, [t]);
 }
@@ -420,22 +420,13 @@ export function ConditionTree({
     next?.focus();
   };
 
-  // every point is in exactly one of the three counts: met, being refreshed, missing
-  const unmet = tree.points.filter((point) => !isDone(point));
-  const missing = unmet.filter((point) => !isUpdating(point)).map(name);
-  const refreshing = String(unmet.length - missing.length);
+  const missing = tree.points.filter((point) => !isDone(point)).map(name);
   const total = String(tree.points.length);
-  const done = String(tree.done);
   const named = missing.slice(0, NAMED).join(', ');
   const names =
     missing.length > NAMED ? t('merge.tree.head.more', { names: named, count: String(missing.length - NAMED) }) : named;
   const shared: Shared = { place, opened, changed, onlyOpen, toggle };
-  const head = () => {
-    if (unmet.length === 0) return t('merge.tree.head.all', { total });
-    if (missing.length === 0) return t('merge.tree.head.refreshing', { done, total, refreshing });
-    if (missing.length === unmet.length) return t('merge.tree.head.missing', { done, total, names });
-    return t('merge.tree.head.both', { done, total, names, refreshing });
-  };
+  const unmet = tree.outdatedSince === null ? 'merge.tree.head.missing' : 'merge.tree.head.refreshing';
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="merge.conditions" data-judged={tree.judged}>
       <p
@@ -443,7 +434,9 @@ export function ConditionTree({
         role="status"
         data-testid="merge.conditions.head"
       >
-        {head()}
+        {missing.length === 0
+          ? t('merge.tree.head.all', { total })
+          : t(unmet, { done: String(tree.done), total, names })}
       </p>
       <div className="flex min-w-0 gap-1" aria-hidden="true" data-testid="merge.conditions.bar">
         {tree.points.map((point) => (
@@ -497,7 +490,7 @@ export function ConditionTree({
         </button>
       </div>
       <div ref={root} onKeyDown={onKeyDown} className="min-w-0 border-t border-gray-200 pt-1">
-        {onlyOpen && unmet.length === 0 ? (
+        {onlyOpen && missing.length === 0 ? (
           <p className="m-0 py-2 text-sm text-gray-600" data-testid="merge.conditions.none_open">
             {t('merge.tree.none_open')}
           </p>

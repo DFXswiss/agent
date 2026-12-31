@@ -433,6 +433,8 @@ class DecidedPool:
     def answer(self, sql: str) -> tuple[Any, ...] | None:
         if sql in ENGINE_ROWS:
             return self.found
+        if sql == decide._KEPT_VIEW:  # no facts of the base and no stored view
+            return (None, None, None)
         return self.pulled if sql in DECIDE_ROWS else None
 
     @contextmanager

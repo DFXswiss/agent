@@ -224,27 +224,30 @@ def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: p
 def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], records: bool
 ) -> None:
-    """`decide.SHOWN_KEPT`: outcomes on facts that grew too old are shown with the time of these facts, those of the
-    decision before stay over a failed build, a new head without facts has none, and neither the verdict nor the
-    history follows them."""
+    """`decide.view_of`: outcomes on facts that grew too old are stored as read again with the time of these facts,
+    those of the decision before stay over a failed build, a new head without facts has none, neither the verdict nor
+    the history follows them, and the end of the pull request brings back the view from before."""
     repo = _seed(owner)
     switches = Switches("dev", frozenset((*ALL_ON, *((RECORDS_DECIDE,) if records else ()))))
     built = NOW - timedelta(minutes=1)
 
-    def decided(at: Any) -> tuple[Any, ...]:
-        with hub_pool.connection() as connection, connection.transaction():
-            assert decide.decided(connection, repo, OPEN_WITH_FACTS, at, switches) is not None
+    def shown() -> tuple[Any, ...]:
         found = owner.execute(
-            "SELECT verdict, blockers, shown_rules ->> 'head', jsonb_array_length(shown_rules -> 'rules') > 1,"
+            "SELECT verdict, blockers, shown_rules ->> 'head', (shown_rules -> 'refreshing')::boolean,"
             " shown_facts_built_at FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s",
             (repo, OPEN_WITH_FACTS),
         ).fetchone()
         assert found is not None
         return tuple(found)
 
+    def decided(at: Any) -> tuple[Any, ...]:
+        with hub_pool.connection() as connection, connection.transaction():
+            assert decide.decided(connection, repo, OPEN_WITH_FACTS, at, switches) is not None
+        return shown()
+
     fresh = decided(NOW)
     assert fresh[0] != "unknown"
-    assert fresh[2:] == (HEAD, True, built)
+    assert fresh[2:] == (HEAD, False, built)
     late = NOW + timedelta(hours=1)
     assert decided(late) == ("unknown", ["facts"], HEAD, True, built)
     facts = "UPDATE hub.core_pull_facts SET failure = %s, built_at = %s WHERE repo_id = %s"
@@ -256,6 +259,15 @@ def test_what_the_page_shows_stays_with_its_head_and_no_other_one_gets_it(
     assert _versions(owner, OPEN_WITH_FACTS) == versions, "what is only shown is no decision"
     owner.execute(facts, (None, late, repo))
     assert decided(later + timedelta(hours=1))[2:] == (HEAD, True, late), "facts no decision saw while they were fresh"
+    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
+    owner.execute(decide._END, (NOW, decide.ENDED_BATCH))
+    assert shown()[2:] == (HEAD, False, late), "nobody reads the facts of an ended pull request again"
+    query = "SELECT shown_rules ? 'ended' FROM hub.core_pull_decision WHERE number = %s"
+    assert owner.execute(query, (OPEN_WITH_FACTS,)).fetchall() == [(False,)]
+    owner.execute(
+        "UPDATE hub.core_pull SET state = 'open', closed_at = NULL WHERE repo_id = %s AND number = %s",
+        (repo, OPEN_WITH_FACTS),
+    )
     owner.execute(
         "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
         ("b" * 40, later + timedelta(hours=1), repo, OPEN_WITH_FACTS),
