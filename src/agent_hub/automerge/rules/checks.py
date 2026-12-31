@@ -62,8 +62,8 @@ Run = Mapping[str, Any]
 
 
 def marked(run: Run) -> dict[str, Any]:
-    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART` for
-    one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
+    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART`
+    for one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
     if display.is_display(run):
         return {DISPLAY: True}
     if display.is_verdict(run):
