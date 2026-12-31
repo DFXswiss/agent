@@ -4755,9 +4755,9 @@ what the runner does: it carries the order out and reports facts.
   (`retry.answered`), otherwise it is kept in memory until the turn ends, so after a daemon restart only the own wait
   counts) while the session stays on the access of the
   order the refusal came under (`not_before_seq`: the order the gateway holds, else the newest one the device state
-  lists): only a known, newer order without a wait - also a move to another access of the same kind in place -
-  releases it, and the continuation is due at its own time on the new access; the same, an older or an unknown order
-  keeps it - at most three continuations until a turn
+  lists, else the first one seen after the refusal): only a newer order - also a move to another access of the same
+  kind in place - releases it, and the continuation is due at its own time on the new access, or for a subagent at the
+  end of the wait that order names; the same or an older order keeps it - at most three continuations until a turn
   ends normally; a `rate_limit` then every 15 minutes (`limits.PROBE_S`, the time for a release the runner does not
   know) for up to 8 days, the longest limit of a subscription -
   with the sentence "The model provider refused the last request for a while (rate limit or overload), so your last
@@ -5534,6 +5534,11 @@ A notice the hub lists although its session accepted the prompt before (`runner.
 handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
 That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
 others again.
+For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`).
+A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
+minutes of the session's rest, added up over its turns (`delivery.pending`).
+The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
+(`notices.session_state`), and fetches at once after its commit.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 
