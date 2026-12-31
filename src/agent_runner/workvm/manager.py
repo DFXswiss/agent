@@ -2443,6 +2443,7 @@ class WorkVms:
         credentials: Callable[[], bool] = lambda: False,
         placed_as: str | None = None,
         placed_unnamed: bool = False,
+        volume_later: bool = False,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
@@ -2454,7 +2455,8 @@ class WorkVms:
         what the order of a VM the hub placed here says it is for (`work_cap.placed_scope`), held to its checks
         (`placed_within`) at every try of the admission and right before the boot, and named in its samples from its
         first row on (`placed_scopes`). `placed_unnamed`: the order named no scope, so its samples name no purpose
-        (`placed_unnamed`)."""
+        (`placed_unnamed`). `volume_later`: the caller opens the task volume itself and keeps the VM when it does not
+        open, so that its session, on another device, hears why (`placed_target`, `runplace.target`)."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2488,7 +2490,7 @@ class WorkVms:
             if asks:
                 await self._ended_elsewhere(session, scope, workvm_id)
             vm = await start(image)
-        if credentials() and not self.credentials_allowed(vm):
+        if volume_later or (credentials() and not self.credentials_allowed(vm)):
             return vm
         async with self._handed_over(vm):
             try:
@@ -7853,9 +7855,10 @@ class WorkVms:
     async def _status(self, session: LocalSession) -> dict[str, Any]:
         """The session's VM and its jobs; an implicit start in flight is reported `starting` before its row exists,
         with `started_at` and `queue_position` for a guest from `START_ANSWER` (an older one refuses fields its
-        contracts do not know). It looks where the session's tool calls look (`_own_scope`). The jobs of a VM on another
-        device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest, and a VM
-        that ended there ends here, as for every other tool (`_placed_call`)."""
+        contracts do not know). It looks where the session's tool calls look (`_own_scope`). A task volume that does
+        not open is answered as for every other tool (`_volume_for_call`), never as an empty list. The jobs of a VM on
+        another device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest,
+        and a VM that ended there ends here, as for every other tool (`_placed_call`)."""
         begun = time.monotonic()
         vm = await self._scoped_vm(session, self._own_scope(session))
         start = self._in_flight(session, vm)
@@ -7866,8 +7869,8 @@ class WorkVms:
         found: list[dict[str, Any]] = []
         if vm.state == "running":
             async with self._placed_call(vm, "workvm_status", {}, begun):
+                await self._volume_for_call(vm, session.task_id, "workvm_status")  # the jobs lie on the task volume
                 try:
-                    await self.volume_ready(vm, session.task_id)  # the jobs lie on the task volume
                     found = [{**job, "started_at": _time(job["started_at"])} for job in await self._jobs(vm)]
                 except WorkVmError:
                     if vm.remote_placement is not None:
