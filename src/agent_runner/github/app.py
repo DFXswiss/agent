@@ -512,7 +512,8 @@ class AppTokens:
 
     async def located(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
         """The installation GitHub itself names for `repo` and its permissions, both kept: the only source of
-        `NotInstalled` (GitHub's `404`). Any other failure is passed on, also the redirect of a renamed repository
+        `NotInstalled` of these tokens (GitHub's `404`); beside them only `ops.write_client`, which reads nothing at
+        GitHub, raises it. Any other failure is passed on, also the redirect of a renamed repository
         (`GitHubError.moved`)."""
         key = (app.app_id, repo.lower())
         try:

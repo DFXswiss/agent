@@ -599,15 +599,21 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.message(INSTALL, HIDDEN))
 
 
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [("/issues", "repo_not_accessible"), ("/issues/1/comments", "upstream_error")],
+    ids=["renamed repository", "transferred issue"],
+)
 def test_an_executor_names_a_repository_renamed_after_its_pre_check(
-    start_github: Any, monkeypatch: pytest.MonkeyPatch
+    start_github: Any, monkeypatch: pytest.MonkeyPatch, path: str, code: str
 ) -> None:
-    """The executor's own request is redirected (renamed between the pre-check and the execution)."""
+    """The executor's own request is redirected (renamed between the pre-check and the execution); the redirect of a
+    single issue GitHub transferred is no renamed repository."""
     github = start_github(world=app_world())
 
     async def redirected(_ctx: Any, _client: Any) -> dict[str, Any]:
         async with mock_client(lambda _request: httpx.Response(307, json={})) as client:
-            await client.request("POST", f"/repos/{REPO}/issues", body={"title": "x"})
+            await client.request("POST", f"/repos/{REPO}{path}", body={"title": "x"})
         raise AssertionError  # never reached: the request is refused
 
     @contextlib.asynccontextmanager
@@ -618,7 +624,8 @@ def test_an_executor_names_a_repository_renamed_after_its_pre_check(
     monkeypatch.setattr(ops, "data_client", opened)
     with pytest.raises(OperationFailed) as failed:
         asyncio.run(ops.executor(redirected)(ctx))  # type: ignore[arg-type]
-    assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.RENAMED.format(repo=REPO))
+    assert failed.value.code == code
+    assert (failed.value.message == reach.RENAMED.format(repo=REPO)) is (code == "repo_not_accessible")
 
 
 def test_a_missing_installation_and_a_missing_permission_of_an_app_token_have_their_own_sentences() -> None:
