@@ -19,11 +19,11 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, mergereleases, mergerules, selfmerge, unlinked
+from agent_hub.automerge import hubdecide, hubfacts, mergereleases, mergerules, routes, selfmerge, unlinked
 from agent_hub.automerge.conditions import first_missing
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
-from agent_hub.evaluation import decide
+from agent_hub.evaluation import decide, jobs
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.inputs import KEY as INPUTS
@@ -343,6 +343,21 @@ def test_a_later_release_never_stands_beside_an_older_decision(checkpoints: Chec
         assert save(checkpoints, path_of(checkpoints, level), "inherit")[0] == 200
     assert kept()["level"] == "pull"
     assert decided() is None
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_changed_release_orders_the_next_stored_decision_at_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    """The job of the stored decisions waits for no timer after a release or a take back; a save that changes nothing
+    orders nothing."""
+    waiting_for_review_2(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(routes, "wake", woken.append)
+    for wanted, count in (("inherit", 0), ("review1", 1), ("review1", 1), ("inherit", 2)):
+        assert save(checkpoints, path_of(checkpoints, level), wanted)[0] == 200
+        assert woken == [decide.JOB] * count
+    assert [job.wakeable for job in jobs.JOBS if job.name == decide.JOB] == [True]
 
 
 def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_its_place(

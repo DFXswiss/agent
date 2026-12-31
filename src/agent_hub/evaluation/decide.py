@@ -98,6 +98,7 @@ from agent_hub.merging.policy import Pinned
 
 LOG = logging.getLogger("agent_hub.evaluation")
 
+JOB = "evaluation.decide"
 INTERVAL_SECONDS = 60.0
 BATCH = 100
 """The most open pull requests one pass assesses (step 1)."""

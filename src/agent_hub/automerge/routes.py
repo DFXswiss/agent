@@ -52,9 +52,11 @@ from agent_hub.contexts import linkstates
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
+from agent_hub.evaluation import decide
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
@@ -287,10 +289,11 @@ def _pull_ref(owner: str, name: str, number: str) -> tuple[str, int]:
 
 
 def _released(org: UUID) -> None:
-    """After the commit of a changed release: what the pages say of a waiting merge changed, and what waited for
-    Review 2 is decided again at once."""
+    """After the commit of a changed release: what the pages say of a waiting merge changed, what waited for Review 2 is
+    decided again at once, and so are the stored decisions, which name the release (`agent_hub.evaluation.decide`)."""
     frames.send([org])
     hubdecide.again(every=True)
+    wake(decide.JOB)
 
 
 def _pull_release(context: HubContext, user: UUID, org: UUID, ref: tuple[str, int]) -> dict[str, Any]:

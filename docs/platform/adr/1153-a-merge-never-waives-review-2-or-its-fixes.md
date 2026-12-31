@@ -339,7 +339,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   No request works out what they show ([KONZEPT E-101](../KONZEPT.md#e-101)).
   The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231101500_merge_after_stored`): a save writes it for the pull requests of its release, and the job `coordinator.next_steps` for every open one within seconds of any other change.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
-  So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders.
+  So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.
   A reader who may not read the workgroup of the released task sees the release without the task's ID.
 - **Kept.**
   Each change is the audit row `pr.merge_release` or `task.merge_release` with the person and the values before and after, the replaced row stays in `hub.row_history` (E-66), and the same value again changes nothing.
