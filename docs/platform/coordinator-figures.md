@@ -64,7 +64,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 `hub` holds figures of the whole hub in the period, not of the tasks.
 
 - `github_waits`: the waits for the budget of GitHub by the hours that touch the period.
-- `sweep_passes`: the duration of the passes of `coordinator.sweep`, `not_stored`: no table keeps it.
+- `sweep_passes`: the duration of the passes of `coordinator.sweep`, `not_stored`: no table keeps it, only the metric `agent_hub_coordinator_pass_seconds` ([08-monitoring.md](spec/08-monitoring.md)).
 - `requests_over_maximum`: the requests over the maximum of their endpoint, `not_stored`: the hub's process counts them only in memory.
 
 ## Codes of `not_measured`

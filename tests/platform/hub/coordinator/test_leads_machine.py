@@ -162,6 +162,119 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert order_of(step(replace(red, review1=None), State())).kind == "fix_checks"
 
 
+HELD: dict[str, object] = {"wait": (machine.CHECKS_HELD, None, ()), "rows_open": True}
+ABSENT: dict[str, object] = {"wait": (machine.LIGHT_MISSING, None, ()), "light_absent": True}
+PENDING: dict[str, object] = {"wait": (machine.CHECKS_PENDING, None, ())}
+UNREAD: dict[str, object] = {"wait": ("read_throttled", None, ())}
+
+
+def waits_for(**found: object) -> Facts:
+    """A head with a clean Review 1 whose light checks have no result, as the records decide."""
+    return led(**{"review1": clean(1), "records": True, "ci": "pending", **found})
+
+
+@pytest.mark.parametrize("cause", [HELD, ABSENT], ids=["held", "absent"])
+def test_checks_nothing_turns_green_get_their_job_after_the_light_wait(cause: dict[str, object]) -> None:
+    """Red on the old state: such a head stood still for `CHECKS_WAIT`, 6 hours."""
+    found = waits_for(**cause)
+    waiting = step(found, State())
+    assert (waiting.step, waiting.order, waiting.checks_since, waiting.stuck_since) == ("checks", None, NOW, NOW)
+    assert (waiting.wait_until, State.of(waiting.json(NOW))) == (NOW + machine.LIGHT_WAIT, waiting)
+    assert step(found, waiting, machine.LIGHT_WAIT).order is None
+    late = step(found, waiting, machine.LIGHT_WAIT + MINUTE)
+    assert (late.step, order_of(late).kind, order_of(late).reason) == ("asked", "ask", machine.CHECKS_REASON)
+    # facts nobody can read in between are no end of it, and no start of it either
+    unread = step(waits_for(**UNREAD), waiting, 5 * MINUTE)
+    assert (unread.stuck_since, unread.wait_until) == (NOW, NOW + machine.CHECKS_WAIT)
+    assert step(waits_for(**UNREAD), unread, machine.LIGHT_WAIT + MINUTE).order is None
+    assert order_of(step(found, unread, machine.LIGHT_WAIT + MINUTE)).kind == "ask"
+    # a check that runs ends the cause: the next one has its own time
+    runs = step(waits_for(**PENDING), waiting, 5 * MINUTE)
+    assert (runs.stuck_since, runs.order) == (None, None)
+    assert step(found, step(found, runs, 10 * MINUTE), machine.LIGHT_WAIT + MINUTE).order is None
+    # without a hub that leads the wait stays as it was
+    unled = replace(found, leads=False)
+    before = step(unled, step(unled, State()), machine.CHECKS_WAIT)
+    assert (before.order, before.checks_since, before.stuck_since) == (None, None, None)
+    assert order_of(step(unled, before, machine.CHECKS_WAIT + MINUTE)).reason == machine.CHECKS_REASON
+
+
+def test_the_job_for_checks_nobody_started_is_over_once_one_runs() -> None:
+    found = waits_for(**ABSENT)
+    asked = step(found, step(found, State()), machine.LIGHT_WAIT + MINUTE)
+    assert (asked.checks_since, asked.stuck_since) == (None, NOW)
+    runs, later = waits_for(**PENDING), 20 * MINUTE
+    for given in (asked, delivered(asked)):  # one no session got is withdrawn, one it got ends
+        after = step(runs, State.of(given.json(NOW)), later)
+        assert (after.step, after.checks_since, after.stuck_since) == ("checks", NOW + later, None)
+        assert after.wait_reason == machine.CHECKS_PENDING
+        assert step(runs, after, later + machine.CHECKS_WAIT).step == "checks"
+    assert step(found, delivered(asked), later).step == "asked"  # still none
+    # a job for checks that ran too long stays while they run on
+    slow = step(runs, step(runs, State()), machine.CHECKS_WAIT + MINUTE)
+    assert (order_of(slow).reason, slow.stuck_since) == (machine.CHECKS_REASON, None)
+    assert step(runs, slow, machine.CHECKS_WAIT + 2 * MINUTE).step == "asked"
+
+
+def test_missing_light_checks_wait_for_the_newest_start_and_end_with_the_lost_recovery() -> None:
+    """The start of 0 minutes was lost, the recovery came after 10; `ci_lost` says that it was lost as well."""
+    waiting = step(waits_for(**ABSENT, light_tried=NOW), State())
+    recovered = waits_for(**ABSENT, light_tried=NOW + 10 * MINUTE)
+    waiting = step(recovered, waiting, 10 * MINUTE)
+    assert waiting.wait_until == NOW + 25 * MINUTE
+    assert step(recovered, waiting, 25 * MINUTE).order is None
+    assert order_of(step(recovered, waiting, 26 * MINUTE)).kind == "ask"
+    lost = step(replace(recovered, light_lost=True), waiting, 21 * MINUTE)
+    assert (order_of(lost).kind, order_of(lost).reason) == ("ask", machine.CHECKS_REASON)
+    assert order_of(step(replace(recovered, light_lost=True), State())).kind == "ask"  # also in the first pass
+    # light checks the hub does not owe, or whose runs nobody read, are no such cause
+    owed = waits_for(wait=ABSENT["wait"], light_absent=False)
+    assert step(owed, step(owed, State()), machine.CHECKS_WAIT).order is None
+
+
+def test_a_head_has_one_deadline_for_its_checks_however_often_the_step_begins() -> None:
+    """Red on the old state: each return to the step began 6 hours anew."""
+    runs, hours = waits_for(**PENDING), timedelta(hours=1)
+    waiting = step(runs, State())
+    red = replace(runs, ci="failure", timed_out=(41,), wait=machine.NO_WHY)
+    order = Order(id=make_id(), kind="rerun", head=HEAD, at=NOW + hours, delivered_at=NOW + hours, leads=True)
+    left = replace(waiting, step="rerun", since=NOW + hours, order=order)
+    back = step(runs, left, 2 * hours)
+    assert (back.step, back.since, back.checks_since) == ("checks", NOW + 2 * hours, NOW)
+    assert back.wait_until == NOW + machine.CHECKS_WAIT
+    still = step(runs, back, machine.CHECKS_WAIT)
+    assert (still.step, still.order) == ("checks", order)  # the job of before, no new one
+    assert order_of(step(runs, back, machine.CHECKS_WAIT + MINUTE)).reason == machine.CHECKS_REASON
+    # a head that comes back after it asks at once; a red one is no end of the wait, its second start goes on in it
+    assert order_of(step(runs, left, machine.CHECKS_WAIT + MINUTE)).kind == "ask"
+    assert step(red, waiting, hours).checks_since == NOW
+    # every light check passed, or a new head: the next wait is another one
+    open_ = replace(runs, ci=machine.ROWS_OPEN, rows_open=True, wait=machine.NO_WHY)
+    assert step(open_, waiting, hours).checks_since is None
+    assert step(replace(runs, ci="success", wait=machine.NO_WHY), waiting, hours).checks_since is None
+    assert step(replace(runs, head=OTHER, review1=None), waiting, hours).checks_since is None
+    # a fork's head waits without an end until its checks run
+    fork = waits_for(wait=(machine.FORK_HEAD, None, ()), review2=clean(2))
+    named = step(fork, State())
+    assert (named.wait_reason, named.checks_since) == (machine.FORK_HEAD, None)
+    began = step(waits_for(**PENDING, review2=clean(2)), named, 9 * hours)
+    assert (began.order, began.checks_since) == (None, NOW + 9 * hours)
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/backend"])
+def test_a_red_check_the_change_did_not_cause_has_a_way_that_ends(repo: str) -> None:
+    """Red on the old state: the job forbade the re-run and named no other way, so it came back without an end."""
+    fix = order_of(step(replace(waits_for(ci="failure"), repo=repo), State()))
+    prompt = texts.text(fix, repo, 7)
+    assert fix.kind == "fix_checks"
+    for told in ("github.merge_base", "allow_empty: true", "make no second one", "the line of the log that proves it"):
+        assert told in prompt
+    assert "github.rerun" not in prompt
+    other = texts.text(fix, "DFXswiss/app", 7)
+    assert "make no second one" not in other
+    assert "github.rerun" in other
+
+
 @pytest.mark.parametrize(
     ("kind", "found"),
     [

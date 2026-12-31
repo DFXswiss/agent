@@ -102,7 +102,7 @@ CALLS = "calls"
 PHASES = ("workspace", "result", CALLS)
 ROLES = ("source", "target")
 PEER = {"source": "target", "target": "source"}
-FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close", "run.renew", "run.ended"})
+FRAME_TYPES = frozenset({"run.open", "run.data", "run.credit", "run.close", "run.renew", "run.began", "run.ended"})
 FRAGMENT_BYTES = 40 * 1024
 """The most raw bytes of one fragment: its base64url and the frame's fields stay under the device socket's own frame
 bound (`agent_hub.stream.ws.MAX_FRAME_BYTES`, 64 KiB), which this change leaves as it is."""

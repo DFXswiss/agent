@@ -55,7 +55,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/operations/test_local_ci_records.py`,
       `tests/platform/hub/contexts/test_core_local_ci_read.py`).
     - The coordinator's carry-over and scoped Review 1 read the review records (`coordinator/carry.py`,
-      `RECORD_CANDIDATES`, `RECORD_DUE`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
+      `RECORD_CANDIDATES`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
     - The proof of an unchanged base reads the comparison of the reviewed record (`coordinator/basehold.py`, `HELD`)
       only while `records_decide` is on (ADR-3099; `tests/platform/hub/coordinator/test_carry.py`).
