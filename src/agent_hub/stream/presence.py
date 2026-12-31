@@ -18,10 +18,12 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
   a newer one, expired, or the device was decertified or removed, and the socket closes). The states of the sessions
-  it names go to `reported_states` (session ID to state and the hub's time of the frame; a connect clears it): they do
+  it names go to `reported_states` (session ID to state and the hub's time of the frame): they do
   not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
-  split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. `worked_at`
+  split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. A connect
+  keeps the entries, unless the hub heard nothing of the device for the online window: then only the time of the
+  connect stands there (`BACK`), so a device that connects again and again does not renew it. `worked_at`
   keeps for each session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; a connect
   keeps it), so the watchdog also sees a turn that ended again (`agent_hub.failover.watchdog.Heard`). Both hold at most
   `KEPT_SESSIONS`. A heartbeat that carries a
@@ -91,6 +93,10 @@ the column stays small."""
 NAMED_KEPT_SECONDS = 45
 """How long `reported_states` keeps what a frame named: three heartbeats. A session its device still has is named again
 every 15 s, in whichever frame of the heartbeat; one it has no more goes after this time."""
+BACK = "back"
+"""The entry of `reported_states` that no frame wrote (`[null, time]`): the device connected then after the hub had
+heard nothing of it for the online window. It goes after `NAMED_KEPT_SECONDS`, like every other entry. After a shorter gap a
+kept word lasts until the first heartbeat of the new connection: the window and the 15 s to that one are no longer."""
 KEPT_SESSIONS = 2_000
 """How many sessions `reported_states` and `worked_at` hold at most, the ones named last: two full frames (03-api.md
 section 6.2). A device names its sessions itself and the hub does not check them here, so without a bound a faulty one
@@ -196,11 +202,21 @@ def connect(
     ).fetchone()
     # `runner_reported`: this connection's runner version was judged (KONZEPT E-89, `agent_hub.failover.outdated`)
     connection.execute(
-        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
+        "INSERT INTO hub.device_presence AS p (device_id, hub_instance, connected_at, last_heartbeat_at,"
+        " runner_reported, reported_states)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
-        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported, reported_states = NULL",
-        (device_id, instance, now, now, runner is not None),
+        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported, reported_states = CASE"
+        " WHEN %s THEN COALESCE(p.reported_states, EXCLUDED.reported_states) ELSE EXCLUDED.reported_states END",
+        (
+            device_id,
+            instance,
+            now,
+            now,
+            runner is not None,
+            Jsonb({BACK: [None, now.timestamp()]}),
+            previous is not None and _fresh(previous[0], now, window),
+        ),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
     _audit(connection, "device.connect", device_id, now)

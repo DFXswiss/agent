@@ -740,10 +740,17 @@ def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> No
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
     assert [row[0] for row in mains(desk, task)] == [first]
-    # its device names it no more: judged by the other rules again
+    # its device names it no more: judged by the other rules again, also before a frame drops the word from the row
+    # (Review 2 of #4645), and the read with the locked row says the same as the one before the locks
     desk.hub.clock.advance(presence.NAMED_KEPT_SECONDS)
     keep_online(desk)
-    beats(desk, first, {})
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for seconds, said in ((1, "idle"), (0, None)):
+            now = desk.hub.clock() - timedelta(seconds=seconds)
+            locked = watchdog._locked(connection, UUID(task), UUID(first), now)
+            assert locked is not None
+            assert locked[1].heard is not None
+            assert locked[1].heard.named == said
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 

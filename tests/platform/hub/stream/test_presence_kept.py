@@ -151,7 +151,7 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
 def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, scene: Scene) -> None:
     """ADR-371, addenda of 2026-12-31: the row keeps the session states the heartbeats name for the watchdog, each until
     a later frame names the session again and `NAMED_KEPT_SECONDS` at most; a heartbeat writes no history row for them,
-    and a connect clears them."""
+    and a connect keeps them unless the device was offline."""
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
     other = UUID("01a20000-0000-7000-8000-000000000005")
 
@@ -166,18 +166,19 @@ def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, 
             return int(row.fetchone()[0])  # type: ignore[index]
 
     connected, _ = _connect(hub, device, ONE)
-    assert named() is None
+    back = {presence.BACK: [None, connected.timestamp()]}
+    assert named() == back
     before = kept()
     beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
     for state in ("agent_starting", "working"):
         now = hub.clock.advance(1)
         assert _do(hub, presence.heartbeat, device, now=now, states={str(session): state}, **beat).current
-        assert named() == {str(session): [state, now.timestamp()]}
+        assert named() == back | {str(session): [state, now.timestamp()]}
         with hub.pool.connection() as connection:
-            assert watchdog.heard(connection, device, session).named == state
+            assert watchdog.heard(connection, device, session, now).named == state
     held = {str(session): ["working", now.timestamp()]}
     assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states={}, **beat).current
-    assert named() == held  # another frame, which names VMs only
+    assert named() == back | held  # another frame, which names VMs only
     later = now + timedelta(seconds=presence.NAMED_KEPT_SECONDS - 1)
     assert _do(hub, presence.heartbeat, device, now=later, states={str(other): "idle"}, **beat).current
     assert named() == held | {str(other): ["idle", later.timestamp()]}
@@ -187,14 +188,21 @@ def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, 
     assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
     assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock.advance(1)) is True
     with hub.pool.connection() as connection:
-        assert watchdog.heard(connection, device, session) == watchdog.Heard()  # of an ended connection nothing counts
-    _connect(hub, device, TWO)
-    assert named() is None
+        # of an ended connection nothing counts
+        assert watchdog.heard(connection, device, session, hub.clock()) == watchdog.Heard()
+    last = named()
+    connected, _ = _connect(hub, device, TWO)
+    assert named() == last
+    assert str(session) in last
+    assert _do(hub, presence.disconnect, device, TWO, connected, hub.clock.advance(1)) is True
+    hub.clock.advance(_window(hub))
+    connected, _ = _connect(hub, device, ONE)
+    assert named() == {presence.BACK: [None, connected.timestamp()]}
 
 
-def test_the_states_a_hub_of_the_release_before_wrote_are_read_and_replaced(hub: HubHarness, scene: Scene) -> None:
-    """Two releases run side by side during a rollout: the one before keeps the state of a session alone, without the
-    time. The watchdog reads it, and the next frame replaces it, because nothing says how old it is."""
+def test_the_states_a_hub_from_before_the_times_wrote_are_read_and_replaced(hub: HubHarness, scene: Scene) -> None:
+    """A hub of `develop` from before the times kept the state of a session alone; no release did. The watchdog reads
+    it, and the next frame replaces it, because nothing says how old it is."""
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
     connected, _ = _connect(hub, device, ONE)
     states = (
@@ -202,11 +210,11 @@ def test_the_states_a_hub_of_the_release_before_wrote_are_read_and_replaced(hub:
     )
     assert _old_code(hub, states, session, device) == 1
     with hub.pool.connection() as connection:
-        assert watchdog.heard(connection, device, session).named == "idle"
+        assert watchdog.heard(connection, device, session, hub.clock()).named == "idle"
     beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
     assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states={}, **beat).current
     with hub.pool.connection() as connection:
-        assert watchdog.heard(connection, device, session).named is None
+        assert watchdog.heard(connection, device, session, hub.clock()).named is None
 
 
 def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHarness, scene: Scene) -> None:
@@ -217,7 +225,7 @@ def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHar
 
     def worked(session: UUID) -> datetime | None:
         with hub.pool.connection() as connection:
-            return watchdog.heard(connection, device, session).worked
+            return watchdog.heard(connection, device, session, hub.clock()).worked
 
     connected, _ = _connect(hub, device, ONE)
     assert worked(first) is None
@@ -267,8 +275,7 @@ def test_a_session_works_over_a_split_heartbeat_and_a_reconnect(hub: HubHarness,
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000006")
 
     def works(after: float = 0) -> bool:
-        with hub.pool.connection() as connection:
-            return watchdog.heard(connection, device, session).works(hub.clock() + timedelta(seconds=after))
+        return _works(hub, device, session, after)
 
     connected, _ = _connect(hub, device, ONE)
     beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
@@ -295,6 +302,74 @@ def test_a_session_works_over_a_split_heartbeat_and_a_reconnect(hub: HubHarness,
     assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
     assert not works()  # named: judged at once
     assert presence.NAMED_KEPT_SECONDS == watchdog.HEARD_SECONDS
+
+
+def _works(hub: HubHarness, device: UUID, session: UUID, after: float = 0) -> bool:
+    now = hub.clock() + timedelta(seconds=after)
+    with hub.pool.connection() as connection:
+        return watchdog.heard(connection, device, session, now).works(now)
+
+
+@pytest.mark.parametrize("last", ["idle", "working", None])
+def test_a_device_that_reconnects_again_and_again_holds_back_a_lost_session_only_once(
+    hub: HubHarness, scene: Scene, last: str | None
+) -> None:
+    """Review 2 of #4645: every connect began 45 s in which a session the device names no more was not judged, so one
+    that connected every 30 s kept a lost session for good, although its complete heartbeats left the session out."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000007")
+    seen = []
+    connected, _ = _connect(hub, device, ONE)
+    states = {} if last is None else {str(session): last}
+    for turn in range(4):
+        beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), states=states, **beat).current
+        states = {}
+        hub.clock.advance(15)
+        assert _do(hub, presence.heartbeat, device, now=hub.clock(), **beat).current
+        hub.clock.advance(14)
+        if turn % 2:  # the hub saw the connection end, or the next one took its place
+            assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock()) is True
+        hub.clock.advance(1)
+        connected, _ = _connect(hub, device, ONE)
+        seen.append(_works(hub, device, session))
+    assert seen == [True, False, False, False]
+
+
+def test_a_reconnect_does_not_judge_a_session_by_a_word_from_before_it(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4603: a session named idle right before a reconnect may work on its prompt since. It is judged once
+    the new connection names it, or once that word is as old as every word may get."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000008")
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
+    assert not _works(hub, device, session)
+    hub.clock.advance(_window(hub) - 1)
+    connected, _ = _connect(hub, device, TWO)
+    left = watchdog.HEARD_SECONDS - _window(hub) + 1
+    assert _works(hub, device, session, left - 1)  # the first heartbeat of the connection comes within 15 s
+    assert left - 1 >= 15
+    assert not _works(hub, device, session, left)
+    beat |= {"instance": TWO, "connected_at": connected}
+    now = hub.clock.advance(1)
+    assert _do(hub, presence.heartbeat, device, now=now, states={str(session): "idle"}, **beat).current
+    assert not _works(hub, device, session)
+
+
+def test_the_word_of_a_frame_expires_between_two_heartbeats(hub: HubHarness, scene: Scene) -> None:
+    """Review 2 of #4645: only a heartbeat drops old words from the row, so one read later still counted."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000009")
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    named = hub.clock()
+    assert _do(hub, presence.heartbeat, device, now=named, states={str(session): "working"}, **beat).current
+    for after in (15, 30, 44):
+        assert _do(hub, presence.heartbeat, device, now=named + timedelta(seconds=after), **beat).current
+    assert _works(hub, device, session, 44)
+    assert not _works(hub, device, session, 45)
+    with hub.pool.connection() as connection:
+        row = connection.execute("SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (device,))
+        assert str(session) in row.fetchone()[0]  # type: ignore[index]
+        assert watchdog.heard(connection, device, session, named + timedelta(seconds=45)).named is None
 
 
 def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:

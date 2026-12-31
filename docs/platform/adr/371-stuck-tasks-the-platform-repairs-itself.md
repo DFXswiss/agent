@@ -519,14 +519,33 @@ smallest ID, so mostly on the device it had just failed on.
 ### Decision
 - **`reported_states` keeps what each frame names for 45 s** (`NAMED_KEPT_SECONDS`, three heartbeats), as `[state, time]` by the hub's clock, until a later frame names the session again; it holds the 2,000 sessions named last at most, as `worked_at` does (`KEPT_SESSIONS`).
   The frames carry no mark that says which of them belong together, and a new one would need a new runner; the time needs neither a runner nor a contract nor a migration.
-- **A session no frame of a connection named yet is not judged for the first 45 s of that connection** (`Heard.works`); one a frame names is judged at once.
+- **A session no frame of a connection named yet is not judged for the first 45 s of that connection** (`Heard.works`; narrowed by the fourth addendum); one a frame names is judged at once.
 - **The 10 s count from the end of the last known turn alone** (`Judged.prompt_behind`): the prompt's arrival and the heartbeat's time are both the hub's own.
 - A device's clock that runs ahead dates that end later than it was; it counts at the hub's time of its report at the latest, as before the second addendum.
 
 ### Consequences
 - A session its device has no more is judged by what a frame last named of it for up to 45 s.
-- A device that connects anew again and again within 45 s holds back the sessions it does not name for as long.
-- While two releases of the hub run side by side, the one before reads an entry of the new form as a state other than its own, so it holds a limit back and ends nothing early; the new one reads the entries of the one before and replaces them with the next frame.
+- A device that connects anew again and again within 45 s holds back the sessions it does not name for as long (ended by the fourth addendum).
+- No release of the hub reads the form without the time: `main` got neither it nor the column before the time was added, so both reach production together.
+  The release before them does not read the column at all, so two releases side by side never read it differently.
+
+## Fourth addendum (2026-12-31): a reconnect renews no protection
+
+### Finding
+- Every connect cleared `reported_states` and began 45 s in which a session no frame names was not judged.
+  A device that connected every 30 s kept a session it had lost for good, although its complete heartbeats left the session out.
+- Only a heartbeat dropped old entries from the row, so the watchdog still read one that was older than 45 s between two heartbeats.
+
+### Decision
+- **A connect keeps `reported_states`** unless the device was offline before it, by the online window of 30 s.
+  Then it writes the time of the connect alone (`presence.BACK`), and a session no frame names is not judged for 45 s from there.
+- **A word from before the connection ends nothing** (`Heard.before`): the session is judged once the new connection names it or that word is 45 s old.
+  The online window and the 15 s to the first heartbeat are no longer than these 45 s.
+- **The watchdog judges the age of an entry itself**, before the locks and with the locked row (`Heard.of`).
+
+### Consequences
+- A session its device has no more is judged 45 s after the last frame that named it, or after the device came back, however often it connects.
+- A device that is offline for 30 s before each connect gets the 45 s each time; while it is offline, the rules for devices that are away count.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
