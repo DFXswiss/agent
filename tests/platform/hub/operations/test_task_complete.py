@@ -300,8 +300,8 @@ def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
 
 
 def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -> None:
-    """ADR-4681 section 8: at the end of the turn the agent's own report is enough, later the device must have shown that
-    git holds the session's files. Red before: the minute job booked it and the device removed them."""
+    """ADR-4681 section 8: at the end of the turn the agent's own report is enough, later the device must have shown
+    that git holds the session's files. Red before: the minute job booked it and the device removed them."""
     task, session = ops.session()
     _end_turn(ops, session)
     ops.hub.clock.advance(1)

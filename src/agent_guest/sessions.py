@@ -1827,8 +1827,8 @@ class SessionManager:
     ) -> None:
         """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
         text matched (``moved_target``), the early stop it ended with (``early_stop``) and the version of the rule that
-        found none (``early_stop_checked``), as ``control.mark_idle`` names them for the first program. ``record``: the turn's output, journaled in the same transaction, also when
-        the session is no longer ``working``."""
+        found none (``early_stop_checked``), as ``control.mark_idle`` names them for the first program. ``record``: the
+        turn's output, journaled in the same transaction, also when the session is no longer ``working``."""
         with self.context.journal.transaction() as db:
             if record is not None:
                 self.context.journal.insert(db, record.kind, record.body, session_id)

@@ -1,5 +1,5 @@
-"""The devices of the hub tests report each rest of a main session (ADR-4681 section 8): the hub closes no task before its
-device said that git holds every file and that no terminal is attached.
+"""The devices of the hub tests report each rest of a main session (ADR-4681 section 8): the hub closes no task before
+its device said that git holds every file and that no terminal is attached.
 
 Many tests end a turn as a mere scene and expect the close that follows. `FIXTURES` stands in for the report every
 updated runner sends after the turn's checkpoint: a trigger in the test database of a hub (`scene_db`) that completes
