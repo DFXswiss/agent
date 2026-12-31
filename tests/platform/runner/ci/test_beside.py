@@ -1,0 +1,262 @@
+"""The controller's socket beside the runner's main loop (`agent_runner.ci.beside`)."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.ci import beside
+from agent_runner.ci.link import LinkRefused, LinkTimeout, RunnerLink
+from agent_runner.github import review_records
+
+REPO, HEAD = "example-org/example-repo", "a" * 40
+AT = "2026-12-31T10:00:00.000Z"
+RECORDED = {
+    "records": True,
+    "head_sha": HEAD,
+    "pull": {"number": 7, "head_sha": HEAD},
+    "review1": {"at": AT, "defects": 0, "model": None, "counts": True, "clean": True},
+    "review2": None,
+}
+Near = Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
+
+
+@pytest.fixture
+def path() -> Iterator[Path]:
+    folder = Path(tempfile.mkdtemp(prefix="cib-", dir="/tmp"))
+    yield folder / "ci.sock"
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def _own(**near: Near) -> beside.Own:
+    @asynccontextmanager
+    async def own(_on_main: beside.OnMain) -> AsyncIterator[Mapping[str, Near]]:
+        yield near
+
+    return own
+
+
+async def _no_handler(op: str, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+    raise AssertionError(f"{op} went to the main loop")
+
+
+@asynccontextmanager
+async def _serving(
+    path: Path, handler: Any = _no_handler, own: beside.Own | None = None, failures: list[Any] | None = None
+) -> AsyncIterator[beside.Beside]:
+    def failed(op: str, error: BaseException) -> None:
+        assert failures is not None, (op, error)
+        failures.append((op, type(error).__name__, threading.get_ident()))
+
+    found = await beside.serve(path, handler, gid=None, failed=failed, own=own or _own())
+    try:
+        yield found
+    finally:
+        await found.close()
+    assert not found.thread.is_alive()
+
+
+def test_a_blocked_main_loop_does_not_keep_the_controller_from_its_answer(path: Path) -> None:
+    """Regression of 2026-12-31: the runner's main loop was busy, so `review` came later than the controller waits,
+    poll after poll. Served in the main loop, the question below gets no answer until the block ends."""
+    answered: list[tuple[dict[str, Any], float]] = []
+
+    async def review(_body: Mapping[str, Any]) -> Mapping[str, Any]:
+        await asyncio.sleep(0.01)
+        return {"first": True, "records": True}
+
+    def controller() -> None:
+        answer = asyncio.run(RunnerLink(path, timeout=5.0).call("review", repo=REPO, sha=HEAD))
+        answered.append((answer, time.monotonic()))
+
+    async def main() -> float:
+        async with _serving(path, own=_own(review=review)):
+            asking = threading.Thread(target=controller)
+            asking.start()
+            time.sleep(1.0)  # nothing else runs in the main loop
+            free = time.monotonic()
+            await asyncio.to_thread(asking.join)
+            return free
+
+    free = asyncio.run(main())
+    [(answer, at)] = answered
+    assert answer["first"] is True
+    assert at < free
+
+
+def test_every_other_operation_runs_in_the_main_loop(path: Path) -> None:
+    seen: list[tuple[str, int]] = []
+    failures: list[Any] = []
+
+    async def handler(op: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        seen.append((op, threading.get_ident()))
+        if op == "refuse":
+            raise LinkRefused("not_found")
+        if op == "boom":
+            raise RuntimeError("secret content must not travel")
+        return {"echo": body.get("value")}
+
+    async def main() -> None:
+        async with _serving(path, handler, failures=failures):
+            link = RunnerLink(path)
+            assert (await link.call("capacity", value=3))["echo"] == 3
+            assert (await link.call("review", value=4))["echo"] == 4  # nothing answers it in the thread
+            with pytest.raises(LinkRefused, match="not_found"):
+                await link.call("refuse")
+            with pytest.raises(LinkRefused, match="internal"):
+                await link.call("boom")
+
+    asyncio.run(main())
+    here = threading.get_ident()
+    assert seen == [("capacity", here), ("review", here), ("refuse", here), ("boom", here)]
+    assert failures == [("boom", "RuntimeError", here)]
+
+
+class Slow:
+    """Answers `review` after `wait` seconds and counts the questions it got."""
+
+    def __init__(self, wait: float = 0.2, **answer: Any) -> None:
+        self.wait = wait
+        self.answer = answer or {"first": True, "records": True}
+        self.refused = False
+        self.asked = 0
+
+    async def __call__(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        self.asked += 1
+        number = self.asked
+        await asyncio.sleep(self.wait)
+        if self.refused:
+            raise LinkRefused("not_ready")
+        return {**self.answer, "number": number}
+
+
+async def _give_up(path: Path) -> None:
+    with pytest.raises(LinkTimeout):
+        await RunnerLink(path, timeout=0.03).call("review", sha=HEAD)
+
+
+def test_a_question_asked_again_joins_the_one_still_running(path: Path) -> None:
+    slow = Slow()
+
+    async def main() -> None:
+        async with _serving(path, own=_own(review=slow)):
+            await _give_up(path)
+            assert (await RunnerLink(path).call("review", sha=HEAD))["number"] == 1
+            assert (await RunnerLink(path).call("review", sha=HEAD))["number"] == 2  # heard once: read afresh
+            assert (await RunnerLink(path).call("review", sha="b" * 40))["number"] == 3  # another question
+
+    asyncio.run(main())
+
+
+def test_a_late_answer_is_given_to_the_next_question_once(path: Path) -> None:
+    slow = Slow(0.1)
+
+    async def main() -> None:
+        async with _serving(path, own=_own(review=slow)):
+            await _give_up(path)
+            await asyncio.sleep(0.3)
+            assert (await RunnerLink(path, timeout=0.09).call("review", sha=HEAD))["number"] == 1
+            assert (await RunnerLink(path).call("review", sha=HEAD))["number"] == 2
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("why", ["too_old", "unread", "refused"])
+def test_what_is_no_answer_of_now_is_never_kept(path: Path, why: str) -> None:
+    slow = Slow(0.1, **({"first": False, "records": True, "unread": "unreachable"} if why == "unread" else {}))
+    slow.refused = why == "refused"
+    now = [0.0]
+
+    async def main() -> None:
+        async with _serving(path, own=_own(review=slow)) as found:
+            found.clock = lambda: now[0]
+            await _give_up(path)
+            await asyncio.sleep(0.3)
+            slow.refused = False
+            now[0] = beside.LATE_KEEP_S if why == "too_old" else 1.0
+            assert (await RunnerLink(path).call("review", sha=HEAD))["number"] == 2
+
+    asyncio.run(main())
+
+
+def test_a_socket_that_cannot_be_opened_is_told_to_the_task(path: Path) -> None:
+    async def main() -> None:
+        with pytest.raises(OSError):
+            await beside.serve(
+                path.parent / "missing" / "ci.sock", _no_handler, gid=None, failed=lambda _op, _e: None, own=_own()
+            )
+
+    asyncio.run(main())
+    assert not [thread for thread in threading.enumerate() if thread.name == "ci-link"]
+
+
+class Hub:
+    """The thread's hub client."""
+
+    def __init__(self, answer: Any) -> None:
+        self.answer = answer
+        self.threads: list[int] = []
+        self.closed = False
+
+    async def request(self, _method: str, _target: str) -> Any:
+        self.threads.append(threading.get_ident())
+        return self.answer
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.parametrize("records", [True, False])
+def test_the_review_is_read_from_the_hub_in_the_thread_and_a_comment_in_the_main_loop(
+    path: Path, monkeypatch: pytest.MonkeyPatch, records: bool
+) -> None:
+    hub = Hub(RECORDED if records else {"records": False, "reason": "not_core"})
+    monkeypatch.setattr(beside, "own_client", lambda _context: hub)
+    monkeypatch.setattr(review_records, "PUBLISHED", [True])
+    monkeypatch.setattr(review_records, "ASKS", [False])
+    commented: list[int] = []
+
+    async def comment(_body: Mapping[str, Any]) -> Mapping[str, Any]:
+        commented.append(threading.get_ident())
+        return {"first": True}
+
+    area: Any = SimpleNamespace(commented=comment)
+
+    async def main() -> dict[str, Any]:
+        async with _serving(path, own=beside.answers(area, SimpleNamespace())):
+            with pytest.raises(LinkRefused, match="request_invalid"):
+                await RunnerLink(path).call("review", repo=REPO, sha="x")
+            return await RunnerLink(path).call("review", repo=REPO, sha=HEAD, number=7)
+
+    answer = asyncio.run(main())
+    answer.pop("id")
+    here = threading.get_ident()
+    assert len(hub.threads) == 1
+    assert hub.threads != [here]
+    assert hub.closed
+    if records:
+        assert (answer, commented) == ({"ok": True, "first": True, "records": True, "record": "clean"}, [])
+    else:
+        assert (answer, commented) == ({"ok": True, "first": True}, [here])
+
+
+def test_a_device_without_a_hub_answers_everything_in_the_main_loop(path: Path) -> None:
+    async def handler(op: str, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        return {"op": op}
+
+    async def main() -> None:
+        area: Any = SimpleNamespace()
+        async with _serving(path, handler, own=beside.answers(area, SimpleNamespace(identity=None))):
+            assert (await RunnerLink(path).call("review", repo=REPO, sha=HEAD))["op"] == "review"
+
+    asyncio.run(main())

@@ -165,6 +165,9 @@
       "ORDER_TIMEOUT_MAX": "transport",
       "schedule_of": "format"
     },
+    "agent_runner.ci.beside": {
+      "LATE_KEEP_S": "transport"
+    },
     "agent_runner.ci.budgets": {
       "REPORT_TIMEOUT_S": "transport"
     },
