@@ -29,6 +29,7 @@ from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
+from agent_hub.pulls import derive
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import support
@@ -167,6 +168,78 @@ def test_a_merge_commit_s_run_whose_app_contradicts_itself_replaces_no_other(sce
     assert scene.desk.rows(
         "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
     ) == [(40, "failure"), (41, "success")]
+
+
+def _run(ident: int, conclusion: str | None, *, apart: bool = False) -> dict[str, Any]:
+    status = "in_progress" if conclusion is None else "completed"
+    found = {"name": "build", "status": status, "conclusion": conclusion, "id": ident}
+    return found | ({checks.APART: True} if apart else {})
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kept"),
+    [
+        # the proof comes with the end of the run, and it goes
+        ([_run(41, None, apart=True)], [_run(41, "success")], [(41, "", "success")]),
+        ([_run(41, None)], [_run(41, "success", apart=True)], [(41, "apart", "success")]),
+        # an older run of the name stands or comes back beside it
+        (
+            [_run(40, "failure"), _run(41, None, apart=True)],
+            [_run(40, "failure"), _run(41, "success")],
+            [(41, "", "success")],
+        ),
+        (
+            [_run(40, "failure"), _run(41, None)],
+            [_run(40, "failure"), _run(41, "success", apart=True)],
+            [(40, "", "failure"), (41, "apart", "success")],
+        ),
+        # a newer run came with the proof, and one that GitHub lists in place of the other
+        (
+            [_run(41, None, apart=True)],
+            [_run(41, "failure"), _run(42, "success")],
+            [(42, "", "success")],
+        ),
+        ([_run(41, None, apart=True)], [_run(42, "success", apart=True)], [(42, "apart", "success")]),
+        # GitHub's list and the hub's own row beside it name one run, only one of them the contradiction
+        ([], [_run(41, "success"), _run(41, "success", apart=True)], [(41, "apart", "success")]),
+    ],
+)
+def test_successive_builds_keep_one_row_of_a_merge_commit_s_run(
+    scene: Scene, before: list[dict[str, Any]], after: list[dict[str, Any]], kept: list[tuple[int, str, str]]
+) -> None:
+    """Review 2 of #4560: a run whose App proved something only at its end stood in two rows, one of them unfinished
+    for ever, and a link that names the check waited for it."""
+    scene.run(built(merge=(MERGE, before, [])))
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, after, [])))
+    assert _kept_runs(scene) == kept
+
+
+def _kept_runs(scene: Scene) -> list[tuple[int, str, str]]:
+    return [
+        (ident, "apart" if workflow == derive.apart(ident) else workflow, conclusion)
+        for ident, workflow, conclusion in scene.desk.rows(
+            "SELECT github_id, workflow, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
+        )
+    ]
+
+
+@pytest.mark.parametrize("doubted", [False, True])
+def test_a_build_ends_the_two_rows_an_earlier_version_left_of_one_run(scene: Scene, doubted: bool) -> None:
+    """The rows as #4560 left them: the unfinished one is taken back, with a copy in the history, and no other run's."""
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=True)], [])))
+    scene.later(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, repo_id, repeat('c', 40), 'check_run', name, 'in_progress', ident, read_at"
+        " FROM hub.core_pull, (VALUES ('build', 41), ('lint', 7)) AS v(name, ident) WHERE repo_id = %s"
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=doubted)], [])))
+    assert _kept_runs(scene) == [(7, "", None), (41, "apart" if doubted else "", "success")]
+    removed = scene.desk.rows(
+        "SELECT old_values->>'github_id' FROM hub.row_history WHERE table_name = 'core_check' AND op = 'delete'"
+    )
+    assert removed == [("41",)]
 
 
 REVIEWED = (

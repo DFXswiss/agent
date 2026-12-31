@@ -34,7 +34,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   whatever their times: an earlier run that ends late takes it from no newer one that runs. The rollup counts only the
   newest run of a name (`derive.counted_results`), so an earlier run whose row a re-run could not take counts no more.
   A run that does not prove who posted it (`agent_hub.dfx_app.display.apart`) gets a row of its own and counts beside
-  the others of its name (`derive.apart`), so it neither takes nor hides another App's result. Then the CI rollup
+  the others of its name (`derive.apart`), so it neither takes nor hides another App's result. A later delivery of the
+  run may prove it, or take the proof back: then the run moves to the row it now belongs to. Then the CI rollup
   (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named
   by its app and a new one is stored with workflow `''`, so the suites of one app on one head (one per GitHub Actions
   workflow) share one row, the newest suite wins; suites do not count in the rollup, and the reader writes the workflow
@@ -585,20 +586,28 @@ def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
 
 
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
-    """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one."""
+    """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one. A run whose
+    proof of its App changed leaves its row and is stored like a new one, so it takes or loses the row of its name by
+    the same rule and never stands in two."""
+    moved = False
     if check.kind != "status":
         held = connection.execute(
-            "SELECT id, updated_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = %s"
-            " AND github_id = %s ORDER BY id LIMIT 1 FOR UPDATE",
+            "SELECT id, updated_at, workflow FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = %s"
+            " AND github_id = %s ORDER BY id FOR UPDATE",
             (repo.id, check.head_sha, check.kind, check.github_id),
-        ).fetchone()
-        if held is not None:
-            if held[1] is not None and check.updated_at is not None and held[1] > check.updated_at:
-                return False
+        ).fetchall()
+        if check.updated_at is not None and any(at is not None and at > check.updated_at for _, at, _ in held):
+            return False
+        stay = [ident for ident, _, workflow in held if workflow.startswith(derive.APART) is check.apart]
+        gone = [ident for ident, _, _ in held if ident not in stay]
+        if gone:
+            connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
+            moved = True
+        if stay:
             connection.execute(
                 "UPDATE hub.core_check SET status = %s, conclusion = %s, started_at = %s, completed_at = %s,"
                 " updated_at = %s, read_at = %s WHERE id = %s",
-                (check.status, check.conclusion, check.started_at, check.completed_at, check.updated_at, now, held[0]),
+                (check.status, check.conclusion, check.started_at, check.completed_at, check.updated_at, now, stay[0]),
             )
             return True
     workflow = _suite_workflow(connection, repo, check)
@@ -630,7 +639,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             now,
         ),
     ).fetchone()
-    return row is not None
+    return moved or row is not None
 
 
 def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> tuple[list[int], list[int]]:

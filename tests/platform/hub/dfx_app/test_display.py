@@ -147,7 +147,9 @@ def test_a_check_run_that_names_another_app_anywhere_is_a_check(app: Run, suite:
         (ACTIONS, ACTIONS, False),
         (ACTIONS, None, False),
         ({"slug": "other-ci"}, ACTIONS, False),
-        (None, None, False),
+        (None, None, True),
+        ({}, {}, True),
+        (None, ACTIONS, False),
         ({"id": 6080269, "slug": "other-ci"}, None, True),
         ({"id": 777, "slug": "dfx-agent"}, None, True),
         (APP, ACTIONS, True),
@@ -194,6 +196,15 @@ def test_a_required_check_is_not_green_by_a_run_that_replaces_another_app_s_fail
     # a pass that proves no poster stands in for nothing
     lists = [{**runs[1], checks.APART: True}]
     assert inputs.gate_state(("check",), lists, []) == "missing"
+
+
+@pytest.mark.parametrize(("app", "state"), [(None, "missing"), ({}, "missing"), (ACTIONS, "success")])
+def test_a_pass_without_any_app_never_satisfies_a_release_gate(app: Run | None, state: str) -> None:
+    """Review 2 of #4560: such a run read as an ordinary one, so its pass alone met a required check."""
+    runs = [{**run_("check", "success", ACTIONS), "app": app, "id": 41}]
+    rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
+    read = FakeRead(_answers(rules=rules, runs=runs))
+    assert asyncio.run(inputs.release_gate(read, REPO, "main", HEAD, gated=())) == state
 
 
 def test_the_device_and_the_command_line_know_the_one_app() -> None:

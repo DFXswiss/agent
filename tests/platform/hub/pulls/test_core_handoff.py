@@ -18,7 +18,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
-from agent_hub.pulls import device_pull, handoff, sync, told
+from agent_hub.pulls import derive, device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -608,6 +608,68 @@ def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
     assert [(item[5], item[6]) for item in checks(writer)] == [("failure", 40), ("success", 41)]
     found = row(writer)
     assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
+
+
+VENDOR = {"id": 777, "slug": "vendor"}
+TORN = {"id": 6080269, "slug": "other-ci"}
+
+
+def deliver(
+    writer: Connection, seq: int, ident: int, conclusion: str | None, app: dict[str, Any] | None, *, at: int
+) -> list[Read]:
+    """The delivery of the run `ident` of the check `build`, unfinished without a `conclusion`, as `app` posted it."""
+    status = "in_progress" if conclusion is None else "completed"
+    run = CheckRun(ident, "build", HEAD, status, conclusion)
+    payload = gh.check_run(double(), run, "created" if conclusion is None else "completed", at, [12])
+    payload["check_run"]["app"] = app
+    return hand(writer, "check_run", payload, seq)
+
+
+@pytest.mark.parametrize("app", [None, {}, TORN, {"id": 777, "slug": "dfx-agent"}], ids=["none", "empty", "id", "slug"])
+@pytest.mark.parametrize("workflow", ["CI", ""])
+def test_a_run_that_loses_its_proof_no_longer_hides_an_older_failure(
+    writer: Connection, app: dict[str, Any] | None, workflow: str
+) -> None:
+    """Review 2 of #4560: run 41 began as an ordinary one and ended without a proof of its App; it kept the row it had,
+    so the failure of 40 in a named workflow stayed hidden."""
+    repo = listed(writer)
+    opened(writer)
+    stored_check(writer, repo, ("Nightly", "build", "failure", 40))
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    # the row as the reader names its workflow, or as an earlier version of the hub left it
+    writer.execute("UPDATE hub.core_check SET workflow = %s WHERE github_id = 41", (workflow,))
+    deliver(writer, 3, 41, "success", app, at=1200)
+    assert [item[2:] for item in checks(writer)] == [
+        ("Nightly", "build", "completed", "failure", 40),
+        (derive.apart(41), "build", "completed", "success", 41),
+    ]
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1, "success": 1})
+    # the start that arrives late neither takes the end back nor moves the run
+    assert deliver(writer, 4, 41, None, VENDOR, at=1100) == []
+    assert [item[2] for item in checks(writer)] == ["Nightly", derive.apart(41)]
+
+
+def test_a_run_that_gets_its_proof_replaces_the_older_run_of_its_name(writer: Connection) -> None:
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1, "pending": 1})
+    deliver(writer, 4, 41, "success", VENDOR, at=1300)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+
+
+def test_a_run_that_gets_its_proof_after_a_newer_one_leaves_the_rollup(writer: Connection) -> None:
+    """The newer run keeps the row, and the CI is computed again although the delivery wrote no row."""
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100)
+    deliver(writer, 3, 42, "success", VENDOR, at=1200)
+    assert row(writer)["ci"] == "pending"
+    deliver(writer, 4, 41, "failure", VENDOR, at=1300)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 42)]
+    assert (row(writer)["ci"], handoff.head_ci(writer, repo, HEAD)[0]) == ("success", "success")
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

@@ -3455,12 +3455,22 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
     for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
-    decision (`agent_hub.merging.conditions`)."""
+    decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
+    before or the other way round, or where a run with a row of its own is listed no more: nothing would ever end it."""
     sha, runs, statuses = merged
+    doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
+    held = connection.execute(
+        "SELECT id, workflow, github_id FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run'",
+        (pull.repo_id, sha),
+    ).fetchall()
+    gone = [row_id for row_id, workflow, ident in held if workflow.startswith(derive.APART) is not (ident in doubted)]
+    if gone:
+        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
     rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
         if run.get("id") is not None:
-            workflow = derive.apart(run["id"]) if run.get(checks.APART) else ""
+            workflow = derive.apart(run["id"]) if run["id"] in doubted else ""
             rows[("check_run", workflow, run["name"])] = (run["status"], run["conclusion"], run["id"])
     for status in statuses:
         if status.get("id") is not None and ("status", "", status["context"]) not in rows:
