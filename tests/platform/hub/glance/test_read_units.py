@@ -37,6 +37,15 @@ def test_the_model_is_the_tasks_choice_when_the_main_session_names_none() -> Non
     assert unbound.statements == []
 
 
+def test_a_task_whose_computer_is_silent_is_unknown() -> None:
+    """ADR-1517 section 10: neither failed nor waiting, since nobody knows whether its agent still works."""
+    silent = {"category": "blocked", "reason": "pulls_unheard", "agent_state": "unknown"}
+    assert read.state_word({"state": "idle"}, silent) == "unknown"
+    assert read.state_word({"state": "idle"}, {**silent, "agent_state": "failed"}) == "failed"
+    assert read.state_word({"state": "idle"}, {**silent, "agent_state": "paused"}) == "waiting"
+    assert read.state_word({"state": "closed"}, silent) == "done"
+
+
 def test_a_waiting_record_without_an_operation_names_none() -> None:
     attention = {"category": "needs_decision", "reason": "question", "next_action": None, "since": "t"}
     none = Found(("never read",))

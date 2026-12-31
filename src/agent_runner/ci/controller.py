@@ -168,7 +168,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    fork; a missing branch opens nothing (`ci.release_branch_missing rule=<index>`, logged once until it changes). The
    next poll serves the new pull request by its release rule (step 2), under the fixed task. GitHub keeps at most one
    open pull request per head and base, so a restart or a second controller opens no duplicate; GitHub's refusal is
-   counted and logged like every failed call (`call=release_compare`, `call=release_open`).
+   counted and logged like every failed call (`call=release_compare`, `call=release_open`). What it opened it hands to
+   the runner at once with its head (op `release`, `_register_release`, ADR-4675), so the hub keeps its state as that
+   of every other pull request the platform created, and again on each poll until the hub has it (`opened`, in the
+   ledger). One a person opened is not registered.
 
 The image builds of branch heads (ADR-865) are no part of this controller any more: rule E-78 allows no build rule and
 no registry token on a device; the build rules are root-signed records at the hub, which runs their loop, and the
@@ -943,6 +946,15 @@ LEFTOVER_MAX = 200
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
 """Refusals that a later post does not change (the commit is gone, GitHub refuses the status for good, or the client
 refuses its text, ADR-657)."""
+ANSWER_LOST = frozenset({"server_error", "unreachable", "invalid_response"})
+"""Failures of an opening after which the pull request may stand at GitHub (`Controller._releases`)."""
+ReleaseRule = tuple[str, str, str]
+"""A release rule of a repository: its key, the head and the base branch."""
+RELEASE_WAIT_S = 5.0
+RELEASE_WAIT_MAX_S = 3600.0
+"""The first and the longest wait before the hub is asked again for a release pull request it did not take
+(`Controller._register_release`), doubled in between, as for every other registration
+(`agent_runner.contexts.checkpoint.retry_delay`)."""
 
 
 @dataclass(frozen=True)
@@ -1714,6 +1726,13 @@ class Controller:
     """Pull requests without an owner yet that are asked again until `LINK_WAIT_S` (logged once)."""
     missing: set[tuple[str, str, str]] = field(default_factory=set)
     """Release rules `(repository key, head, base)` whose branch was missing at the last look (logged once)."""
+    opened: dict[ReleaseRule, int] = field(default_factory=dict)
+    """Release rule -> the number of the pull request this controller opened for it that the hub does not keep yet
+    (`_register_release`); 0 after an opening whose answer was lost, until the next list shows what came of it. Kept in
+    the ledger, so a restart registers it as well."""
+    release_waits: dict[tuple[ReleaseRule, int], tuple[int, float]] = field(default_factory=dict)
+    """Per rule and number of such a pull request: how often its registration failed and when (`clock`) it is asked
+    again. In memory only, so a restart asks at once."""
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
@@ -2214,6 +2233,7 @@ class Controller:
         self._load_commands(orders, pending)
         self.gated.update(dict.fromkeys(self._heads_of(data.get("gated", []))))
         self._load_releases(data.get("past_review", []))
+        self._load_opened(data.get("opened", []))
         self._load_bearers(data.get("bearers", []))
         polled = data.get("poll_only", [])
         found_polled = [poll_only_of(entry) for entry in (polled if isinstance(polled, list) else [])]
@@ -2295,6 +2315,22 @@ class Controller:
             if waited:
                 self._cut_off(key, release.sha, waited)
                 self.log(f"ci.release_dropped number={key[1]} checks={len(waited)} reason=restart")
+
+    def _load_opened(self, entries: object) -> None:
+        """The release pull requests an earlier start opened that the hub does not keep yet (`opened`); an entry that
+        does not fit, or names a rule no longer served, is left out."""
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, list) or len(entry) != 4 or not all(isinstance(part, str) for part in entry[:3]):
+                continue
+            key, head, base, number = entry
+            repository = self.config.repository(key)
+            if repository is not None and (head, base) in repository.releases and type(number) is int and number >= 0:
+                self.opened[repository.key, head, base] = number
+
+    def _opened_entry(self) -> dict[str, Any]:
+        """What the ledger keeps of `opened`; nothing while it is empty, as in a ledger of an older start."""
+        rows = [[*rule, number] for rule, number in sorted(self.opened.items())]
+        return {"opened": rows} if rows else {}
 
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
@@ -2767,6 +2803,7 @@ class Controller:
             data["past_review"] = [found.entry(key) for key, found in self.past_review.items()]
         if self.bearers:  # ADR-4463; absent while empty, as in a ledger of an older start
             data["bearers"] = [[*key, sha, [*map(list, named.items())]] for key, (sha, named) in self.bearers.items()]
+        data |= self._opened_entry()
         if self.poll_only:  # ADR-4463; absent while empty, as in a ledger of an older start
             data["poll_only"] = [found.entry(key) for key, found in self.poll_only.items()]
         if self.start_intents:  # step 2b (`_starts`); absent while empty, as in a ledger of an older start
@@ -2948,8 +2985,11 @@ class Controller:
         fails rather than answer part of it)."""
         for index, (head_ref, base_ref) in enumerate(repository.releases):
             rule = (repository.key, head_ref, base_ref)
-            if any(pull.same_repository and pull.head_ref == head_ref and pull.base_ref == base_ref for pull in pulls):
+            fits = (pull for pull in pulls if pull.same_repository and (pull.head_ref, pull.base_ref) == rule[1:])
+            found = next(fits, None)
+            if found is not None:
                 self.missing.discard(rule)
+                await self._register_release(repository, rule, found.number, found.head_sha)
                 continue
             try:
                 ahead = await self.github.ahead(repository, base_ref, head_ref)
@@ -2977,9 +3017,44 @@ class Controller:
             except GitHubUnavailable as error:
                 self.metrics.github["release_open"] += 1
                 self.log(f"ci.github_failed call=release_open error={error.kind}")
+                if error.kind in ANSWER_LOST:
+                    self.opened[rule] = 0  # the next list says whether it is there
                 continue
+            self.opened[rule] = number
             self.metrics.releases["opened"] += 1
             self.log(f"ci.release_opened number={number} commits={ahead} task_id={repository.task_id}")
+            try:
+                head = await self.github.head_of(repository, number)
+            except GitHubUnavailable:
+                continue  # the next poll registers it from the list
+            if head is not None:
+                await self._register_release(repository, rule, number, head)
+
+    async def _register_release(self, repository: Repository, rule: ReleaseRule, number: int, head: str) -> None:
+        """Hand the open release pull request `number` of `rule` to the runner, which registers it at the hub for the
+        repository's fixed task (op `release`, ADR-4675), when this controller opened it (`opened`) and it is not
+        registered yet. A runner or a hub that does not take it now is asked again after a growing wait
+        (`release_waits`); an older runner does not know the operation, so it takes it once it is newer."""
+        opened = self.opened.get(rule)
+        if opened is None:
+            return
+        if opened not in (0, number):
+            del self.opened[rule]  # another one of the same branches, which somebody else opened
+            return
+        failed, due = self.release_waits.get((rule, number), (0, 0.0))
+        if failed and self.clock() < due:
+            return
+        fixed = {name: getattr(repository, name) for name in ("org_id", "wg_id", "task_id", "session_id")}
+        try:
+            await self._call("release", owner=fixed, repo=repository.repo, number=number, sha=head)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.release_unregistered number={number} error={getattr(error, 'code', type(error).__name__)}")
+            wait = min(RELEASE_WAIT_MAX_S, RELEASE_WAIT_S * 2 ** min(failed, 20))
+            self.release_waits[rule, number] = (failed + 1, self.clock() + wait)
+            return
+        del self.opened[rule]
+        self.release_waits.pop((rule, number), None)
+        self.log(f"ci.release_registered number={number}")
 
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:
         for key, head in list(self.heads.items()):

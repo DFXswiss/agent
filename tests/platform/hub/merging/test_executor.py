@@ -1009,7 +1009,7 @@ def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT r.id, m.number, r.org_id, m.head_sha, m.base,"
-        " jsonb_build_object('heavy_rows_v2', 'success'), true, %s,"
+        " jsonb_build_object('heavy_rows_v2', 'success', 'rules_files', 'none'), true, %s,"
         " GREATEST(%s, p.read_at) FROM hub.merge_request m"
         " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
         " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s"

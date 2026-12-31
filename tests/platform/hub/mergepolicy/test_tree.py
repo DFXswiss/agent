@@ -751,6 +751,17 @@ def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> N
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
 
 
+def test_the_release_of_rules_documents_shows_at_the_author() -> None:
+    """ADR-4767: a member's released rules pull request keeps the word `by_release` with `not_admin`, and the entry says
+    that the release stands in for an admin's pull request, not that it comes from one."""
+    rules = rules_of(tree.FEATURE, not_admin=("pass", tree.BY_RELEASE), not_eligible=("not_applicable", "no_class"))
+    found = answer(source(rules=rules))
+    assert_shape(found)
+    author = path_of(found, "by_admin")[-1]
+    assert (author["state"], author["found"]["code"]) == (tree.MET, "rules_released")
+    assert path_of(found, "change_class")[-1]["state"] == tree.NOT_NEEDED
+
+
 def test_an_owners_pull_request_shows_whose_it_is_at_its_author_and_its_protected_paths() -> None:
     """The owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): the stored rules keep the word `by_owner` with
     `not_admin` and `protected_path`, and both entries show `from_owner`, met; a member's protected path stays open."""
