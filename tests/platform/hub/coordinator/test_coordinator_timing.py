@@ -390,14 +390,17 @@ production had in all on 2026-12-27 (`docs/platform/hub-call-inventory/V16.PR417
 CLOSED_SQL = (
     "WITH copied AS (INSERT INTO hub.task SELECT r.* FROM hub.task t, generate_series(1, %(closed)s) g,"
     " LATERAL jsonb_populate_record(NULL::hub.task, to_jsonb(t) || jsonb_build_object('id', gen_random_uuid(),"
-    " 'number', t.number + 100000 + g, 'rank', t.rank || g::text || 'z', 'state', 'closed', 'closed_at', now())) r"
+    " 'number', t.number + 100000 + g, 'rank', t.rank || g::text || 'z', 'state', 'closed', 'status', 'completed',"
+    " 'closed_at', now())) r"
     " WHERE t.id = (SELECT min(task_id::text)::uuid FROM hub.task_mode WHERE mode = %(mode)s) RETURNING id)"
     " INSERT INTO hub.task_mode SELECT r.* FROM copied c, hub.task_mode tm,"
     " LATERAL jsonb_populate_record(NULL::hub.task_mode, to_jsonb(tm) || jsonb_build_object('task_id', c.id)) r"
     " WHERE tm.mode = %(mode)s AND tm.task_id ="
     " (SELECT min(task_id::text)::uuid FROM hub.task_mode WHERE mode = %(mode)s)"
 )
-"""Copies of one of the tasks of `_jobs` and of its mode, closed (rows as `HOSTED_SQL` of the notices' test)."""
+"""Copies of one of the tasks of `_jobs` and of its mode, closed (rows as `HOSTED_SQL` of the notices' test). They name
+their status themselves (`task_status_closed`): the trigger `task_status`, which completes a closed task, does not run
+for them."""
 
 
 @pytest.mark.timing
