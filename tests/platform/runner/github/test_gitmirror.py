@@ -16,7 +16,9 @@ import pytest
 
 from agent_doubles.github import gitpack
 from agent_guest.schema import SchemaSet
+from agent_runner import lifecycle
 from agent_runner.github import bundle, gitmirror, gitmirror_facts, gitsend, gitwhole, gitwire, merge_base, objects
+from agent_runner.sessions.env import SessionEnv
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
@@ -254,34 +256,44 @@ def test_a_bundle_the_mirror_does_not_give_whole_comes_from_github(
 # -- github.merge_base ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("case", ["whole", "the commit is missing", "another commit", "a missing content"])
 def test_a_merge_reads_its_whole_commits_from_the_mirror(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: bool
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
     github = start_github(world=world())
+    store, former = store_of(github), sha(github, "main")  # the history of `former` lacks `base`
     base = advance(github, "main", {"docs/new.md": "new\n", "docs/other.md": "other\n"})
     monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)
     monkeypatch.setattr(objects, "fetch", no_fetch)  # as if more were missing than one fetch of contents brings
+    wrong: dict[str, tuple[Callable[[bytes], Reply], str]] = {
+        "the commit is missing": (lambda _b: refusal(404, "commit_missing"), "miss"),
+        "another commit": (lambda _b: packed(store, [former], lambda _k, data: data), "invalid"),
+        "a missing content": (
+            lambda _b: packed(store, [base], lambda _k, data: None if data == b"new\n" else data),
+            "invalid",
+        ),
+    }
 
     async def body(r: R10) -> None:
         sid = await r.session()
         assert (await r.run(sid, "github.checkout", {"repo": REPO, "ref": "feature"})).state == "succeeded"
         hub_grants(r, mirror.url)
-        if missing:
-            mirror.reply = lambda _body: refusal(404, "commit_missing")
+        outcome = "hit"
+        if case in wrong:
+            mirror.reply, outcome = wrong[case]
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
         assert SCHEMAS.errors("ops/github.merge_base.result.json", op.result) == []
         assert op.result["conflicts"] == []
-        expected = {"source": "github", "mirror_fallback": "miss"} if missing else {"source": "mirror"}
+        expected = {"source": "github", "mirror_fallback": outcome} if case in wrong else {"source": "mirror"}
         assert {key: op.result[key] for key in ("source", "mirror_fallback") if key in op.result} == expected
         assert [gitpack.parse_fetch(asked) for _path, _headers, asked in mirror.asked] == [[base]]
         assert files(r, sid)["docs/new.md"][1] == b"new\n"
-        assert attempts(r) == {("github.merge_base", "miss" if missing else "hit"): 1}
+        assert attempts(r) == {("github.merge_base", outcome): 1}
         assert r.scratch() == []
 
-    with fake_mirror(store_of(github)) as mirror:
+    with fake_mirror(store) as mirror:
         run10(store_dsn, github, tmp_path, body)
 
 
@@ -298,6 +310,52 @@ def test_a_merge_that_reads_no_whole_commit_names_no_source(store_dsn: str, star
         assert op.result is not None
         assert "source" not in op.result
         assert (mirror.asked, attempts(r)) == ([], {})
+
+    with fake_mirror(store_of(github)) as mirror:
+        run10(store_dsn, github, tmp_path, body)
+
+
+# -- every operation in the daemon's own context ----------------------------------------------------------------------
+
+
+def daemon_context(r: R10) -> None:
+    """Puts the daemon's own context class in place of the rig's stand-in, with everything the rig keeps on it."""
+    held = r.ok.env.context
+    real = lifecycle.DaemonContext(held.config, held.identity, held.host, held.dsn, held.pool, held.log)
+    vars(real).update(vars(held))
+    r.ok.env.context = r.ok.pipeline.env.context = real
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_every_operation_runs_in_the_context_of_the_daemon(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: bool
+) -> None:
+    """The three operations from the session's request to their result, over the real classes of the daemon's context
+    and of the session environment: what `gitmirror.reads` takes from them exists, with a mirror and without one."""
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n", "docs/other.md": "other\n"})
+    monkeypatch.setattr(merge_base, "BLOB_READS_CHEAP", 0)
+    monkeypatch.setattr(objects, "fetch", no_fetch)
+    requests: list[tuple[str, dict[str, Any]]] = [
+        ("github.checkout", {"repo": REPO, "ref": "feature"}),
+        ("github.bundle", {"repo": REPO, "ref": "feature", "base": "main"}),
+        ("github.merge_base", {"repo": REPO, "number": 1}),
+    ]
+
+    async def body(r: R10) -> None:
+        daemon_context(r)
+        assert isinstance(r.ok.pipeline.env, SessionEnv)
+        sid = await r.session()
+        if configured:
+            hub_grants(r, mirror.url)
+        for op_type, params in requests:
+            op = await r.run(sid, op_type, params)
+            assert op.state == "succeeded", (op_type, op.answer)
+            assert op.result is not None
+            assert op.result["source"] == ("mirror" if configured else "github"), op_type
+            assert "mirror_fallback" not in op.result, op_type
+        assert attempts(r) == ({(op_type, "hit"): 1 for op_type, _params in requests} if configured else {})
+        assert len(mirror.asked) == (len(requests) if configured else 0)
 
     with fake_mirror(store_of(github)) as mirror:
         run10(store_dsn, github, tmp_path, body)

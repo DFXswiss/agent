@@ -40,13 +40,19 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 import httpx
 
 from agent_runner import bulkio
 from agent_runner.github import gitmirror_facts, snapshot
 from agent_runner.httpshare import AsyncClient, tls_context
+
+if TYPE_CHECKING:
+    from agent_runner.github.client import GitHubClient
+    from agent_runner.lifecycle import DaemonContext
+    from agent_runner.operations.extensions import OperationContext
+    from agent_runner.sessions.env import SessionEnv
 
 LABEL = "POST git-upload-pack mirror"
 CONNECT_S = 2.0
@@ -178,14 +184,18 @@ class Reads:
         return {"source": self.source} | ({} if self.failed is None else {"mirror_fallback": self.failed})
 
 
-def reads(ctx: Any, github: Any) -> Reads:
+def reads(ctx: OperationContext, github: GitHubClient) -> Reads:
     """The mirror for the operation of `ctx` with the ticket kept with its checks; attempts are counted where the
-    client `github` counts its own Git traffic."""
+    client `github` counts its own Git traffic. `OperationContext` holds the daemon's context and the session
+    environment untyped; both are typed here, so the type check covers what every whole-commit read depends on."""
+    context: DaemonContext = ctx.context
+    env: SessionEnv = ctx.env
+    identity = context.identity
     return Reads(
         ctx.operation.id,
         ctx.operation.type,
-        ctx.env.log,
+        env.log,
         github.meter.count,
         gitmirror_facts.kept(ctx.operation.checked),
-        secure=not ctx.context.identity.device.hub_url.startswith("http://"),
+        secure=identity is None or not identity.device.hub_url.startswith("http://"),
     )
