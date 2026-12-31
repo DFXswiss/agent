@@ -7695,6 +7695,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 - `item_kind`: `session_transition`
   - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?}`
   - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
+  - `reason` with the state `idle` (ADR-4581, `contracts/common.json#/$defs/model_stop_reason`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` when the turn ended because the model provider refused the request, else null.
+    A runner before that change sends null there, and the hub then shows a plain `idle`.
   - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`; `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
     the checkpoint the failed start had restored before the restored agent ran - the hub records it in `context_start_failure` (`agent_hub.contexts.start_failures`).
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
@@ -9761,6 +9763,9 @@ and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`
 `runtime_exceeded`, `budget_exceeded`, `credit_exhausted` (also a task's `scheduling` reason, `12-billing.md` §7), `oom`, `unassigned`, `stalled` (written by the hub's watchdog, §4.6.6, and by its coordinator for a resting session that never took its job, ADR-3370),
 `device_short` (the device released the session so that its task moves to a device with room, `stopping` and `stopped`, never `failed`; ADR-631, §4.6.3;
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
+Stop reasons of an `idle` session and of its `idle` task (in `session.state_reason` and `task.state_reason`, ADR-4581): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.
+The model provider refused the request of the turn that ended; `task.state_at` is the time the hub received the stop, and the next turn that works clears the reason.
+A task row is `working` while a session of it works, a subagent of it starts or resumes, or an operation of a live session of it is `accepted` or `executing`; `idle` without a reason means that nothing of it works and nothing pending wakes it (02-data-model.md section 2.4.1).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3).

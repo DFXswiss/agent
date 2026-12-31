@@ -19,7 +19,8 @@ Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id
 row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the operation's
 stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
 ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
-refresh of the
+task's state, which follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581: the task row is
+taken after the operation row, under the audit lock this handler holds), with the refresh of the
 task's attention record (`agent_hub.attention.store`, ADR-076)
 and the `operation` frame for the org's browsers after the commit. Pings to the
 requesting session and other reactions are added by later areas as handlers of the same kind (ADR-030).
@@ -40,7 +41,6 @@ from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import heads
@@ -50,6 +50,7 @@ from agent_hub.operations import reviews
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
 from agent_hub.outbox.bodies import OperationTransitionBody
+from agent_hub.sessions.taskstate import Actor, settle
 
 ALLOWED_FROM = {
     "executing": frozenset({"accepted"}),
@@ -219,4 +220,5 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         ),
     )
     item.effects.org_frame(org, "operation", operation_row(connection, operation))
-    attention.refresh(connection, task, item.now, item.effects)
+    # the task works while an operation of a live session of it runs (ADR-4581): its state follows, then its record
+    settle(connection, task, item.now, Actor("device", item.device), item.effects)
