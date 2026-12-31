@@ -163,7 +163,8 @@ describe('the operations page', () => {
       ['Device without a readable name', '/platform/fleet/c'],
       ['device-d', '/platform/fleet/d'],
     ]);
-    expect(text(rows()[0]!, 'last')).toContain('last seen');
+    expect(rows()[0]!.textContent).toContain('last seen');
+    expect(text(rows()[0]!, 'last')).toBe('1 h ago');
     expect(text(rows()[0]!, 'kind')).toBe('Device');
     expect(text(rows()[2]!, 'age')).toBe('never');
     expect(text(rows()[3]!, 'age')).not.toBe('never');

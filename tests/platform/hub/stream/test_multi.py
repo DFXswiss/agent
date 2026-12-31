@@ -90,8 +90,8 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
 def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
     hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`wake_job` of another process (ADR-4753): the hub that listens wakes its own job in under a second, not before
-    the commit and never after a rollback."""
+    """`wake_job` of another process (ADR-4753): every hub that listens - here the harness and the live hub - wakes its
+    own job once in under a second, not before the commit and never after a rollback."""
     woken: list[str] = []
     monkeypatch.setattr(service_module, "wake", woken.append)
     with hub.pool.connection() as connection:
@@ -100,7 +100,8 @@ def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
         with connection.transaction():
             wake_job(connection, "ops.collect")
             assert woken == []
-    assert wait_for(lambda: woken, timeout=1.0) == ["ops.collect"]
+    wait_for(lambda: len(woken) >= 2, timeout=1.0)
+    assert woken == ["ops.collect", "ops.collect"]
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(
