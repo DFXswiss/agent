@@ -41,6 +41,7 @@ from tests.platform.hub.merging.support import (
     set_pull,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.tasks.support import audit_rows
 
 TAKEN = {"state": "taken", "automatic": False}
@@ -201,7 +202,7 @@ def test_many_starts_of_one_kind_hide_none_of_another(checkpoints: Checkpoints, 
     desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = %s", made["the hub's own"])
     desk.execute("UPDATE hub.ci_start SET by_admin = true WHERE id = %s", made["the admitted"])
     desk.execute(
-        "INSERT INTO hub.ci_start SELECT (jsonb_populate_record(s, jsonb_build_object('id', gen_random_uuid(),"
+        f"INSERT INTO hub.ci_start SELECT (jsonb_populate_record(s, jsonb_build_object('id', {V7},"
         " 'created_at', s.created_at - interval '1 minute'))).* FROM hub.ci_start s, generate_series(1, %s)"
         " WHERE s.id = %s",
         store.DEVICE_READ + 20,
