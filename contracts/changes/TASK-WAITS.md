@@ -12,7 +12,8 @@ All changes are additive (ADR-027 section 3).
 - `state_at` of `pending` and `unknown` is the beginning of the oldest wait, not the time the hub noticed it.
 
 ## Session rows
-- New optional field `meaning` of the `session_row`, of the sessions of `GET /v1/monitoring/overview`, of `GET /v1/tasks/{task}/consumption` and of the tasks involved in a pull request: `{kind, cause, since}` (`common.json#/$defs/session_meaning`).
+- New optional field `meaning`: `{kind, cause, since}` (`common.json#/$defs/session_meaning`).
+  It stands in the `session_row`, in the sessions of `GET /v1/monitoring/overview`, `GET /v1/tasks/{task}/consumption` and `GET /v1/device/workgroups/{wg}/usage`, and in the tasks involved in a pull request.
   `kind` is `work`, `wait`, `rest`, `end` or `unknown`; a wait and a silent device name their cause and beginning.
 - `state` keeps the state the device reported last.
   A client that says whether a session works reads `meaning`.
@@ -32,6 +33,7 @@ All changes are additive (ADR-027 section 3).
 - `attention_summary`: `open_pending` and `open_unknown`.
 - `task_counts`: `pending` and `unknown` in `by_overview`, `by_situation` and `by_work_state`, also per person.
 - `agent_person`: `pending` and `unknown`.
+- `subagents_active` counts only the subagents whose turn runs.
 - `active` of the open tasks per person counts only the state `working`, no longer `starting`.
 - The group of a waiting task in the start tree is `noagent`: a client of an older release refuses a group it does not know.
 
@@ -40,3 +42,7 @@ All changes are additive (ADR-027 section 3).
 - Their `state` says `scheduling` without a reason for `pending` and `unknown`, because a runner before this change drops a row with a state it does not know.
 - The filter `state` of the list accepts the new values.
 - The runner version rises with a raise of the kind `rule` (`runner_raises/ADR-4759.json`); the hub's minimum does not rise.
+
+## Platform tools
+- `get_context`, `get_task` and `list_tasks` name the task states `pending` and `unknown`; the children of `get_context` and the sessions of `get_task` and `get_usage` carry the optional `meaning`.
+- Only a guest with the contract change `ADR-4759` gets them: an older one refuses such an answer, so the runner names `scheduling` and leaves `meaning` out for it.

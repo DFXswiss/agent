@@ -9,6 +9,7 @@ from functools import partial
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.analysis import figures
 from agent_hub.crypto.encoding import format_time
@@ -100,7 +101,15 @@ def test_usage_per_task_with_the_total_of_the_period(reads: Reads) -> None:
 
 def test_usage_per_session_is_the_subagent_tree(reads: Reads) -> None:
     ids = _scene(reads)
+    waits = {"kind": "wait", "cause": "quota_wait", "since": format_time(reads.ago(minutes=5))}
+    reads.execute("UPDATE hub.session SET meaning = %s WHERE id = %s", Jsonb(waits), ids["s3"])
     body = reads.ok("usage", since=format_time(reads.ago(days=7)), by="session")
+    # a session that waits is no work whatever its device reported last; one the hub has not derived yet is unknown
+    assert [(row["state"], row["meaning"]) for row in body["rows"]] == [
+        ("working", waits),
+        ("working", {"kind": "unknown", "cause": None, "since": None}),
+        ("stopped", {"kind": "end", "cause": None, "since": None}),
+    ]
     assert body["by"] == "session"
     assert [row["session_id"] for row in body["rows"]] == [ids["s3"], ids["s2"], ids["s1"]]
     s3, s2, s1 = body["rows"]

@@ -16,7 +16,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   newest first (sessions by creation, tasks by the task's creation), at most `limit` (default 50, max 200) with the
   cursor `next_before` of `agent_hub.device.tasks`; `total` sums the whole period on the first page (null with
   `before`, so paging does not aggregate the period again). Every figure comes from the kept figures per session
-  (`agent_hub.analysis.figures`, V54), so no read counts an operation or a charge.
+  (`agent_hub.analysis.figures`, V54), so no read counts an operation or a charge. A session names what it does as
+  stored (`meaning`, `agent_hub.sessions.work.served`, ADR-4759) beside the state its device reported last.
 - **Audit**: the rows of the workgroup (`wg_id` = the workgroup, in its organization) newest first by `seq`, filtered
   by period, action (the action or a dotted group, as `agent_hub.audit.query`), task and session; the cursor of
   `agent_hub.audit.query`. Rows as the hash covers them, except that a row's `detail` keeps at most `MAX_DETAIL_KEYS`
@@ -53,6 +54,7 @@ from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.monitoring import read as monitoring
+from agent_hub.sessions import work
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -171,7 +173,8 @@ def usage(
     if by == "session":
         # the page's sessions first (the order of the index `session_wg`), then the figures of only these
         found = connection.execute(
-            "SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at FROM hub.session"
+            "SELECT id, task_id, parent_session_id, depth, state, model_id, created_at, ended_at, meaning"
+            " FROM hub.session"
             f" WHERE wg_id = %(wg)s AND created_at >= %(since)s AND created_at < %(until)s{cursor}"
             " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
             params,
@@ -184,6 +187,7 @@ def usage(
                 "parent_session_id": None if item[2] is None else str(item[2]),
                 "depth": item[3],
                 "state": item[4],
+                "meaning": work.served(item[4], item[8]),
                 "model_id": item[5],
                 "created_at": format_time(item[6]),
                 "ended_at": None if item[7] is None else format_time(item[7]),

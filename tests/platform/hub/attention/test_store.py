@@ -413,15 +413,14 @@ def test_closing_and_reopening(situation: Situation, published: MemoryPublisher)
     assert response.status_code == 200, response.text
     closed = situation.record(task)
     assert closed is not None
-    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 3, 1)
+    # the close sends its subagent to its end (`stopping`), which is no work (ADR-4759)
+    assert situation.desk.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("stopping",)]
+    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 3, 0)
     published.clear()
     situation.step(session, "stopped")
-    assert attention_frames(published) == []  # nothing of the record changed
     situation.step(child, "stopped")
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.seq, record.subagents_active) == (("done", "closed"), 3, 0)
-    assert [data["subagents_active"] for _wg, data in attention_frames(published)] == [0]
+    assert situation.record(task) == closed
+    assert attention_frames(published) == []  # nothing of the record changed
     situation.prompt(task)
     reopened = situation.record(task)
     assert reopened is not None
@@ -443,22 +442,26 @@ def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation:
     assert response.status_code == 200, response.text
     other, _session = situation.working()
     ids = [UUID(task), UUID(other)]
-    with situation.hub.pool.connection() as connection:
-        light = store.read_closed_all(connection, ids, situation.hub.clock())
-        full = store.read_inputs_all(connection, ids, situation.hub.clock())
-    assert light[UUID(other)] == full[UUID(other)]
-    closed, read = light[UUID(task)], full[UUID(task)]
-    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active, closed.state_at) == (
-        derive(read.inputs),
-        read.subagents_total,
-        read.subagents_active,
-        read.state_at,
-    )
-    assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active) == (
-        Attention("done", "closed"),
-        1,
-        1,
-    )
+    # what the close left, a subagent on its way to its end, and one that still works, as between the close and the
+    # stop of the sessions in one transaction
+    for state, active in (("stopping", 0), ("working", 1), ("stopping", 0)):
+        situation.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, child)
+        with situation.hub.pool.connection() as connection:
+            light = store.read_closed_all(connection, ids, situation.hub.clock())
+            full = store.read_inputs_all(connection, ids, situation.hub.clock())
+        assert light[UUID(other)] == full[UUID(other)]
+        closed, read = light[UUID(task)], full[UUID(task)]
+        assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active, closed.state_at) == (
+            derive(read.inputs),
+            read.subagents_total,
+            read.subagents_active,
+            read.state_at,
+        )
+        assert (derive(closed.inputs), closed.subagents_total, closed.subagents_active) == (
+            Attention("done", "closed"),
+            1,
+            active,
+        )
     before = situation.record(task)
     with situation.hub.pool.connection() as connection, connection.transaction():
         changed = store.refresh_all(connection, ids, situation.hub.clock(), Effects(), closed=True)
@@ -514,7 +517,8 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert results == [False]  # derives from the committed state: nothing left to change
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.seq) == (("done", "idle"), 2)
+    # the start (`pending`), the work and the end of the turn: the second refresh adds none
+    assert (record.kind, record.seq) == (("done", "idle"), 3)
 
 
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(

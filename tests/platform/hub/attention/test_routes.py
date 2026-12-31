@@ -32,6 +32,8 @@ KINDS = (
     ("blocked", "session_failed"),
     ("blocked", "quota_wait"),
     ("working", "working"),
+    ("pending", "queued"),
+    ("unknown", "device_silent"),
     ("done", "idle"),
     ("done", "unstarted"),
     ("done", "pull_draft"),
@@ -245,8 +247,9 @@ def _vacuumed(database: HubDatabase, *tables: str) -> None:
 @pytest.fixture
 def many(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Situation:
     """The volume of the timing test in small numbers: 12,000 tasks of the organization and as many of another one, so
-    the reader sees more tasks of every category than a total counts (1,200 `working` and 1,200 `blocked`)."""
-    small = {"TASKS": 12_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (9, 12, 18, 11_994)}
+    the reader sees more tasks of every category than a total counts (1,200 each `working`, `blocked`, `pending` and
+    `unknown`)."""
+    small = {"TASKS": 12_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (3, 9, 12, 18, 27, 11_994)}
     for name, value in small.items():
         monkeypatch.setattr(test_list_timing, name, value)
     monkeypatch.setattr(test_list_timing, "quiet", _vacuumed)

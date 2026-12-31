@@ -16,8 +16,9 @@ KOR-52 (ADR-095 section 1): a task row may carry its `number` and a session row 
 main agent and its subagents. A hub of an older release sends neither (`number` None, no path); a value that breaks the
 contract drops the row like any other field (a path must also have one ordinal per level of the session's depth).
 
-ADR-4759: a task row names its state in `task_state` (`pending`, `unknown` among them), which the reads return; a hub of
-an older release sends `state` alone.
+ADR-4759: a task row names its state in `task_state` (`pending`, `unknown` among them), which the reads return, and a
+session row what it does in `meaning`; a hub of an older release sends neither. A guest without `guest_features.WAITS`
+refuses an answer with one of them, so its reads name the state `older_state` and no `meaning` (`common.knows_waits`).
 """
 
 from __future__ import annotations
@@ -51,6 +52,29 @@ SESSION_STATES = frozenset(
         "failed",
     }
 )
+WAITING_STATES = frozenset({"pending", "unknown"})
+"""The task states a guest without `guest_features.WAITS` does not know."""
+MEANINGS = frozenset({"work", "wait", "rest", "end", "unknown"})
+WAIT_CAUSES = frozenset(
+    {
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
+        "github_wait",
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "model_retry",
+        "quota_wait",
+        "urgency_hold",
+        "device",
+        "device_silent",
+    }
+)
+"""`common.json#/$defs/wait_cause`."""
 OPERATION_STATES = frozenset(
     {"received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"}
 )
@@ -87,6 +111,30 @@ def _uuid(value: object) -> bool:
 
 def _time(value: object) -> bool:
     return isinstance(value, str) and TIME_RE.fullmatch(value) is not None
+
+
+def older_state(state: str) -> str:
+    """A task state in the form a guest without `guest_features.WAITS` knows: a task that waits or whose device is
+    silent is `scheduling`, as the hub names it to a runner of an earlier version."""
+    return "scheduling" if state in WAITING_STATES else state
+
+
+def meaning(value: object) -> dict[str, str | None] | None:
+    """What a session does (`common.json#/$defs/session_meaning`) in the contract's form, None for anything else: a
+    hub of an older release sends none, and a kind or cause this runner does not know is left out, never guessed."""
+    if not isinstance(value, Mapping):
+        return None
+    kind, cause, since = value.get("kind"), value.get("cause"), value.get("since")
+    if not isinstance(kind, str) or kind not in MEANINGS:
+        return None
+    if cause is not None and (not isinstance(cause, str) or cause not in WAIT_CAUSES):
+        return None
+    return {"kind": kind, "cause": cause, "since": since} if since is None or _time(since) else None
+
+
+def without_meaning(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows of sessions in the form a guest without `guest_features.WAITS` accepts."""
+    return [{key: value for key, value in row.items() if key != "meaning"} for row in rows]
 
 
 def _number(value: Mapping[str, Any]) -> tuple[bool, int | None]:
@@ -212,7 +260,9 @@ def _session(value: object) -> dict[str, Any] | None:
     )
     if not valid:
         return None
-    return {"id": value["session_id"], "state": value["state"], "depth": depth, "parent_session_id": parent}
+    row = {"id": value["session_id"], "state": value["state"], "depth": depth, "parent_session_id": parent}
+    does = meaning(value.get("meaning"))
+    return row if does is None else {**row, "meaning": does}
 
 
 def _operation(value: object) -> dict[str, Any] | None:

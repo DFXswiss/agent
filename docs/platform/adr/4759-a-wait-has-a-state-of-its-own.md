@@ -118,6 +118,8 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - The category `unknown` has the reason `device_silent`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait, not the time of a write.
+- `subagents_active` counts the subagents whose turn runs, no longer every one that is not `stopped` or `failed`.
+  One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
 - Neither category is an occasion: no notification is sent, and no orchestrator is woken.
 - Each has an overview, a situation, a task state of the design DFX Work and a counter of its own (`open_pending`, `open_unknown`).
 - The state words are `starting` and `paused` as before, `waits` for every other wait, and `unknown`.
@@ -156,6 +158,7 @@ The first passes after the release bring the stored tasks to the new states, and
 |---|---|
 | `sessions/taskstate.py` | writes the state, the reason, the beginning, `waits` and the meaning of the sessions; `settle` compares them |
 | `sessions/rows.py`, `monitoring/read.py`, `consumption/read.py` | serve the stored `meaning` with every row of a session |
+| `analysis/reads.py` | serves the stored `meaning` with the sessions of the usage report |
 | `contexts/involvement.py`, `contexts/took_part.py` | serve the stored `meaning` with every row of a session |
 | `operations/jobs.py` | the comparison covers every open task with a live part, not only `idle` and `working` |
 | `sessions/signals.py` | also follows working sessions and test attempts on the device |
@@ -194,7 +197,9 @@ The derivation of the task writes it in the statement that stores the waits of t
 - The web client maps the field to a word (`web/src/core/sessions/shown.ts`) and derives nothing from the task.
   A resting session is called "Resting" ("Ruht").
 - The command line shows the field with the main session of a task and with every session of the agent tree (`agents show`).
-- Not served: the usage report of a workgroup in the device API, a list of figures that names the reported state only.
+- The usage report of a workgroup in the device API serves it with every session.
+- The runner hands the field and the two new task states on to the platform tools `get_context`, `get_task`, `list_tasks` and `get_usage` only for a guest with the contract change `ADR-4759`.
+  An older guest refuses an answer its contracts do not allow, so it reads `scheduling` and the reported state alone.
 
 ## Bounds
 

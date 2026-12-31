@@ -32,6 +32,7 @@ from agent_runner.queries import device_api
 from agent_runner.queries.rights import ReadRefused, ReadScope, read_scope
 from agent_runner.store.pool import reader
 from agent_runner.subagents.extensions import QueryCall, QueryOutcome, failure
+from agent_runner.subagents.guest_features import WAITS, current_guest
 from agent_runner.sync.runtime import runtime
 
 NAME_MAX = 256
@@ -92,6 +93,12 @@ async def store(context: Any) -> AsyncIterator[tuple[AsyncConnection[Any], bytes
         raise NO_STORE
     async with store_session(reader(context.pool)) as conn:
         yield conn, sync.storage_key
+
+
+async def knows_waits(call: QueryCall) -> bool:
+    """Whether the guest of the session takes the states and the session meanings of ADR-4759."""
+    async with store(call.context) as (conn, _key):
+        return await current_guest(conn, call.session.vm_id, WAITS)
 
 
 async def known_task(context: Any, scope: ReadScope, task_id: str) -> device_api.TaskDetail:
