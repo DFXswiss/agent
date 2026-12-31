@@ -1,7 +1,7 @@
 """U-HUB-supervision (ADR-4681 section 3): the job `supervision.todos` wakes a task whose pull requests all ended while
 to-dos of it are open, once per state, with a prompt that names them (`agent_hub.supervision.todos`).
 
-Red on the old state: an open to-do kept the task open (`completion.TODOS_OPEN`) and nothing brought its session back."""
+Red on the old state: an open to-do kept the task open (`completion.TODOS_OPEN`) and nothing woke its session."""
 
 from __future__ import annotations
 

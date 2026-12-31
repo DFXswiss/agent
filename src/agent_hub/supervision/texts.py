@@ -44,8 +44,8 @@ def todos_text(todos: Sequence[Mapping[str, Any]]) -> str:
             "Your last turn ended, and no pull request of this task is open, but these to-dos of it are:",
             *lines,
             "Read them with `task.todo_list`. Do the work they name now in a follow-up pull request of this task, and"
-            " mark each one done with `task.todo_done` and that pull request. Keep every limit of your instructions (for"
-            " example draft only, no merge, no deployment).",
+            " mark each one done with `task.todo_done` and that pull request. Keep every limit of your instructions"
+            " (for example draft only, no merge, no deployment).",
             "Check each one against the present code first: when a merged pull request already settled it, mark it done"
             " with that pull request instead of writing it again. Never mark one done that is not.",
             "If something blocks the work, say so in one sentence with the reason and end your turn.",

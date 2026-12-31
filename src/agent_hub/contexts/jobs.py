@@ -16,8 +16,8 @@ keeps of a closed task's link (`watch.reader_ended`: its end, or open again once
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
-also when no report arrives after its agent went idle (`completion.pulls_ended`). Then it closes the tasks without a pull
-request, and those reopened after their last one ended, whose result is delivered (`agent_hub.tasks.delivered`,
+also when no report arrives after its agent went idle (`completion.pulls_ended`). Then it closes the tasks without a
+pull request, and those reopened after their last one ended, whose result is delivered (`agent_hub.tasks.delivered`,
 ADR-4681).
 
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch

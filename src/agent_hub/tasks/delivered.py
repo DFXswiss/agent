@@ -130,7 +130,7 @@ def open_pull(connection: Connection, task_id: UUID) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa: PLR0911 - one return per reason
+def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa: PLR0911, PLR0912 - one per reason
     """What keeps the task open now (module docstring), None in `why` when its result is delivered."""
     from agent_hub.supervision import facts as supervision  # noqa: PLC0415 - it imports the areas that import this one
 

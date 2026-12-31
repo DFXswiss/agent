@@ -20,6 +20,7 @@ import pytest
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion, delivered
 from tests.platform.hub.contexts.test_pr_links import TAG
@@ -342,7 +343,7 @@ def test_a_prompt_between_the_read_and_the_lock_keeps_the_task_open(ops: Ops, mo
     task, session = _asked(ops)
     _turn(ops, session)
     _wait(ops)
-    lock = delivered.lock_task
+    lock = taskstate.lock_task
 
     def prompted_first(connection: Any, task_id: UUID) -> Any:
         _prompt(ops, task)
@@ -420,9 +421,7 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
     parameters = {"task": str(uuid7()), "quiet": ops.hub.clock(), "roles": list(delivered.OWN_ROLES)}
     with owner.transaction():
         owner.execute("SET LOCAL enable_seqscan = off")
-        [(plan,)] = owner.execute(
-            "EXPLAIN (FORMAT JSON) " + getattr(delivered, statement), parameters
-        ).fetchall()
+        [(plan,)] = owner.execute("EXPLAIN (FORMAT JSON) " + getattr(delivered, statement), parameters).fetchall()
     nodes, scanned = [plan[0]["Plan"]], []
     while nodes:
         node = nodes.pop()

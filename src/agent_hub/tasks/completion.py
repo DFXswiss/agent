@@ -101,8 +101,8 @@ not complete and clean opens an obligation, whoever merged it, and a later pull 
 fix it waits for. The facts are `unread` until the device read them where the hub's answer asked for them
 (`read_reviews`), and `none` for a base without A38 reviews. A task with an open obligation, or with a merged link
 whose facts were never read (`obligations.waits_for_facts`) - by its device, nor by the hub, whose own clean reviews of
-a core pull request at the merged head end the wait as well (ADR-4681) -, is not booked by the rule above (step 2 holds, then
-`obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
+a core pull request at the merged head end the wait as well (ADR-4681) -, is not booked by the rule above (step 2 holds,
+then `obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
 instruction the device handed to the task's session (`instructed`). A merged item of a core repository (ADR-1137)
 names its pull request in the clear (`pull {repo, number}`), so the link and the obligation the hub opened from its
 own state of that pull request are one.
