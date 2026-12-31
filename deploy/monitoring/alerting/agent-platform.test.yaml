@@ -849,6 +849,25 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
 
+  # Pull requests the hub leads that stand still (ADR-1417): one silent from the start fires at minute 5 with its cause;
+  # one the next passes repair within 3 minutes, and a hub without any, never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="silent"}'
+        values: '1x40'
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="review_late"}'
+        values: '1x12 0x28'
+      - series: 'agent_hub_coordinator_standstill{server="healthy-hub", cause="light_late"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: stuck-hub, cause: silent }
+
   # The webhook mirror's projector (ADR-4716): late-hub's lag is above 30 s from minute 5 on, so the rule fires at
   # minute 7; prompt-hub stays at 30 s; rebuilding-hub's lag is that of a replay and never fires.
   - interval: 15s
