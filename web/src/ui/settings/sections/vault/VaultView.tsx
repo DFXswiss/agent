@@ -33,6 +33,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { type PickerOption, PickerSelect } from '../../../lists/PickerSelect';
 import type { RowProps } from '../../../lists/WindowedList';
+import { useListSorts } from '../../../screens/task/work/sorts';
 import { useDirectories, useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { BUTTON } from '../credentials/DevicePicker';
@@ -56,6 +57,7 @@ interface Row {
 const rowKey = (row: Row): string => row.entry.meta.id;
 const sameRow = (a: Row, b: Row): boolean =>
   a.entry === b.entry && a.writable === b.writable && a.onChanged === b.onChanged;
+const rowName = (row: Row): string => row.entry.name ?? '';
 const rowText = (row: Row): string => [row.entry.name ?? '', row.entry.purpose ?? '', ...row.entry.tags].join(' ');
 
 function ItemRow({ item }: RowProps<Row>) {
@@ -320,6 +322,8 @@ export function VaultAllPage() {
   const [chosen] = useQueryParam(COLLECTION_KEY);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows } = useVault(current);
+  // every item is read, the newest first; the names are sealed, so only the browser orders by them
+  const sorts = useListSorts(rows, rowKey, { given: 'newest', name: rowName });
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   // ready once the items are known: a re-read after an action keeps the rows, their count and the acted-on card (as the
   // landing page does); only the first read and a failure show the load state
@@ -339,6 +343,7 @@ export function VaultAllPage() {
       Row={ItemRow}
       same={sameRow}
       text={rowText}
+      sorts={sorts}
       searchLabel={t('vault-view.all.search')}
       ready={known}
       empty={

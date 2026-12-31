@@ -735,6 +735,9 @@
   "src/agent_hub/coordinator/nextstore.py": {
    "COVERED_MAX": "page"
   },
+  "src/agent_hub/coordinator/noted.py": {
+   "NOTES_MAX": "size"
+  },
   "src/agent_hub/coordinator/scope.py": {
    "FILES_MAX": "size",
    "FINDINGS_MAX": "answer"
@@ -1280,7 +1283,11 @@
    "MAX_HOLDERS": "time",
    "PREFERENCES_MAX": "answer"
   },
+  "src/agent_hub/measuring/rows.py": {
+   "_MAXIMUM": "integer"
+  },
   "src/agent_hub/measuring/rules.py": {
+   "DEFAULT_MAXIMUM": "time",
    "MAX_LINE_BYTES": "size",
    "MAX_LOSSES": "retry",
    "MAX_ROWS": "size"
@@ -4162,6 +4169,7 @@
    "/properties/entries/maxItems": "answer"
   },
   "contracts/api/device-pr-involvement-post.request.json": {
+   "/$defs/pull/properties/id/maximum": "integer",
    "/$defs/pull/properties/number/maximum": "integer"
   },
   "contracts/api/device-pr-outcomes-post.request.json": {
