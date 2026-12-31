@@ -183,20 +183,20 @@ The hub's clock ran eight times as fast as the wall, so the ages of the reconcil
 
 | What | Measured | Bound |
 |---|---|---|
-| The longest wait of a delivery for the projector (median) | 1.08 s (0.59 s) | 2 s |
-| The oldest reconciliation of the 8 repositories | 84 s | 120 s |
-| The longest wait of a report for its fold, 36 reports, none left | 22 s | 60 s |
-| The fold of reports of production's shape, 400 reports | 103 a second | more than 12.3 a second |
-| The fold of reports at the contract's maximum, 60 reports | 8.1 a second | more than 2.4 a second |
+| The longest wait of a delivery for the projector (median) | 1.22 s (0.71 s) | 2 s |
+| The oldest reconciliation of the 8 repositories | 82 s | 120 s |
+| The longest wait of a report for its fold, 36 reports, none left | 23 s | 60 s |
+| The fold of reports of production's shape, 400 reports | 171 a second | more than 12.3 a second |
+| The fold of reports at the contract's maximum, 60 reports | 14.6 a second | more than 2.4 a second |
 
 - **The other jobs' waits delay no lane.**
-  In the same 30 seconds 278 passes of the other jobs waited for the lock, up to 1.0 second each, and the first three figures held beside them.
+  In the same 30 seconds 299 passes of the other jobs waited for the lock, up to 1.0 second each, and the first three figures held beside them.
 - **The backlog.**
   The fold's rates are measured beside a writer that holds the audit lock half of the time, with the pause between the passes counted.
-  At the first rate 40,000 reports and those that arrive meanwhile take about 7 minutes, calculated and not run in full; the bound is one hour.
+  At the first rate 40,000 reports and those that arrive meanwhile take about 4 minutes, and about 7 at the slowest rate of an earlier run, calculated and not run in full; the bound is one hour.
 - **The takeover.**
-  After an orderly stop of the mirror process the hub had projected the next 20 deliveries 0.5 seconds after they were stored.
-- An earlier run on another test VM gave 0.95 s, 82 s and 23 s, and 180 and 14.7 reports a second: the fold's rate depends on the machine, the ages hardly.
+  After an orderly stop of the mirror process the hub had projected the next 20 deliveries 0.15 seconds after they were stored, and 0.5 seconds in an earlier run.
+- Two earlier runs on other test VMs gave 0.95 and 1.08 s, 82 and 84 s, 23 and 22 s, 180 and 103 reports a second of production's shape, and 14.7 and 8.1 at the maximum: the fold's rate depends on the machine, the ages hardly.
 
 Production's effect is read after the release from `hub.core_pull_build_hour`: the shares of the reasons `projecting` and `not_reconciled` among the counted requests of builds.
 
