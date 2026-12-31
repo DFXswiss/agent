@@ -2,5 +2,8 @@
   "repo": "dfxswiss/agent",
   "number": 7,
   "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "checks": [
+    "static"
+  ],
   "past_review": true
 }

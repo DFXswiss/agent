@@ -1,4 +1,4 @@
-"""Routes of the starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; feature
+"""Routes of the starts of checks (docs/platform/pull-request-records.md, "The comments end"; feature
 `ci_start_action`; `agent_hub.cistart.store`):
 
 - `POST /v1/workgroups/{wg}/ci-starts` (`wg:write` or an admin of the organization, never a session): a

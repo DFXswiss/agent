@@ -264,6 +264,7 @@ def test_an_organization_without_a_snapshot_names_the_age_and_no_first_slot(desk
         "absent": 0,
         "stale": False,
         "points": [],
+        "coverage": [],
         "age": "7d",
         "age_since": None,
     }

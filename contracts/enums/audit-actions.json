@@ -2274,6 +2274,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_states",
+      "group": "read"
+    },
+    {
       "action": "read.org.merge_rules",
       "group": "read"
     },

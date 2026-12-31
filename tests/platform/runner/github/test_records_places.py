@@ -31,9 +31,7 @@ from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.ci.kit import SHA
-from tests.platform.runner.ci.test_again import ONE_HEAVY
 from tests.platform.runner.ci.test_controller import (
-    HEAVY_DEFINITION,
     NEW,
     SINCE,
     _controller,
@@ -42,7 +40,6 @@ from tests.platform.runner.ci.test_controller import (
     _statuses,
     _tick,
 )
-from tests.platform.runner.ci.test_controller import _by_hand as _both_by_hand
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
 from tests.platform.runner.github.test_approval_gate import pull as gate_pull
 from tests.platform.runner.github.test_approval_gate import run as gate_run
@@ -603,16 +600,9 @@ def answer(link: Any, github: Any, source: str, found: str, sha: str) -> None:
         github.fail["first_review"] = ["x"] * 4
 
 
-def _by_hand(control: Controller, github: Any) -> None:
-    """A person's manual command as in the controller's tests, with `unit` heavy and `lint` light (`ONE_HEAVY`): of two
-    heavy checks of a pull request one runs at a time, and here both start on the head's Review 1 alone."""
-    _both_by_hand(control, github)
-    for ref, raw in list(github.files.items()):
-        if raw == HEAVY_DEFINITION:
-            github.files[ref] = ONE_HEAVY
-
-
 def started(link: Any) -> list[str]:
+    """The checks started so far: `unit` (4 cores) and `lint` (8 cores) of the base are both light, and both start on
+    the head's Review 1 alone."""
     return sorted(body["check"]["name"] for body in link.ops("check"))
 
 
@@ -661,7 +651,6 @@ def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
     starts it. The comments: a counted comment stays counted without a read at GitHub and `unit` starts, unless the
     runner does not answer: then `unit` waits until it does."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.records, link.fits[4] = source == RECORD, False
     answer(link, github, source, CLEAN, SHA)
     _round(control)
@@ -696,7 +685,6 @@ def test_the_gate_of_a_head_without_a_queued_check_asks_the_deciding_source(
     dispatches). The comments: a counted comment stays counted without a read at GitHub and the gate is dispatched as
     before, unless the runner does not answer: then the gate waits for the next poll that it answers in."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.records, github.due = source == RECORD, False  # the gate starts nothing in the first poll
     answer(link, github, source, CLEAN, SHA)
     _round(control)
@@ -763,7 +751,6 @@ def test_a_change_of_the_deciding_source_holds_the_head_until_the_new_source_cou
     asks the runner before it may dispatch, before the tick of the same round -; the queued check and the gate start
     only on the new source's Review 1, picked up at the next tick or poll. Real rounds only (poll, then advance)."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.records, link.fits[4], github.due = before == RECORD, head == RUNNING, False
     answer(link, github, before, CLEAN, SHA)
     _round(control)
@@ -794,7 +781,6 @@ def test_while_the_switch_stays_off_the_controller_reads_dispatches_and_starts_a
     on the next tick, and the gate of the reviewed head is dispatched without a read of the comment - with the same
     reads at GitHub as before the records, one request of `review` for every decision, and nothing is taken back."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.first[SHA], link.fits[4] = False, False
     _round(control)
     assert (link.ops("check"), github.reviews, github.gates) == ([], [(7, SHA)], [])  # held; GitHub read once
@@ -830,7 +816,6 @@ def test_a_switch_turned_on_right_before_a_poll_dispatches_no_gate_on_a_comment(
     right before the next poll, whose gate would dispatch. The gate asks the runner first: the hub keeps no record of
     the head, so the comment's Review 1 is taken back and nothing is dispatched."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     github.due = False
     _round(control)
     assert (started(link), _head(control).reviewed_by) == (["lint", "unit"], BY_COMMENT)
@@ -867,9 +852,8 @@ def test_a_runner_that_does_not_answer_holds_whatever_decides(
     link.records = source == RECORD
     answer(link, github, source, CLEAN, sha)
     if head == GATE:
-        github.open = [Pull(9, NEW, "develop")]  # no session and no person's command: not followed
+        github.open = [Pull(9, NEW, "develop")]  # no session created it: not followed
     else:
-        _by_hand(control, github)
         link.fits[4], github.due = head == RUNNING, False
         _round(control)
         assert _head(control).reviewed_by == BY_OF[source]
@@ -906,7 +890,6 @@ def test_a_held_check_names_the_runner_while_it_does_not_answer_and_its_hold_onc
     behind its hold; once the runner answers that the source has no Review 1, the checks show the hold again - `HELD`
     for the comments, `HELD_RECORD` for the records -, and a clean answer starts them."""
     control, link, github, clock, _logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.records = source == RECORD
     answer(link, github, source, ABSENT, SHA)
     link.fail["review"] = [LinkDown("x")]
@@ -934,7 +917,6 @@ def test_an_older_runner_without_review_means_the_comment_rule(tmp_path: Path) -
     """The refusal `unknown_op` of `review` is the one refusal that means the comment rule: GitHub's comment, read once
     per poll interval, releases the checks, and the gate of the counted comment is dispatched without a new read."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.fail["review"] = [LinkRefused("unknown_op")]
     github.reviewed.add(SHA)
     _round(control)
@@ -951,7 +933,6 @@ def test_a_head_held_while_its_checks_all_started_is_read_by_the_gate_again(tmp_
     the switch turns on and the runner's `review` fails, so the head is held; the switch turns off again. No check of
     the head is queued, so no tick reads it: the gate does at the next poll, finds the comment and dispatches."""
     control, link, github, clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     github.due = False
     _round(control)
     assert (started(link), _head(control).reviewed_by) == (["lint", "unit"], BY_COMMENT)
@@ -970,7 +951,6 @@ def test_a_head_held_while_its_checks_all_started_is_read_by_the_gate_again(tmp_
 @pytest.mark.parametrize(("unread", "why"), [("unreachable", "unreachable"), ("the hub said no", "unknown")])
 def test_the_controller_logs_why_the_runner_could_not_read_the_record(tmp_path: Path, unread: str, why: str) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
     link.records, link.unread = True, unread
     _round(control)
     assert f"ci.review_unread number=7 why={why}" in logs

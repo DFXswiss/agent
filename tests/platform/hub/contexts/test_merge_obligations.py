@@ -343,21 +343,23 @@ def test_a_merge_whose_facts_were_never_read_keeps_the_task_open(checkpoints: Ch
         assert body["items"][0] == {**answer(TAG, task, "open", "reviews"), "read_reviews": True}
         assert task_row(checkpoints, task)["state"] == "idle"
     assert steps(checkpoints) == []
-    assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]  # kept once: the link waits for its facts
+    # the link waits for its facts; the second report of the merge is kept once (`obligations.confirmed`)
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, None, None)]
     # one word unread (also a review ancestry the guard could not read), or `none` for one review only, is no read
     # fact either: no obligation opens on it
     for facts in (("ok", "unread"), ("unread", "missing"), ("none", "clean")):
         assert report(checkpoints, merged(session, *facts))[1]["items"][0]["task"]["waiting"] == "reviews"
     assert steps(checkpoints) == []
-    assert reviews_kept(checkpoints) == [(TAG, 1, None, None)]
+    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, None, None)]
     # the facts arrive, complete and clean: the task is booked
     status, body = report(checkpoints, merged(session))
     assert body["items"][0] == answer(TAG, task, "completed")
-    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, "ok", "clean")]
+    read = [(TAG, 1, None, None), (TAG, 2, None, None), (TAG, 3, "ok", "clean")]
+    assert reviews_kept(checkpoints) == read
     # a later report without read facts (the device started again) keeps what was read and asks for nothing
     body = report(checkpoints, merged(session, "unread", "unread"))[1]
     assert "read_reviews" not in body["items"][0]
-    assert reviews_kept(checkpoints) == [(TAG, 1, None, None), (TAG, 2, "ok", "clean")]
+    assert reviews_kept(checkpoints) == read
 
 
 def test_a_merge_into_a_base_without_a38_reviews_opens_nothing(checkpoints: Checkpoints) -> None:
