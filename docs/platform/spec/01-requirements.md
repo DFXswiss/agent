@@ -1923,7 +1923,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: built but for a test of a runner of an older version, shown as unknown ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work")
 - ID: E-108
   - Ref: [E-108](../KONZEPT.md#e-108)
-  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes nothing else, and each such pull request needs an admin's release of exactly its head; there is no general release.
+  - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
   - Status: built
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
 

@@ -10,6 +10,7 @@
 //   record are passed on as the hub answered them, the usage totals in the store's form of `taskUsageOf`), else null.
 // - `loadTaskGlance`: `GET /v1/tasks/{task}/glance`; null for `404 not_found` (an unknown task, one the user may not
 //   read, or a hub whose feature `task_glance` is off).
+import { holdOf, type MergeHold } from '../merges/tree';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -138,6 +139,9 @@ export interface GlancePull {
   readonly ci: CiState;
   readonly mergeable: MergeableState;
   readonly merge_ready: boolean;
+  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean; a hub from before
+   *  the field sends none. */
+  readonly merge_hold?: MergeHold | null;
   readonly read_at: string;
   readonly reverted_by: GlanceRevert | null;
   readonly stages: readonly GlanceStage[];
@@ -240,6 +244,7 @@ const isPull = shaped({
   ci: oneOf(CI_STATES),
   mergeable: oneOf(MERGEABLE_STATES),
   merge_ready: isBool,
+  merge_hold: (value) => holdOf(value) !== undefined,
   read_at: isTime,
   reverted_by: orNull(isRevert),
   stages: (value) => Array.isArray(value) && value.every(isStage),
