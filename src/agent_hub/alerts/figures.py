@@ -35,20 +35,22 @@ def _unescaped(text: str) -> str:
 
 @dataclass(frozen=True)
 class Figures:
-    """One measured text: when it was measured, the metrics it names (`# TYPE`) and the wanted series."""
+    """One measured text: when it was measured, the metrics it names (`# TYPE`), the wanted series, and the metrics
+    whose other part, counted by another process, is not known now (`incomplete`)."""
 
     at: float
     named: frozenset[str]
     series: Mapping[str, Series]
+    incomplete: frozenset[str] = frozenset()
 
     def of(self, metric: str) -> Series:
         """The series of `metric`; none when the text has no line of it."""
         return self.series.get(metric, {})
 
 
-def parse(text: str, wanted: Collection[str]) -> Figures | None:
+def parse(text: str, wanted: Collection[str], timestamp: str = TIMESTAMP) -> Figures | None:
     """The figures of the text format `text`, with the series of the sample names `wanted` only; None for a text that
-    does not name its time."""
+    does not name its time (the metric `timestamp`)."""
     at: float | None = None
     named: set[str] = set()
     series: dict[str, dict[Labels, float]] = {}
@@ -60,7 +62,7 @@ def parse(text: str, wanted: Collection[str]) -> Figures | None:
             continue
         head, _, value = line.rpartition(" ")
         name, _, inner = head.partition("{")
-        if name == TIMESTAMP:
+        if name == timestamp:
             at = float(value)
         elif name in wanted:
             labels = labels_of({key: _unescaped(text) for key, text in _LABEL.findall(inner)})

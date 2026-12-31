@@ -4,6 +4,10 @@
   so the operator's monitoring and the hub judge the same numbers, and the longest durations, which start again with
   each measurement, are taken once. Where `AGENT_HUB_TEXTFILE_DIR` is not set nobody else measures them, so the pass
   does (`measure`), into a directory it removes again. Figures older than `FRESH_SECONDS` count as none.
+- **The mirror process's counters** (ADR-4716): what it counts of `rules.SPLIT` stands in the file it writes beside the
+  hub's (`MIRROR_FILE`), each series with the label `process="mirror"`. While that process runs the lane jobs and its
+  file is missing or old, these counters are `incomplete`, and a rule about one has no data. After its end the file
+  stands still and adds no growth.
 - **The kept values** (`hub.alert_input`): of the metrics a rule compares over time (`rules.KEPT`) every measurement is
   kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
   and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
@@ -16,6 +20,7 @@ from __future__ import annotations
 import json
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +31,10 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.storage import textfile
 
 FRESH_SECONDS = 120.0
+MIRROR_FILE = "agent_hub_mirror.prom"
+"""`agent_hub.mirror.server.FILE_NAME`, whose module starts a process of its own and is not imported here."""
+MIRROR_TIMESTAMP = "agent_hub_mirror_textfile_timestamp_seconds"
+MIRROR_RUNS = labels_of({"holder": "mirror"})
 KEPT_MARGIN = 120
 PRUNED = 5000
 CONNECTED = (
@@ -75,10 +84,35 @@ def measure(context: Any, connection: Any, now: datetime) -> None:
         )
 
 
-def fresh(now: datetime) -> Figures | None:
-    """The figures measured last, None when there are none or they are too old."""
+def fresh(now: datetime, directory: Path | None) -> Figures | None:
+    """The figures measured last with the mirror process's from `directory`, None when there are none or they are too
+    old."""
     found = parse(textfile.LATEST.get("text", ""), rules.WANTED)
-    return found if found is not None and now.timestamp() - found.at <= FRESH_SECONDS else None
+    if found is None or now.timestamp() - found.at > FRESH_SECONDS:
+        return None
+    return with_mirror(found, mirror_text(directory), now)
+
+
+def mirror_text(directory: Path | None) -> str:
+    """The file of the mirror process, empty without one."""
+    if directory is None:
+        return ""
+    try:
+        return (directory / MIRROR_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def with_mirror(own: Figures, text: str, now: datetime) -> Figures:
+    """The hub's figures with the counters `rules.SPLIT` of the mirror process's `text` (module docstring)."""
+    found = parse(text, rules.SPLIT, MIRROR_TIMESTAMP)
+    current = found is not None and now.timestamp() - found.at <= FRESH_SECONDS
+    if not current and own.of(rules.MIRROR_DUTY).get(MIRROR_RUNS) == 1:
+        return replace(own, incomplete=rules.SPLIT)
+    if found is None:
+        return own
+    joined = {metric: {**own.of(metric), **series} for metric, series in found.series.items()}
+    return replace(own, series={**own.series, **joined})
 
 
 def devices(connection: Any, now: datetime, online_seconds: int) -> rules.Devices:
@@ -119,9 +153,9 @@ def past(connection: Any) -> Mapping[str, Mapping[Labels, Samples]]:
     return found
 
 
-def read(connection: Any, now: datetime, online_seconds: int) -> rules.Inputs:
+def read(connection: Any, now: datetime, config: Any) -> rules.Inputs:
     """All a pass judges the rules with; keeps the values of a fresh measurement."""
-    figures = fresh(now)
+    figures = fresh(now, config.textfile_dir)
     if figures is not None:
         keep(connection, figures)
-    return rules.Inputs(figures, past(connection), devices(connection, now, online_seconds))
+    return rules.Inputs(figures, past(connection), devices(connection, now, config.device_online_seconds))

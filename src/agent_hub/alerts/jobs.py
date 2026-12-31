@@ -42,7 +42,7 @@ def run(context: Any) -> bool:
         if not free[0]:
             return False
         before = evaluate.load(connection)
-        found = inputs.read(connection, now, context.config.device_online_seconds)
+        found = inputs.read(connection, now, context.config)
         rows = evaluate.evaluate(rules.RULES, found, before, now)
         evaluate.store(connection, rows, now)
         admins = connection.execute(ADMINS, (list(ADMIN_ROLES),)).fetchall()

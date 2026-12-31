@@ -5,12 +5,16 @@ its input is `no_data` and never in order; a gap in the evaluations proves nothi
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
-from agent_hub.alerts import evaluate, rules
-from agent_hub.alerts.figures import Figures, grouped, increase, labels_of, parse, quantile
+from agent_hub.alerts import evaluate, inputs, rules
+from agent_hub.alerts.figures import TIMESTAMP, Figures, grouped, increase, labels_of, parse, quantile
+from agent_hub.mirror import server
+from agent_hub.storage import textfile
 from tests.platform.hub.alerts.support import EPOCH, Hub, cases, expand, replay, rule, tests
 
 CASES = cases()
@@ -80,12 +84,12 @@ def test_the_place_of_a_row_follows_its_state_and_severity() -> None:
 def test_a_rule_without_its_input_is_no_data_and_never_in_order() -> None:
     now = EPOCH + timedelta(days=2)
     empty = Figures(now.timestamp(), frozenset(), {})
-    for inputs in (rules.Inputs(None, {}, rules.Devices()), rules.Inputs(empty, {}, rules.Devices())):
-        rows = evaluate.evaluate(rules.RULES, inputs, {}, now)
+    for figures in (None, empty):
+        rows = evaluate.evaluate(rules.RULES, rules.Inputs(figures, {}, rules.Devices()), {}, now)
         assert [row.rule for row in rows] == [item.id for item in rules.RULES]
         assert {(row.state, row.listed, row.value, row.rank) for row in rows} == {("no_data", True, None, 3)}
         reasons = {row.rule: row.reason for row in rows}
-        expected = rules.FIGURES_OLD if inputs.figures is None else rules.NO_SERIES
+        expected = rules.FIGURES_OLD if figures is None else rules.NO_SERIES
         for item in rules.RULES:
             if item.missing is not None:
                 assert reasons[item.id] == item.missing
@@ -122,6 +126,61 @@ def test_the_growth_of_a_day_is_no_data_until_a_day_is_kept() -> None:
     assert (hub.row.state, hub.row.value) == ("ok", 0)
     hub.measure(2000, {rules.DATABASE: one(1)})  # no value of the day before: the hub was away then
     assert (hub.row.state, hub.row.reason) == ("no_data", rules.NO_HISTORY)
+
+
+def test_that_no_mirror_process_ran_is_known_after_a_day() -> None:
+    none, runs = ({labels_of({"holder": "mirror"}): value} for value in (0.0, 1.0))
+    hub = Hub(rule("agent-hub-mirror-process-gone"))
+    hub.measure(0, {rules.MIRROR_DUTY: none})
+    assert (hub.row.state, hub.row.reason) == ("no_data", rules.NO_HISTORY)
+    hub.measure(1440, {rules.MIRROR_DUTY: none})
+    assert (hub.row.state, hub.row.value) == ("ok", 0)
+    hub.measure(1441, {rules.MIRROR_DUTY: runs})
+    assert (hub.row.state, hub.row.value) == ("ok", 0)
+    hub.measure(1442, {rules.MIRROR_DUTY: none})
+    assert (hub.row.state, hub.row.value) == ("pending", 1)
+
+
+@pytest.mark.parametrize("metric", sorted(rules.SPLIT))
+def test_a_counter_without_the_part_of_the_mirror_process_has_no_data(metric: str) -> None:
+    now = EPOCH + timedelta(minutes=2)
+    own = 'closed_by="expired",outcome="refused",code="timeout",hook="app"'
+    text = f'{metric}{{{own}}} 0\nagent_hub_mirror_duty{{holder="mirror"}} 1\n{TIMESTAMP} {now.timestamp()}\n'
+    figures = parse(text, rules.WANTED)
+    assert figures is not None
+
+    def mirror(age: float) -> str:
+        at = now.timestamp() - age
+        return f'{metric}{{process="mirror",{own}}} 7\n{inputs.MIRROR_TIMESTAMP} {at}\n'
+
+    for missing in ("", mirror(inputs.FRESH_SECONDS + 1)):
+        assert inputs.with_mirror(figures, missing, now).incomplete == rules.SPLIT
+    found = inputs.with_mirror(figures, mirror(inputs.FRESH_SECONDS), now)
+    assert found.incomplete == frozenset()
+    assert sorted(found.of(metric).values()) == [0, 7]
+    # where the hub runs the jobs itself the file stands still or is not there
+    alone = replace(figures, series={**figures.series, rules.MIRROR_DUTY: {inputs.MIRROR_RUNS: 0.0}})
+    assert inputs.with_mirror(alone, "", now) == alone
+    assert sorted(inputs.with_mirror(alone, mirror(9000), now).of(metric).values()) == [0, 7]
+    names = {
+        rules.READ_FAILURES: ["agent-hub-pulls-read-failing"],
+        rules.GAPS_CLOSED: ["agent-hub-github-deliveries-lost"],
+        rules.REDELIVERIES: ["agent-hub-github-redelivery-refused", "agent-hub-github-redelivery-failing"],
+    }
+    for name in names[metric]:
+        hub = Hub(rule(name))
+        hub.judge(now, rules.Inputs(inputs.with_mirror(figures, "", now), {}, rules.Devices()))
+        assert (hub.row.state, hub.row.reason) == ("no_data", rules.FIGURES_OLD)
+
+
+def test_the_file_of_the_mirror_process_is_read_by_its_name(tmp_path: Path) -> None:
+    assert (server.FILE_NAME, inputs.mirror_text(None), inputs.mirror_text(tmp_path)) == (inputs.MIRROR_FILE, "", "")
+    textfile.write_atomic(tmp_path, server.render(12.5, frozenset({"app"})), name=server.FILE_NAME)
+    assert "text" not in textfile.LATEST  # the hub's own figures are another text
+    found = parse(inputs.mirror_text(tmp_path), rules.SPLIT, inputs.MIRROR_TIMESTAMP)
+    assert found is not None
+    assert found.at == 12.5
+    assert set(found.series) == rules.SPLIT
 
 
 def test_the_stored_deliveries_need_the_free_bytes() -> None:

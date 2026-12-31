@@ -37,6 +37,7 @@ const NAMED = [
   'outcome',
   'owner',
   'reason',
+  'repository',
   'resource',
   'route',
   'vm',

@@ -15,7 +15,7 @@ A `measure` raises `NoData` when its input is absent or too old. A series of a m
 | `device_first_only` | the hub is told of the first failure only and never that it is over |
 | `device_sync_stopped` | the device that has it no longer sends its samples to the hub |
 | `ci_controller` | only the CI controller's own file carries the value |
-| `figures_old` | the hub's own figures are older than two minutes |
+| `figures_old` | the hub's own figures, or those of its mirror process the rule needs, are older than two minutes |
 | `no_series` | the hub measures nothing for the rule now |
 | `no_history` | the hub does not hold the past values yet that the rule compares with |
 | `more_series` | more series are not in order than the hub lists one by one |
@@ -154,8 +154,20 @@ EVENTS_MISSING = "agent_hub_github_app_events_missing"
 SILENT = "agent_hub_github_hook_silent_seconds"
 OPEN_CALL = "agent_hub_request_open_call"
 STATEMENT_INFO = "agent_hub_statement_info"
+MIRROR_LAG = "agent_hub_github_mirror_lag_seconds"
+MIRROR_REBUILD = "agent_hub_github_mirror_rebuild"
+MIRROR_DUTY = "agent_hub_mirror_duty"
+RECONCILED_AGE = "agent_hub_github_reconciled_age_seconds"
+REPORT_AGE = "agent_hub_github_budget_report_age_seconds"
+SPLIT = frozenset({READ_FAILURES, GAPS_CLOSED, REDELIVERIES})
+"""The counters the hub and the mirror process (ADR-4716) each keep a part of: a rule needs both parts."""
 WANTED = frozenset(
     {
+        MIRROR_LAG,
+        MIRROR_REBUILD,
+        MIRROR_DUTY,
+        RECONCILED_AGE,
+        REPORT_AGE,
         BUCKETS,
         READ_FAILURES,
         DATABASE,
@@ -223,6 +235,7 @@ KEPT = (
     Kept(HANDOFFS, 15 * MINUTE),
     Kept(REQUESTS, 15 * MINUTE, _long),
     Kept(STATEMENTS, 15 * MINUTE, lambda series: _long(_requests(series))),
+    Kept(MIRROR_DUTY, DAY, lambda series: _with(series, "holder", ("mirror",))),
 )
 
 
@@ -259,6 +272,8 @@ def _grown(
 ) -> dict[Labels, float]:
     """The growth of the counter `metric` in the window, summed per `by`."""
     now = inputs.now()
+    if metric in now.incomplete:
+        raise NoData(FIGURES_OLD)
     measured: Series = now.of(metric)
     past: Mapping[Labels, Samples] = inputs.past.get(metric, {})
     if only is not None:
@@ -303,6 +318,32 @@ def _database_growth(inputs: Inputs) -> Series:
     if not before:
         raise NoData(NO_HISTORY)
     return {(): size - before[-1]}
+
+
+def _projector_lag(inputs: Inputs) -> Series:
+    """The age of the oldest delivery the mirror has not projected; none during a rebuild, whose replay walks old
+    deliveries."""
+    now = inputs.now()
+    lag = now.of(MIRROR_LAG)
+    if not lag:
+        raise NoData(NO_SERIES)
+    at_rest = _with(now.of(MIRROR_REBUILD), "state", ("none",))
+    return grouped(lag, ()) if 1 in at_rest.values() else {}
+
+
+def _mirror_gone(inputs: Inputs) -> Series:
+    """1 when a mirror process ran the lane jobs within the last day and none does now, else 0. That none ran is known
+    only once a day is kept."""
+    now = inputs.now()
+    current = _with(now.of(MIRROR_DUTY), "holder", ("mirror",))
+    if not current:
+        raise NoData(NO_SERIES)
+    runs = max(current.values())
+    past = [sample for samples in inputs.past.get(MIRROR_DUTY, {}).values() for sample in samples]
+    gone = max([runs, *(value for at, value in past if now.at - DAY < at <= now.at)]) - runs
+    if not runs and not gone and all(at > now.at - DAY + LOOKBACK for at, _ in past):
+        raise NoData(NO_HISTORY)
+    return {(): gone}
 
 
 def _days_left(inputs: Inputs) -> Series:
@@ -484,6 +525,42 @@ RULES = (
         120,
         0,
         _latest(FACTS_WAIT),
+    ),
+    _hub(
+        "mirror-projector-late",
+        "Agent hub's webhook mirror stands still",
+        "warning",
+        "gt",
+        30,
+        2 * MINUTE,
+        _projector_lag,
+    ),
+    _hub(
+        "mirror-reconciliation-late",
+        "Agent hub reconciles a repository late",
+        "warning",
+        "gt",
+        120,
+        2 * MINUTE,
+        _latest(RECONCILED_AGE, ("repository",)),
+    ),
+    _hub(
+        "github-reports-unfolded",
+        "Agent hub's GitHub budget reports wait for their fold",
+        "warning",
+        "gt",
+        60,
+        2 * MINUTE,
+        _latest(REPORT_AGE),
+    ),
+    _hub(
+        "mirror-process-gone",
+        "Agent hub runs without its mirror process",
+        "warning",
+        "gt",
+        0,
+        10 * MINUTE,
+        _mirror_gone,
     ),
     _hub(
         "database-growth",

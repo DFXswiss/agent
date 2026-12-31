@@ -3,9 +3,9 @@
 alerts.evaluate` of the list of the response times, which holds it to 100 ms as the route's row does the answer; the
 test judges no time (ADR-3753).
 
-The windows hold more than any hub writes: a value a minute for the whole day of the database's size and for the six
-hours of the stored deliveries, `SERIES` series of every other counter and `OVER_KEPT` over-long routes and statements
-in each minute. No production row was read."""
+The windows hold more than any hub writes: a value a minute for the whole day of the database's size and of the mirror
+process's duty and for the six hours of the stored deliveries, `SERIES` series of every other counter and `OVER_KEPT`
+over-long routes and statements in each minute. No production row was read."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ ROUTE = "/v1/platform/alerts"
 """Written here, so `scripts/measure_response_time.py` measures the route with this test and its longest list."""
 JOB = "alerts.evaluate"
 SERIES = 100
-SINGLE = (rules.DATABASE, rules.DELIVERY_BYTES)
+SINGLE = (rules.DATABASE, rules.DELIVERY_BYTES, rules.MIRROR_DUTY)
 """The kept metrics of one series."""
 PAST = (
     "INSERT INTO hub.alert_input (metric, at, labels, value)"

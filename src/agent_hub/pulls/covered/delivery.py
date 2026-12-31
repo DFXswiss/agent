@@ -5,7 +5,8 @@ theirs. `from_delivery` stores what it carries and makes the pull request due fo
 all of it:
 
 - `pull_request`: the fields of the payload, so an opened, closed or moved pull request shows at once. A new head has no
-  check, no merge state and no review yet. One the hub does not hold is added only while it is open.
+  check, no merge state and no review yet. One the hub does not hold is added only while it is open, and never in a
+  repository of which the hub keeps only what the platform created (`agent_hub.pulls.covered.created`).
 - a review, a review comment, a comment of a pull request, a check or a status: only the mark for the next read.
 - a push needs none: a new head comes with its own `pull_request` delivery, and the reconciliation compares the merge
   states after the base moved.
@@ -59,7 +60,7 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
         store.mark(connection, repo, [number], now)
         return
     before = store.found(connection, repo, number)
-    if before is None and fields["state"] != "open":
+    if before is None and (fields["state"] != "open" or repo.only_created):
         return
     if before is not None and before["updated_at"] > fields["updated_at"]:
         return

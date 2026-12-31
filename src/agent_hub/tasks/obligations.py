@@ -87,7 +87,9 @@ Review 2 over to the merged head of a core pull request in the working mode `coo
 diff unchanged against the head of a clean review (`agent_hub.coordinator.carry`) -, that run counts as the review of
 the merged head: a word `missing` or `stale` of that run becomes `ok` (Review 1) or `clean` (Review 2), in the facts of
 either source, before they open or change an obligation. Every other word stays, and the words a device reported are
-kept as they were read (`hub.merge_review`).
+kept as they were read (`hub.merge_review`). While the review records decide the hub writes no such judgement any more:
+a review `agent_hub.pulls.review_carry` carried over (ADR-2930) is a record of the merged head, which both sources read
+as its review, so only the judgements kept before count here.
 
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
 obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose
@@ -107,6 +109,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.taskstate import lock_task
 
 Connection = psycopg.Connection[Any]
@@ -138,6 +141,8 @@ LOCK_KEY = 1153_0001
 
 Pull = tuple[UUID, int]
 """A core pull request: `(repo_id, number)` of `hub.core_pull`."""
+SWEEP: Turns[Pull] = Turns("pulls.merge_obligations")
+"""The steps of the job another transaction's lock left over (`sweep_job`)."""
 
 
 @dataclass(frozen=True)
@@ -1187,6 +1192,25 @@ def due(connection: Connection, now: datetime) -> list[Pull]:
     return sorted((cast(UUID, row[0]), int(row[1])) for row in rows)
 
 
+def moves(connection: Connection, pull: Pull) -> tuple[bool, Obligation | None]:
+    """Whether `sweep_pull` would write something for the pull request, and its obligation as it stands: the reads of
+    `observe_core` and `settle` without any lock (ADR-4716 section 7). Most of the due pull requests did not move since
+    the last pass, and each of them took the global audit lock before. The answer is a look, not the decision:
+    `sweep_pull` reads everything again under the locks."""
+    row = connection.execute(_CORE_PULL, pull).fetchone()
+    if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
+        return False, None
+    facts = carried(connection, pull, core_facts(row[4:10]))
+    found = find_pull(connection, pull)
+    if found is None:
+        return facts.decisive and connection.execute(_RESPONSIBLE, pull).fetchone() is not None, None
+    if not found.met and facts != found.hub:
+        return True, found
+    owed = of_task(connection, found.task_id)
+    fixes = _fixes_sent(connection, owed)()
+    return any(not each.met and (each.id in fixes or each.state == MET) for each in owed), found
+
+
 def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
     """The hub's facts of one core pull request (`observe_core`) and what the obligations of its task now meet
     (`settle`), under the job's advisory lock; its obligation after it, None without one."""
@@ -1201,12 +1225,25 @@ def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation 
 def sweep_job(context: Any) -> int:
     """One pass of the job `pulls.merge_obligations` (`agent_hub.pulls.jobs`; module docstring, "The hub"): each due
     core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
-    obligations of the core pull requests it looked at."""
+    obligations of the core pull requests it looked at. One that would write nothing takes no lock (`moves`), and a
+    step waits for a lock only for a moment and comes first in the next pass otherwise (`SWEEP`,
+    `agent_hub.jobs.turns`)."""
     with transaction(context.pool) as connection:
         pulls = due(connection, context.clock())
     still = 0
+    moved: list[Pull] = []
     for pull in pulls:
         with transaction(context.pool) as connection:
-            found = sweep_pull(connection, pull, context.clock())
-        still += found is not None and found.state in OPEN_STATES
+            writes, found = moves(connection, pull)
+        if writes:
+            moved.append(pull)
+        else:
+            still += found is not None and found.state in OPEN_STATES
+    with SWEEP.round() as pass_:
+        for pull in pass_.turns(moved):
+            found = None
+            with pass_.step(pull) as wait_ms, transaction(context.pool) as connection:
+                bound(connection, wait_ms)
+                found = sweep_pull(connection, pull, context.clock())
+            still += found is not None and found.state in OPEN_STATES
     return still

@@ -654,6 +654,7 @@
       "kind": "platform",
       "paths": [
         "tests/platform/hub/ghmirror/",
+        "tests/platform/hub/mirror/",
         "tests/platform/hub/openpulls/"
       ]
     },
