@@ -50,7 +50,8 @@ Faster handling of a frame moves that point but does not remove it, because the 
 ## Why this is safe
 
 - Every record stays sealed for the peer device and signed by its sender (ADR-1776 section 5), so the relay reads and changes nothing, like the hub before.
-- A ticket opens one end of one stream for 60 seconds (90 with the allowed difference of the clocks), also again after its stream ended; the end then waits for a peer that holds a ticket of its own.
+- A ticket opens one end of one stream for 60 seconds, also again after its stream ended; the end then waits for a peer that holds a ticket of its own.
+  The relay adds 30 seconds for a difference of the clocks, so these are 90 seconds when its clock agrees with the hub's and at most 120 when it is behind.
 - A stolen ticket opens no more than that, and a role that is taken is given only to a newer ticket of the same device, never to a copy; the content stays sealed all the same.
 - A decertified device loses its open streams at once while the other device is connected to the hub, and any device that may no longer be used after five minutes at the latest.
 - The relay bounds the ends of one device (160) and of all devices (1024), the size of a message (64 KiB) and the time an end waits for its peer (60 seconds).

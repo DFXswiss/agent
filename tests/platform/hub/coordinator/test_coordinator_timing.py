@@ -30,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, machine, standstill, store, texts
+from agent_hub.coordinator import carry, enrol, jobs, machine, standstill, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
@@ -491,8 +491,27 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     def kept() -> None:
         return None
 
+    numbers = [41 + index for index in range(OPEN)]
+    keys = [store.key_of(REPO, number) for number in numbers]
+    named: dict[str, Any] = {"mode": store.MODE, "tasks": [], "repos": [repo_id] * OPEN, "numbers": numbers}
+
+    def noted() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(jobs._NOTED_TASKS, named).fetchall() == [(task_id,)]
+
+    def readied() -> None:
+        with transaction(pool) as connection:
+            assert store.readied(connection, task_id, now) == frozenset()
+
+    def states() -> None:
+        with transaction(pool) as connection:
+            assert store._states_of(connection, task_id, keys) == dict.fromkeys(keys, "open")
+
     _timed(
         (
+            ("the noted tasks (_NOTED_TASKS)", noted, kept),
+            ("readied (_READIED)", readied, kept),
+            ("the states of the kept pull requests (_STATES)", states, kept),
             ("others (_OPEN)", opened, kept),
             ("start_reason_of (one pull request)", reason, kept),
             (f"step ({OPEN} open pull requests, written)", decision, cleared),
@@ -576,8 +595,8 @@ def _kept_and_started(
         with transaction(pool) as connection:
             assert store.step(connection, task_id, now, None) is not None
 
-    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (`_ONE`
-    # alone, dropped), decided afresh from the state before each time (Review 1, round 6)
+    # a kept one merged or closed (`_ONE`, then its facts and its decision `closed`) and one whose link is gone (it
+    # drops, as `_STATES` does not find it), decided afresh from the state before each time (Review 1, round 6)
     owner.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s AND number = 42", (repo,))
 
     def held() -> None:
