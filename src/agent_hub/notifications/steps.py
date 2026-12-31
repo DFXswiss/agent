@@ -1,7 +1,7 @@
 """The end or the loss of a step wakes the task that waits for it, exactly once (ADR-4685).
 
-A task rests while a step of it runs: an operation (a test run, a review, a subagent's request) or a subagent's turn. The
-runner of the session tells it the end (`agent_runner.pings`), but it keeps that wake on its device and only for the
+A task rests while a step of it runs: an operation (a test run, a review, a subagent's request) or a subagent's turn.
+The runner of the session tells it the end (`agent_runner.pings`), but it keeps that wake on its device and only for the
 session that requested the step: once that session ended, moved or lost its device, nobody was told. The hub knows every
 end, so it writes the durable ping of it (`hub.session_ping`, kinds `operation.finished` and `subagent.finished`), and
 the device gets it with the section `pings` of its desired state, as it gets the ping of a whiteboard entry. The runner
@@ -160,11 +160,11 @@ def _write(
     ping: UUID,
     kind: str,
     ref: UUID,
-    scope: tuple[UUID, UUID, UUID],
     session: tuple[UUID, str, UUID | None],
+    *,
+    scope: tuple[UUID, UUID, UUID],
     now: datetime,
     effects: Effects,
-    *,
     cause: str,
 ) -> bool:
     """Store the ping of `ref` for the main session `(id, state, device)` and ask its device to deliver it (attempt 1;
@@ -197,9 +197,7 @@ def _write(
     return True
 
 
-def operation_ended(
-    connection: Connection, operation_id: UUID, now: datetime, effects: Effects, *, told: bool
-) -> bool:
+def operation_ended(connection: Connection, operation_id: UUID, now: datetime, effects: Effects, *, told: bool) -> bool:
     """Tell the task that the operation ended (module docstring, "Who is told"); whether a ping was written. `told`:
     the runner of the requesting session reported the end, so it tells that session itself while it works. Called in the
     transaction that ends the operation, under the audit lock."""
@@ -218,10 +216,10 @@ def operation_ended(
         ping,
         OPERATION,
         operation_id,
-        cast(tuple[UUID, UUID, UUID], tuple(row[5:8])),
         (main, state, device),
-        now,
-        effects,
+        scope=cast(tuple[UUID, UUID, UUID], tuple(row[5:8])),
+        now=now,
+        effects=effects,
         cause=ENDED,
     )
 
@@ -249,7 +247,8 @@ def carry(
         step = UUID(ref)
         # its device is chosen later: the ping goes out with the desired state of that device
         session = (session_id, "requested", None)
-        _write(connection, ping_id(kind, step, session_id), kind, step, scope, session, now, effects, cause=CARRIED)
+        ping = ping_id(kind, step, session_id)
+        _write(connection, ping, kind, step, session, scope=scope, now=now, effects=effects, cause=CARRIED)
     return len(open_steps)
 
 
@@ -338,7 +337,9 @@ def _missed(connection: Connection, params: dict[str, Any], now: datetime, effec
             child,
         )
         ping = ping_id(SUBAGENT, child, "hub", session, ended_at.isoformat())
-        _write(connection, ping, SUBAGENT, child, (org, wg, task), (session, state, device), now, effects, cause=MISSED)
+        parent = (session, state, device)
+        scope = (org, wg, task)
+        _write(connection, ping, SUBAGENT, child, parent, scope=scope, now=now, effects=effects, cause=MISSED)
     return len(rows)
 
 

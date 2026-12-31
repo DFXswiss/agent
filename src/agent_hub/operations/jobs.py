@@ -11,8 +11,9 @@
   2 h), and `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
 
 Each expiry wakes the task that waits for the operation (`agent_hub.notifications.steps.operation_ended`). It writes the
-operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
-hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
+operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot and the review claim
+(`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the hub) and, after the commit,
+sends the `operation` frame and the signal `operation.finished`. After the expiries of a
 transaction the states of their tasks follow (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: a task whose last
 running operation expired no longer works) and the attention records of their tasks are refreshed, each once and all
 in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.failover import sweep as failover
 from agent_hub.failover import watchdog
 from agent_hub.notifications import steps
@@ -66,11 +67,12 @@ def rest(ops: Ops, session: str) -> None:
 
 def pings(ops: Ops, session: str) -> list[tuple[Any, ...]]:
     """`(kind, ref, attempts, whether one is due, why the hub gave up)` of the session's pings, oldest first."""
-    return ops.desk.rows(
+    found = ops.desk.rows(
         "SELECT kind, ref, attempts, next_at IS NOT NULL AND next_at < 'infinity', gave_up_reason"
         " FROM hub.session_ping WHERE session_id = %s ORDER BY created_at, id",
         session,
     )
+    return [tuple(row) for row in found]
 
 
 def wakes(ops: Ops) -> list[tuple[str, str, int]]:
@@ -303,6 +305,64 @@ def test_a_session_that_holds_its_prompts_uses_up_no_attempt(ops: Ops) -> None:
     assert pings(ops, session)[0][2:] == (1, True, None)
 
 
+def test_a_session_on_its_way_to_a_turn_uses_up_no_attempt(ops: Ops) -> None:
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    ended(ops, operation)
+    ops.desk.walk(session, "suspended", "resuming")
+    for _ in range(3):
+        later(ops, steps.WAITS[0].total_seconds())
+        assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session)[0][2:] == (1, True, None)
+
+
+@pytest.mark.parametrize("end", ["session", "task"])
+def test_a_ping_whose_session_or_task_ended_is_no_longer_due(ops: Ops, end: str) -> None:
+    """The ping of a session that ended waits for the next one; that of a closed task waits for nobody."""
+    task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    ended(ops, operation)
+    if end == "session":
+        ops.desk.transition(session, "stopped")
+    else:
+        ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task)
+    later(ops, steps.WAITS[0].total_seconds())
+    assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session)[0][2:] == (1, False, None)
+    waits = ops.desk.rows("SELECT next_at IS NOT NULL FROM hub.session_ping WHERE session_id = %s", session)
+    assert waits == [(end == "session",)]
+
+
+def test_the_job_leaves_a_held_audit_lock_to_the_next_pass(ops: Ops) -> None:
+    _task, session = main_of(ops)
+    operation = step_of(ops, session)
+    rest(ops, session)
+    ended(ops, operation)
+    later(ops, steps.WAITS[0].total_seconds())
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session)[0][2:] == (1, True, None)
+    assert steps.wake_due(context(ops)) == 1
+
+
+def test_the_searches_of_the_job_can_use_their_indexes(ops: Ops) -> None:
+    """The job searches every 30 s without a lock: each search has a partial index that answers it."""
+    now = ops.hub.clock()
+    params = steps._params(context(ops), now)
+    searches = (
+        (steps.DUE_SQL, params, "session_ping_due"),
+        (steps._missed_sql(), steps._missed_params(params, now), "session_child_active"),
+    )
+    for sql, values, index in searches:
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL enable_seqscan = off")  # the tables of a test are too small for an index
+            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", values).fetchall())
+        assert index in plan, plan
+
+
 # --- a session that ended, moved or lost its device ---
 
 
@@ -477,5 +537,6 @@ def test_tasks_01a2c75a_and_01a2c659_learn_the_end_of_a_step_of_a_stalled_sessio
 def test_the_limits_stay_apart() -> None:
     """The bound of an executing operation lies above the longest one the platform lets run: a test run of 5280 s that
     first waited two hours for a quota."""
-    assert jobs.EXECUTING_LIMIT > timedelta(seconds=5280) + timedelta(hours=2)
+    longest = timedelta(seconds=5280) + timedelta(hours=2)
+    assert longest < jobs.EXECUTING_LIMIT
     assert jobs.LONG_LIMIT > jobs.EXECUTING_LIMIT
