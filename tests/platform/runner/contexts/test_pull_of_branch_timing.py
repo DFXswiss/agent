@@ -81,9 +81,17 @@ PLANNED = {
     "OPENINGS": ((5, 400, 4),),
     "UNNAMED": (4,),
     "UNNAMED_READS": 400,
+    "STATEMENTS": 5,
 }
 """The volume of the test of every run, whose plans must meet the same conditions (`_by_index`)."""
+STATEMENTS: int | None = None
+"""The statements of one call exactly (`_by_index`): five at `PLANNED`, where every read of the stretches fits one
+statement of `store._BATCH` pairs; at the measured volume more, one for every further batch, each held to `BOUND_MS`
+and the whole call to `CALL_MS`."""
 BOUND_MS = 100.0
+CALL_MS = 500.0
+"""The bound of one whole call of `pull_of_branch`, all its statements together: the default limit of an endpoint in
+the list of response times, held for the call since its statements grow with the batches."""
 BRANCH = "measured/reused"
 SEED = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
@@ -214,6 +222,8 @@ class Explaining:
         self.explain = explain
         self.plans: list[str] = []
         self.took: list[float] = []
+        self.calls: list[float] = []
+        """The ms of each whole call of `pull_of_branch` (`measure`), all its statements together."""
 
     async def execute(self, query: str, params: Any = None) -> Any:
         if self.explain:
@@ -317,21 +327,25 @@ async def measure(
                     cast(Any, current), TASK, REPO, branch, at=now, others=others, head_repo=REPO, head_repo_id=UP
                 )
             )
+            current.calls.append(sum(current.took))
             if explaining is None:
                 explaining = current
             else:
                 explaining.took.extend(current.took)
+                explaining.calls.extend(current.calls)
     assert explaining is not None
     return found, explaining
 
 
 def _by_index(plans: list[str], *, unnamed: bool = False) -> None:
-    """Every statement reads `runner.operation` by index alone, never a `Seq Scan` of it: the candidates by
+    """Every statement of one call reads `runner.operation` by index alone, never a `Seq Scan` of it: the candidates by
     `operation_pull_named`, their rows by `operation_pull_created` and `operation_pull_seen`, and the concentrated
-    number (more than `store.ENOUGH` rows) as its classes and stretches by `operation_pull_seen` (three statements);
-    with `unnamed` the rows that name no branch and no ID of the head's repository by `operation_pull_unnamed` too (the
-    two reads of the stretches)."""
-    assert len(plans) == 5, plans
+    number (more than `store.ENOUGH` rows) as its classes and stretches by `operation_pull_seen` (`_CLASSES`, then the
+    two reads of the stretches, each one statement for every `store._BATCH` pairs of a class and a stretch or fewer, so
+    five statements where each read fits one batch, `STATEMENTS` at the planned volume, and as many more as the pairs
+    need); with `unnamed` the rows that name no branch and no ID of the head's repository by `operation_pull_unnamed`
+    too (every read of the stretches)."""
+    assert len(plans) == STATEMENTS if STATEMENTS is not None else len(plans) >= 5, plans
     for plan in plans:
         assert "Seq Scan on operation" not in plan, plan
     assert INDEXES[0] in plans[0], plans[0]
@@ -343,10 +357,11 @@ def _by_index(plans: list[str], *, unnamed: bool = False) -> None:
         assert UNNAMED_INDEX in plan, plan
 
 
-def _found(rig: Rig) -> dict[str, list[float]]:
+def _found(rig: Rig) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
     """The measured branch's pull request by the task's own operations and by those of other tasks, judged by the
-    answers and the plans; the ms of every statement of both."""
+    answers and the plans; the ms of every statement of both, and of every whole call."""
     times: dict[str, list[float]] = {}
+    calls: dict[str, list[float]] = {}
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -358,8 +373,9 @@ def _found(rig: Rig) -> dict[str, list[float]]:
             print(f"pull_of_branch others={others}: {len(timed.took)} statements, slowest {max(timed.took):.1f} ms")
             assert found == {expected}, found
             times["others" if others else "own"] = timed.took
+            calls["others" if others else "own"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
-            _by_index(explained.plans[:5])
+            _by_index(explained.plans)
         for opened, shapes, first in ((False, SPREAD, SPREAD_NUMBER), (True, OPENINGS, OPENINGS_NUMBER)):
             for index, (tasks, reads, creations) in enumerate(shapes):
                 branch = spread_branch(tasks, reads, creations, opened=opened)
@@ -368,8 +384,9 @@ def _found(rig: Rig) -> dict[str, list[float]]:
                     wanted = None if others and tasks == 1 else first + index
                     assert found == {wanted}, (branch, others, found)
                     times[f"{branch} {'others' if others else 'own'}"] = timed.took
+                    calls[f"{branch} {'others' if others else 'own'}"] = timed.calls
                 _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
-                _by_index(explained.plans[:5], unnamed=True)
+                _by_index(explained.plans, unnamed=True)
         for index, heads in enumerate(UNNAMED):
             branch = unnamed_branch(heads)
             for others in (False, True):
@@ -377,11 +394,12 @@ def _found(rig: Rig) -> dict[str, list[float]]:
                 # the last read, on `UP`, is the measured task's: other tasks' rows name only pull requests over by then
                 assert found == {None if others else UNNAMED_NUMBER + index}, (branch, others, found)
                 times[f"{branch} {'others' if others else 'own'}"] = timed.took
+                calls[f"{branch} {'others' if others else 'own'}"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
-            _by_index(explained.plans[:5], unnamed=True)
+            _by_index(explained.plans, unnamed=True)
 
     run(rig, body)
-    return times
+    return times, calls
 
 
 def test_the_pull_request_of_a_reused_branch_is_read_by_its_indexes(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -392,7 +410,7 @@ def test_the_pull_request_of_a_reused_branch_is_read_by_its_indexes(rig: Rig, mo
 
 @pytest.mark.timing
 def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
-    times = _found(rig)
+    times, calls = _found(rig)
     print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
     print(f"pull_of_branch: {ROUNDS} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
@@ -413,5 +431,9 @@ def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(r
             f"pull_of_branch unnamed: {heads} heads, {heads} tasks, {UNNAMED_READS} reads as an issue: slowest own"
             f" {max(own):.1f} ms (per statement {each}), others {max(others):.1f} ms"
         )
+    for name, took in calls.items():
+        print(f"pull_of_branch call {name}: {len(times[name]) // ROUNDS} statements, slowest call {max(took):.1f} ms")
     for name, took in times.items():
         assert max(took) <= BOUND_MS, (name, took)
+    for name, took in calls.items():
+        assert max(took) <= CALL_MS, (name, took)

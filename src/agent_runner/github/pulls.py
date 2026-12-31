@@ -491,7 +491,8 @@ async def _earlier_span(ctx: OperationContext, created: datetime) -> bool:
 
 async def _own(ctx: OperationContext, client: GitHubClient, pull: dict[str, Any], *, posted: bool) -> str | None:
     """Who of the session opened `pull` (module docstring): `posted` where this operation may have sent its `POST`
-    (`posted`), `earlier` where an earlier operation of the session did, whose answer was lost; None: not the session."""
+    (`posted`), `earlier` where an earlier operation of the session did, whose answer was lost; None: not the
+    session."""
     user, created = pull.get("user"), _time(pull.get("created_at"))
     author = user.get("id") if isinstance(user, dict) else None
     if client.account is None or author != client.account or created is None:

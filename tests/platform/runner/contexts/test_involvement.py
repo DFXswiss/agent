@@ -1309,9 +1309,11 @@ def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_
     (A) Task X read the old #1 of `a` in 5, task Y read #1 of `a` through the hub (no ID of the head's repository), X
     read the new #1 of `a` in 7 (the repository made anew, its creation not on this device); Y pushed to `a` in 7 and
     then opened #2. Y's read, which both may hold, made the new #1 a candidate of Y with Y's time, so the push took #1;
-    it takes #2 now, which Y opened after it. (D) Two creations of #7 that name the same ID of the pull request (the session's own one found again
-    after a lost answer, stored before `found_again`): the second one cut the rows of the pull request in two, so the
-    push proved only the second; both creations and the read between them prove the one pull request now."""
+    it takes #2 now, which Y opened after it.
+
+    (D) Two creations of #7 that name the same ID of the pull request (the session's own one found again after a lost
+    answer, stored before `found_again`): the second one cut the rows of the pull request in two, so the push proved
+    only the second; both creations and the read between them prove the one pull request now."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1391,7 +1393,8 @@ def test_the_pull_request_of_a_push_is_read_from_one_snapshot(rig: Rig, monkeypa
         rows: list[tuple[str, str, dict[str, Any], dict[str, Any], datetime]] = []
         opened = {"head": {"ref": "b"}, "state": "open", "head_repo_id": 7}
         read = "github.get_pull_request"
-        rows += [(TASK, read, {"number": 1}, opened, start + timedelta(milliseconds=n)) for n in range(store.ENOUGH + 8)]
+        many = range(store.ENOUGH + 8)
+        rows += [(TASK, read, {"number": 1}, opened, start + timedelta(milliseconds=n)) for n in many]
         rows.append((TASK, "github.update_issue", {"number": 1, "state": "closed"}, {}, start + timedelta(seconds=4)))
         pushed = start + timedelta(seconds=7)
         rows.append((TASK, "github.push", {"branch": "b", "commit_sha": "d" * 40}, {"sha": "d" * 40}, pushed))
