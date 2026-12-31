@@ -9,8 +9,11 @@ listener of every hub process wakes the job (`agent_hub.stream.service`, `agent_
 the delivery is committed, and a wake during a pass is followed by another pass. The pass itself is the one of before,
 with its order, its transaction per delivery, its lock and its position.
 
-**The timed pass** every `relay.PASS_SECONDS` stays as the safety net: for a notification that was lost (the
-connection of the listener broke, a process started after the commit) and for a pass that ended at its limit.
+**A full pass** (`relay.PASS_LIMIT` deliveries) wakes the job itself (`relay.run_job`): the announcements of many
+deliveries are one wake-up, so what such a pass left behind is handed on by the next pass at once, not by the timer.
+
+**The timed pass** every `relay.PASS_SECONDS` stays as the safety net for a notification that was lost (the
+connection of the listener broke, a process started after the commit).
 """
 
 from __future__ import annotations
