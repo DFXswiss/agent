@@ -619,9 +619,7 @@ def signer_owners(context: Any, book: OrgBook, user: str, org_id: str) -> list[s
     return owners
 
 
-async def keyed(
-    context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False
-) -> list[Keyed]:
+async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, listed: bool = False) -> list[Keyed]:
     """Every cached record of a `signer_owners` owner that opens with a valid token and login, holds a signing key and
     is no copy of the operator's token, or is a company record's App (GitHub signs its commits, ADR-681 section 4)
     (FIX-03), in the order of the owners and then by ID. `listed`: every owner's

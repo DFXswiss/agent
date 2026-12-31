@@ -13,7 +13,8 @@ account may only read the repository is the one the pre-check has already.
   of a pull request and to accounts that write the repository.
 
 With the request go two facts: whether the task's own operations made the branch, or the commit to push, in a fork
-(`_in_fork`; the signed results of another device count where the session moved), and whether the acting identity was chosen (`identity.Resolved.chosen`).
+(`_in_fork`; the signed results of another device count where the session moved), and whether the acting identity was
+chosen (`identity.Resolved.chosen`).
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. Without a writer the acting account goes on as

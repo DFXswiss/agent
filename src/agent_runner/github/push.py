@@ -33,9 +33,9 @@ enough to read for any pull request, so a session checks the verification of its
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
 result names it (`fork`) - only while the hub names no account that writes the repository instead, as for a branch
-that is in the fork already (`_here`, `branch_home.writes_here`). A merge commit made in the repository itself never goes to a fork
-(`_merge_here`, #2596): the pre-check runs once more with the identity that writes the repository, else it is
-`repo_read_only`.
+that is in the fork already (`_here`, `branch_home.writes_here`). A merge commit made in the repository itself never
+goes to a fork (`_merge_here`, #2596): the pre-check runs once more with the identity that writes the repository, else
+it is `repo_read_only`.
 
 The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
 the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent

@@ -26,9 +26,11 @@
       "pattern": "^[1-9][0-9]{0,9}$"
     },
     "fork": {
+      "type": "string",
       "const": "1"
     },
     "chosen": {
+      "type": "string",
       "const": "1"
     }
   },

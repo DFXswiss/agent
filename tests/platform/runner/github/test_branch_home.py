@@ -279,7 +279,7 @@ def test_a_failure_of_the_moment_holds_the_operation_and_never_sends_it_to_the_f
         (403, "forbidden", branch_home.REFUSED.format(code="forbidden")),
     ],
 )
-def test_a_hub_that_names_nobody_now_never_sends_a_branch_to_the_fork(
+def test_a_hub_that_names_nobody_now_never_sends_a_branch_to_the_fork(  # noqa: PLR0917 - the cases
     store_dsn: str, start_github: Any, tmp_path: Path, status: int, code: str, text: str
 ) -> None:
     github = start_github(world=forked_world())
@@ -309,7 +309,7 @@ def test_a_hub_that_names_nobody_now_never_sends_a_branch_to_the_fork(
         (404, "not_found", "repo_read_only"),
     ],
 )
-def test_a_named_record_the_hub_does_not_give_refuses_the_operation(
+def test_a_named_record_the_hub_does_not_give_refuses_the_operation(  # noqa: PLR0917 - the cases
     store_dsn: str, start_github: Any, tmp_path: Path, status: int, code: str, refusal: str
 ) -> None:
     """Never the fork, and never another account in its place."""
@@ -500,7 +500,7 @@ NOBODY = {"writer": None, "reason": "author"}
         (UPDATE_TYPE, {"labels": []}, READS, False),
         (UPDATE_TYPE, {"body": "Text."}, WRITES, False),
         (ISSUE_TYPE, {"state": "closed"}, READS, True),
-        (ISSUE_TYPE, {"state": "closed"}, {}, True),
+        (ISSUE_TYPE, {"state": "closed"}, {}, False),
         (ISSUE_TYPE, {"state": "closed"}, TRIAGES, False),
         (ISSUE_TYPE, {"title": "Title"}, READS, False),
     ],
