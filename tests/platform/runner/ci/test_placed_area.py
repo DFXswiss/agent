@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.admission import CI
@@ -105,8 +106,9 @@ Poll = dict[str, Any] | None | Callable[["Placer"], dict[str, Any] | None]
 
 
 class Placer:
-    """The hub's side of a placement as the source's area sees it (`placed.Placer`), scripted: `places` and `polls` are
-    answered in turn, the last one again and again (a poll may be a function of the double)."""
+    """The hub's side of a placement as the source's area sees it (`placed.Placer`), scripted: `places`, `polls` and
+    `withdraws` are answered in turn, the last one again and again (a poll may be a function of the double). By default
+    no device had claimed a check whose ticket is settled (`WITHDRAWN`)."""
 
     def __init__(
         self, *, room: bool = True, places: tuple[dict[str, Any] | None, ...] = (), polls: tuple[Poll, ...] = ()
@@ -120,6 +122,9 @@ class Placer:
         self.cancels: list[tuple[str, str]] = []
         self.cancel_answers = []
         self.results: dict[str, dict[str, Any]] = {}
+        self.withdraws: list[dict[str, Any] | None] = [WITHDRAWN]
+        self.withdrawn: list[tuple[str, str]] = []
+        """The run nonce and the reason of each question that settles a ticket."""
 
     async def room(self, session_id: str, cpus: int) -> bool:
         await asyncio.sleep(0)
@@ -133,6 +138,12 @@ class Placer:
         assert (wg_id, session_id, key, cpus) == (WG, PR_SESSION, KEY, 4)
         self.placed.append(dict(order))
         return self.places.pop(0) if len(self.places) > 1 else self.places[0]
+
+    async def withdraw(self, session_id: str, key: str, nonce: str, cpus: int, reason: str) -> dict[str, Any] | None:
+        await asyncio.sleep(0)
+        assert (session_id, key, cpus) == (PR_SESSION, KEY, 4)
+        self.withdrawn.append((nonce, reason))
+        return self.withdraws.pop(0) if len(self.withdraws) > 1 else self.withdraws[0]
 
     async def poll(self, ident: str) -> dict[str, Any] | None:
         await asyncio.sleep(0)
@@ -157,6 +168,9 @@ class Placer:
 PLACED = {"id": "p1", "state": "placed", "reason": None, "target_id": "t", "result_sealed": None}
 REQUESTED = {"id": "p1", "state": "requested", "reason": None, "target_id": None, "result_sealed": None}
 """The hub's answer to `place`: the request stored, its job places it (`agent_hub.ciplace.jobs`)."""
+WITHDRAWN = {"id": "p1", "state": "ended", "reason": "cancelled", "target_id": None, "result_sealed": None}
+"""The hub's answer to `withdraw` for a check no device claimed (`agent_hub.ciplace.store.withdraw`)."""
+RUNNING = {**PLACED, "state": "running"}
 
 
 async def _no_audit(item: Mapping[str, Any]) -> None:
@@ -470,24 +484,105 @@ def test_a_lost_answer_to_place_is_asked_again_with_the_same_ticket_and_never_ru
     assert sum(line.startswith("runner.ci placement_unsure") for line in world.logs) == 2
 
 
-def test_a_lost_answer_followed_by_no_room_runs_the_check_here_only_after_the_definite_answer(
-    world: World, spool: Path
+@pytest.mark.parametrize("claimed", [False, True])
+def test_a_refusal_after_a_lost_answer_proves_nothing_and_the_ticket_is_settled(
+    world: World, spool: Path, claimed: bool
 ) -> None:
-    placer = Placer(places=(None, {"state": placed.NO_ROOM}))
+    """The hub took the request, its answer was lost, and the switch went off: only the hub's answer that no device
+    claimed the check runs it here; one a device claimed is followed."""
+    placer = Placer(places=(None, {"state": placed.NO_ROOM}), polls=({"state": "ended", "result_sealed": SEALED},))
+    placer.results[SEALED] = RESULT
+    if claimed:
+        placer.withdraws = [RUNNING]
     _check_id, answer = _source(world, spool, placer, _checked)
     assert answer["state"] == "passed"
     assert len(placer.placed) == 2
-    assert len(world.started) == 1
+    assert placer.withdrawn == [(placer.placed[0]["nonce"], "stopped")]
+    assert placer.cancels == []
+    assert len(world.started) == (0 if claimed else 1)
 
 
-def test_a_cancel_before_the_placement_is_passed_on_once_the_hub_answers(world: World, spool: Path) -> None:
-    """The controller cancels while the answer to `place` is still lost: the cancel waits for the placement and is
-    passed on to the hub; the check ends `cancelled` with the controller's reason, nothing ran anywhere."""
+def _away(*_args: Any) -> Any:
+    raise psycopg.OperationalError("away")
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("fault", ["transport", "store", "refusals"])
+def test_a_hub_that_never_answers_clearly_ends_the_check_and_never_runs_it_here(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch, *, fault: str, cancelled: bool
+) -> None:
+    """Every attempt goes back to the caller, whose looks at the cancel and at the time end the wait: past the time a
+    run elsewhere could take, or past the silence a VM is allowed once the controller cancelled the check."""
+    now = [0.0]
+
+    def clock() -> float:
+        now[0] += 1.0
+        return now[0]
+
+    placer = Placer(places=(None, {"state": placed.NO_ROOM}) if fault == "refusals" else (None,))
+    placer.withdraws = [{} if fault == "refusals" else None]
+    if fault == "store":
+        monkeypatch.setattr(placer, "place", _away)
+
+    async def body(area: Area) -> dict[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        if cancelled:
+            await area.handle("cancel", {"check_id": check_id, "reason": "closed"})
+        async with asyncio.timeout(20):
+            return await _ended(area, check_id)
+
+    answer = _source(world, spool, placer, body, lost_s=20.0, clock=clock)
+    assert (answer["state"], answer["reason"]) == (("cancelled", "closed") if cancelled else ("error", "vm_lost"))
+    assert (now[0] < 600) is cancelled  # the check's own time limit is 600 s
+    assert world.started == []
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        None,
+        {"state": "gone", "reason": "vm_lost"},
+        {"state": "gone", "reason": "unsealed"},
+        {"state": "ended", "result_sealed": "restarted"},
+        {"state": "ended", "result_sealed": "unreadable"},
+    ],
+)
+def test_a_cancelled_check_stays_cancelled_whatever_became_of_its_placement(
+    world: World, spool: Path, after: dict[str, Any] | None
+) -> None:
+    """An `error` here is one the hub's schedule would repeat although the controller cancelled the check."""
+    ticks = iter(range(1_000_000))
+
+    def hub(double: Placer) -> dict[str, Any] | None:
+        return after if double.cancels else {"state": "running"}
+
+    placer = Placer(places=(PLACED,), polls=(hub,))
+    placer.results["restarted"] = placed.RESTARTED_RESULT
+
+    async def body(area: Area) -> dict[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        while area.checks[check_id].state != "running":
+            await asyncio.sleep(0)
+        await area.handle("cancel", {"check_id": check_id, "reason": "closed"})
+        return await _ended(area, check_id)
+
+    answer = _source(world, spool, placer, body, lost_s=5.0, clock=lambda: float(next(ticks)))
+    assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+    assert placer.cancels == [("p1", "closed")]
+    assert world.started == []
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_a_cancel_before_the_placement_is_known_settles_the_ticket(world: World, spool: Path, claimed: bool) -> None:
+    """The controller cancels while the answer to `place` is still lost: a check no device claimed ends at the hub at
+    once, a claimed one gets the cancel; the check ends `cancelled` with the controller's reason."""
 
     def after_cancel(double: Placer) -> dict[str, Any]:
-        return {"state": "ended", "result_sealed": None} if double.cancels else {"state": "placed"}
+        return {"state": "ended", "result_sealed": None} if double.cancels else {"state": "running"}
 
-    placer = Placer(places=(None, None, PLACED), polls=(after_cancel,))
+    placer = Placer(places=(None,), polls=(after_cancel,))
+    if claimed:
+        placer.withdraws = [RUNNING]
 
     async def body(area: Area) -> dict[str, Any]:
         check_id = str((await area.handle("check", request()))["check_id"])
@@ -498,7 +593,8 @@ def test_a_cancel_before_the_placement_is_passed_on_once_the_hub_answers(world: 
 
     answer = _source(world, spool, placer, body)
     assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
-    assert placer.cancels == [("p1", "closed")]
+    assert [reason for _nonce, reason in placer.withdrawn] == ["closed"]
+    assert placer.cancels == ([("p1", "closed")] if claimed else [])
     assert world.started == []
 
 

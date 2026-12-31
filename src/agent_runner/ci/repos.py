@@ -50,10 +50,12 @@ only (it names the key file of the GitHub App, never the key itself).
   (`aggregate.py`): `checks` one per check (`agent/<name>`), `aggregate` only the aggregate of all checks (`agent/ci`),
   `both` both of them - the default of the transition, so that a branch rule requiring `agent/<name>` keeps working
   until it requires `agent/ci` instead and the repository is switched to `aggregate`.
-- `reports` (optional, `REPORT_MODES`, default `statuses`; ADR-871 section 10): how those results reach GitHub:
-  `statuses` as commit statuses, `check_runs` as GitHub check runs of the app (queued, in progress, completed with
-  start and end, so GitHub shows the duration, and a details link to the head's page; needs the app's Checks write),
-  `both` both of them - the transition, while a branch rule or the merge gate still reads the statuses.
+- `reports` (optional, `REPORT_MODES`, default `statuses`; ADR-871 section 10, ADR-4550): how those results reach
+  GitHub: `statuses` as commit statuses, on which a running check looks like a waiting one (`pending`), `check_runs` as
+  GitHub check runs of the app (queued, in progress, completed with start and end, so GitHub shows the duration, and a
+  details link to the head's page; needs the app's Checks write) - the target for every repository, set by hand once
+  the hub reads check runs -, `both` both of them, for a branch rule that still requires the statuses; its `pending`
+  status stands beside the running check run.
 
 - The build rules of ADR-865 are root-signed records at the hub (ADR-538 section 4c, rules E-78 and E-88): the keys of
   an older configuration that named them - `builds`, `build_cpus`, `build_size`, `build_max_bytes` and

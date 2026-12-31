@@ -6,7 +6,8 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
 
 - a delivery of `deliveries.EVENTS` goes into the feed of the platform devices (`store.record`, its routed fields sealed
   as ADR-798 A1.3a says, `received_at` the delivery's own time of arrival) and, when it is new there, to the hub's
-  pull reader (`agent_hub.pulls.handoff.hand_off_safely`, with the feed's `seq` as before);
+  pull reader (`agent_hub.pulls.handoff.hand_off_safely`, with the feed's `seq` as before), then to the covered
+  repositories (`agent_hub.pulls.covered.delivery`, ADR-4518), in a savepoint of its own that no failure leaves;
 - a delivery that came through an `app` hook (the hook's kind, read with the row, `store.NEXT_RAW`) is fed like any
   other but never handed to the pull reader while `APP_HOOK_HANDOFF` is off (ADR-2032 S2, until S5): that is counted
   (`store.HANDOFF_SKIPPED`, reason `app_hook`) and the position moves on as for every delivery;
@@ -62,6 +63,7 @@ from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
 from agent_hub.pulls import handoff, page_link
+from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
@@ -152,6 +154,7 @@ def _hand_on(
         return True, [], arrival
     _note(stored, payload, now)
     reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
+    covered.from_delivery_safely(connection, stored.event, payload, seq, now)
     return True, reads, arrival
 
 

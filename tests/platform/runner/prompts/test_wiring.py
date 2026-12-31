@@ -387,6 +387,8 @@ def test_deliverer_for_builds_one_deliverer_over_the_session_service(rig: Rig, t
         assert service is not None
         assert built.env is service.env
         assert built.idle_seconds == 120
+        context.config.session_idle_seconds = 60  # the hub names a shorter time while others wait for room
+        assert built.idle_seconds == 60
         assert built.stop == service.schedule_stop
         assert deliverer_for(SimpleNamespace(identity=None)) is None
 

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner restarts itself for new decisions or a new class while a session starts or an image is built on the device, which fails the start with device_shutdown and the build in its last step"}

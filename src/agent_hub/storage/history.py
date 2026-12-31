@@ -536,6 +536,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
         "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
+        "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -942,6 +944,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
             ),
         ),
+        # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane
+        # and its next time alone keep nothing, nor does the responsible task, which is worked out from other tables
+        "covered_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at", "interval_seconds", "due_at")),),
+        "covered_pull": (
+            Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the to-dos of a task (docs/platform/pull-request-records.md, 20261223134000_pull_records): done, dropped and
@@ -994,12 +1002,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
         # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
         # changes nothing but its times keeps nothing; the number of the blockers never changes without them
-        # (20261229125830_decision_blockers_total)
+        # (20261229125830_decision_blockers_total), and what the page shows of facts too old to decide on decides
+        # nothing (20261230223000_pull_decision_shown)
         "core_pull_decision": (
             Kept(
                 ORG,
                 ("repo_id", "number"),
-                bumped=("assessed_at", "facts_built_at", "source_changed_at", "blockers_total"),
+                bumped=(
+                    "assessed_at",
+                    "facts_built_at",
+                    "source_changed_at",
+                    "blockers_total",
+                    "shown_rules",
+                    "shown_facts_built_at",
+                ),
             ),
         ),
         # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
@@ -1358,6 +1374,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
             " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "3c",
+            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
+            " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
@@ -1421,6 +1442,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
+        ),
+        "covered_pull_shown": (
+            "3c",
+            "what a list shows of an open pull request of a covered repository, replaced as core_pull_shown"
+            " (20261230120622_covered_pulls); derived from covered_pull, which keeps its own history",
+        ),
+        "covered_cursor": (
+            "cursor",
+            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518), and"
+            " what that job last worked out of the repositories outside the figures, derived from covered_repo and"
+            " core_repo, which keep their own history (20261231013000_covered_follow_up)",
         ),
         "core_pull_counted": (
             "3c",

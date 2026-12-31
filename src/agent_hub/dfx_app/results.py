@@ -9,6 +9,11 @@ Every ID a body names is one GitHub gave this same client (`Seen`): a tree start
 commit has a tree it made and follows only the heads it read, the branch moves only to a commit it made and GitHub
 verified, and the one pull request whose text it changes is an open one from `BRANCH` into `BASE` it read. So no caller
 can bring other files to the branch or write into another pull request.
+
+A client that finishes what an earlier one began reads nothing (E-93): `provider.ScopedClient.recover` finds the commit
+and the pull request in the hub's own record of the pending run (`pending`), never in what its caller says, and only
+then names them here (`Seen.recovers`). It may move the branch to this commit, and change the text of this pull request
+once GitHub answered that the branch is there. Neither ID serves for anything else.
 """
 
 from __future__ import annotations
@@ -63,12 +68,21 @@ class Seen:
         self._trees: set[str] = set()
         self._commits: set[str] = set()
         self._pulls: set[int] = set()
+        self._pending: tuple[str, int] | None = None
+
+    def recovers(self, commit: str, number: int) -> None:
+        """Take the commit and the pull request of the pending run, once the provider found them in the hub's record
+        (module docstring); nobody but `provider.ScopedClient.recover` calls it."""
+        self._pending = (commit, number)
 
     def took(self, method: str, rest: str, status: int, data: Any) -> None:
         """Keep the IDs of an answer (module docstring)."""
         sha, verified = _at(data, "sha"), _at(data, "verification", "verified") is True
         if (method, status) == ("GET", 200):
             self._read(rest, data)
+        elif (method, status, rest) == ("PATCH", 200, f"git/{_REF}") and self._pending is not None:
+            if _at(data, "object", "sha") == self._pending[0]:
+                self._pulls.add(self._pending[1])
         elif (method, status, rest) == ("POST", 201, "git/trees") and _sha(sha):
             self._trees.add(sha)
         elif (method, status, rest) == ("POST", 201, "git/commits") and _sha(sha) and verified:
@@ -97,8 +111,13 @@ class Seen:
         follows = BASE in self._heads and body["parents"] == heads
         return follows and isinstance(body["message"], str) and _sha(body["tree"]) and body["tree"] in self._trees
 
-    def _made(self, sha: Any) -> bool:
+    def made(self, sha: Any) -> bool:
+        """Whether this client made the commit, of the two lists alone, and GitHub verified it."""
         return _sha(sha) and sha in self._commits
+
+    def _moved(self, body: dict[str, Any]) -> bool:
+        pending = _sha(body["sha"]) and self._pending is not None and body["sha"] == self._pending[0]
+        return (pending or self.made(body["sha"])) and body["force"] is False
 
     def allowed(self, method: str, rest: str, body: Any) -> bool:
         """Whether the operation may send `body` to `rest`, a path of `WRITES` below the repository: exactly these
@@ -106,11 +125,8 @@ class Seen:
         kinds: dict[tuple[str, str], tuple[set[str], Callable[[dict[str, Any]], bool]]] = {
             ("POST", "git/trees"): ({"base_tree", "tree"}, self._tree),
             ("POST", "git/commits"): ({"message", "tree", "parents"}, self._commit),
-            ("POST", "git/refs"): ({"ref", "sha"}, lambda sent: sent["ref"] == _REF and self._made(sent["sha"])),
-            ("PATCH", f"git/{_REF}"): (
-                {"sha", "force"},
-                lambda sent: self._made(sent["sha"]) and sent["force"] is False,
-            ),
+            ("POST", "git/refs"): ({"ref", "sha"}, lambda sent: sent["ref"] == _REF and self.made(sent["sha"])),
+            ("PATCH", f"git/{_REF}"): ({"sha", "force"}, self._moved),
             ("POST", "pulls"): ({"title", "body", "head", "base", "draft"}, _opened),
         }
         known = any(rest == f"pulls/{number}" for number in self._pulls)

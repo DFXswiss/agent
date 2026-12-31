@@ -83,7 +83,8 @@ is left to the next round.
 A `gone` check that never ran (`no_room`, `refused`, `lost`, `unplaced`) goes back to its controller's device, which
 runs it there as before, only on that answer of the hub (`agent_runner.ci.placed`); one that ran ends `error`. The
 controller cancels with `cancel`: a check that has not started (`requested` or `placed`) ends `ended` at once, a running
-one is cancelled by its target, which reports the end.
+one is cancelled by its target, which reports the end. A source that lost the answer to its request settles the ticket
+with `withdraw`, whatever the switch says: a check no device claimed ends, a claimed one goes on and is followed.
 
 **No code at the hub** (E-67, ADR-631 addendum of 2026-12-12): the order is sealed under the workgroup key by the source
 and opened by the target only (04-crypto.md section 4.11e); it names the head and a short-lived download link of the
@@ -150,6 +151,9 @@ UNPLACED = "unplaced"
 UNSEALED = "unsealed"
 """The reason of a placement its target reported `gone` (`report`): the target could not seal its result (it holds the
 workgroup key of the order's epoch no longer); the source ends the check `error` with it (Review 2 pass 2, defect 1)."""
+WITHDRAWN = "-"
+"""The sealed order of a row `withdraw` stores for a ticket no request came for: it opens nowhere, and no device reads
+it."""
 UNPLACED_AFTER = timedelta(seconds=30)
 """How long a request may stay `requested` while the job cannot take the placement lock before it ends `gone`
 `unplaced` and its source runs it (module docstring, "Lifecycle"): fifteen rounds of the job."""
@@ -598,13 +602,52 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
     if found.state in FINAL or found.cancel is not None:
         return found.answer(), None
     if found.state in (REQUESTED, "placed"):
-        db.execute(
-            "UPDATE hub.ci_placement SET cancel = %s, state = 'ended', reason = %s, ended_at = %s WHERE id = %s",
-            (reason, CANCELLED, now, ident),
-        )
-    else:
-        db.execute("UPDATE hub.ci_placement SET cancel = %s WHERE id = %s", (reason, ident))
+        return _never_ran(db, found, reason, now), found.target
+    db.execute("UPDATE hub.ci_placement SET cancel = %s WHERE id = %s", (reason, ident))
     return _reread(db, ident).answer(), found.target
+
+
+def _never_ran(db: Connection, found: Placement, reason: str, now: datetime) -> dict[str, Any]:
+    """End a `requested` or `placed` check, its row locked: no device claimed it, so nothing ran."""
+    db.execute(
+        "UPDATE hub.ci_placement SET cancel = %s, state = 'ended', reason = %s, ended_at = %s WHERE id = %s",
+        (reason, CANCELLED, now, found.id),
+    )
+    return _reread(db, found.id).answer()
+
+
+def withdraw(db: Connection, source: UUID, body: Mapping[str, Any], now: datetime) -> tuple[dict[str, Any], str | None]:
+    """The source settles the check of a ticket (`session_id`, `ticket`, `cpus`, `reason`) whose placement it does not
+    know, since the answer to its request was lost: the row as it stands afterwards, and the target to tell, if any.
+
+    One no device claimed (`requested`, `placed`) ends at once as with `cancel`. One that was claimed, or that ended,
+    is left untouched, also without a cancel: it may have run, and its source follows it. For a ticket without a row a
+    row is stored that ended already, so a request of it still on its way is answered with that end (`place`) and
+    never placed. So an answer `ended` without a result proves that nothing ran and nothing will.
+
+    Locks only the row of the ticket (`UNIQUE (source_id, ticket)`)."""
+    session, ticket = str(body["session_id"]), str(body["ticket"])
+    read = f"SELECT {COLUMNS} FROM hub.ci_placement WHERE source_id = %s AND ticket = %s FOR UPDATE"
+    row = db.execute(read, (source, ticket)).fetchone()
+    if row is None:
+        wg, _task = _owned(db, source, session)
+        named = (str(uuid7()), source, ticket, session, wg, int(body["cpus"]))
+        stored = db.execute(
+            "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, order_sealed, state,"
+            " reason, cancel, created_at, ended_at) VALUES (%s, %s, %s, %s, %s, 1, %s, %s, 'ended', %s, %s, %s, %s)"
+            f" ON CONFLICT (source_id, ticket) DO NOTHING RETURNING {COLUMNS}",
+            (*named, WITHDRAWN, CANCELLED, body["reason"], now, now),
+        ).fetchone()
+        if stored is not None:
+            return _placement(stored).answer(), None
+        row = db.execute(read, (source, ticket)).fetchone()  # the request came in between
+    assert row is not None  # the insert met the row of this source and ticket, and the hub deletes none
+    found = _placement(row)
+    if found.session != session:
+        raise HubError("request_invalid")
+    if found.state in (REQUESTED, "placed"):
+        return _never_ran(db, found, str(body["reason"]), now), found.target
+    return found.answer(), None
 
 
 def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime) -> tuple[dict[str, Any], list[str]]:

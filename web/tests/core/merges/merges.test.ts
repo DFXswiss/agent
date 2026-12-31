@@ -47,6 +47,7 @@ import {
   metPoints,
   mixedChecks,
   pointsWith,
+  READ_AT,
   type RawEntry,
   treeAnswer,
 } from './tree-answers';
@@ -286,6 +287,9 @@ describe('the tree of the merge conditions', () => {
       withFirst({ found: { code: 'part', values: null } }),
       withFirst({ found: { code: 'part', values: { done: 1.5 } } }),
       withFirst({ read_at: 'soon' }),
+      withFirst({ refreshing: 'yes' }),
+      treeAnswer(metPoints(), { facts_built_at: 'soon' }),
+      treeAnswer(metPoints(), { facts_outdated: 1 }),
       withFirst({ link: { kind: 'elsewhere' } }),
       withFirst({ link: { kind: 'run' } }),
       withFirst({ link: { kind: 'run', id: 0 } }),
@@ -294,6 +298,17 @@ describe('the tree of the merge conditions', () => {
       withFirst({ children: 'x' }),
     ])
       expect(treeOf(bad, 'dfxswiss/agent', 42), JSON.stringify(bad)?.slice(0, 200)).toBeNull();
+  });
+
+  it('tells whether the hub ever read the head and since when the facts shown are outdated', () => {
+    const of = (changes: Record<string, unknown>) => treeOf(treeAnswer(metPoints(), changes), 'dfxswiss/agent', 42);
+    expect(of({})).toMatchObject({ read: true, outdatedSince: null });
+    expect(of({ facts_outdated: true })).toMatchObject({ read: true, outdatedSince: READ_AT });
+    expect(of({ facts_built_at: null })).toMatchObject({ read: false, outdatedSince: null });
+    // a hub from before these fields: the judged head was read
+    const before = { facts_built_at: undefined, facts_outdated: undefined };
+    expect(of(before)).toMatchObject({ read: true, outdatedSince: null });
+    expect(of({ ...before, judged: false })).toMatchObject({ read: false, outdatedSince: null });
   });
 
   it('names the places of an address, and what changed between two answers', () => {

@@ -15,11 +15,13 @@ stream (`agent_hub.runplace.stream`, ADR-1776: handed to the other end's socket,
 hints, one frame of each end in turn); any other frame, a binary frame or a frame over `MAX_FRAME_BYTES`
 closes the socket with 1008/1003/1009. Each heartbeat refreshes `device_presence` and
 `device.capacity`, and one that carries a load measurement adds a row to `device_load` and sets the device's load
-score (ADR-819, `agent_hub.stream.presence.heartbeat`); the session and VM lists are checked but not stored (session
-and VM states reach the hub through
-the outbox). A socket without a heartbeat for `AGENT_HUB_DEVICE_ONLINE_SECONDS` is closed (1008): the device is
-offline. A newer socket of the same device replaces an older one (closed with 1008 in this process; in another
-process its next heartbeat finds the presence row taken over and closes it).
+score (ADR-819, `agent_hub.stream.presence.heartbeat`). What it names of the sessions is kept in
+`device_presence.reported_states` for the watchdog alone (`agent_hub.failover.watchdog`); the VM list is checked but
+not stored. The session and VM states the hub shows and acts on reach it through the outbox. A socket without a
+heartbeat for
+`AGENT_HUB_DEVICE_ONLINE_SECONDS` is closed (1008): the device is offline. A newer socket of the same
+device replaces an older one (closed with 1008 in this process; in another process its next heartbeat finds the presence
+row taken over and closes it).
 
 Close codes: 1008 policy (refused, superseded, decertified, removed, missing heartbeat, invalid frame), 1003 binary
 frame, 1009 frame too large, 1011 internal failure (logged), 1012 hub shutting down.
@@ -163,7 +165,13 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 
 
 def parse_heartbeat(text: str) -> dict[str, Any]:
-    """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the three counters, optionally the further
+    """The capacity of a heartbeat frame (`read_heartbeat`)."""
+    return read_heartbeat(text)[0]
+
+
+def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str]]:
+    """The capacity of a heartbeat frame and the state of each session it names, by session ID (`FrameInvalid` for
+    anything else). The capacity: the three counters, optionally the further
     counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
     `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
@@ -186,7 +194,7 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
         raise FrameInvalid("load")
     _items(data["sessions"], ("session_id", "state"), _UUID_RE, SESSION_STATES)
     _items(data["vms"], ("vm_id", "state"), _VM_ID_RE, VM_STATES)
-    return counts
+    return counts, {item["session_id"]: item["state"] for item in data["sessions"]}
 
 
 def hint_text(hint_type: str, body: Mapping[str, Any]) -> str:
@@ -206,6 +214,8 @@ class DeviceSocket:
     self_pull: bool = False
     """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
+    states: dict[str, str] = field(default_factory=dict)
+    """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`)."""
     _hints: deque[str] = field(default_factory=deque)
     _refusals: deque[str] = field(default_factory=deque)
     _lanes: deque[deque[str]] = field(default_factory=deque)
@@ -296,7 +306,7 @@ class DeviceSocket:
                     return
                 continue
             try:
-                capacity = parse_heartbeat(text)
+                capacity, self.states = read_heartbeat(text)
             except FrameInvalid:
                 self.close(POLICY)
                 return

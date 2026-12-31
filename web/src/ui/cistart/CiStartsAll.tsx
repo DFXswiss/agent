@@ -1,5 +1,5 @@
 // The sub-page of every start of checks of one pull request in one workgroup (docs/platform/pull-request-records.md,
-// "The comments end"; `/github/:owner/:repo/pull/:number/ci-starts/:wg`), below the section "Heavy checks" of the pull
+// "The comments end"; `/github/:owner/:repo/pull/:number/ci-starts/:wg`), below the section "Start checks" of the pull
 // request's page (`CiStartSection.tsx`), which shows the newest few.
 //
 // - The starts come from the Agent API only (`core/cistart/api.ts` `listStarts`), 20 a page, newest first: the end of

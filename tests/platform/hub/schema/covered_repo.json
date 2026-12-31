@@ -1,0 +1,45 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["full_name", "text"],
+    ["github_id", "bigint"],
+    ["private", "boolean"],
+    ["archived", "boolean"],
+    ["default_branch", "text"],
+    ["state", "text"],
+    ["read_at", "timestamp with time zone"],
+    ["read_error", "text"],
+    ["read_failure", "text"],
+    ["reconciled_at", "timestamp with time zone"],
+    ["interval_seconds", "integer"],
+    ["due_at", "timestamp with time zone"],
+    ["first_seen_at", "timestamp with time zone"],
+    ["incomplete_since", "timestamp with time zone"]
+  ],
+  "unique": [
+    "org_id, full_name"
+  ],
+  "closed": [
+    ["state", ["covered", "archived", "not_installed", "forbidden", "retired"]],
+    ["read_error", ["not_installed", "forbidden"]]
+  ],
+  "defaults": [
+    ["archived", "false"],
+    ["interval_seconds", "1800"]
+  ],
+  "plaintext_allowed": [
+    "default_branch"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one repository of a GitHub owner whose webhook posts to the hub, beside the core repositories, with what the hub",
+      "reads of it and when (ADR-4518, migration 20261230120622_covered_pulls)",
+      "migration 20261231013000_covered_follow_up: since when a reading of its open pull requests lacks one of them"
+    ],
+    "plaintext_allowed": [
+      "the name of the default branch, as hub.core_repo keeps it (ADR-4518, migration 20261230120622_covered_pulls)"
+    ]
+  }
+}

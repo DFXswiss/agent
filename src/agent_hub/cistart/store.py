@@ -1,16 +1,17 @@
-"""The starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; migration
+"""The starts of checks (docs/platform/pull-request-records.md, "The comments end"; migration
 `20261223180000_ci_start`).
 
-A member with write rights in the workgroup asks the hub to start the checks `checks` of exactly `head_sha` of pull
-request `number` of `repo` (no names: every heavy check of the base's definition), as the comment
-`/agent-ci run <head sha> [<check> ...]` of a person with write access starts them (ADR-889). The rules of the comment
+A member with write rights in the workgroup asks the hub to start the light checks `checks`, at least one, of exactly
+`head_sha` of pull request `number` of `repo`, as the comment `/agent-ci run <head sha> <check> ...` of a person with
+write access starts them (ADR-889). No start runs a heavy check (ADR-4552): a request without names is `400
+request_invalid` (`models.StartRequest`), and the controller, which alone knows the definition, ends one that names a
+heavy check `unknown_check`. The rules of the comment
 hold: write rights, the current head of the open pull request, never before the head's Review 1, and a newer commit
 cancels (the controller ends the checks of a head that is pushed over, `_end_head`). The hub judges what its own
 records show (ADR-1137, no GitHub read) and answers at once:
 
 - write rights, or an admin of the organization ("An admin" below; else `403 forbidden` with the right that is missing),
-  never an agent acting as a session (`403 mode_needs_instruction`, as for the merge requests: a session starts heavy
-  checks only on a person's explicit order, by the person's own action);
+  never an agent acting as a session (`403 mode_needs_instruction`, as for the merge requests);
 - the hub keeps the pull request: in a repository listed and coordinated (`PULL`), or in one the organization does not
   list ("A pull request outside the core repositories" below). `404 not_found` answers only a pull request the hub does
   not keep. One it keeps is refused `409 conflict` with what is wrong: `not_coordinated` (the hub reads the repository
@@ -62,11 +63,10 @@ reads `wg_id` with the start and refuses one of another workgroup. And it is a `
 head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
 never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 
-A session's rerun (`BySession`) starts no check for the first time, because a session never starts a heavy suite itself
-(ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
-answers so at once from the results it keeps. Such a result only shows that something reported under the check's name;
-whether a heavy check itself ran on the head only the controller knows, and it refuses every rerun, a member's too, of
-one that did not (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
+A session's rerun (`BySession`) starts no check for the first time: it is refused `not_ended` when the hub keeps no end
+of a named check on the head (`ENDED`). The hub answers so at once from the results it keeps. Such a result only shows
+that something reported under the check's name; the controller refuses every rerun, a member's too, that names a heavy
+check (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
 check, so the device reads the sessions' reruns in a list of their own (`session_reruns`) and never in `reruns`: such a
 controller, or the runner before it, takes none, and they expire.
 
@@ -115,7 +115,7 @@ stays missing for Ready and the merge.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -817,13 +817,22 @@ def _page(rows: Sequence[tuple[Any, ...]], now: datetime) -> list[tuple[Any, ...
     return [*members, *added[: left - 2 * len(own)], *own]
 
 
-def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
+def age_ms(created: datetime, now: datetime) -> int | None:
+    """How old a start is, in whole milliseconds rounded up, so never too young; None when the hub's clock was set back
+    since the start and says nothing about its age."""
+    age = now - created
+    return None if age < timedelta(0) else -(-age // timedelta(milliseconds=1))
+
+
+def open_starts(connection: Connection, found: DeviceView, clock: Callable[[], datetime]) -> dict[str, Any]:
     """`GET /v1/device/ci-starts` (module docstring): the open starts of the device's workgroups whose head is the head
     of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
     number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], session_reruns,
     past_review, poll_only, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or,
     when a session asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in
-    `past_review` of the same form, and every other one the hub refused before ADR-4463, a rerun as well, in `poll_only`
+    `past_review` of the same form with `age_ms` (`age_ms`, by the hub's `clock` read after the starts, so the
+    controller needs no clock of its device to tell what came first), and every other one the hub refused before
+    ADR-4463, a rerun as well, in `poll_only`
     of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the controller
     compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the organization
     alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then the
@@ -835,8 +844,9 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     if not wgs:
         empty = ("starts", "automatic", "reruns", "session_reruns", "past_review", "poll_only")
         return {**{name: [] for name in empty}, "cut": False}
-    since = now - timedelta(seconds=OPEN_FOR_S)
+    since = clock() - timedelta(seconds=OPEN_FOR_S)
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
+    now = clock()  # after every start of the answer was stored, so no age is negative while the clock goes on
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
     reruns: list[dict[str, Any]] = []
@@ -859,8 +869,10 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
                 # a controller from before `outside` compares no workgroup of a start `by_admin`
                 marks = {"rerun": rerun, "by_admin": by_admin and not outside, "outside": outside}
                 polled.append({**of_wg, **marks})
+            elif passed:
+                past.append({**of_wg, "age_ms": age_ms(row[10], now)})
             else:
-                (past if passed else by_session if session else reruns).append(of_wg)
+                (by_session if session else reruns).append(of_wg)
             continue
         starts.append({**start, "checks": list(row[6])})
         if own:

@@ -125,6 +125,7 @@ from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import child_model, desired_of, listed
+from agent_runner.selfcheck.check import ending
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired, Program, desired_sessions, with_program, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
@@ -365,12 +366,11 @@ class Subagents:
         tools: Mapping[str, QueryTool] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         wall: Callable[[], float] | None = None,
-        idle_seconds: float = IDLE_S,
+        idle_seconds: float | Callable[[], float] = IDLE_S,
     ) -> None:
         self.env = env
         self.service = service
-        self.idle_seconds = idle_seconds
-        """An idle full child is suspended after this time (the hub's `idle.session_s`, as a main session)."""
+        self._idle_seconds: float | Callable[[], float] = idle_seconds
         self.notify = notify
         self.tools = dict(tools or {})
         self.sleep = sleep
@@ -399,6 +399,16 @@ class Subagents:
         self.turns = Turns(self)
         self.remote = remote.Remote(self)
         """The children on another device than their parent (ADR-631 section 7, `remote.py`)."""
+
+    @property
+    def idle_seconds(self) -> float:
+        """An idle full child is suspended after this time, as a main session. The daemon reads the hub's
+        `idle.session_s` at each use: the hub names a shorter time while other sessions wait for room (ADR-820)."""
+        return self._idle_seconds() if callable(self._idle_seconds) else self._idle_seconds
+
+    @idle_seconds.setter
+    def idle_seconds(self, value: float) -> None:
+        self._idle_seconds = value
 
     def line(self, text: str) -> None:
         self.env.log(f"runner.subagents {text}")
@@ -1128,6 +1138,8 @@ class Subagents:
         if item.session_id not in known:
             if item.state != "requested":
                 return False
+            if ending(self.env.context):
+                return True  # the next daemon starts it: a start begun now would be cut off
             self.remote.place(item, placed[item.session_id], known=False)
             return True
         if placed[item.session_id]:
@@ -1201,6 +1213,6 @@ def controller_for(context: Any) -> Subagents | None:
         notify=finished_notifier(package),
         tools=query_tools(package),
         sleep=context.host.sleep,
-        idle_seconds=float(context.config.session_idle_seconds),
+        idle_seconds=lambda: float(context.config.session_idle_seconds),
     )
     return install(context, built)

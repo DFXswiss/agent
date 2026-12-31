@@ -15,8 +15,8 @@ import { BAR_INACTIVE, BULLET, CLAUDE, PROMPT_MARK, RESULT_MARK } from './theme'
 export const DetailedContext = createContext(false);
 export const useDetailed = (): boolean => useContext(DetailedContext);
 
-/** How the lines of the tab call the agent of the task: the first program by its own short name, another one by the
- *  program's name. */
+/** How the lines of the tab call the agent of the task: by the short name the catalog holds for its program
+ *  (`combination.agent.<program>`), else by the program's name; the tab sets it for every program alike. */
 export const AgentContext = createContext('Claude');
 export const useAgentWord = (): string => useContext(AgentContext);
 

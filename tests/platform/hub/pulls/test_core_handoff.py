@@ -17,6 +17,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
+from agent_hub.coordinator import light
 from agent_hub.pulls import device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
@@ -527,6 +528,23 @@ def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Con
     assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 9)]
 
 
+def test_a_newer_run_keeps_the_row_when_an_older_one_ends_after_it_began(writer: Connection) -> None:
+    """Two check runs of one name on one head, as when the CI controller starts a check anew: the one with the higher ID
+    decides. Red on the old state: the later time won, so the end of the older run hid the newer one that runs, and a
+    newer run whose start GitHub names earlier was dropped."""
+    listed(writer)
+    opened(writer)
+    newer = CheckRun(9, "agent/ci", HEAD, "in_progress", None)
+    hand(writer, "check_run", gh.check_run(double(), newer, "created", 1100), 2)
+    older = CheckRun(5, "agent/ci", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), older, "completed", 1200), 3)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "in_progress", None, 9)]
+    assert row(writer)["ci"] == "pending"
+    newest = CheckRun(12, "agent/ci", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), newest, "completed", 1050), 4)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "completed", "failure", 12)]
+
+
 def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection) -> None:
     listed(writer)
     opened(writer)
@@ -567,6 +585,29 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     stored_check(writer, repo, ("Nightly", "build", "failure", 6))
     stored_check(writer, repo, ("CI", "build", "success", 7))
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+
+
+@pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
+    writer: Connection, doubted: int, last_first: bool
+) -> None:
+    """Review 2 of #4535, from the delivery to the CI of the pull request: run 40 failed, 41 of its name passed, one of
+    them of an App and the other with the hub's ID beside another slug. Red before: they shared one row, so the pass
+    alone was left."""
+    listed(writer)
+    opened(writer)
+    apps = {40: {"id": 777, "slug": "vendor"}, 41: {"id": 777, "slug": "vendor"}}
+    apps[doubted] = {"id": 6080269, "slug": "other-ci"}
+    for seq, ident in enumerate(sorted(apps, reverse=last_first), start=2):
+        ended = CheckRun(ident, "build", HEAD, "completed", "failure" if ident == 40 else "success")
+        payload = gh.check_run(double(), ended, "completed", 1100 + ident, [12])
+        payload["check_run"]["app"] = apps[ident]
+        payload["check_run"]["check_suite"] = {"id": 500 + ident, "app": apps[ident]}
+        hand(writer, "check_run", payload, seq)
+    assert [(item[5], item[6]) for item in checks(writer)] == [("failure", 40), ("success", 41)]
+    found = row(writer)
+    assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(
@@ -822,6 +863,37 @@ def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_
     }
     kept = writer.execute(device_pull._PULL, (12, ORG, "invented-org/core")).fetchone()
     assert device_pull._why(kept, pushed, merge=False) == "stale"
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_second_push_to_the_base_outdates_the_facts_where_the_platform_runs_the_light_checks(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """The definition of the checks may change with any push to the base (#4579). A push while the merge state is not
+    current changes no column, so facts built since the push before stayed fresh and could merge under the old
+    definition until the queued read. Where the platform runs the light checks `changed_at` moves now, for open pull
+    requests into that base alone; the marks of the last read stay, and any other repository is as before."""
+    asked: list[str] = []
+
+    def runs(repo: str) -> bool:
+        asked.append(repo.lower())
+        return platform
+
+    monkeypatch.setattr(light, "platform_runs", runs)
+    listed(writer)
+    opened(writer)
+    opened(writer, 13, seq=2, base="staging")
+    assert row(writer)["mergeable_current"] is False
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 3, at=60)
+    moved = FIXED_NOW + timedelta(seconds=60, microseconds=1)
+    assert row(writer, columns="mergeable_current, read_at, delivery_seq, changed_at") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "delivery_seq": 1,
+        "changed_at": moved if platform else FIXED_NOW,
+    }
+    assert row(writer, 13)["changed_at"] == FIXED_NOW
+    assert asked == ["invented-org/core"]
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

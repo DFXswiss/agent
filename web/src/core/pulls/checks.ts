@@ -5,13 +5,13 @@
 //
 // - `isHubPull`: a row of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` as far as the view reads it
 //   (`agent_hub.pulls.read._pull`; the route answers more): `state` `open`/`merged`/`closed`, `mergeable`
-//   `clean`/`conflict`/null and whether it is current for the head and base (`mergeable_current`), and the `checks`
-//   of its head.
+//   `clean`/`conflict`/null and whether it is current for the head and base (`mergeable_current`), and `migrations`,
+//   the hub's judgement of the migrations of its head.
 // - `fromHub`: that row in the view's form `PullState`: `mergeable` null ("being checked", never "no conflict") while
 //   the hub holds no merge state of GitHub or one that is not current for the head and base; `head_repo` the pull
 //   request's own repository, since the hub keeps no head repository (a fork's conflict is offered as fixable, its
 //   session finds out when it pushes, ADR-084 section 4); `url` GitHub's address of the pull request; `opened_by` its
-//   author; `migrations` the commit status `agent/migrations` of its head (ADR-386, `migrationStatus`).
+//   author; `migrations` as the row names it (ADR-386, ADR-4550).
 import { isRecord } from '../registry';
 import { isInt, matches } from '../requests/bodies';
 
@@ -25,18 +25,21 @@ const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 /** The largest number of a pull request the contracts allow. */
 const NUMBER_MAX = 2 ** 31 - 1;
-/** The commit status of the migration check of a head (ADR-386 section 2, `agent_runner.ci.migrations`). */
-export const MIGRATIONS_CONTEXT = 'agent/migrations';
-
-/** What the commit status `agent/migrations` of the head says (`migrationStatus`). */
+/** What the hub says of the migrations of a head (the row's `migrations`). The view judges no entry of `checks` itself:
+ * anybody who may write to the repository can post a check of the name `agent/migrations` (ADR-4550). */
 export type MigrationStatus = 'passed' | 'failed' | 'pending';
+const MIGRATION_STATES: readonly unknown[] = ['passed', 'failed', 'pending'] satisfies MigrationStatus[];
 
 /** The state of the hub's reader of a repository when it is not `ok` (`GET /v1/orgs/{org}/pulls/summary`; ADR-1137
  * section 6): `throttled` while GitHub's budget is used up, until `reset_at` (null when the hub names no time), or
- * `not_configured` without the hub's GitHub App. The row is then the hub's last read (REVIEW.md E-88: a state names the
+ * `not_configured` without the hub's GitHub App. `failing` is of the states route alone
+ * (`GET /v1/orgs/{org}/pulls/states`, ADR-4518): the newest read of a repository outside the core repositories failed
+ * for another reason than GitHub's budget. The row is then the hub's last read (REVIEW.md E-88: a state names the
  * cause of a read that did not happen; twin of `pullstate._reader_words`). */
 export type HubReader =
-  { readonly state: 'throttled'; readonly reset_at: string | null } | { readonly state: 'not_configured' };
+  | { readonly state: 'throttled'; readonly reset_at: string | null }
+  | { readonly state: 'not_configured' }
+  | { readonly state: 'failing' };
 
 /** The state of one pull request as the view shows it. */
 export interface PullState {
@@ -60,7 +63,7 @@ export interface PullState {
   readonly updated_at: string;
   /** The GitHub login that opened the pull request (ADR-113); null when unknown. */
   readonly opened_by?: string | null;
-  /** The commit status `agent/migrations` of the head; absent when the head has none (a base without series). */
+  /** The hub's judgement of the migrations of the head; absent for a head without a migration. */
   readonly migrations?: MigrationStatus;
   /** The hub's reader of the repository when it is not `ok` (`HubReader`); absent while it reads. */
   readonly reader?: HubReader;
@@ -80,8 +83,9 @@ export interface HubPull {
   readonly mergeable: 'clean' | 'conflict' | null;
   readonly mergeable_current: boolean;
   readonly updated_at: string;
-  /** The check runs, suites and commit statuses of the head (`agent_hub.pulls.read.pull`). */
-  readonly checks?: readonly unknown[];
+  /** The hub's judgement of the migrations of the head (`agent_hub.pulls.read.MIGRATIONS`); null for a head without a
+   * migration, absent from an older hub. */
+  readonly migrations?: MigrationStatus | null;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length >= 1;
@@ -101,24 +105,11 @@ export const isHubPull = (value: unknown): value is HubPull =>
   (value.mergeable === null || value.mergeable === 'clean' || value.mergeable === 'conflict') &&
   typeof value.mergeable_current === 'boolean' &&
   text(value.updated_at) &&
-  (value.checks === undefined || Array.isArray(value.checks));
-
-/** The commit status `agent/migrations` among the `checks` of a head: `passed` for `success`, `failed` for `failure`
- * or `error`, `pending` while it runs; undefined without one. */
-export function migrationStatus(checks: readonly unknown[] | undefined): MigrationStatus | undefined {
-  const found = (checks ?? []).find(
-    (item) => isRecord(item) && item.kind === 'status' && item.name === MIGRATIONS_CONTEXT,
-  );
-  if (!isRecord(found)) return undefined;
-  if (found.conclusion === 'success') return 'passed';
-  if (found.conclusion === 'failure' || found.conclusion === 'error') return 'failed';
-  return 'pending';
-}
+  (value.migrations === undefined || value.migrations === null || MIGRATION_STATES.includes(value.migrations));
 
 /** The hub's row of the pull request `ref` in the view's form (module comment). */
 export function fromHub(ref: { readonly repo: string; readonly number: number }, row: HubPull): PullState {
   const known = row.state === 'open' && row.mergeable !== null && row.mergeable_current;
-  const migrations = migrationStatus(row.checks);
   return {
     repo: ref.repo,
     number: ref.number,
@@ -136,6 +127,6 @@ export function fromHub(ref: { readonly repo: string; readonly number: number },
     url: `https://github.com/${ref.repo}/pull/${ref.number}`,
     updated_at: row.updated_at,
     opened_by: matches(row.author, LOGIN_RE) ? row.author : null,
-    ...(migrations !== undefined && { migrations }),
+    ...(row.migrations && { migrations: row.migrations }),
   };
 }

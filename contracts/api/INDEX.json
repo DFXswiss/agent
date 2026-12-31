@@ -8466,6 +8466,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/ci-reports",
+      "name": "device-github-mirror-ci-reports",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-ci-reports.request.json",
+      "response": "api/device-github-mirror-ci-reports.response.json",
+      "read_resource": "device.github_mirror_ci_reports",
+      "streaming": false,
+      "owner": "ADR-4550"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
       "name": "device-github-mirror-runs",
       "section": "6.1",
@@ -9036,6 +9056,25 @@
       "request": "api/pulls-open-history.request.json",
       "response": "api/pulls-open-history.response.json",
       "read_resource": "org.pull_open_history",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/states",
+      "name": "pulls-states",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-states.request.json",
+      "response": "api/pulls-states.response.json",
+      "read_resource": "org.pull_states",
       "streaming": false,
       "owner": "ADR-1516"
     },

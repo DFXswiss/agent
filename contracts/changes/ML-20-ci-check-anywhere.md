@@ -19,6 +19,7 @@ ends every `requested` row `gone` with `unplaced` at once, so no placement is st
   `gone` (`gone` with `no_room` when no device had room, `unplaced` when the job could not place it within 30 s or the
   switch is off).
 - `POST /v1/device/ci-placements/cancel`: `{id, reason}` (`superseded`, `closed`, `stopped`) -> the placement.
+  With `{ticket, session_id, cpus, reason}` it settles a request whose answer was lost (`PR-4544.md`).
 - `POST /v1/device/ci-placements/report`: `{id, state, result_sealed?}` -> `{state, cancel, claimed}`; `running` is
   the target's claim, sent before it obtains the VM, and `claimed` true (the check is `running` on the caller) is the
   acknowledgement without which the target starts nothing; after `refused` (also after the claim) the check is

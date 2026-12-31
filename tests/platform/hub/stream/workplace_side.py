@@ -213,7 +213,10 @@ def _daemon(  # noqa: PLR0917 - what a daemon has of its own
     )
     peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
     context = socket.context
-    env = SimpleNamespace(db=context.pool, wall=wall, storage_key=STORAGE_KEY, device_kind="user", desired=None)
+    # every device state of this hub says that it takes the scope of a work start (`agent_hub.sessions.work_cap`); a
+    # start without one counts as an older runner's, and the hub places nothing for it
+    desired = {"work_start_scope": True}
+    env = SimpleNamespace(db=context.pool, wall=wall, storage_key=STORAGE_KEY, device_kind="user", desired=desired)
     context.identity = SimpleNamespace(keys=keys, device=SimpleNamespace(device_id=spec["device"]))
     context.config = config(home, workvm_slots_self=True, test_mode=True, memory_reserve_mib=0)
     context.host = SimpleNamespace(sleep=_short, env={})
@@ -239,9 +242,10 @@ def _daemon(  # noqa: PLR0917 - what a daemon has of its own
 
 
 def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
-    """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub, the placed side, the
-    question whether the connection announced `work.placed`, and the shell and the processes of a VM on another device.
-    The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake machine's."""
+    """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub with its scope, the
+    placed side, the question whether the connection announced `work.placed`, and the shell and the processes of a VM on
+    another device. The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake
+    machine's."""
     machine = orders.machine
     built = service.workvms_for(context)
     assert built is not None
@@ -266,6 +270,7 @@ def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
 
     deps.shell_for, deps.spawn, deps.audit, deps.sleep = shell_for, spawn, audit, _short
     deps.start_request, deps.placed, deps.asks_elsewhere = wired.start_request, placed, wired.asks_elsewhere
+    deps.names_scope = wired.names_scope
     vms = service.install(context, WorkVms(deps))  # where `placed_target_for` finds them
     vms.ssh_agents.link.allowed = allowed
     orders.vms, orders.placed, orders.browsers = vms, placed, Browsers(workvms=vms)

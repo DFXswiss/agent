@@ -216,6 +216,7 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - Moves to: nothing; deleted by pull request #1317, together with `runner_coordination/P1.json`.
 - **Pull request state through a device** (P2, moved): the device request `github.pull_status` (`github/requests.py`, `github/pull_status.py`), asked through `GET /v1/me/devices?purpose=pull_status` by `src/agent_platform/pulls.py` and the web client.
   - Moved to: the hub's state (ADR-1137); `pr show`, `pr list` (also `--fresh`) and `pr fix-conflicts` read `GET /v1/orgs/{org}/pulls/summary`, `/pulls` and `/pulls/{owner}/{name}/{number}` (`src/agent_platform/pullstate.py`), the web client `web/src/core/pulls/hubState.ts`.
+  - For a repository outside the core ones `pr show` and `pr list` read `GET /v1/orgs/{org}/pulls/states` as well (`ShownStates` in the same file); `pr fix-conflicts` does not.
   - The request kind, its handler `github/pull_status.py`, the purpose `pull_status` and `P2.json` are gone; rows stored before stay readable (`stored_request_kind`, contracts/changes/ADR-1316-P2.md).
 - **Outcomes and obligations** (P8): `contexts/outcomes.py`, `contexts/obligations.py`, `POST /v1/device/pr-outcomes`, in the task `contexts`.
   - Moves to: the hub's state of merged pull requests.

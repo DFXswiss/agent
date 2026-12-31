@@ -11,6 +11,7 @@ from agent_hub.automerge.rules.pull_text import RELEASE_PAIRS
 from agent_hub.cicontrol import jobs, migrations, releases
 from agent_hub.dfx_app import release_pull
 from agent_hub.measuring.writer import NotWritten
+from agent_hub.prflow import live
 from agent_runner.ci import controller
 from tests.platform.hub.cicontrol.support import BACKEND, BASE, NUMBER, Scene, github, scene
 from tests.platform.hub.merging.support import HEAD
@@ -74,6 +75,19 @@ def test_a_head_whose_migrations_fit_gets_the_green_status_and_no_other_gets_one
     said.fault = None
     assert jobs.write_migrations(scene.context) == 1
     assert jobs.write_migrations(scene.context) == 0
+    assert said.posted == [migrations.FITS]
+
+
+def test_the_green_status_waits_for_room_in_the_shared_budget(
+    scene: Scene, said: Said, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    facts(scene, "success")
+    pace = live.Pace()
+    monkeypatch.setattr(live, "PACE", [pace])
+    pace.spend(live.PACE_BURST - live.STATUS_KEEP)
+    assert jobs.write_migrations(scene.context) == 0
+    scene.hub.clock.advance(int(live.PACE_SECONDS))
+    assert jobs.write_migrations(scene.context) == 1
     assert said.posted == [migrations.FITS]
 
 

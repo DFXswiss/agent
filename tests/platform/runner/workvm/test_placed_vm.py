@@ -33,6 +33,7 @@ from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
 from agent_runner.workvm.manager import PLACED_SCOPE, POOL_CPUS, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
@@ -1224,6 +1225,63 @@ def test_the_volume_of_a_placed_vm_opens_with_its_own_devices_key(world: World) 
     world.run(body)
 
 
+@pytest.mark.parametrize("stopped", [False, True], ids=["running", "stopped"])
+@pytest.mark.parametrize("code", [jobs.CRYPT_FAILED, EXIT_TIMEOUT, EXIT_REFUSED, remote.LOST])
+def test_the_source_hears_why_the_volume_of_a_placed_vm_did_not_open(world: World, code: int, stopped: bool) -> None:
+    """A VM that gave its own device no answer is not one that reported a failure, and the other way round: the source
+    hears the code of the target's call, also when the volume fails while the call starts the stopped VM again."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        if stopped:
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle_pass() == [vm.id]
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        result = await shell(jobs.crypt_argv(vm.disk_gib), stdin=bytes(64), timeout=10.0, limit=4096)
+        assert (result.returncode, result.stdout, result.truncated) == (code, b"", False)
+        assert result.lost is None  # the answer came: the code is the target's own call, not a broken stream
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("code", [jobs.CRYPT_FAILED, EXIT_TIMEOUT])
+def test_a_volume_that_does_not_open_at_the_start_is_heard_by_the_session(world: World, code: int) -> None:
+    """The placement is not refused, which the hub would answer with another start that nobody hears of: it goes on, the
+    session's first call hears the code of this device's own call, and the next one opens the volume of the same VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        vm = await started(target, reports)
+        del world.helper_fail["crypt"]
+        assert (reports.life(), world.volumes) == ([("accepted", None), ("started", None)], [])
+        shell = source_shell(link)
+
+        async def crypt() -> jobs.ShellResult:
+            return await shell(jobs.crypt_argv(vm.disk_gib), stdin=bytes(64), timeout=10.0, limit=4096)
+
+        heard = await crypt()
+        assert (heard.returncode, heard.stdout, heard.lost) == (code, b"", None)
+        assert world.volumes == []
+        assert (await crypt()).returncode == 0
+        assert {opened for opened, *_ in world.volumes} == {vm.id}  # opening an open volume again changes nothing
+        await shell.close()
+        target.follow([])
+        await over(target)
+        assert reports.life()[2:] == [("ended", "withdrawn")]
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_a_placed_browser_ends_only_with_its_source(world: World) -> None:
     """A browser's VM belongs to its browser session, whose idle time the source keeps (`browser.open` takes up to an
     hour): the target's idle passes leave it, also as a VM that gives way, until the placement ends. A browser that did
@@ -1516,6 +1574,73 @@ def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) 
         assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
         (relay,) = relays
         await echoed(relay)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_stays_while_the_input_of_a_call_moves_on_and_stops_once_it_stands_still(world: World) -> None:
+    """No call runs in the VM while its input travels: every piece is a use, and the last one ages like any other."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        pieces: remote.Input = asyncio.Queue()
+        storing = asyncio.ensure_future(server._stored(pieces))
+        for _ in range(3):
+            world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+            pieces.put_nowait((b"piece", True))
+            await until(lambda: vms.last_call[vm.id] == world.now)
+            assert vm.id not in vms.calls
+            assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        assert await vms.idle_pass() == [vm.id]
+        pieces.put_nowait(None)
+        with pytest.raises(EOFError):
+            await storing
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_stays_while_the_output_of_a_call_moves_on(world: World) -> None:
+    """The call ended in the VM and its large answer travels for longer than the idle time."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        answer, stopped = server._answer, list[list[str]]()
+
+        async def slowly(call: str, kept: Any, put: remote.Put) -> None:
+            async def late(name: str, number: int, plain: bytes) -> None:
+                world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+                stopped.append(await vms.idle_pass())
+                await put(name, number, plain)
+
+            await answer(call, kept, late)
+
+        server._answer = slowly  # type: ignore[method-assign]
+        world.helper.pack = bytes(3 * remote.CHUNK)
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        packed = await shell(argv, stdin=None, timeout=10.0, limit=4 * remote.CHUNK)
+        assert packed.stdout == world.helper.pack
+        assert stopped == [[]] * 4  # three pieces and the close
         target.follow([])
         await over(target)
         await shell.close()

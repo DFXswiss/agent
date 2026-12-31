@@ -1,6 +1,6 @@
 """The hub gives the memory its requests freed back to the system (task 01a28f8b, `health.memory_release`).
 
-**Why.** The hub serves its requests and jobs on many worker threads (`agent_hub.http.timing.TimedExecutor`: two lanes
+**Why.** The hub serves its requests and jobs on many worker threads (`agent_hub.http.timing.TimedExecutor`: its lanes
 of Python's default size). glibc's allocator gives each thread an arena of its own, up to eight per core. A request
 that builds a large answer allocates its transient objects in its thread's arena; when they are freed, glibc keeps
 the pages in the arena for reuse and gives back only free memory at the top of a heap. A few objects that outlive the

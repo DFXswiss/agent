@@ -1,7 +1,9 @@
 """Jobs of the notifications area (ADR-027 section 4): bind the hub context for the notification subscribers.
 
 `notifications.bind_context` runs once right after the process starts its jobs and binds the context whose pool the
-subscribers of `agent_hub.notifications.signals` use; later runs (hourly) only bind it again.
+subscribers of `agent_hub.notifications.signals` use; later runs (hourly) only bind it again. A process that runs
+its jobs binds the same context already before its live service starts (`agent_hub.app`), so the signal of a device
+that connects right after the start finds its subscribers at work (ADR-4581).
 """
 
 from __future__ import annotations

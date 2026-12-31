@@ -21,12 +21,16 @@ changes against the base's tip (`judge`) with the rules of the status - `judged`
 `migration_numbers.assess` calls not blocked, but for the tie-break with other open pull requests: the hub merges one
 after the other, and the second one is judged again on the base the first one changed (`merging.executor._base_moved`).
 
+- The controller may report the check as a check run of the platform's App instead of a status, or as both; the build
+  hands `state` that run among the `statuses` (`checks.with_own_run`), so "status" below means either. An unfinished
+  run beside a clearly newer green status of the App is left out (`hubfacts._counting`).
 - A status that is there and not `success` decides as before: the hub's judgement never lifts it.
 - A head that changes a migration passes only when the hub's judgement passes, also beside a green status, which may
   be older than the base's tip.
 - A read of the judgement that fails is `missing`, which holds the head until the next build.
 - What the hub cannot judge - a list of files GitHub may have cut, more than `MAX_NEW` new migrations, a directory
-  GitHub does not list whole or a declaration that does not fit - keeps the word of the status.
+  GitHub does not list whole or a declaration that does not fit - keeps the word of the status, but a `success` only
+  when it is the App's own (`proven`, `hubfacts._own_success`): any other account or App may post that name.
 
 The names on the base come from the git tree of each series directory (`_listing`): GitHub's contents answer of a
 directory ends at 1,000 entries without a word. Each build asks GitHub for the directory and `released.txt` of the base
@@ -41,7 +45,7 @@ import binascii
 import json
 import re
 from collections import OrderedDict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -546,23 +550,36 @@ async def state(
     base_ref: str,
     statuses: list[dict[str, Any]],
     files: Collection[Mapping[str, Any]] | None,
+    *,
+    proven: Callable[[], Awaitable[bool]] | None = None,
 ) -> str:
     """The fact `migrations` of the head's `statuses` and its changed `files` (None: a list that may be cut), judged by
-    the hub itself (module docstring)."""
+    the hub itself (module docstring). `proven` says whether the green status is the App's own; it is asked only where
+    that status alone would pass a migration."""
     try:
         series = await read_series(read, repo, base_ref)
     except SeriesError:
-        return migrations_state(True, statuses)  # a declaration that does not fit is a declaration
+        return await _kept(migrations_state(True, statuses), proven)  # one that does not fit is a declaration
     word = migrations_state(bool(series), statuses)
-    if word not in ("missing", "success") or files is None:
+    if word not in ("missing", "success"):
         return word
+    if files is None:
+        return await _kept(word, proven)
     try:
         fits = await judge(read, repo, base_ref, series, files)
     except GitHubAppError as error:
         if is_holding(error):
             raise
         return "missing"
-    return word if fits is None else "success" if fits else "failure"
+    if fits is None:
+        touched = relevant(series, [(change.path, change.previous) for change in changes_of(files)])
+        return await _kept(word, proven) if touched else word
+    return "success" if fits else "failure"
+
+
+async def _kept(word: str, proven: Callable[[], Awaitable[bool]] | None) -> str:
+    """The word of the status where the hub cannot judge a migration: a `success` not `proven` is `missing`."""
+    return word if word != "success" or proven is None or await proven() else "missing"
 
 
 async def files(read: GitHubRead, repo: str, base_ref: str, paths: list[str] | None) -> bool:

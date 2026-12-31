@@ -16,7 +16,9 @@ the scripts of the lists resolve such a conflict (`resolved` in `scripts/last_te
 - of an endpoint the measurement of the side that measured it stays. When both sides did, the merge does not decide it:
   a value measured in production goes before a newer one of a test, and no row says where it was measured;
 - `ignored_until` follows the row: a good result that replaces another one brings its own, else the side that changed
-  the time decides, and the later time when both did.
+  the time decides, and the later time when both did;
+- the maximum of an endpoint and its reason (`max_ms`, `max_reason`) are those of the side that changed them, and the
+  lower maximum when both did. A side from before these columns says none, and a row neither side gives one has none.
 
 `merge` answers None for everything it cannot tell for sure, and the conflict stays one for the session: a version that
 is no such list, a value of another form, a name twice, a row one side removed and the other renewed, an endpoint both
@@ -36,7 +38,7 @@ from datetime import UTC, datetime
 from agent_runner.github import merge3
 
 UNTIL = "ignored_until"
-"""The last column of every list; a file or a row from before it is read as well."""
+"""The last column a run decides; a file or a row from before it is read as well."""
 SECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 MILLISECOND = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", re.ASCII)
 NEVER = "0"
@@ -45,21 +47,32 @@ FAST = 100.0
 """A measurement in ms up to this one takes an `ignored_until` back (`BOUND_MS` of `scripts/response_times.py`)."""
 
 Row = tuple[str, ...]
-"""The values of a row after its name, `ignored_until` last."""
+"""The values of a row after its name: those a run decides with `ignored_until` last, then those of `Form.fixed`."""
 Rows = dict[str, Row]
 
 
 @dataclass(frozen=True)
 class Form:
     """One kind of list: its header, whether the values of a row have its form, whether `ours` stays instead of
-    `theirs` with their ancestor at the time `now` (None: not to be told), whether a row is a good result, and the
-    sort key of a name."""
+    `theirs` with their ancestor at the time `now` (None: not to be told), whether a row is a good result, the sort key
+    of a name, and the columns behind those of `header`, which no run changes."""
 
     header: tuple[str, ...]
     valid: Callable[[Row], bool]
     wins: Callable[[Row, Row | None, Row, datetime], bool | None]
     good: Callable[[Row], bool]
     key: Callable[[str], tuple[str, ...]]
+    fixed: tuple[str, ...] = ()
+
+    @property
+    def headers(self) -> tuple[tuple[str, ...], ...]:
+        """The headers a file may have, the longest first."""
+        return tuple(dict.fromkeys((self.header + self.fixed, self.header, self.header[:-1])))
+
+    @property
+    def until(self) -> int:
+        """The place of `ignored_until` among the values of a row."""
+        return len(self.header) - 2
 
 
 def _timed(text: str, form: re.Pattern[str]) -> bool:
@@ -106,15 +119,17 @@ def _test_wins(ours: Row, old: Row | None, theirs: Row, now: datetime) -> bool:
 
 
 def _time_valid(row: Row) -> bool:
-    ms, at, _until = row
+    ms, at, _until, maximum, _reason = row
+    if maximum and not (_number(maximum) and float(maximum) > 0):
+        return False
     if NEVER in (ms, at):
         return ms == at
     return _number(ms) and _timed(at, MILLISECOND)
 
 
 def _time_wins(ours: Row, old: Row | None, theirs: Row, _now: datetime) -> bool | None:
-    mine, held = ours[:-1], theirs[:-1]
-    before = None if old is None else old[:-1]
+    mine, held = ours[:2], theirs[:2]
+    before = None if old is None else old[:2]
     if held in (mine, before):
         return True
     return False if mine == before else None
@@ -139,6 +154,7 @@ TIMES = Form(
     _time_wins,
     lambda row: row[1] != NEVER and float(row[0]) <= FAST,
     _path_first,
+    ("max_ms", "max_reason"),
 )
 FORMS = (TESTS, TIMES)
 """Every generated list the platform merges by its rows: the one place that names them, for every repository."""
@@ -146,7 +162,7 @@ FORMS = (TESTS, TIMES)
 
 def _form(text: str) -> Form | None:
     head = tuple(text.partition("\n")[0].split(","))
-    return next((form for form in FORMS if head in (form.header, form.header[:-1])), None)
+    return next((form for form in FORMS if head in form.headers), None)
 
 
 def _text(data: bytes) -> str | None:
@@ -161,7 +177,8 @@ def _text(data: bytes) -> str | None:
 def _rows(text: str, form: Form) -> Rows | None:
     """The rows by name, with or without blank lines between them; None for one of another form or a name twice."""
     rows: Rows = {}
-    width = len(form.header)
+    widths = {len(header) for header in form.headers}
+    width = max(widths)
     try:
         lines = list(csv.reader(io.StringIO(text), strict=True))
     except csv.Error:
@@ -169,29 +186,43 @@ def _rows(text: str, form: Form) -> Rows | None:
     for fields in lines[1:]:
         if not fields:
             continue
-        if len(fields) not in (width, width - 1):
+        if len(fields) not in widths:
             return None
         name, *values = fields
-        row = tuple(values) if len(fields) == width else (*values, "")
-        if name in rows or not form.valid(row) or not (row[-1] == "" or _timed(row[-1], SECOND)):
+        row = (*values, *[""] * (width - len(fields)))
+        until = row[form.until]
+        if name in rows or not form.valid(row) or not (until == "" or _timed(until, SECOND)):
             return None
         rows[name] = row
     return rows
 
 
-def _until(ours: Row, old: str, theirs: Row, won: Row, good: bool) -> str:
-    """The `ignored_until` of the merged row (`kept_until` in `scripts/response_times.py`)."""
-    if good and ours[:-1] != theirs[:-1]:
-        return won[-1]
-    if ours[-1] == old:
-        return theirs[-1]
-    if theirs[-1] == old:
-        return ours[-1]
-    return max(ours[-1], theirs[-1])
+def _until(form: Form, ours: Row, old: str, theirs: Row, won: Row) -> str:
+    """The `ignored_until` of the merged row `won` (`kept_until` in `scripts/response_times.py`)."""
+    at = form.until
+    if form.good(won) and ours[:at] != theirs[:at]:
+        return won[at]
+    if ours[at] == old:
+        return theirs[at]
+    if theirs[at] == old:
+        return ours[at]
+    return max(ours[at], theirs[at])
+
+
+def _fixed(ours: Row, old: Row, theirs: Row) -> Row:
+    """The maximum and the reason of the merged row, both empty when neither side says one."""
+    if not ours or not (ours[0] and theirs[0]):
+        return ours if ours and ours[0] else theirs
+    if ours == old:
+        return theirs
+    if theirs == old:
+        return ours
+    return min(ours, theirs, key=lambda fixed: float(fixed[0]))
 
 
 def _merged(form: Form, old: Mapping[str, Row], ours: Rows, theirs: Rows, now: datetime) -> Rows | None:
     rows: Rows = {}
+    at = form.until
     for name in ours.keys() | theirs.keys():
         mine, held, before = ours.get(name), theirs.get(name), old.get(name)
         if mine is None or held is None:
@@ -206,22 +237,24 @@ def _merged(form: Form, old: Mapping[str, Row], ours: Rows, theirs: Rows, now: d
         if wins is None:
             return None
         won = mine if wins else held
-        until = _until(mine, "" if before is None else before[-1], held, won, form.good(won))
-        rows[name] = (*won[:-1], until)
+        until = _until(form, mine, "" if before is None else before[at], held, won)
+        fixed = _fixed(mine[at + 1 :], () if before is None else before[at + 1 :], held[at + 1 :])
+        rows[name] = (*won[:at], until, *fixed)
     return rows
 
 
-def _written(form: Form, rows: Rows, *, blank: bool, full: bool) -> bytes:
-    """The file as its script writes it: a blank line between two rows when `blank`, the last column in every line when
-    `full`, else only in the row that has one."""
+def _written(form: Form, rows: Rows, header: tuple[str, ...], *, blank: bool) -> bytes:
+    """The file as its script writes it: a blank line between two rows when `blank`, and the columns of `header` in
+    every line. A header without `ignored_until` has it only in the row that has one."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(form.header if full else form.header[:-1])
+    writer.writerow(header)
+    at = form.until
     for number, name in enumerate(sorted(rows, key=form.key)):
         if number and blank:
             out.write("\n")
-        values = (name, *rows[name])
-        writer.writerow(values if full or values[-1] else values[:-1])
+        row = rows[name]
+        writer.writerow((name, *row[: max(len(header) - 1, at + bool(row[at]))]))
     return out.getvalue().encode("utf-8")
 
 
@@ -243,8 +276,8 @@ def merge(o: bytes | None, a: bytes, b: bytes, *, now: datetime | None = None) -
         return None
     both = texts[:2]
     blank = any("\n\n" in text for text in both) or all(len(text.splitlines()) < 3 for text in both)
-    full = any(text.partition("\n")[0] == ",".join(form.header) for text in both)
-    return _written(form, merged, blank=blank, full=full)
+    heads = [tuple(text.partition("\n")[0].split(",")) for text in both]
+    return _written(form, merged, max(heads, key=len), blank=blank)
 
 
 def merge_text(

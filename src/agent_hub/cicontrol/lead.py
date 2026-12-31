@@ -1,11 +1,11 @@
 """Whether the hub's CI controller leads (`hub.ci_controller`, migration `20261230133000_hub_ci_controller`).
 
 A device's CI controller asks the hub for its starts every few seconds (`GET /v1/device/ci-starts`). While one does, it
-writes the statuses of the heads and the hub takes none. `SILENT` after the last question the hub leads, by itself, also
+reports the checks of the heads and the hub takes none. `SILENT` after the last question the hub leads, by itself, also
 when the device died. Only time in which a question could reach the hub counts: a hub that did not look for `AWAY` was
 down itself and waits from the start (`look`). Once it leads it goes on leading, also after a restart, until a device's
-controller asks again. Then it takes no further head and brings those it took to their end (`jobs`), so no status stays
-open.
+controller asks again. Then it takes no further head and brings those it took to their end (`jobs`), so no check run
+stays unfinished; those the device left it ends once it leads (`checkruns.close`).
 
 Every device may ask that question for its own workgroups. It counts only from a device that can run the controller of
 these checks: a platform device with a workgroup in an organization whose repository the platform checks
@@ -49,6 +49,13 @@ def heard(pool: Any, device: UUID, orgs: Iterable[str], now: datetime) -> None:
 
 def leads(connection: Any) -> bool:
     row = connection.execute("SELECT leads FROM hub.ci_controller WHERE id = 1").fetchone()
+    return row is not None and bool(row[0])
+
+
+def holds(connection: Any) -> bool:
+    """Whether the hub still leads, held until the transaction ends: a device's question (`heard`) waits for it, so what
+    the hub takes in this transaction was the hub's to take."""
+    row = connection.execute("SELECT leads FROM hub.ci_controller WHERE id = 1 FOR SHARE").fetchone()
     return row is not None and bool(row[0])
 
 

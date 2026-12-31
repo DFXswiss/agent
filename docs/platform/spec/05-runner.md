@@ -152,9 +152,15 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `decisions.vm_size.cpus`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
-  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed`), with the same log line, record, counter and bound.
+  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed leaves=<n> names=<leaf>,…`), with the same log line, record, counter and bound.
+  It asks for no restart when only `idle.session_s` or `idle.vm_s` changed (`decisions.READ_AT_USE`): they are read at each use, and the hub shortens them while sessions wait for room (ADR-4588).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
+  A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
+  It writes `runner.selfcheck restart_waits reason=<reason> for=session_start|image_build` once per wait, `restart_wait_over` when the time is up and the restart comes all the same.
+  A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
+  Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
+  A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
   The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
@@ -594,6 +600,7 @@ Steps (each idempotent):
 - Outbox per `03-api.md` §6.1: items written in the same local transaction as the state change they describe;
   pushed in batches (≤ 500 items / 4 MiB) whenever non-empty: at once when no push started within the last 100 ms, else 100 ms after the start of the previous push (start to start; items written while a push is on the way leave together with the next one), never two batches at once (device rate budget `03-api.md` §1 and §6.1, ADR-048);
   a push still unanswered after three times the median time to an answer of the last 16 answered pushes, at least 150 ms, is sent once more with the same body and a new signature on another connection, the first answer counts and the other request is cancelled; at most one copy per 2 s and none for a batch above 256 KiB (hedged push, ADR-050, log `push_hedged after_ms=…`).
+  After a push the hub stored only in part (`acked_through` below its last item, no `reseal`), the next batch holds four times the stored items, at least 32; once the hub stored such a full batch completely, the next one holds up to 500 again (ADR-048, amendment).
   Outbox content is kept as plaintext encrypted with
   the storage key; events are sealed at the first push attempt and the sealed bytes are reused for every retry,
   re-sealed only after `status:"reseal"` (`04-crypto.md` §5.12).
@@ -1391,6 +1398,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
 ### 3.5 Lifecycle rules
 
 - Idle stop: no session in `working|idle|prompt_delivering|…` for `decisions.idle.vm_s` → `limactl stop`.
+  The hub names a shorter `idle.session_s` and `idle.vm_s` while other sessions wait for room (ADR-4588); the runner reads both at each use.
 - Workgroup unassigned (also by `device_unassign_org`), workgroup archived, org removed this device, device
   decertified: stop sessions (`stopping` reason `unassigned`), `limactl delete -f` of every VM of the workgroup, delete scope keys of that workgroup after rotation is
   observed or immediately when removed from the org.
@@ -4158,6 +4166,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`.
+  That a changed quota reaches the user by the timer of this poll is a defect against [E-105](../KONZEPT.md#e-105): that the provider sends no event is not shown here, and no decision of the owner under point 7 is recorded here; the same holds for the other quota and spend polls of §10.6.
   Only one device polls per owner: among the online devices that can open the credential the one with the newest
   runner, among equals the one with the smallest ID (ADR-1027 §2).
   Since ADR-538 step P2 only the central executors that take the measurement are candidates, by the smallest ID, for
@@ -4753,6 +4762,8 @@ what the runner does: it carries the order out and reports facts.
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
   dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
+  The `idle` transition of a turn the model provider refused carries the class as its reason (ADR-4581, `agent_runner.sessions.journal.MODEL_STOPS`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error`.
+  The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`blocked/model_refused`).
   A prompt of a
   person or of the platform (the wake of a finished subagent) that the guest accepts first drops the continuation:
   it starts a turn anyway, and when that turn ends on a model error again, it is continued in its turn.
@@ -4933,6 +4944,7 @@ It opens the App record `dfx-agent` of an organization the person is an active m
 It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the App's bot account.
 Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
 Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub about the pull request; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record and the App's token included.
+That the executor, when its first question does not settle it, learns the hub's answer and the kept approval by asking again on a timer is a defect against [E-105](../KONZEPT.md#e-105).
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
@@ -5691,6 +5703,7 @@ Pipeline for every `request_operation`:
    unchanged the access is checked again at most every 30 s (an installation, an approval or an authorisation at
    GitHub reaches the runner only through a new check); a new credential is checked at once; a changed reason or step
    is announced again.
+   That an access granted at GitHub, with the credential unchanged, ends the hold by such a timed check and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
    At `until` it is rejected with the timeout text followed by the step.
    A credential GitHub refused is remembered by its record
    version (`held_credential`): the pre-check asks GitHub again only when a new version arrives.
@@ -7711,6 +7724,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
+   That a message reaches the chat by the timer of these passes and does not start one itself is a defect against [E-105](../KONZEPT.md#e-105).
    Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.

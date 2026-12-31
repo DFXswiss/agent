@@ -290,6 +290,40 @@ def test_the_list_state_is_none_for_an_organization_whose_setting_feeds_no_list(
         assert sync.pending(connection, context(pool, None).config, UUID(ORG)) is None
 
 
+def test_the_answer_reads_the_setting_and_the_list_state_in_one_statement(
+    pool: Any, writer: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #1889: `sync.answer` reads `repos`, `set_at` and `list_pending` in one statement, so a save that
+    commits in between cannot pair one setting's list with another's state. Without a row: empty and null; for the
+    core organization the state `pending` says; for another organization null."""
+    core = context(pool, ORG).config
+    with pool.connection() as connection:
+        assert sync.answer(connection, core, UUID(ORG)) == {"repos": [], "set_at": None, "list_pending": False}
+        assert sync.answer(connection, core, UUID(OTHER_ORG))["list_pending"] is None
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    set_overview(writer, ORG, ["example-org/one"])
+    statements: list[str] = []
+    with pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+            statements.append(str(query))
+            return execute(query, *args, **kwargs)
+
+        connection.execute = counted
+        found = sync.answer(connection, core, UUID(ORG))
+        connection.execute = execute
+        assert found["repos"] == ["example-org/one"]
+        assert found["set_at"] is not None
+        assert found["list_pending"] is True
+        assert found["list_pending"] == sync.pending(connection, core, UUID(ORG))
+    assert len(statements) == 1
+    assert sync.sync_overview(context(pool, ORG)) is not None
+    with pool.connection() as connection:
+        assert sync.answer(connection, core, UUID(ORG))["list_pending"] is False
+        assert sync.answer(connection, context(pool, None).config, UUID(ORG))["list_pending"] is None
+
+
 def _waiting_for_the_list_lock(connection: psycopg.Connection[Any]) -> bool:
     row = connection.execute(
         "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",

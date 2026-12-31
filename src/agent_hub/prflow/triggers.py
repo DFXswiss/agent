@@ -57,7 +57,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         "command:/agent-ci",
         "command",
         ("src/agent_runner/ci/github.py",),
-        "a person with write access starts heavy checks of one head (ADR-889)",
+        "a person with write access starts light checks of one head (ADR-889, ADR-4552)",
         "ignored",
     ),
     Trigger(

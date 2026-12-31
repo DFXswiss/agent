@@ -1,0 +1,201 @@
+# ADR-4518: The page Pull Requests covers every repository of every GitHub owner with a webhook into the hub
+
+Status: Accepted (2026-12-30), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
+It extends what the page of [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) and `agent-platform pr list --org` show.
+[ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) stays as it is.
+
+- [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-87](../KONZEPT.md#e-87), [E-94](../KONZEPT.md#e-94), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
+- Deviates from DESIGN.md: no
+- Summary: Every repository of every owner with an active owner webhook shows its open pull requests with their full state, beside the core repositories.
+  The hub keeps that state in tables of its own, for display only.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The hub keeps the full state of a pull request for the core repositories alone.
+A pull request of any other repository was visible only where a task had registered it, and then without its checks, merge state and reviews.
+The owners whose webhook posts to the hub have about 100 repositories (section 6).
+Their deliveries arrive and are stored whole already.
+
+## Decision
+
+### 1. The core repositories and their meaning stay unchanged
+
+- `core_repos.json`, `hub.core_repo` and `hub.core_pull` get no row and no column from this decision.
+- Everything keyed to a core repository stays as it is: its reader, the overview of repositories, coordination, merge rules, auto-merge, review records, the start of checks, releases and measurements.
+- A covered repository is never a core repository.
+  One that becomes a core repository leaves the covered set in the same pass, and counts by its core rows from the moment it is listed.
+
+### 2. Which repositories are covered
+
+The job `pulls.covered_repos` (`src/agent_hub/pulls/covered/repos.py`) settles the set every 60 seconds.
+It holds every repository that an installation of the organization reaches, whose owner has an active owner webhook, and that is no listed core repository.
+A new repository and a further owner appear by themselves, without a change of code or of a list.
+
+| State | Meaning | On the page |
+| --- | --- | --- |
+| `covered` | read, and counted once it was read completely | its open pull requests, or why it is not counted yet |
+| `archived` | archived at GitHub, not read | named with this reason |
+| `not_installed` | a delivery named it, no installation reaches it | named with this reason |
+| `forbidden` | GitHub refuses the read | named with this reason |
+| `retired` | core, deleted, renamed, or without a webhook | not shown |
+
+- Only a complete answer of GitHub takes a repository away.
+  A failed answer, an empty one, and one that may lack an installation change nothing.
+- No row is ever deleted (E-66).
+- A webhook names no organization.
+  An owner belongs to every organization whose installations reach one of its repositories, and one that nobody reaches belongs to the organization of the hub's own installation.
+
+A covered repository whose open pull requests were never read completely is not counted.
+It is named with one of these reasons instead of being missing (`pending` in `repos.py`):
+
+| Reason | Meaning |
+| --- | --- |
+| `not_read_yet` | its first complete reading is still to come or still runs |
+| `read_failing` | the newest read of it failed |
+| `budget_pause` | the rate limit of its installation holds the reader (section 6) |
+
+The job stores in every pass how many repositories are named this way and how many the hub cannot read, and the first of each by name with the reason, on the organization's row of `hub.covered_cursor` (`shown.keep_outside`).
+A request reads that one row by its key and counts and lists no repository itself, so what it says is at most one pass old.
+The lists hold as many names as the contracts allow, 500 unreadable and 1,000 pending ones, while the two numbers count all of them.
+GitHub's archive flag reaches the job with the list of what the installation reaches, from the one App of the platform and from the separate reader App alike, so an archived repository is `archived` with either and is never read.
+
+A stored delivery can name a repository by a name it no longer has.
+The hub therefore takes GitHub's ID of the repository from the delivery.
+A name is `retired` when its ID is reached, listed as a core repository, or delivered later under another name.
+Two cases stay `not_installed` although the repository is gone:
+
+- A delivery of a deleted repository that the job reads in a later batch than the deletion brings its name back.
+- A repository deleted before the stored deliveries begin has no delivery that says so.
+
+### 3. The state is for display only
+
+- `hub.covered_pull` holds the columns of `hub.core_pull` the page shows, under the same names and worked out by the same rules (`src/agent_hub/pulls/derive.py`).
+- No merge, Ready, review, release or start of a check reads these rows.
+- Reviews come from the platform's own review records of the head where there are any, else from the review comments of the pull request.
+  The records are only read, and only while the hub keeps records outside the core repositories (`pull_records` and `pull_records_all_repositories`).
+  Otherwise the review comments decide.
+- The responsible task is the one that registered the pull request, else that of its newest open link, else the one its title names.
+  No link is written.
+- No text of a comment or a review and no code is stored (E-67).
+
+### 4. Who sees it
+
+Every member of the organization sees the covered repositories as they see the core repositories, with the names and titles of private ones.
+That is the bound of ADR-1137 section 8.
+Rule [E-103](../KONZEPT.md#e-103) narrows it to the repositories assigned to a member's workgroups; its package for the read routes applies to the covered rows as to the core rows.
+Until then a repository no workgroup has been assigned is visible by name and title to every member.
+
+### 5. Deliveries first, reconciliation behind them
+
+The relay hands every delivery of an owner webhook on, after the core reader took its part (`src/agent_hub/pulls/covered/delivery.py`).
+A `pull_request` delivery is stored at once.
+A review, a comment or a check makes the pull request due for one full read, and GitHub is asked at most once a minute for one pull request.
+A push to a base branch asks for nothing: the reconciliation compares the merge states.
+
+The job `pulls.covered_read` (`src/agent_hub/pulls/covered/reader.py`) compares each repository with GitHub's list in lanes:
+
+| Lane | Every | Repositories |
+| --- | --- | --- |
+| fast | 60 s | changed within the last hour, no core repository on the installation, 2,000 points left |
+| steady | 300 s | every other one with open pull requests |
+| quiet | 1,800 s | without an open pull request, or refused by GitHub |
+
+A repository is counted as current only after a reconciliation in which every open pull request was stored.
+The count stays current for twice its lane, at least 600 seconds, counted from that complete reconciliation (`reconciled_at`).
+A later answer of GitHub does not renew it: neither a list that names pull requests still to store nor the read of one pull request says that the stored set is complete.
+A reconciliation that leaves new pull requests for a later pass stores that on the repository (`incomplete_since`), and the count is not current until a reconciliation stores every open one.
+The reader takes at most 30 new pull requests a pass, and only those of installations whose budget admits a read now, so a paused installation never takes the places of the others.
+
+A full read answers after it was asked, and a delivery can arrive in between.
+The read of a pull request is therefore stored only where it is not older than the stored row (`updated_at`); an older answer changes nothing and the pull request is read again.
+A pull request GitHub no longer finds is marked closed only when nothing arrived for it since the read was claimed.
+
+A failure stays where it happened:
+
+- **A repository:** a failed read of its list is stored with its kind, and its count is not current until the list is read again.
+  An error nobody expected is stored there as `invalid_answer`, and the pass goes on with the next repository.
+- **One pull request:** its repository stays current.
+  The pull request keeps its stored state, its merge state counts as not current, and it is therefore never shown as ready.
+  It is read again after 300 seconds.
+- **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
+  Where the list has no values the hub can store either, the repository is not current.
+- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list.
+  It is open on the page with a merge state that is not current, and is read again after 300 seconds.
+- **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
+- **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.
+  The slot stays complete with the others, and its coverage says how many repositories it counts.
+  A core repository without a current read makes the slot partial, as before.
+
+### 6. The rate limit
+
+GitHub counts GraphQL points per installation: at least 5,000 an hour, as ADR-1137 section 3 names them.
+A page of up to 100 open pull requests costs about 3 points, a full read of one about 1.5 points.
+
+| Per repository or pull request | Points an hour |
+| --- | --- |
+| fast lane, one page | 60 × 3 = 180 |
+| steady lane, one page | 12 × 3 = 36 |
+| quiet lane, one page | 2 × 3 = 6 |
+| one pull request with deliveries in every minute | 60 × 1.5 = 90 |
+
+The repositories were counted on 2026-12-30 through the task owner's GitHub connection.
+That approximates what the installations reach; the hub shows the measured use per installation in its capacity view.
+The worst case has every covered repository in the fastest lane its installation allows, with one page each:
+
+| Owner | Repositories | Core | Covered | Worst case, points an hour |
+| --- | --- | --- | --- | --- |
+| DFXswiss | 78 | 8 | 70 | 70 × 36 = 2,520 |
+| d-EURO | 11 | 0 | 11 | 11 × 180 = 1,980 |
+| DFXServer | 8 | 0 | 8 | 8 × 180 = 1,440 |
+| 21gifts | 2 | 2 | 0 | 0 |
+
+- **DFXswiss:** the core reader uses about 3,360 to 3,960 points at a busy hour on the same installation, so both together can exceed 5,000.
+  The covered reader therefore stops while fewer than 2,000 points are left.
+  The core reader slows down below 1,000 and stops below 200, so the covered reader never causes either.
+- **d-EURO and DFXServer:** the reconciliation stays far below 5,000 points.
+  Below 2,000 points left, their repositories go on in the steady lane.
+- **21gifts:** both repositories are entries of the core list as soon as the App reaches them ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)), so the covered reader never reads them.
+- **Full reads** come on top: ten pull requests with constant deliveries add 900 points an hour.
+- **Without lanes**, a poll of all 89 covered repositories every 60 seconds would cost 89 × 180 = 16,020 points an hour.
+- **The first pass:** 1,000 pull requests cost about 1,500 points once, spread over the installations; a pass reads at most 30 new ones and 30 known ones.
+
+An installation that waits holds no other one.
+While the reader waits, deliveries go on to be stored, and a count that becomes too old shows as not current.
+A repository that waits for its first complete reading is named with `budget_pause`.
+
+### 7. The time of each statement
+
+Every statement stays within the bound [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sets, on every single run.
+The reads of GitHub and the upkeep of the rows run in jobs, so no request waits for them.
+Every statement reads by a key or by an index of the open rows, in batches of at most 500 rows.
+`tests/platform/hub/pulls/covered/test_covered_volume.py` runs each of them at 150 repositories, 1,000 open and 30,000 ended pull requests and 20,000 deliveries.
+
+It also reads the largest batch of stored bodies one statement takes: 8 deliveries of 256 KiB each.
+
+The slowest single run of each statement on a test VM with two cores, in the run `tr-b021b0fa04fa` of 2026-12-31, each statement run up to three times:
+
+| Statement | Path | Slowest run |
+| --- | --- | --- |
+| store the responsible tasks of a batch | job | 15.5 ms |
+| store the set of repositories | job | 15.0 ms |
+| read the facts of 1,000 pull requests | job | 8.4 ms |
+| read 8 stored bodies of 256 KiB each | job | 3.8 ms |
+| store a pull request of a delivery | delivery | 2.8 ms |
+| the covered repositories that count, with their freshness | request | 1.5 ms |
+| store what the job worked out of the repositories outside the figures | job | 1.4 ms |
+| the first 500 repositories of the states | request | 0.8 ms |
+| count the repositories outside the figures | job | 0.7 ms |
+| the stored row of the repositories outside the figures | request | 0.5 ms |
+| every other one | job, delivery, request | at most 3.0 ms |
+
+A request counts and names no repository outside the figures any more: it reads the one row the job stored.
+The statements that name repositories carry a limit of 500 or 1,000 rows, as the contracts bound their lists, and the totals come from the stored row.
+
+## Consequences
+
+- The page and the command show pull requests nobody registered, with their full state.
+- A repository the installations do not reach, or one not read completely yet, is named instead of being missing.
+- There is no feature switch.
+- Two kinds of rows hold a pull request's state, and a new column of the page has to be added to both.
