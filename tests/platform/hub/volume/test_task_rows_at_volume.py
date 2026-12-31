@@ -77,7 +77,7 @@ from agent_hub.app import freeze_start_heap
 from agent_hub.attention.derive import ASSIGNED
 from agent_hub.db.pool import open_pool
 from agent_hub.device import tasks as device_tasks
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub.boards.conftest import discovered
 from tests.platform.hub.boards.support import board_of, column, get
 from tests.platform.hub.conftest import HubDatabase
@@ -119,7 +119,7 @@ FIRST_PROGRAM = "claude-code"
 """The program of a task without a combination: the default of `hub.task.agent_program`."""
 PAGE = 50
 STEP_SECONDS = 0.2
-BOUND = timing.BUDGET_SECONDS
+BOUND = maximum.DEFAULT_SECONDS
 SESSION_REQUESTS = 10_000_000
 """The rate limit of a browser session key in this test (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
 URGENCIES = ("low", "normal", "high", "urgent")

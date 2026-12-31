@@ -191,10 +191,7 @@ def load(directory: Path = DIRECTORY) -> Inventory:
         ident, text = read_entry(path)
         entries[ident] = text
     taken = {
-        former: ident
-        for ident, text in entries.items()
-        for former in TAKEN_OVER.findall(text)
-        if former not in entries
+        former: ident for ident, text in entries.items() for former in TAKEN_OVER.findall(text) if former not in entries
     }
     for number, ident, text in sorted(additions):
         home = ident if ident in entries else taken.get(ident)
