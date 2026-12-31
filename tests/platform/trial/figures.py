@@ -186,6 +186,7 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "waits_minutes": waits(works),
         "longest_unnamed_minutes": round(max((work.longest_unnamed for work in works), default=0) / 60, 1),
         "longest_named_but_idle_minutes": round(max((work.longest_idle for work in works), default=0) / 60, 1),
+        "longest_ended_checks_minutes": round(max((work.longest_missed for work in works), default=0) / 60, 1),
         "in_parallel": {
             "pull_requests_worked_on": max(crew.samples, default=0),
             "of_one_task": max((task.most_active for task in tasks), default=0),
