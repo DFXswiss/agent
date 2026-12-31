@@ -225,9 +225,6 @@ class DeviceSocket:
     goes at the latest when the next lane is added, so a device that reads nothing gathers none."""
     _wake: asyncio.Event = field(default_factory=asyncio.Event)
 
-    decertified: bool = False
-    """The device was told that it is decertified: its streams on the relay end too (`agent_hub.stream.service`)."""
-
     def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
         """Queue a frame of a placed run's stream (`agent_hub.runplace.stream`; event-loop thread) in the lane of its
         end, which bounds and may empty it, or without one as a refusal. False when the socket is closing or
@@ -258,7 +255,6 @@ class DeviceSocket:
             self._hints.append(hint_text("reconcile", {}))
         self._hints.append(hint_text(hint_type, body))
         if hint_type == "decertified":
-            self.decertified = True
             self.close_code = POLICY
         self._wake.set()
 

@@ -861,7 +861,8 @@
             "source_left",
             "target_left",
             "expired",
-            "flow"
+            "flow",
+            "broken"
           ]
         },
         "seconds": {

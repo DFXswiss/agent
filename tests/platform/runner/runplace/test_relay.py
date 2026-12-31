@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -270,6 +271,86 @@ def test_a_second_answer_to_a_renewal_is_not_used_for_the_next_one(monkeypatch: 
                 await asyncio.sleep(0.01)
             await source.send(b"on")
             assert await target.recv() == b"on"
+
+    run(body)
+
+
+def test_a_hub_that_does_not_know_the_relay_any_more_closes_one_socket_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.05)
+    closed: list[str] = []
+
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+
+        async def older(text: str) -> None:
+            closed.append(json.loads(text)["type"])
+            channel.detach(refused=True)
+            channel.attach(older)
+
+        async with hub.pair("calls") as (source, target):
+            channel.attach(older)
+            while not closed:
+                await asyncio.sleep(0.01)
+            monkeypatch.setattr(stream, "RENEW_AGAIN_SECONDS", 0.05)
+            await asyncio.sleep(0.5)
+            await source.send(b"on")
+            assert await target.recv() == b"on"
+        assert closed == ["run.renew"]
+        hub.frames.clear()
+        hub.attach("source")
+        await asyncio.sleep(0.1)
+        assert hub.frames == []  # the report waits: only a run.relay says that the hub knows it
+        async with hub.pair():
+            pass
+        assert [kind for kind, role in hub.kinds() if role == "source"].count("run.ended") == 2
+
+    run(body)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_socket_that_ends_for_another_reason_changes_nothing(refused: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refused long after the last frame about a relayed stream, or lost right after one."""
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
+
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        async with hub.pair("calls"):
+            channel._told = time.monotonic() - (stream.RENEW_AGAIN_SECONDS + 1 if refused else 0)
+            channel.detach(refused=refused)
+            hub.attach("source")
+            hub.relay.renewals = 0
+            while hub.relay.renewals < 4:
+                await asyncio.sleep(0.01)
+
+    run(body)
+
+
+def test_a_renewal_over_a_connection_that_is_gone_ends_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stream, "RENEW_SECONDS", 0.01)
+
+    class Gone:
+        async def send(self, _message: bytes | str) -> None:
+            raise OSError("the network is gone")
+
+        async def recv(self) -> bytes | str:
+            raise OSError("the network is gone")
+
+    async def body(hub: Hub) -> None:
+        end = stream.End(hub.channels["source"], PLACEMENT, "calls", "source")
+        renewing = asyncio.ensure_future(end._renew(Gone()))
+        while ("run.renew", "source") not in hub.kinds():
+            await asyncio.sleep(0.01)
+        end.tickets.put_nowait("a.b")
+        await renewing
+
+    run(body)
+
+
+def test_a_break_of_the_sources_own_end_is_reported_as_one() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, _):
+            source.raw.fail("stalled")
+        assert [frame["reason"] for frame in hub.frames if frame["type"] == "run.ended"] == ["broken"]
 
     run(body)
 

@@ -33,7 +33,8 @@ Faster handling of a frame moves that point but does not remove it, because the 
    Its ends ask the hub with `run.renew` every minute, the hub admits them again, and the end hands the fresh ticket to the relay.
    A refusal ends the stream; so does a ticket that runs out, so the hub may be away for about four minutes before the open streams end.
    This takes the place of the hub's own hourly check on this way, and of the hour after which a transfer of a run ends.
-   A device that is decertified gets no further ticket, and the hub tells the other end of each of its streams at once, which leaves.
+   A device that is decertified gets no further ticket, and the hub tells the other end of each of its streams at once, which leaves, whether the device is connected or not.
+   A device that may no longer be used for another reason is found by its next heartbeat or connection, and its streams end the same way.
 5. **A receiver sets the pace.**
    The credit of ADR-1776 stays between the two ends, and the relay reads no more from an end than its peer takes, so it holds a few messages per end and never a record.
    A receiver that takes nothing for about 40 seconds no longer answers the relay's ping and loses its connection.
@@ -50,7 +51,7 @@ Faster handling of a frame moves that point but does not remove it, because the 
 
 - Every record stays sealed for the peer device and signed by its sender (ADR-1776 section 5), so the relay reads and changes nothing, like the hub before.
 - A stolen ticket opens one end of one stream for 60 seconds, and a role that is taken is given only to a newer ticket of the same device, never to a copy; the content stays sealed all the same.
-- A revoked device loses its open streams at once while the other device is connected to the hub, and after five minutes at the latest.
+- A decertified device loses its open streams at once while the other device is connected to the hub, and any device that may no longer be used after five minutes at the latest.
 - The relay bounds the ends of one device (160) and of all devices (1024), the size of a message (64 KiB) and the time an end waits for its peer (60 seconds).
 - The device takes the relay's address only from its hub and only as `wss`; `ws` counts only for a device whose hub is itself reached without TLS, as in tests.
 
@@ -90,4 +91,6 @@ The figures compare the two ways on that machine; they say nothing about the har
 - The relay may run an older or newer commit than the hub, so a change to the ticket or to the messages between the ends must be understood by both.
 - A restart of the relay ends every stream on it; the callers open them again, as after a restart of the hub before.
 - A restart of the main process ends no stream on the relay, but it forgets which ones were open: the `run_stream.close` of a stream that ends before its next renewal is then missing from the audit log, as is that of a stream whose source was revoked, while the relay's own log line has its reason, duration and size.
+- The reason `broken` of `run_stream.close` says that the end of the source failed, not why; the logs of the runner and of the relay do.
+- After a rollback of the hub to a release without the relay, a runner with an open stream has its device socket closed once; it then renews no more, and the stream ends with its ticket.
 - The seconds and bytes of `run_stream.close` are the source device's own count.

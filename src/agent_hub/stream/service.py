@@ -368,6 +368,8 @@ class StreamService:
             self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
+            if item.frame == "decertified":
+                self._end_relayed(item.audience.id)
             socket = self.devices.get(item.audience.id)
             if socket is None:
                 return
@@ -659,6 +661,7 @@ class StreamService:
             runner=runner,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
+            self._end_relayed(device_id)
             await websocket.close(POLICY)
             return
         # what the orders of a runner that starts to obey announce (the `session` frame of a wait, ADR-818 section 7)
@@ -757,13 +760,16 @@ class StreamService:
         socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, opening=False)[0])
 
     def _end_relayed(self, device: UUID) -> None:
-        """End the relayed streams of a device that was decertified: the other end is told and leaves the relay."""
+        """End the relayed streams of a device that may no longer be used: the other end is told and leaves the relay.
+        Called when the device is decertified, whether it is connected or not, and when its heartbeat or its connection
+        finds it unusable. An end that cannot be told ends with the other one's ticket."""
         if self.relay is None:
             return
         for peer, placement, phase, role in self.relay.peers(device):
             other = self.devices.get(peer)
             if other is not None:
-                runstream.CHANNELS.refuse(other, placement, phase, role, "not_found")
+                with contextlib.suppress(runstream.FrameInvalid):  # too many refusals wait there: the next end is told
+                    runstream.CHANNELS.refuse(other, placement, phase, role, "not_found")
 
     async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
         return await self._admitted_peer(device, placement, phase, role) is not None
@@ -849,6 +855,8 @@ class StreamService:
                 capacity=capacity,
                 states=socket.states,
             )
+            if result.revoked:
+                self._end_relayed(socket.device_id)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
             return result.current
@@ -873,8 +881,6 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
-            if socket.decertified:
-                self._end_relayed(socket.device_id)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):

@@ -109,7 +109,9 @@ class Paths:
         ]
 
 
-END_REASONS = frozenset({"source_left", "target_left", "expired", "flow"})
+END_REASONS = frozenset({"source_left", "target_left", "expired", "flow", "broken"})
+"""How a relayed stream ended for its source; `broken`: its own end failed, such as a lost connection to the relay, a
+receiver that took nothing or a refused renewal."""
 MAX_COUNT = 2**53 - 1
 
 

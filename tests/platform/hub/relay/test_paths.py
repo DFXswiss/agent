@@ -10,6 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_core.signing import HubSigner
+from agent_hub.audit.details import detail_violation
 from agent_hub.relay import paths, ticket
 
 PRIVATE = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32)
@@ -127,8 +128,11 @@ def test_the_frame_holds_the_ticket_of_exactly_this_end_and_the_pair_is_told_onc
 GOOD = {"phase": "calls", "reason": "expired", "seconds": 3, "bytes": 4}
 
 
-def test_the_end_of_a_stream_becomes_its_audit_detail() -> None:
-    assert paths.ended({**GOOD, "type": "run.ended"}) == GOOD
+@pytest.mark.parametrize("reason", sorted(paths.END_REASONS))
+def test_the_end_of_a_stream_becomes_its_audit_detail(reason: str) -> None:
+    good = {**GOOD, "reason": reason}
+    assert paths.ended({**good, "type": "run.ended"}) == good
+    assert detail_violation("run_stream.close", good) is None
 
 
 @pytest.mark.parametrize(

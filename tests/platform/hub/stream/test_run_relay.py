@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
@@ -23,11 +25,12 @@ from agent_hub.features import WORK_VM_ANYWHERE
 from agent_hub.relay import server
 from agent_hub.relay.paths import Paths
 from agent_hub.runplace import store, stream
+from agent_hub.stream import presence
 from agent_hub.stream.publish import hint
 from agent_runner.sync.ws import FEATURES_HEADER, VERSION_HEADER
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.stream.support import LiveHub, signed_headers
+from tests.platform.hub.stream.support import CAPACITY, LiveHub, signed_headers
 from tests.platform.hub.stream.test_run_stream import _key, _next, _placement, _send, fleet, scene
 
 __all__ = ["fleet", "scene"]
@@ -180,6 +183,79 @@ def test_a_revoked_device_loses_its_stream_because_the_other_end_is_told(
     hint(UUID(devices[revoked].id), "decertified")
     told = _next(sockets[stream.PEER[revoked]])
     assert (told["type"], told["role"], told["reason"]) == ("run.closed", stream.PEER[revoked], "not_found")
+
+
+def _both_open(live: LiveHub, scene: Moves) -> tuple[dict[str, Actor], dict[str, ClientConnection]]:
+    """Both ends of a placed run hold their ticket."""
+    placement, target = _placement(scene, same_device=False)
+    devices = {"source": scene.short, "target": target}
+    sockets = {role: _device(live, scene, device) for role, device in devices.items()}
+    for role, socket in sockets.items():
+        _send(socket, "run.open", placement, role)
+        assert _next(socket)["type"] == "run.relay"
+    return devices, sockets
+
+
+def _gone(live: LiveHub, device: Actor) -> None:
+    deadline = time.monotonic() + 10
+    while UUID(device.id) in live.service.devices:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("revoked", ["source", "target"])
+def test_a_device_decertified_while_it_is_away_loses_its_stream(
+    live: LiveHub, scene: Moves, relay: server.Relay, revoked: str
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    sockets[revoked].close()
+    _gone(live, devices[revoked])
+    hint(UUID(devices[revoked].id), "decertified")
+    assert _next(sockets[stream.PEER[revoked]])["reason"] == "not_found"
+
+
+def test_a_heartbeat_that_finds_the_device_unusable_ends_its_stream(
+    live: LiveHub, scene: Moves, relay: server.Relay
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    scene.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", devices["source"].id)
+    beat = {"type": "heartbeat", "capacity": dict(CAPACITY), "sessions": [], "vms": []}
+    sockets["source"].send(json.dumps(beat))
+    assert _next(sockets["target"])["reason"] == "not_found"
+
+
+def test_a_connection_that_finds_the_device_unusable_ends_its_stream(
+    live: LiveHub, scene: Moves, relay: server.Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    sockets["source"].close()
+    _gone(live, devices["source"])
+    monkeypatch.setattr(presence, "connect", lambda *_args, **_named: None)
+    with pytest.raises(InvalidStatus):
+        _device(live, scene, devices["source"])
+    assert _next(sockets["target"])["reason"] == "not_found"
+
+
+def test_a_device_that_only_connects_again_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
+    devices, sockets = _both_open(live, scene)
+    _device(live, scene, devices["source"])
+    with pytest.raises(TimeoutError):
+        _next(sockets["target"], 0.5)
+
+
+def test_an_end_that_cannot_be_told_holds_up_nothing(
+    live: LiveHub, scene: Moves, relay: server.Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    devices, _ = _both_open(live, scene)
+    asked: list[str] = []
+
+    def full(*given: Any) -> None:
+        asked.append(given[-1])
+        raise stream.FrameInvalid("refusals")
+
+    monkeypatch.setattr(stream.CHANNELS, "refuse", full)
+    live.service._end_relayed(UUID(devices["source"].id))
+    assert asked == ["not_found"]
 
 
 def test_a_device_whose_socket_only_ends_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
