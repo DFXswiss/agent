@@ -65,6 +65,12 @@ def test_a_route_has_one_kind_of_entry() -> None:
     assert set(table.OWN_SIGN_IN) <= table.BASELINE
 
 
+def test_a_route_compared_on_the_refusal_alone_is_named_once_and_only_in_the_baseline() -> None:
+    named = [route for routes in table.REFUSALS.values() for route in routes]
+    assert len(named) == len(set(named))
+    assert sorted(set(named) - table.BASELINE) == []
+
+
 def test_every_route_the_gate_keeps_is_a_kept_step() -> None:
     """A route the gate of the hub refuses to an agent is a defect with its row in `KEPT`, for every person and both
     agents; one added in the code alone fails. The agent of an ordinary session keeps being refused there."""
@@ -90,6 +96,8 @@ def test_a_kept_step_has_its_case(row: table.Kept) -> None:
     assert row.routes
     assert row.agents
     assert row.why
+    assert row.refused[0] in (403, 409)
+    assert set(row.at) <= set(row.routes)
 
 
 def test_the_kept_step_of_the_recovery_is_a_route_without_a_sign_in() -> None:

@@ -69,6 +69,12 @@ LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/hos
 """The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
 agent the person connected, and the hosted orchestrator is compared with that one."""
 
+Refusal = tuple[int, str]
+"""The status and the error code of a refusal."""
+FORBIDDEN: Refusal = (403, "forbidden")
+UNCONFIRMED: Refusal = (403, "confirmation_required")
+CONFLICT: Refusal = (409, "conflict")
+
 
 @dataclass(frozen=True)
 class Kept:
@@ -77,14 +83,26 @@ class Kept:
 
     `case` plays the target behaviour and `routes` are its routes that treat the agents `agents` differently. `whole`:
     the persons for whom even the plain request of the generic comparison is answered differently (none: only some
-    requests of the route are kept). `why` says what the hub does today."""
+    requests of the route are kept). `why` says what the hub does today.
+
+    `refused` is the answer, status and error code, the agent gets in the case where the person succeeds, and `at` names
+    the routes that give it, one entry per request and in the order of the case (empty: every route of `routes`, once).
+    The case is an expected failure for exactly these differences: another status, code or step, or one more or less,
+    fails."""
 
     step: str
     case: str
     routes: tuple[str, ...]
     why: str
+    refused: Refusal
     agents: tuple[Agent, ...] = AGENTS
     whole: tuple[Role, ...] = ROLES
+    at: tuple[str, ...] = ()
+
+    @property
+    def differences(self) -> tuple[tuple[str, int, str], ...]:
+        """`(route, status, error code)` of every request of the case the agent is refused, in order."""
+        return tuple((route, *self.refused) for route in self.at or self.routes)
 
     @property
     def reason(self) -> str:
@@ -98,8 +116,8 @@ CONFIRM = "refused until the person confirms exactly this request"
 
 KEPT: tuple[Kept, ...] = (
     # A: agents, sign-in and keys
-    Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM),
-    Kept("A2", "agent_revoke", ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"), CONFIRM),
+    Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM, UNCONFIRMED),
+    Kept("A2", "agent_revoke", ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"), CONFIRM, UNCONFIRMED),
     Kept(
         "A3",
         "orchestrator_make",
@@ -108,26 +126,59 @@ KEPT: tuple[Kept, ...] = (
             "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
         ),
         CONFIRM,
+        UNCONFIRMED,
+        at=("POST /v1/sessions/{session}/orchestrator",),  # no device registers the agent nobody asked for
     ),
-    Kept("A4", "passkey_add", ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"), GATE),
-    Kept("A5", "passkey_remove", ("DELETE /v1/passkeys/{credential_id}",), CONFIRM),
-    Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE),
-    Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM),
-    Kept("A7", "credentials_rotate", ("POST /v1/me/credentials/rotate",), CONFIRM),
-    Kept("A8", "admin_appoint", ("POST /v1/orgs/{org}/log",), "an entry that makes an admin", ("hosted",), ()),
-    Kept("A8", "admin_invite", ("POST /v1/orgs/{org}/invites",), "an invitation of an admin", ("hosted",), ()),
-    Kept("A9", "organization_trust", ("POST /v1/orgs/{org}/log",), f"a `trust` entry is {CONFIRM}", whole=()),
-    Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE),
-    Kept("A11", "message_confirm", ("PUT /v1/vault/items/{id}/confirmations/{operation}",), CONFIRM),
-    Kept("A11", "session_confirm", ("PUT /v1/vault/items/{id}/vm/sessions/{session}",), CONFIRM),
+    Kept(
+        "A4",
+        "passkey_add",
+        ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"),
+        GATE,
+        FORBIDDEN,
+        at=("POST /v1/passkeys/register/begin",),  # without the options there is nothing to finish
+    ),
+    Kept("A5", "passkey_remove", ("DELETE /v1/passkeys/{credential_id}",), CONFIRM, UNCONFIRMED),
+    Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE, FORBIDDEN),
+    Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM, UNCONFIRMED),
+    Kept("A7", "credentials_rotate", ("POST /v1/me/credentials/rotate",), CONFIRM, UNCONFIRMED),
+    Kept(
+        "A8",
+        "admin_appoint",
+        ("POST /v1/orgs/{org}/log",),
+        "an entry that makes an admin",
+        UNCONFIRMED,
+        ("hosted",),
+        (),
+    ),
+    Kept(
+        "A8",
+        "admin_invite",
+        ("POST /v1/orgs/{org}/invites",),
+        "an invitation of an admin",
+        UNCONFIRMED,
+        ("hosted",),
+        (),
+    ),
+    Kept(
+        "A9",
+        "organization_trust",
+        ("POST /v1/orgs/{org}/log",),
+        f"a `trust` entry is {CONFIRM}",
+        UNCONFIRMED,
+        whole=(),
+    ),
+    Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE, FORBIDDEN),
+    Kept("A11", "message_confirm", ("PUT /v1/vault/items/{id}/confirmations/{operation}",), CONFIRM, UNCONFIRMED),
+    Kept("A11", "session_confirm", ("PUT /v1/vault/items/{id}/vm/sessions/{session}",), CONFIRM, UNCONFIRMED),
     Kept(
         "A12",
         "confirmation_settings",
         ("PUT /v1/vault/items/{id}/vm", "PUT /v1/vault/items/{id}/send", "PUT /v1/mailboxes/{id}/write"),
         CONFIRM,
+        UNCONFIRMED,
     ),
     # B: the approval of production
-    Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE),
+    Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE, FORBIDDEN),
     Kept(
         "B2",
         "approval_passkey",
@@ -137,22 +188,41 @@ KEPT: tuple[Kept, ...] = (
             "DELETE /v1/me/approval-passkeys/{credential_id}",
         ),
         CONFIRM,
+        UNCONFIRMED,
+        at=("POST /v1/me/approval-passkeys/register/begin",),  # without the options there is no key to add or remove
     ),
-    Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM),
-    Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", whole=()),
+    Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
+    Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
+    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
     # C: acts on GitHub with the person's own account
-    Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM),
+    Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
-    Kept("D1", "screen_pass", ("POST /v1/vnc/{request}/passes",), GATE),
-    Kept("D3", "screen_open", ("POST /v1/device-requests",), "`vnc.open` is refused", ("hosted",), ()),
-    Kept("D4", "laptop_bridge", tuple(sorted(LAPTOP)), "`personal_agent_only`", ("hosted",)),
-    Kept("D4", "laptop_release", ("PUT /v1/workgroups/{wg}/host",), "`personal_agent_only`", ("hosted",)),
+    Kept("D1", "screen_pass", ("POST /v1/vnc/{request}/passes",), GATE, FORBIDDEN),
+    Kept("D3", "screen_open", ("POST /v1/device-requests",), "`vnc.open` is refused", FORBIDDEN, ("hosted",), ()),
+    Kept(
+        "D4",
+        "laptop_bridge",
+        tuple(sorted(LAPTOP)),
+        "`personal_agent_only`",
+        FORBIDDEN,
+        ("hosted",),
+        at=("PUT /v1/me/host",),  # a bridge that is not switched on has nothing to poll or to answer
+    ),
+    Kept(
+        "D4",
+        "laptop_release",
+        ("PUT /v1/workgroups/{wg}/host",),
+        "`personal_agent_only`",
+        FORBIDDEN,
+        ("hosted",),
+        at=("PUT /v1/workgroups/{wg}/host",) * 2,  # released, and taken back
+    ),
     Kept(
         "D5",
         "organization_login_shown",
         ("POST /v1/orgs/{org}/kas/reveal",),
         "every agent is refused with `human_only`",
+        FORBIDDEN,
         whole=("admin",),
     ),
     Kept(
@@ -160,6 +230,7 @@ KEPT: tuple[Kept, ...] = (
         "organization_login",
         ("PUT /v1/orgs/{org}/kas", "DELETE /v1/orgs/{org}/kas", "POST /v1/orgs/{org}/kas/move"),
         "refused with `human_only`",
+        FORBIDDEN,
         ("hosted",),
         ("admin",),
     ),
@@ -168,6 +239,7 @@ KEPT: tuple[Kept, ...] = (
         "organization_key_with_login",
         ("POST /v1/orgs/{org}/credentials/rotate",),
         "the rotation is refused while the organization's login is stored",
+        FORBIDDEN,
         ("hosted",),
         (),
     ),
@@ -176,6 +248,7 @@ KEPT: tuple[Kept, ...] = (
         "led_task",
         ("PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
         "`led_by_other`, also at the other routes of `orchestration.gate.GUARDED`",
+        CONFLICT,
         ("hosted",),
         (),
     ),
@@ -185,6 +258,7 @@ KEPT: tuple[Kept, ...] = (
         "merge_constraints",
         ("PUT /v1/workgroups/{wg}/merge-constraints",),
         "the hub takes the constraints only of settings the person signed",
+        CONFLICT,
         whole=(),
     ),
 )
@@ -195,6 +269,7 @@ RECOVERY = Kept(
     "test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person",
     ("POST /v1/recovery/finish",),
     "a new agent is refused on an account with a passkey",
+    FORBIDDEN,
 )
 """The one kept step of a route without a sign-in: whoever recovers the account has no key yet, so no case can send it
 as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
@@ -550,6 +625,105 @@ BASELINE = frozenset(
     }
 )
 """The routes whose outcome depends on nobody's signature: the generic comparison is their guard."""
+
+REFUSALS: Mapping[str, tuple[str, ...]] = {
+    "only an operator of the platform passes": (
+        "POST /v1/platform/devices/{device}/retire",
+        "POST /v1/platform/github-hooks",
+        "POST /v1/platform/github-hooks/{id}/retire",
+        "POST /v1/platform/github-owners/{owner}/confirm",
+        "POST /v1/platform/invites",
+        "POST /v1/platform/invites/search",
+        "POST /v1/platform/invites/{id}/revoke",
+        "PUT /v1/platform/decisions",
+        "PUT /v1/platform/devices/{device}/pause",
+        "PUT /v1/platform/devices/{device}/vm-class",
+        "PUT /v1/tasks/{task}/placement",
+    ),
+    "only a moderator of the community passes": (
+        "DELETE /v1/community/mutes/{user}",
+        "PUT /v1/community/mutes/{user}",
+    ),
+    "nobody binds a workgroup to a device": ("PUT /v1/workgroups/{wg}/placement",),
+    "the person has no hosted orchestrator, or names none as the holder": (
+        "POST /v1/me/orchestration/claim",
+        "POST /v1/me/orchestration/passes",
+        "POST /v1/me/telegram/test",
+    ),
+    "the request goes on after a page the list never gave": (
+        "POST /v1/me/step-confirmations/search",
+        "POST /v1/workgroups/{wg}/logs/search",
+    ),
+    "the request names another version, epoch or size than the hub holds": (
+        "POST /v1/orgs/{org}/rules/{rule}/switch",
+        "POST /v1/workgroups/{wg}/attachments/{object}/commit",
+        "POST /v1/workgroups/{wg}/pr-involvement",
+        "POST /v1/workgroups/{wg}/pr-links",
+        "PUT /v1/orgs/{org}/workflows/{workflow}",
+    ),
+    "the state of the scene does not allow the step": (
+        "DELETE /v1/me/registration",  # the registration is finished
+        "PUT /v1/tasks/{task}/agent-profile",  # its devices announce no profiles
+        "PUT /v1/tasks/{task}/handling",  # its session runs
+        "PUT /v1/tasks/{task}/monitor",  # its mode is off
+    ),
+    "the request names something the scene does not have": (
+        "DELETE /v1/me/push-subscriptions/{id}",
+        "DELETE /v1/tasks/{task}/links/{link}",
+        "DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}",
+        "POST /v1/community/request/reject",
+        "POST /v1/deploy-targets/{id}/retire",
+        "POST /v1/me/step-confirmations/{confirmation_id}/decline",
+        "POST /v1/orgs/{org}/boards/{board}/archive",
+        "POST /v1/orgs/{org}/boards/{board}/unarchive",
+        "POST /v1/orgs/{org}/measuring-runs",
+        "POST /v1/orgs/{org}/measuring-runs/{id}/stop",
+        "POST /v1/orgs/{org}/merge-managers/{manager}/end",
+        "POST /v1/orgs/{org}/milestones/{milestone}/prs",
+        "POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end",
+        "POST /v1/orgs/{org}/pulls/ignores",
+        "POST /v1/orgs/{org}/pulls/ignores/{id}/remove",
+        "POST /v1/orgs/{org}/repo-watches/{id}/remove",
+        "POST /v1/orgs/{org}/sprints/{sprint}/archive",
+        "POST /v1/orgs/{org}/sprints/{sprint}/complete",
+        "POST /v1/orgs/{org}/sprints/{sprint}/start",
+        "POST /v1/orgs/{org}/sprints/{sprint}/unarchive",
+        "POST /v1/orgs/{org}/topics/{topic}/keys/start",
+        "POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry",
+        "POST /v1/orgs/{org}/workflow-run-requests",
+        "POST /v1/orgs/{org}/workflows/{workflow}/archive",
+        "POST /v1/orgs/{org}/workflows/{workflow}/unarchive",
+        "POST /v1/tasks/rank",
+        "POST /v1/tasks/{task}/follow/retry",
+        "POST /v1/tasks/{task}/links",
+        "POST /v1/tasks/{task}/mentions",
+        "POST /v1/tasks/{task}/offers/{offer}/answer",
+        "POST /v1/tasks/{task}/todos/{todo}/done",
+        "POST /v1/workgroups/{wg}/coordinator-figures",
+        "POST /v1/workgroups/{wg}/mac-booking",
+        "POST /v1/workgroups/{wg}/mac-booking/end",
+        "POST /v1/workgroups/{wg}/vms/{vm}/switch",
+        "PUT /v1/deploy-targets/{id}/ask",
+        "PUT /v1/github-defaults/{scope}/{scope_id}",
+        "PUT /v1/github-identities/{id}/head-read-installation",
+        "PUT /v1/github-identities/{id}/installation",
+        "PUT /v1/github-identities/{id}/primary",
+        "PUT /v1/github-identities/{id}/workgroups",
+        "PUT /v1/orgs/{org}/boards/{board}",
+        "PUT /v1/orgs/{org}/costs/value/settings",
+        "PUT /v1/orgs/{org}/sprints/{sprint}",
+        "PUT /v1/orgs/{org}/topics/{topic}/types",
+        "PUT /v1/orgs/{org}/topics/{topic}/workflow",
+        "PUT /v1/tasks/{task}/github-identity",
+        "PUT /v1/workgroups/{wg}/auto-merge",
+        "PUT /v1/workgroups/{wg}/mac-booking/holder",
+        "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
+    ),
+}
+"""The routes of `BASELINE` whose request of the generic comparison the person is refused as well, by the reason: there
+the guard shows only that the agent is refused like the person. On every other route of `BASELINE` the organization's
+admin or the writer succeeds, and the comparison is one of successes; a route that changes sides fails until it is
+listed right (`test_agent_person_parity_routes.py`)."""
 
 DEEP = frozenset(route for routes in CASES.values() for route in routes)
 ENTRIES = DEEP | BASELINE

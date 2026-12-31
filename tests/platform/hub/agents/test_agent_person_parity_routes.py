@@ -188,11 +188,18 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
 
 
 def test_the_generic_comparison_reaches_the_handlers() -> None:
-    """The comparison would hold trivially if both sides were refused at the door: the person passes a good part of the
-    routes, and no route answers with a fault of the hub."""
-    answers = _generic("admin", "person")
-    assert {route: answer for route, answer in answers.items() if answer[0] >= 500 and answer[0] != 503} == {}
-    assert sum(status < 300 for status, _body in answers.values()) >= 40
+    """The comparison says little where both sides are refused: the person, as the admin or as the writer, succeeds on
+    every route of `BASELINE` that `REFUSALS` does not name, and on none it names. No route answers with a fault of the
+    hub. A route of `CASES` succeeds in its case."""
+    passed = set()
+    for by in table.ROLES:
+        answers = _generic(by, "person")
+        assert {route: answer for route, answer in answers.items() if answer[0] >= 500 and answer[0] != 503} == {}
+        passed |= {route for route, (status, _body) in answers.items() if status < 300}
+    named = {route for routes in table.REFUSALS.values() for route in routes}
+    refused = {route: _code(_generic("admin", "person")[route]) for route in sorted(table.BASELINE - passed - named)}
+    assert refused == {}, "the person succeeds here no more: mend the request, or name the route in `REFUSALS`"
+    assert sorted(named & passed) == [], "the person succeeds here now: take the route out of `REFUSALS`"
 
 
 @pytest.mark.parametrize("by", table.ROLES)
@@ -266,7 +273,10 @@ def test_the_expected_failures_are_the_list_of_kept_steps() -> None:
 @pytest.mark.parametrize(("name", "agent"), _params())
 def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str, agent: Agent) -> None:
     """The same steps by the person and by the person's agent: every answer and everything the hub keeps is equal,
-    apart from who is named as the author. The person's steps all succeed and are the routes the table names."""
+    apart from who is named as the author. The person's steps all succeed and are the routes the table names.
+
+    A kept case is the expected failure `Unequal` only for exactly the refusals its rows state (`Kept.differences`).
+    Every other outcome of it is a plain failure: another refusal, a missing one, or a run that stops elsewhere."""
     case = cases.CASES[name]
     person = _played(name, case.like)
     if person.broken is not None:
@@ -274,24 +284,27 @@ def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str, ag
     assert [answer for answer in person.answers if answer[1] >= 300] == []
     assert {route for route, _status, _body in person.answers} == set(table.CASES[name])
     own = _played(name, agent)
-    if own.answers != person.answers:
-        pairs = [
-            {"person": left, "agent": right}
-            for left, right in zip(person.answers, own.answers, strict=False)
-            if left != right
-        ]
-        kept = {route for row in table.kept_case(name, agent) for route in row.routes}
-        if kept and pairs:  # an expected failure hides no other one
-            assert pairs[0]["person"][0] in kept, pairs
-        raise Unequal(
-            f"{len(person.answers)} answers for the person, {len(own.answers)} for the agent; different: {pairs};"
-            f" stopped by: {own.broken!r}"
-        )
+    pairs = [
+        {"person": left, "agent": right}
+        for left, right in zip(person.answers, own.answers, strict=False)
+        if left != right
+    ]
+    told = (
+        f"{len(person.answers)} answers for the person, {len(own.answers)} for the agent; different: {pairs};"
+        f" stopped by: {own.broken!r}"
+    )
+    rows = table.kept_case(name, agent)
+    if rows:
+        refused = [(pair["agent"][0], *_code(pair["agent"][1:])) for pair in pairs]
+        stated = [difference for row in rows for difference in row.differences]
+        assert refused == stated, f"a step that is open leaves `KEPT`, one refused otherwise states it there; {told}"
+        assert len(own.answers) == len(person.answers) or own.broken is not None, told
+        raise Unequal(told)
+    assert own.answers == person.answers, told
     if own.broken is not None:
         raise own.broken
     different = [line for line in compare_state(person.state, own.state) if line.partition(":")[0] not in case.apart]
-    if different:
-        raise Unequal("the hub keeps something else after the agent:\n" + "\n".join(different))
+    assert different == [], "the hub keeps something else after the agent:\n" + "\n".join(different)
 
 
 @pytest.mark.parametrize("name", sorted(cases.CASES))
@@ -320,7 +333,7 @@ def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -
         browser = FakeBrowser(hub)
         person, stranger = browser.register(seed_invite(hub)), browser.register(seed_invite(hub))
 
-        def finish(signer: Identity, *, as_agent: bool) -> int:
+        def finish(signer: Identity, *, as_agent: bool) -> tuple[int, Any]:
             started = accounts_suite.begin(hub, person.recovery_code)
             if as_agent:
                 agent = accounts_suite.moved_agent(hub, person.user_id)
@@ -329,13 +342,15 @@ def test_the_recovery_code_brings_back_an_agent_as_it_brings_back_the_person() -
                 challenge = b64url_decode(started["challenge"]) or b""
                 proof = sign_proof(signer.sig, person.user_id, challenge)
                 body = {"user_id": person.user_id, "challenge": started["challenge"], "proof": proof}
-            return int(hub.anon.post("/v1/recovery/finish", json=body).status_code)
+            answer = hub.anon.post("/v1/recovery/finish", json=body)
+            return _code((answer.status_code, answer.json()))
 
         for as_agent in (False, True):
-            assert finish(stranger.identity, as_agent=as_agent) in (401, 403)
-        assert finish(person.identity, as_agent=False) == 200
+            assert finish(stranger.identity, as_agent=as_agent)[0] in (401, 403)
+        assert finish(person.identity, as_agent=False)[0] == 200
         own = finish(person.identity, as_agent=True)
-        if own != 200:
+        if own[0] != 200:
+            assert own == table.RECOVERY.refused
             raise Unequal(f"the person's recovery is answered with 200, the one to a new agent with {own}")
 
 
