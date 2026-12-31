@@ -275,7 +275,7 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
     pull(checkpoints, NUMBER)
     facts(checkpoints)
     built = aged(checkpoints)
-    set_pull(checkpoints, NUMBER, draft=True, mergeable="clean")
+    set_pull(checkpoints, NUMBER, draft=True, mergeable="clean", mergeable_current=True)
     review(checkpoints, 1, ("money",))
     found = read(checkpoints)
     assert (found["facts_built_at"], found["facts_outdated"]) == (built, True)
