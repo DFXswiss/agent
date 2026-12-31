@@ -39,7 +39,8 @@
       "one repository of a GitHub owner whose webhook posts to the hub, beside the core repositories, with what the hub",
       "reads of it and when (ADR-4518, migration 20261230120622_covered_pulls)",
       "migration 20261231013000_covered_follow_up: since when a reading of its open pull requests lacks one of them",
-      "migration 20261231064500_created_pulls: whether the hub keeps only the pull requests the platform created (ADR-4675)"
+      "migration 20261231064500_created_pulls: whether the hub keeps only the pull requests the platform created (ADR-4675)",
+      "migration 20261231150000_created_pulls_follow_up: read_failure also takes not_configured (ADR-4675)"
     ],
     "plaintext_allowed": [
       "the name of the default branch, as hub.core_repo keeps it (ADR-4518, migration 20261230120622_covered_pulls)"

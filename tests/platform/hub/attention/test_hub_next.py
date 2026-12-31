@@ -152,7 +152,8 @@ def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> N
                     assert found is None
                 else:
                     assert found in HUB_NEXT
-                    assert found != "unknown", (category, reason)  # no device is silent
+                    # no device is silent but the one the reason itself names (ADR-1517 section 10)
+                    assert (found == "unknown") is (reason == "pulls_unheard"), (category, reason)
 
 
 def test_the_reasons_that_name_no_cause_say_that_a_task_rests_or_works() -> None:
@@ -284,6 +285,20 @@ def test_a_wake_begins_with_the_end_of_its_step_also_once_the_hub_gave_it_up() -
         assert _store(wait, Attention("blocked", "wake_undelivered")).since == ended
         assert _store(wait, Attention("blocked", "conflict_untold")).since == AT
         assert _store(wait, Attention("blocked", "github_wait", wait_until=AT), wake_since=ended).since == AT
+
+
+def test_a_silent_device_begins_with_its_silence_and_what_follows_it_with_itself() -> None:
+    """ADR-1517 section 10: the silence began before the hub could tell; the standstill began before it as well."""
+    began = AT - timedelta(minutes=70)
+    rests = replace(STORED, category="done", reason="pull_draft", hub_next="watches_pull", stands_since=STARTED)
+    unheard = Attention("blocked", "pulls_unheard", "session", MAIN)
+    silent = _store(rests, unheard, pulls_unheard=began)
+    assert (silent.since, silent.seq, silent.hub_next) == (began, rests.seq + 1, "unknown")
+    assert silent.stands_since == STARTED
+    again = _store(silent, unheard, pulls_unheard=began)
+    assert (again.since, again.seq) == (began, silent.seq)
+    used_up = _store(silent, Attention("blocked", "pulls_unfinished", "session", MAIN))
+    assert (used_up.since, used_up.hub_next, used_up.stands_since) == (AT, "person", STARTED)
 
 
 def test_a_test_the_hub_cannot_see_is_neither_work_nor_a_standstill() -> None:

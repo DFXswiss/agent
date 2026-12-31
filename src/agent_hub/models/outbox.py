@@ -10,10 +10,11 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   `403` or `402` of a further subscription with the record version the gateway was provisioned from
   (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
-  `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
-  (not for a deferral, which holds for new placements only). A refusal of a session that ran on no other access
-  before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
-  refuses it: an error of the hub or its database fails the push.
+  `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now -
+  after a deferral, which holds for new placements only, and after a `429` that made no limit for the refused session
+  alone (ADR-818 amendment of 2026-12-31; before, that one waited for the periodic review). A refusal of a session that
+  ran on no other access before counts also within the grace after its order (`limits.Observed.before`). Only the
+  item's own content refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
@@ -163,7 +164,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
     other: list[str] = []
     for key, windows, fetched in readings:
         full = quotas.subscription_state(windows, fetched) is not None
-        ended = limits.read(item.connection, key, min(fetched, item.now), full=full)
+        taken = min(fetched, item.now)
+        ended = limits.read(item.connection, key, taken, full=full, windows=limits.full_until(windows, taken))
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
     found = {
@@ -321,10 +323,14 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
-    # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
-    # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
-    if key is not None and set(made) - {limits.DEFERRED}:
-        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
+    if key is None:
+        return
+    limited = bool(set(made) - {limits.DEFERRED})
+    if limited or body.status == limits.RATE_LIMIT:
+        # a deferral holds for new placements only, so the other sessions on the access stay; the refused one leaves it
+        # (`limits.rate_limited`, `access.RATE_LIMITED`) while it is live and its order still names it
+        there = limits.sessions_on(item.connection, [key])
+        _again(item, access.OBSERVATION, [one for one in there if limited or one == session])
 
 
 LOGS_READ = "logs_read"

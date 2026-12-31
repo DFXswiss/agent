@@ -37,6 +37,7 @@
         "wake_undelivered",
         "wake_pending",
         "wake_unknown",
+        "pulls_unheard",
         "github_wait",
         "model_retry"
       ]

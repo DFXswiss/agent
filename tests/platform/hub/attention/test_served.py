@@ -90,6 +90,7 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     # ADR-4783: a wait stands here while nothing of the task works, and under `working` while something does
     "blocked/github_wait": "paused",
     "blocked/model_retry": "paused",
@@ -169,6 +170,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "conflict_untold", None),
         # "Open task" and write to the agent: the platform's one wake did not finish the reviews (ADR-1490)
         ("blocked", "pulls_unfinished", None),
+        # nothing helps before the device answers again (ADR-1517 section 10)
+        ("blocked", "pulls_unheard", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)
@@ -259,7 +262,8 @@ def _told(situation: Situation, task: str) -> dict[str, Any]:
     states = [name for name in WORK_STATES if _tasks(situation, work_state=name)]
     for group, names in (("by_work_state", states), ("by_overview", overviews), ("by_situation", situations)):
         assert [name for name, number in counts[group].items() if number] == names, group
-    finding = diagnose.WAKE_RECORDS.get(record["reason"]) or diagnose.STANDS.get(str(diagnose.hub_next(answer)))
+    named = record["reason"] if record["reason"] in diagnose.STANDING else diagnose.WAKE_RECORDS.get(record["reason"])
+    finding = named or diagnose.STANDS.get(str(diagnose.hub_next(answer)))
     return {
         "page": (record["work_state"], record["overview"], record["situation"]),
         "lists": (*states, *overviews, *situations),
@@ -308,6 +312,17 @@ def test_every_surface_tells_the_same_of_the_other_waits(
     situation.desk.execute("UPDATE hub.task_attention SET hub_next = %s WHERE task_id = %s", step, task)
     waits = {"page": WAITS, "lists": WAITS, "state": "paused", "next": step, "finding": finding}
     assert _told(situation, task) == waits
+
+
+def test_every_surface_says_unknown_of_a_silent_device(situation: Situation) -> None:
+    """ADR-1517 section 10: nobody knows whether the agent works, so nothing says that it does, waits or failed."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    situation.insert_record(task, wg, owner, ("blocked", "pulls_unheard"), situation.hub.clock())
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = 'unknown' WHERE task_id = %s", task)
+    stuck = ("noagent", "no_agent", "stuck")
+    silent = {"page": stuck, "lists": stuck, "state": "unknown", "next": "unknown", "finding": "pulls_unheard"}
+    assert _told(situation, task) == silent
 
 
 def test_a_choice_of_device_sends_the_record_again(situation: Situation, published: MemoryPublisher) -> None:

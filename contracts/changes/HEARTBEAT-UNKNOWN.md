@@ -6,7 +6,8 @@ A device that cannot read its own session list says so, instead of naming no ses
 
 `ws/device/objects.json#/$defs/heartbeat` takes `sessions` null beside the array:
 
-- An array names the device's open sessions, or a part of them when the heartbeat is split; an empty one says that there are none.
+- An array names the device's open sessions, or a part of them when the heartbeat is split.
+  Only a complete heartbeat whose frames name no session says that there are none; an empty list in one frame of a split one says nothing by itself.
 - Null says that the device could not read them.
   The frame is still contact and carries the capacity and the load measurement, and says nothing of any session.
   Every frame of a split heartbeat then has `sessions` null.

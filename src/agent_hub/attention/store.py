@@ -27,7 +27,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    (`_waits`), and a silent device names the time it went silent. Inside `done` it is the time the task entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), and of `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
+   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), and of
+   `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last state
    change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived
    again and a step that was closed and opened again keep the step's age. `need` is what the agent on an open step
@@ -57,7 +58,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -74,7 +75,9 @@ from agent_hub.attention.derive import (
     HUB_UNKNOWN,
     MODEL_REFUSED,
     MODEL_RETRY,
+    NO_AGENT_STEP,
     OCCASIONS,
+    PULLS_UNHEARD,
     QUESTION_TYPES,
     QUIET_WAITS,
     QUOTA_CHOICE,
@@ -98,6 +101,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
+from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
 from agent_hub.sessions.derive import INTERRUPTED_SQL, RESUMING, STARTUP, retry_until_sql
@@ -271,10 +275,23 @@ _INPUTS = (
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place)
-    " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
+    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is the
+    # last column).
+    # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
+    # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
+    #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
+    #   `tasks.completion` (`complete_all`; `_close_all` only for a task that was not closed after all), `tasks.fields`,
+    #   `tasks.requests`, `tasks.service.create_task`, `contexts.store` and `contexts.jobs`, `models.routes.consent`,
+    #   `supervision.store.step`, `openpulls.store`, `attention.jobs`;
+    # - `read_inputs_all` alone: `supervision.facts.read`; `rehearse`: `operations.rehearsal.prepare`.
+    # Both conditions also stand in `attention.jobs._RECHECK`, and the one of the silent device in `openpulls.wakes`.
+    # All of these measured together: `tests/platform/hub/openpulls/test_openpulls_timing.py` and the timing files of
+    # those areas, run with the heavy runs after Review 1.
+    " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
+    f" WHEN {limited('t.id', '{person}')} THEN '{LIMIT}' END,"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
@@ -296,6 +313,8 @@ _INPUTS = (
     # since when the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it), for the same wake
     # and for a prompt no turn took yet
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"
+    # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
+    f" {silent('t.id', 'm.id')},"
     # ADR-4783: what of the task works now, the silent device it depends on, and what the hub does with a resting one
     " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
     " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
@@ -576,10 +595,11 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at, wake_undelivered, wake_since, main_silent = row[25:32]
-    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[32:39]
+    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    wake_undelivered, wake_since, main_silent, unheard_since = row[29:33]
+    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[33:40]
     woken = state == "idle" and wake_since is not None
-    silent = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
+    silences = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -608,6 +628,7 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        pulls_unheard=unheard_since,
         wake_undelivered=bool(wake_undelivered),
         wake_since=wake_since,
         main_device_away=main_silent is not None,
@@ -615,11 +636,13 @@ def _read(
         pull_open=bool(row[19]) and (state != "idle" or pull is not None),
         turn_runs=bool(turn_runs),
         machine_runs=bool(machine_runs),
-        silent_since=min((at for at in silent if at is not None), default=None),
+        silent_since=min((at for at in silences if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
         run_untold=bool(run_untold),
     )
+    if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
+        inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
 
@@ -740,6 +763,10 @@ def _began(
     elif record == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
+    elif record == PULLS_UNHEARD and not step:
+        # the silence began before the hub could tell it from a slow answer (ADR-1517 section 10)
+        same = record == before and derived.ref_id == current.ref_id
+        seq, since = current.seq if same else current.seq + 1, read.inputs.pulls_unheard or now
     elif record in WAKES and read.inputs.wake_since is not None:
         # the wait for the agent's wake began with the end of the step it waited for (ADR-4685, KONZEPT E-106)
         seq, since = current.seq + int(record != before), read.inputs.wake_since

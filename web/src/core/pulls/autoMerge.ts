@@ -59,6 +59,8 @@ export const AUTO_MERGE_REASONS = [
   'pr_text',
   'merge_criteria',
   'protected_path',
+  'rules_mixed',
+  'rules_release',
   'merge_method',
   'approvals',
   'named_checks',

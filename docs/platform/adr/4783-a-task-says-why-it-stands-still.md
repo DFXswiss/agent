@@ -42,6 +42,7 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - An operation whose execution is a wait is no work: a test that waits for its machine, the start of a subagent or of a work VM, a wait for a check or a mail (`agent_hub.attention.store.WAITING_TYPES`).
 - A device is silent while it is offline or retired.
   A task that would go on says `unknown` while a device it depends on is silent, since the time the device went silent.
+  So does a resting task whose agent's device takes no notice of the hub (`pulls_unheard`, [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10): its `since` is the beginning of that silence.
 - A test the hub places has a ticket (`hub.work_start`) from the moment it queues, so the hub knows whether it waits or runs.
   An executing test without a ticket is carried out by its runner alone: the task says `unknown`, has no `stands_since` and is not counted, since nobody can tell whether it runs.
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
