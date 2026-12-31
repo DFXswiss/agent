@@ -12,6 +12,8 @@ in one pass (`store._one_job`) and answers their states with that rule.
   stands behind the others, and so does one no session can take now: at once without a turn, after `DELIVERY_BOUND`
   with one.
 - Every other one waits with the reason `heavy_queue` and its place (`machine.queued`).
+- A pull request whose decision failed in the pass (`failing`) is none of the entries, but it keeps its turn (`keeps`):
+  while it may have it (`taken`), no other one gets it, and one that has it already keeps its job.
 """
 
 from __future__ import annotations
@@ -29,13 +31,16 @@ Entry = tuple[machine.State, machine.State, int]
 Rank = tuple[bool, bool, int, int, datetime, int]
 
 
-def turns(entries: Sequence[Entry], now: datetime) -> list[machine.State]:
-    """The decided states with at most one job for the rows of the heavy runs, in the order of `entries`."""
+def turns(entries: Sequence[Entry], now: datetime, *, taken: bool = False) -> list[machine.State]:
+    """The decided states with at most one job for the rows of the heavy runs, in the order of `entries`; `taken`: a
+    pull request that is none of them may have the turn (`keeps`)."""
     found = [after for _before, after, _distance in entries]
     asking = [index for index, state in enumerate(found) if state.waiting and _rows(state)]
     asking.sort(key=lambda index: _rank(entries[index], now))
-    if asking and not any(_holds(state) for state in found):
-        first = asking.pop(0)
+    may = [index for index in asking if not taken or _kept(entries[index][0], entries[index][1])]
+    if may and not any(_holds(state) for state in found):
+        first = may[0]
+        asking.remove(first)
         found[first] = machine.granted(found[first])
     for place, index in enumerate(asking, start=1):
         found[index] = machine.queued(entries[index][0], found[index], place, now)
@@ -50,6 +55,16 @@ def _rows(state: machine.State) -> bool:
 def _holds(state: machine.State) -> bool:
     """The pull request has the turn: a session got its job, and the head is still in the job's step."""
     return state.step == machine.FIXING and not state.waiting and _rows(state)
+
+
+def keeps(state: machine.State, now: datetime) -> bool:
+    """The kept `state` of a pull request whose decision failed has the turn: its job waits for a session, or a session
+    got it. For at most `machine.CHECKS_WAIT` after the job's order, so one that always fails stops no other without an
+    end."""
+    order = state.order
+    if order is None or now - order.at > machine.CHECKS_WAIT:
+        return False
+    return (state.waiting and _rows(state)) or _holds(state)
 
 
 def _rank(entry: Entry, now: datetime) -> Rank:

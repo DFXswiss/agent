@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import hubfacts
-from agent_hub.coordinator import basered, heavyqueue, machine, texts
+from agent_hub.coordinator import basered, heavyqueue, machine, store, texts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -155,6 +155,49 @@ def test_a_job_stale_facts_hide_keeps_its_turn_only_for_a_while(ops: Ops) -> Non
     assert job["covers"] == [_states(ops, task)[FIRST]["order"]["id"]]
 
 
+@pytest.mark.parametrize("got", [False, True], ids=["waits", "delivered"])
+def test_a_pull_request_whose_decision_fails_keeps_its_turn_for_a_while(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, got: bool
+) -> None:
+    """No decision of it reaches the queue (`failing`): without its kept state a second job would be given beside it."""
+    task, session, repo, now = _green(ops)
+    order = _states(ops, task)[THIRD]["order"]["id"]
+    if got:
+        [job] = _jobs(ops)
+        assert _post(ops, job["id"], session).status_code == 200
+        _turn(ops, session)
+    real = store._facts_of
+
+    def broken(connection: Any, task_id: Any, pull: Any, *args: Any, **values: Any) -> Any:
+        if int(pull[2]) == THIRD:
+            raise RuntimeError("an invented failure")
+        return real(connection, task_id, pull, *args, **values)
+
+    monkeypatch.setattr(store, "_facts_of", broken)
+    _pass(ops, repo, now + MINUTE)
+    assert _queue(ops, task) == ([THIRD], [FIRST, SECOND])
+    assert _states(ops, task)[THIRD]["order"]["id"] == order
+    # one that always fails stops the others only for a while
+    _pass(ops, repo, now + machine.CHECKS_WAIT + 2 * MINUTE)
+    assert _queue(ops, task) == ([FIRST, THIRD], [SECOND])
+
+
+def test_a_state_given_up_keeps_its_rounds_and_its_place_in_time() -> None:
+    waits = machine.queued(machine.State(), step(led(**ROWS), machine.State()), 1, NOW)
+    kept = replace(waits, rounds=2, total=12, heavy_rested=1, base_used=60, arrived=NOW).json(NOW)
+    broken = {key: value for key, value in kept.items() if key != "since"}
+    found = machine.rebuilt(broken, led(**ROWS), NOW + MINUTE)
+    assert (found.rounds, found.total) == (2, 12)
+    assert (found.queued_since, found.heavy_rested, found.base_used) == (NOW, 1, 60)
+    assert found.arrived == NOW  # so the pause after many rounds does not begin again
+    # the rounds are those of the pull request, the rest is the head's alone
+    other = machine.rebuilt(broken, led(**ROWS, head=OTHER), NOW + MINUTE)
+    assert (other.total, other.queued_since, other.heavy_rested, other.base_used) == (12, None, 0, 0)
+    assert other.arrived is None
+    before = {key: value for key, value in broken.items() if key != "total"}  # a state from before ADR-4718
+    assert machine.rebuilt(before, led(**ROWS), NOW + MINUTE).total == 2
+
+
 def test_the_queue_orders_its_pull_requests_by_the_rule() -> None:
     def asks(number: int, *, rested: int = 0, since: datetime | None = None) -> tuple[machine.State, machine.State]:
         after = replace(step(led(number=number, **ROWS), machine.State()), queued_since=since, heavy_rested=rested)
@@ -182,6 +225,14 @@ def test_the_queue_orders_its_pull_requests_by_the_rule() -> None:
     late = replace(held, order=replace(cast(machine.Order, held.order), at=NOW - DELIVERY_BOUND - MINUTE))
     assert order((*asks(1), 0), (late, late, 2)) == [1, 3]
     assert heavyqueue.turns([], NOW) == []
+    # while one whose decision failed may have the turn, only the one that has it already keeps its job
+    new = heavyqueue.turns([(*asks(1), 0), (*asks(2), 1)], NOW, taken=True)
+    assert [(state.waiting, state.queue_place) for state in new] == [(False, 1), (False, 2)]
+    has_it = heavyqueue.turns([(*asks(1), 0), (has, has, 2)], NOW, taken=True)
+    assert [(state.waiting, state.queue_place) for state in has_it] == [(False, 1), (True, None)]
+    assert heavyqueue.keeps(has, NOW + machine.CHECKS_WAIT)
+    assert not heavyqueue.keeps(has, NOW + machine.CHECKS_WAIT + MINUTE)
+    assert not heavyqueue.keeps(machine.State(), NOW)
 
 
 def test_a_job_whose_turn_comes_again_goes_on_with_its_growing_wait() -> None:

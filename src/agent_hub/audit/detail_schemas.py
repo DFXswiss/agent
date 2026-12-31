@@ -3225,6 +3225,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "approvals",
                         "named_checks",
                         "quiet_time",
+                        "heavy_rows",
+                        "summary_missing",
+                        "ready_writer_unavailable",
+                        "ready_stopped",
+                        "ready_unread",
                         "executor_unavailable",
                         "out_of_scope",
                         "constraints_unjudged",
@@ -5378,9 +5383,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rounds_pause",
                         "many_rounds",
                         "job_again",
+                        "step_failed",
                     ],
                 }
             ],
+            "error": [{"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"}],
             "read_code": [{"type": "string", "pattern": "^[a-z_]{1,32}$"}],
             "read_status": [{"type": "integer", "minimum": 100, "maximum": 599}],
             "read_at": [
