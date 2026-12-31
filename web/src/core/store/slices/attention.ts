@@ -149,6 +149,10 @@ export const NEXT_ACTIONS = [
 ] as const;
 export type NextAction = (typeof NEXT_ACTIONS)[number];
 
+/** What the hub does next with an open task (ADR-4783; `agent_hub.attention.derive.HUB_NEXT`). */
+export const HUB_NEXT = ['works', 'continues', 'person', 'merges', 'watches_pull', 'nothing', 'unknown'] as const;
+export type HubNext = (typeof HUB_NEXT)[number];
+
 /**
  * A list of the view: one category, `no_agent` (the open tasks of the overview "No agent"; "In progress" and
  * "Waiting for a person" are the lists of `working` and `needs_decision`, which hold exactly their tasks), one
@@ -216,6 +220,8 @@ export interface AttentionRow {
   /** The task state of the design DFX Work (null: a category the hub does not know); absent from an older hub. */
   readonly work_state?: WorkState | null;
   readonly next_action: NextAction | null;
+  /** What the hub does next, stored with the record (ADR-4783); null for a closed task, absent from an older hub. */
+  readonly hub_next?: HubNext | null;
   readonly waits_for: string | null;
 }
 
@@ -370,6 +376,7 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     (value.situation === null || oneOf(SITUATIONS, value.situation)) &&
     (value.work_state === undefined || value.work_state === null || oneOf(WORK_STATES, value.work_state)) &&
     (value.next_action === null || oneOf(NEXT_ACTIONS, value.next_action)) &&
+    (value.hub_next === undefined || value.hub_next === null || oneOf(HUB_NEXT, value.hub_next)) &&
     (value.waits_for === null || isText(value.waits_for))
   );
 }

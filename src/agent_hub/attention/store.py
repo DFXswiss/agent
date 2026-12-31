@@ -60,6 +60,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    HUB_UNKNOWN,
     MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
@@ -75,6 +76,7 @@ from agent_hub.attention.derive import (
     Operation,
     continuation_expected,
     derive,
+    hub_next,
     quota_paused,
     served,
     waits,
@@ -102,6 +104,7 @@ ROW_FIELDS = (
     "subagents_active",
     "updated_at",
     "wait_until",
+    "hub_next",
 )
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
@@ -112,7 +115,7 @@ ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
-    " wait_until, need"
+    " wait_until, need, hub_next"
 )
 
 
@@ -133,6 +136,7 @@ class Stored:
     subagents_active: int
     wait_until: datetime | None = None
     need: str | None = None
+    hub_next: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,7 +157,7 @@ class Read:
 # yes-or-no lookup therefore asks for one row in the order of an index that leads with the key (`ORDER BY ... LIMIT 1`
 # in a scalar subquery: an `EXISTS` drops both before planning): a scan of the table would have to sort every row it
 # keeps, which no estimate makes cheaper, so the plan reads at most the key's first index entry
-# (`_NEWEST_WORKING`, `_RUNNING`, `_LINK_OPEN`; the partial indexes of migration 20261222232441_attention_inputs_open).
+# (`_NEWEST_WORKING`, `_RUNNING`, `LINK_OPEN`; the partial indexes of migration 20261222232441_attention_inputs_open).
 _NEWEST_WORKING = (
     "(SELECT w.seq FROM hub.session_transition w WHERE w.session_id = m.id AND w.state = 'working'"
     " ORDER BY w.seq DESC LIMIT 1)"
@@ -166,7 +170,7 @@ _RUNNING = (
     f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
 )
 """The task has a running operation (`operation_task_running`, whose predicate names the same literal states)."""
-_LINK_OPEN = (
+LINK_OPEN = (
     "(SELECT true FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL"
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
 )
@@ -198,7 +202,7 @@ _INPUTS = (
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6): what it
     # lacks is read by `agent_hub.attention.pulls` only for an idle task that has one
-    f" {_LINK_OPEN},"
+    f" {LINK_OPEN},"
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
@@ -508,6 +512,7 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        pull_open=bool(row[19]),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -592,6 +597,7 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         read.subagents_active,
         derived.wait_until,
         derived.need,
+        hub_next(read.inputs, derived),
     )
 
 
@@ -628,12 +634,15 @@ def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[
 def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` only for a quota reason) with what
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
-    the overview and the situation of an open task, the next step and the person the record waits for. Nothing of it
-    is stored, so a record written by an older release reads with the same values."""
+    the overview and the situation of an open task, the next step and the person the record waits for. Nothing of that
+    is stored, so a record written by an older release reads with the same values. What the hub does next (`hub_next`,
+    ADR-4783) is stored; an open task whose record an older release wrote says `unknown` until it is derived again."""
     (owner,) = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
+    if found["hub_next"] is None and (found["category"], found["reason"]) != (DONE, CLOSED):
+        found["hub_next"] = HUB_UNKNOWN
     return {
         **found,
         **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),
@@ -671,10 +680,11 @@ _WRITE_ALL = (
     "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
     " subagents_active = k.subagents_active, wait_until = k.wait_until, need = k.need,"
-    " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
+    " hub_next = k.hub_next, updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::text[], %b::uuid[], %b::timestamptz[], %b::int[], %b::int[],"
-    " %b::int[], %b::timestamptz[], %b::text[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq,"
-    " subagents_total, subagents_active, wait_until, need) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
+    " %b::int[], %b::timestamptz[], %b::text[], %b::text[]) AS k(task_id, category, reason, ref_kind, ref_id, since,"
+    " seq, subagents_total, subagents_active, wait_until, need, hub_next) WHERE a.task_id = k.task_id RETURNING "
+    + ROW_COLUMNS
 )
 """The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
 statement reads them back (ADR-1191)."""
@@ -725,6 +735,7 @@ def refresh_all(
         "subagents_active",
         "wait_until",
         "need",
+        "hub_next",
     )
     found = connection.execute(
         _WRITE_ALL,

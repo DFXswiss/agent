@@ -111,6 +111,9 @@ ATTENTION-STATE.md): the one state word of the task (`agent_state`, `AGENT_STATE
 (`SINCE_KINDS`), the next step a person may take (`next_action`, `NEXT_ACTIONS`; `waiting_action` for a task that waits
 for a place to run) and the person the record waits for (`waits_for`, the list filter `mine`). The clients map these
 values to their words and derive none of them.
+
+What the hub itself does next with the task (`hub_next`, `HUB_NEXT`, ADR-4783) needs the inputs too, so it is derived
+with the record and stored beside it (`agent_hub.attention.store`), never while a request is answered.
 """
 
 from __future__ import annotations
@@ -479,6 +482,19 @@ and nothing for `device_outdated` (ADR-641 section 2 as amended: the platform al
 chosen one included, so only an updated device or a cleared model helps)."""
 
 
+HUB_WORKS, HUB_CONTINUES, HUB_PERSON = "works", "continues", "person"
+HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN = "merges", "watches_pull", "nothing", "unknown"
+HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN)
+"""What the hub does next with an open task (ADR-4783, `hub_next`): `works` (an agent works, nothing stands still),
+`continues` (the task goes on by itself, at `wait_until` where the record names it), `person` (a person has the next
+step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the task's open pull request),
+`nothing` (the hub starts nothing by itself) and `unknown` (never stored: a record not derived since the column
+exists)."""
+UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
+"""The reasons that say that a task rests but not why (ADR-4783): with open work such a record is a standstill without a
+named reason. A reason a later release adds counts as named unless it stands here."""
+
+
 def agent_state(category: str, reason: str) -> str:
     """The one state word of a record (`AGENT_STATES`); `none` for a category this release does not know."""
     reasons = AGENT_STATES.get(category)
@@ -638,6 +654,8 @@ class Inputs:
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
+    pull_open: bool = False
+    """The task opened a pull request that is neither merged nor closed, whatever the task's state (`hub_next`)."""
 
 
 @dataclass(frozen=True)
@@ -829,3 +847,23 @@ def derive(inputs: Inputs) -> Attention:
     if asked is None or needed:
         return rest
     return asked
+
+
+def hub_next(inputs: Inputs, record: Attention) -> str | None:
+    """What the hub does next with the task of the derived `record` (`HUB_NEXT`), None for a closed task. It follows
+    the facts and the state word, never a list of reasons, so a reason a later release adds has a next step too."""
+    word = agent_state(record.category, record.reason)
+    if word == "closed":
+        return None
+    if record.category == NEEDS_DECISION:
+        return HUB_PERSON
+    placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
+    if record.wait_until is not None or word in ("paused", "starting") or placed_later:
+        return HUB_CONTINUES
+    if word == "working":
+        return HUB_WORKS
+    if record.reason == "pull_hub_merge":
+        return HUB_MERGES
+    if inputs.pull_open:
+        return HUB_WATCHES
+    return HUB_NOTHING if next_action(record.category, record.reason) is None else HUB_PERSON

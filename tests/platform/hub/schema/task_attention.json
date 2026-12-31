@@ -16,7 +16,9 @@
     ["wait_until", "timestamp with time zone"],
     ["asked_since", "timestamp with time zone"],
     ["count_xid", "bigint"],
-    ["need", "text"]
+    ["need", "text"],
+    ["hub_next", "text"],
+    ["standstill_since", "timestamp with time zone"]
   ],
   "indexes": [
     "(org_id, category, since DESC, task_id DESC)",
@@ -42,7 +44,8 @@
       "KOR-50, migration 0025 (ADR-081)",
       "ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions",
       "count_xid: the transaction that last changed category, reason or since (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "need: what the agent on an open step waits for (ADR-2911, migration 20261227063500_open_steps_need_and_age)"
+      "need: what the agent on an open step waits for (ADR-2911, migration 20261227063500_open_steps_need_and_age)",
+      "hub_next, standstill_since: what the hub does next, one word, and the standstill counted last (ADR-4783, migration 20261231121500_task_standstill)"
     ],
     "indexes": [
       "the open steps of a person (ADR-2911, migration 20261226140000_open_steps)",

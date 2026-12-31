@@ -69,6 +69,7 @@ ATTENTION_KEYS = (
     "overview",
     "situation",
     "next_action",
+    "hub_next",
     "waits_for",
 )
 PAGE_MAX = 100

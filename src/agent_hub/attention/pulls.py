@@ -3,7 +3,7 @@ keeps per pull request: the reader's row (`hub.core_pull`, ADR-1137) and the sto
 ADR-1869), outside the core repositories the row of its review records (`hub.pull_record_pull`). Nothing here asks
 GitHub and nothing decides a merge: the decision is only read.
 
-The pull requests of a task are its links of a session without an outcome (the gate `store._LINK_OPEN`), named by
+The pull requests of a task are its links of a session without an outcome (the gate `store.LINK_OPEN`), named by
 `hub.pr_link_pull`; one the hub already knows as merged or closed is left out, although its link has no outcome yet. The
 state the link's own read stored counts only while its newest read did not fail (as `agent_hub.pulls.linked`).
 `lack(pull)` is the first of these that holds:

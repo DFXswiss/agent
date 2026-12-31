@@ -22,6 +22,7 @@ AUDIT_ACTIONS = frozenset(
         "task.mode_on",
         "task.mode_off",
         "task.mode_driver",
+        "task.standstill",
         "task.supervision",
         "monitor.update",
         "monitor.state",

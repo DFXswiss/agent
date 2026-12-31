@@ -1914,7 +1914,9 @@ Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states).
 `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+subagents_active,updated_at,wait_until?,hub_next,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+`hub_next` (ADR-4783) says what the hub does next with the task: `works`, `continues`, `person`, `merges`, `watches_pull`, `nothing` or `unknown`, null for a closed task.
+It is derived with the record and stored in it, never while a request is answered.
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's
 owner (`agent_hub.attention.derive.served`, contracts/changes/ATTENTION-STATE.md; nothing of them is

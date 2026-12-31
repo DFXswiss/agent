@@ -1260,6 +1260,8 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
+Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, `agent_since` the time it began, `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
+`hub_next` is `works` (an agent works), `continues` (the task goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the task's open pull request), `nothing` (the hub starts nothing by itself: write to the task) or `unknown`; null for a closed task and from an older hub.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.

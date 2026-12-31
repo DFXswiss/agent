@@ -14,7 +14,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { loadQuery } from '../../src/core/pulls/links';
 import { taskPreview } from '../../src/core/pulls/queries';
 import { setQueue } from '../../src/core/store/slices/jobs';
-import { type AttentionRow, putAttention } from '../../src/core/store/slices/attention';
+import { type AttentionRow, HUB_NEXT, putAttention } from '../../src/core/store/slices/attention';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
@@ -487,6 +487,40 @@ describe('the tab Details', () => {
       ),
     );
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.none'));
+  });
+
+  it('says since when an open task stands still and what the hub does next, as the hub stored it (ADR-4783)', async () => {
+    for (const locale of ['en', 'de'] as const) {
+      const words = createI18n(locale);
+      const { t } = await detailsPage({ attention: record(), locale });
+      await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
+      // an older hub names no next step: nothing is said about it
+      expect(screen.queryByTestId('task.details.agent.next')).toBeNull();
+      let seq = 1;
+      const put = (values: Partial<AttentionRow>) => {
+        seq += 1;
+        const updated_at = `2026-11-21T12:00:${String(seq).padStart(2, '0')}.000Z`;
+        act(() => putAttention(t.store, t.org, record({ seq, updated_at, ...values })));
+      };
+      for (const hub_next of HUB_NEXT.filter((next) => next !== 'works')) {
+        put({ category: 'done', reason: 'pull_checks_red', hub_next });
+        expect(field('agent.next')).toHaveAttribute('data-next', hub_next);
+        expect(field('agent.next').textContent).toBe(words.t(`attention.next.${hub_next}`));
+        expect(field('agent.next').textContent).not.toContain('attention.');
+        expect(field('agent.since')).toBeInTheDocument();
+        expect(screen.queryByTestId('task.details.agent.reason-unknown')).toBeNull();
+      }
+      // a reason a later hub adds is said to be unknown, and its next step stands all the same
+      put({ category: 'blocked', reason: 'a_later_reason', hub_next: 'continues' });
+      expect(field('agent.reason-unknown')).toHaveTextContent(words.t('attention.reason.unknown'));
+      expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
+      // a task an agent works on stands nowhere, and a closed one has no next step
+      put({ hub_next: 'works' });
+      expect(screen.queryByTestId('task.details.agent.next')).toBeNull();
+      put({ category: 'done', reason: 'closed', hub_next: null });
+      expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
+      cleanup();
+    }
   });
 
   it('starts the panel of another task afresh: nothing of the task before is kept (a link followed)', async () => {

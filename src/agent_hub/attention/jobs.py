@@ -26,6 +26,8 @@ is at most one pass behind the hub's state. A refresh reads a bounded number of 
 found.
 Last it books the tasks whose agent reported them done while something was still open, once nothing is
 (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
+
+`attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention import pulls, store
+from agent_hub.attention import pulls, standstill, store
 from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
@@ -131,4 +133,5 @@ def recheck(context: Any) -> int:
 JOBS = (
     Job("attention.backfill", INTERVAL_SECONDS, backfill, initial_delay_seconds=5.0),
     Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0),
+    Job("attention.standstill", INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0),
 )

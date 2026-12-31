@@ -513,6 +513,16 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
     return None
 
 
+def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
+    """Since when the task is in the state its record names, when it goes on by itself and what the hub does next
+    (ADR-4783), as the hub stores them; the tool computes none of them."""
+    return {
+        "agent_since": record_field(row, record, "since"),
+        "wait_until": record_field(row, record, "wait_until"),
+        "hub_next": record_field(row, record, "hub_next"),
+    }
+
+
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
@@ -944,6 +954,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "agent_reason": record_field(row, answer.get("attention"), "reason"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
+        **standstill(row, answer.get("attention")),
         "stop": provider_stop(answer),
         "last_change": _time(row.get("last_change_at")),
         "waiting": waiting_reason(row),
@@ -1356,6 +1367,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         "agent_state": record_field(row, found.get("attention"), "agent_state"),
         "agent_reason": record_field(row, found.get("attention"), "reason"),
         "next_action": record_field(row, found.get("attention"), "next_action"),
+        **standstill(row, found.get("attention")),
         "stop": stop,
     }
 
