@@ -551,7 +551,8 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
                 held = await carry_on(deliverer, session, found)
             elif session.id in refused and not _ordered_first(env, session):
                 held = await renew(deliverer, session)
-            elif session.state in RUNNING:
+            elif session.state in RUNNING or (session.depth > 0 and session.state == "suspended"):
+                # a suspended subagent may wait for its continuation, whose time follows its order as well (`check`)
                 held = await check(deliverer, session)
             else:
                 held = False

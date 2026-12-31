@@ -694,6 +694,10 @@ class Subagents:
             rested = now - max(since, self.on_pane_at.get(child.id, since))
             if now - since >= GRACE_S and self.turns.due(child, newest.get(child.id), rested):
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
+            elif now - since >= GRACE_S and self.turns.expires(child):
+                # its refused turn may wait longer than its unit runs: it waits suspended and is resumed for its next
+                # try (`model.retry`); `due` is false here, so an ended turn is handled first
+                self._spawn_end(child.id, self.turns.rest_waiting(child))
         elif self.turns.ended_unhandled(child, newest.get(child.id)):
             # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
             # told of its instruction's end now, not when the typed turn ends; or its VM stopped before the end of an

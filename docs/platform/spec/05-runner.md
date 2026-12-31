@@ -6750,7 +6750,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
-  turn and the result answers `working`; `subagent.stop` ends the wait.
+  turn and the result answers `idle` with the cause; `subagent.stop` ends the wait.
+  A child that waits so is suspended once its unit has run 7 of its 8 hours, unless the next try is due within 2 minutes or a person's terminal is on its pane, and it is resumed in a new unit when the try is due (`Turns.rest_waiting`, `model.retry`, ADR-4686).
+  It is resumed only while its access order names an access and does not wait.
   An idle child is suspended after the hub's decision `idle.session_s` (ADR-820)
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's

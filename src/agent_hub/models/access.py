@@ -174,7 +174,8 @@ session not at all (`model_quota_exhausted`); without a release time, or when on
 could be waited for, the session gets no access (`model_access_unavailable`). A subscription that serves the session
 but is used up, blocked or refused by the runner for a time nobody knows (`HELD`) has a release time for this rule: the
 time of its next try after
-`limits.PROBE` (`pool`, `own_step`). What the runner makes of such an order is unchanged: a running child keeps its
+`limits.PROBE` (`pool`, `own_step`). A running child also waits that long for a released subscription that only needs a
+login (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running child keeps its
 gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
 `agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
 like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
@@ -3227,7 +3228,20 @@ def _walked(
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted, binds=facts.obeys and not facts.bound)
+    if order == Order(reason=UNAVAILABLE) and _awaits_login(facts, reader):
+        until = recheck(facts.now, limits.PROBE, facts.waiting)
+        order = Order(wait_until=until, dfx_choice=out.choice and not exhausted, reason=QUOTA)
     return _pinned_order(facts, order)
+
+
+def _awaits_login(facts: Facts, reader: Reader) -> bool:
+    """A running child nothing serves now although a released subscription only needs a login (`TOKEN`): it waits for
+    that login like for a blocked subscription (ADR-4686). Without an access its runner would end it, and with it the
+    instructions queued behind its turn. A main session and a child that has not started get no access as before: the
+    next prompt, or the parent's next request, starts them on the renewed login."""
+    if facts.depth == 0 or reader.gateway is None:
+        return False
+    return any(candidate.reason == TOKEN and candidate.source == SHARED for candidate in reader.listed())
 
 
 def _pinned_order(facts: Facts, order: Order) -> Order:

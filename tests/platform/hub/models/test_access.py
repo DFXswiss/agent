@@ -1085,6 +1085,37 @@ def test_a_session_whose_only_access_is_held_for_an_unknown_time_waits(keys: Key
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
 
 
+def test_a_running_child_waits_for_the_login_of_its_only_subscription(keys: Keys) -> None:
+    """ADR-4686: the device reported the login of the shared subscription refused, and nothing else serves. Without an
+    access the runner would end the running child with its queued instructions, so it waits for the login."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    only = _further(keys, writer, 5)
+    session = _session(keys)
+    child = _child(keys, session, model_access="subscription")
+    new = _child(keys, session, model_access=None)
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " VALUES (%s, %s, 'token_expired', NULL, %s, %s, %s)",
+        only,
+        writer,
+        T0,
+        T0,
+        keys.device.id,
+    )
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.QUOTA)
+    assert _decide(keys, child, T0, trigger=access.CHILD) == waits
+    assert _candidates(keys, child)[only]["reason"] == "token"
+    # decided again before that time, also by a restarted hub: the same time stands
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    # a main session and a child that has not started get no access, as before
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, new, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+    # the login works again: the child goes on where it ran
+    keys.execute("DELETE FROM hub.subscription_need")
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == Order("subscription", SHARED, only)
+
+
 def test_an_own_subscription_used_up_for_an_unknown_time_is_a_wait(keys: Keys) -> None:
     """The owner's own subscription whose latest limit names no release is used up and waits until the time of its
     next try - never a wait until a time that has passed, and never no access; the continuation names no release."""

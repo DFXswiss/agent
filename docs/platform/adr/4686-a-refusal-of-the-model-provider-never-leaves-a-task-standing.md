@@ -83,6 +83,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A subagent whose login was refused keeps the turn of its instruction, so the instructions behind it stay in the queue and nothing fails it.
   Its runner continues the turn 10 to 70 seconds after the gateway of the session got another credential, and without one at the longest wait of the schedule, which costs one refused request every 15 to 30 minutes.
   The hub's count for the class `authentication_failed` bounds it at 8 days; then the turn ends and the subagent fails as before.
+- The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
+  A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
+  It is not resumed while its access order waits or names no access, because the resume would fail it.
+- A running subagent whose only released subscriptions need a login gets an order that waits, looked at again every 15 minutes, instead of an order without an access, on which its runner would end it (`agent_hub.models.access._awaits_login`).
 - The refusal of a subagent's login tells the person at once (`session.login_refused`, `agent_hub.sessions.model_wake.tell_child`), because its task may go on working and then no job finds it standing still.
 
 ### 4. A wait for the provider is not work
@@ -113,6 +117,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The listing of the device's notices reads its live sessions by lookups per session.
 - A runner before ADR-4581 reports no reason for the stop, so the hub cannot recognise it and shows a plain `idle`.
 - A subagent is continued by its runner alone; when the runner gives up, its turn ends and its parent is told.
+- A subagent that works when its unit reaches 8 hours is still ended in the middle of its turn; only a waiting one is suspended before.
+- A suspended subagent goes on after a renewed login when its next try is due, up to 30 minutes later, because it holds no gateway that shows the renewal.
+- While the order of a subagent waits for a login, no try is made and none is counted, so this wait ends with the login, with the subagent's stop or with its task.
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
 - `get_subagent_result` still answers `working` for a refused subagent on another device, whose retry the parent's device does not know.
 - The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.

@@ -51,7 +51,8 @@ idle until a person wrote again, although the instruction was not done.
   on frees them all. A session is held for a refusal at most the longest wait past its own time, and never when a
   person's prompt waits. The hub hears the end of every hold (`report_hold`), so the task goes on naming its wait.
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
-  is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
+  is still idle (or suspended by the idle timer or a pause, or a subagent whose unit would have reached its runtime
+  limit while it waits, `subagents.turns`: it is resumed first, `_wake`) gets the continuation
   `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
   (`prompt_id`), recorded first with the person of the interrupted turn and its typed flag
   (`credentials.acting.continue_turn` with the cause `retry`), so the audit names that person after the continuation
@@ -94,9 +95,9 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import access, limits, policy, revocation
+from agent_runner.model import access, limits, ordered, policy, revocation
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
+from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, desired_of, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession
@@ -585,21 +586,34 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime, str] |
             # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
             return None
         person = await _person_waits(conn, session_id)
-        if session is not None and session.depth == 0 and session.state == "resuming" and not person:
+        if session is not None and session.state == "resuming" and not person:
             return None  # resumed, its agent not ready yet: the row stays due until the session is `idle` or ended
         if session is None or session.state not in WAITING or person:
             await _drop(env, conn, session_id)
             return None
     if credit.deferred(env, session):
         return None  # a credit or model pause holds the session: the row stays due (module docstring)
-    # a subagent is resumed by its own area only (`subagents.turns`); the continuation is a prompt of the platform, so a
-    # main session is `idle` once its agent is ready, also when the hand-over that follows fails; a device without room
-    # leaves it `suspended` and the row due (`resume.NO_ROOM`)
-    if session.state == "suspended" and (
-        session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True) != RESUMED
-    ):
+    if session.state == "suspended" and await _wake(deliverer, session) != RESUMED:
         return None
     return found[0], found[1], found[3]
+
+
+async def _wake(deliverer: Any, session: LocalSession) -> str | None:
+    """Resume a suspended session for its continuation; every outcome but `RESUMED` leaves the row due. The continuation
+    is a prompt of the platform, so the session is `idle` once its agent is ready, also when the hand-over that follows
+    fails; a device without room leaves it `suspended` (`resume.NO_ROOM`). A subagent is resumed by its own area
+    (`subagents.turns.Turns.wake_child`), and only while its order names an access it does not wait for: a resume
+    without one would end it (`ordered.attempt`)."""
+    env: SessionEnv = deliverer.env
+    if session.depth == 0:
+        outcome: str = await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True)
+        return outcome
+    from agent_runner.subagents import controller  # noqa: PLC0415 - import cycle: its observer imports this module
+
+    order, area = ordered.current(env, desired_of(env, session)), controller.existing(env.context)
+    if area is None or order is None or order.kind is None or (order.until or 0) > env.wall():
+        return None
+    return await area.turns.wake_child(session.id, PLATFORM_WAKE, waits_for_room=True)
 
 
 async def _continue(deliverer: Any, session_id: str) -> None:
