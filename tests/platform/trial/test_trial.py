@@ -22,10 +22,12 @@ import httpx
 import pytest
 
 from agent_hub.audit import chain
+from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.coordinator import machine, noted
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
+from agent_hub.pulls import github_app
 from tests.platform.hub.dfx_app.support import INSTALLATION
 from tests.platform.trial import disturbances, figures, invariants
 from tests.platform.trial.actors import (
@@ -872,6 +874,16 @@ def test_a_restart_forgets_what_every_module_keeps() -> None:
     memory.restore()
     assert (noted.NOTED._tasks, noted.NOTED._called) == ({}, False)
     assert (coordinator_jobs._stepped, coordinator_jobs._unread, merging_jobs._Wired.done) == ({}, [0], False)
+
+
+def test_a_restart_lists_no_answers_of_a_client_from_before_it() -> None:
+    """The registry holds its caches weakly, so one that something still refers to would stay in it."""
+    memory = Memory()
+    old = github_app.KeptAnswers()
+    assert github_app._KEPT[id(old)] is old
+    memory.restore()
+    assert id(old) not in github_app._KEPT
+    assert github_app._KEPT[id(hubfacts.SETTLED)] is hubfacts.SETTLED
 
 
 def test_no_module_keeps_what_a_restart_cannot_take_back() -> None:
