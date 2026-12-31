@@ -38,7 +38,7 @@ Rules 1 to 4 hold for an open and a closed task alike.
    new one, or its merge request waits for its turn to (`agent_hub.merging.basetake.leads`, ADR-1660 section 4). So a
    pull request that is only behind costs no turn of a session. The rule ends when the place of the base merge ends, a
    check of the new head fails or the hub's reason says that it does nothing more. A head with a refused row is told as
-   before ("Refused rows"), since nothing merges it. It is read last, only where an order would follow.
+   before ("Refused rows"), since nothing merges it. It is read after rules 1 to 5, before "The next step".
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):

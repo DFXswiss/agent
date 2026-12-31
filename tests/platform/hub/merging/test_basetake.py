@@ -155,7 +155,7 @@ class World:
     def build(self, number: int, *, with_state: bool = True) -> None:
         """The reader keeps the facts of the head, read now."""
         found, common = self.pulls[number], self.common(self.pulls[number])
-        facts: dict[str, Any] = {"heavy_rows_v2": "success", "fork": found.fork}
+        facts: dict[str, Any] = {"heavy_rows_v2": "success", "fork": found.fork, "rules_files": "none"}
         known = {
             "tip": self.tip,
             "merge_base": self.log[found.seen][0],
