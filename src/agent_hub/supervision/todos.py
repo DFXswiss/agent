@@ -1,0 +1,165 @@
+"""The wakes for the open to-dos of a task whose pull requests all ended (ADR-4681 section 3).
+
+A to-do of a review is work of a follow-up pull request of the same task (docs/platform/pull-request-records.md, "After
+the merge"), and the task stays open for it. When its session rests at the end of a turn, nothing brings it back. The
+job `supervision.todos` wakes it with the rows, the bound and the notices of the supervision (ADR-1490): a wake names
+the open to-dos (`rules.Todo`) in the place of pull requests, and the rows of the two never mix (`store.OF_TODOS`). It
+needs the switch `task_todos`, without which no to-do holds a task, and not `pull_supervision`, which is the switch of
+the wakes for unreviewed heads.
+
+`case` says what the facts mean, `rules.decided` answers the row to append, as for the pull requests:
+
+- `RESOLVED`: no to-do is open, a pull request of the task is open (its own work goes on there), the task is closed, a
+  person stopped the session or interrupted its turn, no person ever wrote, or the task is in the mode `monitor`;
+- `WAIT`: the session works, starts or ended no normal turn after the newest input of a person, less than `GRACE` ago,
+  an operation of the task runs, or the attention record shows something else (`CALM`);
+- a `Case`: the open to-dos. Its key is the state the task is woken for once: the open to-dos and how many pull
+  requests of the task ended. A to-do that was done, a new one and a follow-up that merged are each a new state.
+
+So one state is woken once, `rules.MAX_WAKES` states at most under one input of a person; a turn that changed nothing,
+a wake nobody delivered and the bound show the task to people (`blocked/pulls_unfinished`).
+
+A to-do that is no longer valid holds no task for ever and is never dropped by the hub: the wake tells the session to
+mark it done with the merged pull request that settled it (`task.todo_done`, which names the pull request and is
+audited; a review or a person opens it again), and after the bound a person sees the task and may drop it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Sequence
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention import store as attention
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import delivered
+
+from . import facts as reading
+from . import store
+from .rules import (
+    CLEARED,
+    ENDED,
+    ESCALATED,
+    GRACE,
+    RESOLVED,
+    TURN_ENDED,
+    WAIT,
+    WOKEN,
+    Case,
+    Decision,
+    Facts,
+    Row,
+    Todo,
+    decided,
+    newest,
+)
+
+Connection = psycopg.Connection[Any]
+MAX_TODOS = 100
+"""The to-dos a row names at most, the bound of `contracts/audit/task.supervision.json`; the key counts the same."""
+CALM = frozenset({("done", "idle"), ("blocked", "pulls_unfinished")})
+"""The attention records under which the task shows nothing else a person or the platform does."""
+_NEWEST = (
+    "(SELECT s.event IN ('woken', 'escalated') AND " + store.OF_TODOS.format(row="s") + " FROM hub.task_supervision s"
+    " WHERE s.task_id = t.id AND s.event <> 'delivered' ORDER BY s.at DESC, s.id DESC LIMIT 1)"
+)
+_CANDIDATES = (
+    "SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.id > %(after)s"
+    f" AND ((t.open_todos > 0 AND t.state = 'idle') OR {_NEWEST}) ORDER BY t.id LIMIT %(limit)s"
+)
+"""The resting tasks with an open to-do, and those whose newest wake or escalation is about to-dos, so its end is
+written also once none is open."""
+_ROWS = (
+    "SELECT s.id, s.event, s.key, s.person_at, s.session_id, s.at, s.wake_id, s.reason FROM hub.task_supervision s"
+    f" WHERE s.task_id = %s AND ({store.OF_TODOS.format(row='s')} OR EXISTS (SELECT 1 FROM hub.task_supervision w"
+    f" WHERE w.id = s.wake_id AND {store.OF_TODOS.format(row='w')})) ORDER BY s.at, s.id"
+)
+"""The task's rows about its to-dos, a delivery by the wake it names."""
+_OPEN = "SELECT id FROM hub.task_todo_item WHERE task_id = %s AND state = 'open' ORDER BY position LIMIT %s"
+_STATE = (
+    "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND m.mode = 'monitor'"
+    " AND m.state = 'on'), count(*) FILTER (WHERE l.outcome IS NULL), count(*) FILTER (WHERE l.outcome IS NOT NULL)"
+    " FROM hub.pr_link l WHERE l.task_id = %(task)s AND l.session_id IS NOT NULL"
+)
+
+
+def candidates(connection: Connection, limit: int, after: UUID = store.FIRST) -> list[UUID]:
+    """At most `limit` tasks from the one after `after` on, by task ID (`_CANDIDATES`)."""
+    found = connection.execute(_CANDIDATES, {"after": after, "limit": limit}).fetchall()
+    return [cast(UUID, row[0]) for row in found]
+
+
+def key_of(todos: Sequence[Todo], ended: int) -> str:
+    """The key of a state: SHA-256 over the open to-dos and the number of the task's ended pull requests."""
+    text = "\n".join([f"ended {ended}", *sorted(str(todo.todo_id) for todo in todos)])
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def case(facts: Facts, todos: Sequence[Todo], ended: int, now: datetime, *, elsewhere: bool) -> Case | str:
+    """What the facts say (module docstring); `elsewhere`: an open pull request or the mode `monitor` leads the
+    task."""
+    if not todos or elsewhere:
+        return RESOLVED
+    if not facts.task_open or facts.stopped or facts.interrupted or facts.person_at is None:
+        return RESOLVED
+    turn = facts.turn_ended_at
+    if facts.session_state not in TURN_ENDED or turn is None or turn <= facts.person_at:
+        return WAIT
+    if facts.running or facts.attention not in CALM or now - turn < GRACE:
+        return WAIT
+    return Case(key_of(todos, ended), tuple(todos))
+
+
+def rows_of(connection: Connection, task_id: UUID) -> list[Row]:
+    """The task's rows about its to-dos, oldest first."""
+    return [Row(*row) for row in connection.execute(_ROWS, (task_id,)).fetchall()]
+
+
+def _decide(connection: Connection, task_id: UUID, now: datetime) -> tuple[Facts, list[Row], Decision] | None:
+    """The decision of the task as it is read now with what it was read from; None: nothing to write."""
+    facts = reading.read(connection, task_id, now)
+    if facts is None:
+        return None
+    todos = [Todo(cast(UUID, row[0])) for row in connection.execute(_OPEN, (task_id, MAX_TODOS)).fetchall()]
+    state = connection.execute(_STATE, {"task": task_id}).fetchone()
+    monitor, unended, ended = cast(tuple[bool, int, int], state)
+    elsewhere = monitor or unended > 0 or delivered.open_pull(connection, task_id)
+    rows = rows_of(connection, task_id)
+    decision = decided(case(facts, todos, ended, now, elsewhere=elsewhere), facts, rows, now)
+    return None if decision is None else (facts, rows, decision)
+
+
+def step(
+    connection: Connection, task_id: UUID, now: datetime, effects: Effects, *, wake: bool = True
+) -> store.Stepped | None:
+    """One decision of the task (module docstring), read without a lock first and again under the locks, which are only
+    tried, as `store.step` does it; None when nothing changed, another transaction holds the task, or the decision is
+    a wake and the pass ordered its share already (`wake` false)."""
+    first = _decide(connection, task_id, now)
+    if first is None or (first[2].event == WOKEN and not wake):
+        return None
+    task = store.hold(connection, task_id)
+    found = None if task is None else _decide(connection, task_id, now)
+    if task is None or found is None or (found[2].event == WOKEN and not wake):
+        return None
+    facts, rows, decision = found
+    if decision.event in (CLEARED, ENDED):
+        held = cast(Row, newest(rows))
+        [(heads,)] = connection.execute("SELECT heads FROM hub.task_supervision WHERE id = %s", (held.id,)).fetchall()
+        store.append(
+            connection, task, held.session_id, decision, person_at=held.person_at, key=held.key, now=now, heads=heads
+        )
+    else:
+        key = cast(Case, decision.case).key
+        session = cast(UUID, facts.session_id)
+        store.append(connection, task, session, decision, person_at=facts.person_at, key=key, now=now)
+    if decision.event in (ESCALATED, CLEARED):
+        attention.refresh(connection, task_id, now, effects)
+    if decision.event != WOKEN:
+        return store.Stepped(decision.event, None)
+    device = connection.execute("SELECT device_id FROM hub.session WHERE id = %s", (facts.session_id,)).fetchone()
+    return store.Stepped(WOKEN, None if device is None else cast(UUID | None, device[0]))

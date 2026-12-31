@@ -16,7 +16,9 @@ keeps of a closed task's link (`watch.reader_ended`: its end, or open again once
 
 `contexts.pulls_done` (HOT-53, "Reconciliation" of `agent_hub.tasks.completion`), every `UNTOLD_INTERVAL_SECONDS`,
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
-also when no report arrives after its agent went idle (`completion.pulls_ended`).
+also when no report arrives after its agent went idle (`completion.pulls_ended`). Then it closes the tasks without a pull
+request, and those reopened after their last one ended, whose result is delivered (`agent_hub.tasks.delivered`,
+ADR-4681).
 
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
 `pr_outcomes_compare` or `pr_outcomes_book` is on, derives the outcome of every covered link from the hub's own state
@@ -32,8 +34,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from typing import Any
+from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.contexts import linkstates, watch
@@ -41,7 +45,7 @@ from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, hub_outcomes
+from agent_hub.tasks import completion, delivered, hub_outcomes
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -133,8 +137,8 @@ def pr_watch_outcomes(context: Any) -> int:
 
 def pulls_done(context: Any) -> int:
     """One pass of the reconciliation (`completion.pulls_ended`): the rule of `POST /v1/device/pr-outcomes` applied to
-    each candidate in its own transaction (`completion.complete_if_done`, which locks the task first); the number of
-    tasks it booked completed (logged when there were some)."""
+    each candidate in its own transaction (`completion.complete_if_done`, which locks the task first), then the rule of
+    the delivered results (`_delivered`); the number of tasks both closed (each logged when there were some)."""
     now = context.clock()
     completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
@@ -148,7 +152,33 @@ def pulls_done(context: Any) -> int:
         completed += verdict.state == completion.COMPLETED
     if completed:
         LOG.info("contexts.pulls_done completed=%d", completed)
-    return completed
+    return completed + _delivered(context, now)
+
+
+_after: list[UUID] = [delivered.FIRST]
+"""The last task `_delivered` looked at, so its next pass goes on after it: a position of this process only, never a
+fact; a new process starts at the first task."""
+
+
+def _delivered(context: Any, now: datetime) -> int:
+    """The tasks whose result is delivered (`agent_hub.tasks.delivered`), each in its own transaction; how many it
+    closed (logged when there were some). A task whose decision fails is logged with its ID, and the pass goes on."""
+    with transaction(context.pool) as connection:
+        tasks = delivered.candidates(connection, now, _after[0])
+    _after[0] = tasks[-1] if len(tasks) == delivered.LIMIT else delivered.FIRST
+    closed = 0
+    for task_id in tasks:
+        effects = Effects()
+        try:
+            with transaction(context.pool) as connection:
+                closed += delivered.close_if_delivered(connection, task_id, now, effects)
+        except Exception:
+            LOG.exception("contexts.pulls_done task=%s failed", task_id)
+            continue
+        effects.flush()
+    if closed:
+        LOG.info("contexts.pulls_done delivered=%d", closed)
+    return closed
 
 
 JOBS = (

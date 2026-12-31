@@ -6462,7 +6462,8 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/audit/task.supervision.json": {
-   "/properties/pulls/maximum": "answer"
+   "/properties/pulls/maximum": "answer",
+   "/properties/todos/maximum": "answer"
   },
   "contracts/audit/task.todo_add.json": {
    "/properties/position/maximum": "integer"

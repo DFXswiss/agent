@@ -43,6 +43,8 @@ nobody reopened since its last outcome arrived, that has no open obligation of a
 review facts - each in its own transaction, at most `RECONCILE_MAX` per pass. It complements `attention.recheck`
 (`pending_reports`), which re-checks only the tasks whose agent reported them done (`agent_done`).
 A device that reports the outcome the hub booked from the watch brings GitHub's time of it (`_record`).
+The same pass then closes the tasks this rule never books although their result is delivered: a task without a pull
+request, and one reopened after its last one ended (`agent_hub.tasks.delivered`, ADR-4681).
 
 **The rule** (`complete_if_done`, and `complete_all` for every task of the request after its items, under the task
 locks, with the work every task needs done once for all of them - ADR-1191): the system books a task as completed when
@@ -98,7 +100,8 @@ audited `task.close {by: "agent", reason: "agent_done", operation}`.
 not complete and clean opens an obligation, whoever merged it, and a later pull request of the task that merged is the
 fix it waits for. The facts are `unread` until the device read them where the hub's answer asked for them
 (`read_reviews`), and `none` for a base without A38 reviews. A task with an open obligation, or with a merged link
-whose facts were never read (`obligations.waits_for_facts`), is not booked by the rule above (step 2 holds, then
+whose facts were never read (`obligations.waits_for_facts`) - by its device, nor by the hub, whose own clean reviews of
+a core pull request at the merged head end the wait as well (ADR-4681) -, is not booked by the rule above (step 2 holds, then
 `obligation` or `reviews`) nor by its agent's report (`agent_done`). An item may name the obligation whose
 instruction the device handed to the task's session (`instructed`). A merged item of a core repository (ADR-1137)
 names its pull request in the clear (`pull {repo, number}`), so the link and the obligation the hub opened from its
@@ -789,6 +792,26 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
         {"task": task_id},
     ).fetchone()
     return found is not None
+
+
+def unanswered(connection: Connection, task_id: UUID) -> bool:
+    """`_unanswered` for `agent_hub.tasks.delivered`."""
+    return _unanswered(connection, task_id)
+
+
+def link_pending(connection: Connection, task_id: UUID) -> bool:
+    """`_link_pending` for `agent_hub.tasks.delivered`."""
+    return _link_pending(connection, task_id)
+
+
+def outcomes_of(connection: Connection, task_id: UUID) -> list[str | None]:
+    """What became of each pull request the task opened (`_pulls`), None while it is open."""
+    return [cast(str | None, row[2]) for row in _pulls(connection, task_id)]
+
+
+def reopened_at(connection: Connection, task_id: UUID) -> datetime | None:
+    """When the task was last reopened (`_REOPENED`), None when it never was."""
+    return _reopened(connection.execute(_REOPENED, ([task_id],)).fetchall()).get(task_id)
 
 
 def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:

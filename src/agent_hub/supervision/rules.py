@@ -145,11 +145,23 @@ class Facts:
 
 
 @dataclass(frozen=True)
+class Todo:
+    """An open to-do of a task whose pull requests all ended (`agent_hub.supervision.todos`), by its row."""
+
+    todo_id: UUID
+
+    def json(self) -> dict[str, Any]:
+        """The entry of a row's `heads`: the to-do by its row. The member `todo` is what tells the rows of the to-dos
+        from those of the pull requests (`agent_hub.supervision.store`)."""
+        return {"todo": str(self.todo_id)}
+
+
+@dataclass(frozen=True)
 class Case:
-    """Unfinished pull requests of a task, by their key (`key_of`)."""
+    """Unfinished pull requests of a task, by their key (`key_of`), or its open to-dos (`Todo`)."""
 
     key: str
-    pulls: tuple[Pull, ...]
+    pulls: tuple[Pull, ...] | tuple[Todo, ...]
 
 
 @dataclass(frozen=True)
@@ -206,7 +218,13 @@ def case(facts: Facts, now: datetime) -> Case | str:
 
 def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
     """The row to append for the task, None for none (module docstring). `rows` are the task's rows, oldest first."""
-    found = case(facts, now)
+    return decided(case(facts, now), facts, rows, now)
+
+
+def decided(found: Case | str, facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
+    """`decide` of what the caller found (`RESOLVED`, `WAIT` or a `Case`): the one count of wakes, escalations and
+    ends, for the pull requests here and for a task's open to-dos (`agent_hub.supervision.todos`), each with the rows
+    of its own kind."""
     held = newest(rows)
     if found == RESOLVED:
         # an escalation is cleared, a wake ended; nothing else is open

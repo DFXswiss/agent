@@ -1,0 +1,189 @@
+"""Tasks the hub closes because their result is delivered (ADR-4681 section 2).
+
+`agent_hub.tasks.completion` books a task whose pull requests ended, and one whose agent requested `task.complete`. It
+leaves two kinds of finished tasks open for ever: a task that never opened a pull request (an analysis, a review), and
+one somebody reopened after its last pull request ended. The job `contexts.pulls_done` applies this rule to them after
+that one, in the same pass.
+
+The rule (`held`, None when it holds) reads the hub's own rows only. The task is closed when all of this is true:
+
+1. nothing of it works: it is `idle`, its attention record is `done/idle` (`agent_hub.attention.derive`: no question,
+   approval, refused operation, model stop, wait or open pull request), and no operation of it runs;
+2. the newest main session rests (`idle`, `suspended`) after a turn that ended normally: the first `idle` after its
+   newest `working` has no reason (a credit, a quota, a cut of the device and a stop of the model provider name one);
+3. that turn answered: the session sent an output in it, after the newest prompt of the task, no input of a person came
+   after the turn, no prompt waits for its delivery, and no person stopped the session or interrupted the turn;
+4. `QUIET` passed since the turn ended and since the task became idle, so a person in a conversation can answer;
+5. nobody reopened the task since the turn began: a task reopened by its status alone waits for the turn that follows;
+6. every pull request it opened ended and owes nothing (`obligations.holds`), none lacks its link, and none it created,
+   adopted, pushed, rebased, resolved the conflicts of or gave its title is still open (`open_pull`);
+7. no to-do of it is open, whatever the switch `task_todos` says;
+8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
+   decided `legitimate`; an undecided or continued case and every other decision keep the task open;
+9. nobody else leads it: no working mode is on (`monitor` above all), it is no hosted orchestrator's task and no
+   process analysis, and no urgency hold of the session is open.
+
+What cannot be read keeps the task open. The close is that of `completion` - the sessions stop, `completed_by` is
+`system` - audited `task.close {by: "system", reason: "result_delivered", at[, pulls]}` with the end of the turn. A
+prompt reopens the task as every closed one.
+
+The rule is read without a lock first, and again under the task's lock before anything is written, so a double pass, a
+second hub process and a restart close a task once, and a prompt that came in between keeps it open. A pass looks at
+`LIMIT` tasks and the next one goes on after the last of them (`contexts.jobs`), so tasks the rule holds open never keep
+the others from their turn. The time decides here and no event, so the job is what closes the task, up to a minute
+after the quiet time.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.agents.hosted_rows import ROWS as HOSTED_ROWS
+from agent_hub.crypto.encoding import format_time
+from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, audit, close_task, lock_task
+from agent_hub.tasks import completion, obligations
+
+Connection = psycopg.Connection[Any]
+REASON = "result_delivered"
+QUIET = timedelta(minutes=15)
+"""How long a task rests before it is closed: the bound the hub gives a wake to reach its session
+(`agent_hub.supervision.rules.DELIVERY_BOUND`), so nothing the platform still hands over is overtaken by the close."""
+LIMIT = 200
+"""The candidates of one pass (`completion.RECONCILE_MAX`)."""
+FIRST = UUID(int=0)
+OWN_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts")
+"""The roles by which a task's own work is in a pull request (`agent_hub.contexts.watch.WORKING_ROLES` without `asked`:
+a person who asks for a review names the pull request of another task)."""
+_CANDIDATES = (
+    "SELECT t.id FROM hub.task t WHERE t.state = 'idle' AND t.id > %(after)s AND t.open_todos = 0"
+    " AND t.analysis IS NULL AND t.state_at <= %(quiet)s AND EXISTS (SELECT 1 FROM hub.task_attention a"
+    " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
+    " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    " AND s.state IN ('idle', 'suspended'))"
+    " ORDER BY t.id LIMIT %(limit)s"
+)
+_OPEN_PULL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number WHERE ct.task_id = %(task)s AND p.state = 'open'"
+    " AND (ct.source = 'title' OR ct.role = ANY(%(roles)s)))"
+    " OR EXISTS (SELECT 1 FROM hub.pr_involvement i WHERE i.task_id = %(task)s AND i.role = ANY(%(roles)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " AND l.outcome IS NOT NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number WHERE ct.task_id = %(task)s AND ct.operation_id = i.id AND p.state <> 'open'))"
+)
+"""A pull request the task's own work is in is open (`OWN_ROLES`, or a core pull request with the task's title): one of
+the hub's state that is open, or one of any other repository without a known end - no outcome of its link and no ended
+core pull request of the same operation. Read by the task (`core_pull_task_task`, `pr_involvement_task`)."""
+_TURN = (
+    "SELECT s.id, t.state = 'idle' AND t.state_at <= %(quiet)s AND t.open_todos = 0 AND t.analysis IS NULL,"
+    " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on')"
+    f" OR EXISTS (SELECT 1 FROM {HOSTED_ROWS} h WHERE h.task_id = t.id)"
+    " OR EXISTS (SELECT 1 FROM hub.urgency_hold u WHERE u.session_id = s.id AND u.released_at IS NULL),"
+    " w.received_at, i.received_at, i.reason,"
+    " (SELECT o.received_at FROM hub.event o WHERE o.session_id = s.id AND o.kind = 'session.output'"
+    " ORDER BY o.scope_seq DESC LIMIT 1),"
+    " (SELECT max(e.received_at) FROM hub.event e WHERE e.task_id = t.id AND e.scope_id = t.wg_id"
+    " AND e.kind = 'prompt'),"
+    " EXISTS (SELECT 1 FROM hub.early_stop_event f WHERE f.session_id = s.id AND f.turn_seq = i.seq"
+    " AND f.event = 'found' AND NOT EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
+    " AND d.event = 'final' AND d.reason = 'legitimate'))"
+    " FROM hub.task t CROSS JOIN LATERAL (SELECT id FROM hub.session WHERE task_id = t.id AND depth = 0"
+    " ORDER BY created_at DESC, id DESC LIMIT 1) s"
+    " CROSS JOIN LATERAL (SELECT seq, received_at FROM hub.session_transition WHERE session_id = s.id"
+    " AND state = 'working' ORDER BY seq DESC LIMIT 1) w"
+    " CROSS JOIN LATERAL (SELECT seq, received_at, reason FROM hub.session_transition WHERE session_id = s.id"
+    " AND state = 'idle' AND seq > w.seq ORDER BY seq LIMIT 1) i"
+    " WHERE t.id = %(task)s"
+)
+"""The last turn of the newest main session with what the module docstring asks of it: no row without a session, a turn
+or its end."""
+
+
+@dataclass(frozen=True)
+class Held:
+    """Why a task stays open (`why`, a word of the module docstring's points for the tests and the log), or, with None,
+    the session whose turn delivered the result, when that turn ended and how many pull requests the task opened."""
+
+    why: str | None
+    session_id: UUID | None = None
+    ended_at: datetime | None = None
+    pulls: int = 0
+
+
+def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> list[UUID]:
+    """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`)."""
+    params = {"after": after, "quiet": now - QUIET, "limit": limit}
+    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
+
+
+def open_pull(connection: Connection, task_id: UUID) -> bool:
+    """Whether a pull request the task's own work is in is open (`_OPEN_PULL`)."""
+    row = connection.execute(_OPEN_PULL, {"task": task_id, "roles": list(OWN_ROLES)}).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
+def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa: PLR0911 - one return per reason
+    """What keeps the task open now (module docstring), None in `why` when its result is delivered."""
+    from agent_hub.supervision import facts as supervision  # noqa: PLC0415 - it imports the areas that import this one
+
+    row = connection.execute(_TURN, {"task": task_id, "quiet": now - QUIET}).fetchone()
+    if row is None:
+        return Held("no_turn")
+    session, rests, led, began, ended, reason, output, prompt, broken_off = row
+    if not rests or now - ended < QUIET:
+        return Held("not_quiet")
+    if led:
+        return Held("led")
+    if reason is not None:
+        return Held("turn_cut")
+    if output is None or output < began or (prompt is not None and output <= prompt):
+        return Held("no_answer")
+    if broken_off:
+        return Held("early_stop")
+    found = supervision.read(connection, task_id, now)
+    if found is None or found.session_state not in ("idle", "suspended") or found.running:
+        return Held("works")
+    if found.stopped or found.interrupted:
+        return Held("stopped")
+    if found.attention != ("done", completion.IDLE):
+        return Held("attention")
+    if found.person_at is None or found.person_at >= ended or completion.unanswered(connection, task_id):
+        return Held("prompt")
+    reopened = completion.reopened_at(connection, task_id)
+    if reopened is not None and began < reopened:
+        return Held(completion.REOPENED)
+    pulls = completion.outcomes_of(connection, task_id)
+    if any(outcome not in completion.FINAL_OUTCOMES for outcome in pulls):
+        return Held(completion.PULLS_OPEN)
+    if completion.link_pending(connection, task_id) or open_pull(connection, task_id):
+        return Held(completion.PULLS_OPEN)
+    owed = obligations.holds(connection, task_id)
+    return Held(owed) if owed is not None else Held(None, session, ended, len(pulls))
+
+
+def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
+    """Close the task when its result is delivered (module docstring); whether this call closed it."""
+    if held(connection, task_id, now).why is not None:
+        return False  # most candidates: neither the audit lock nor the row is taken
+    task = lock_task(connection, task_id)
+    found = held(connection, task_id, now)
+    if task is None or found.why is not None:
+        return False
+    from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
+
+    closed = close_task(connection, task, now, HUB, effects)
+    stop_sessions(connection, closed, now, HUB, effects)
+    detail: dict[str, Any] = {"by": "system", "reason": REASON, "at": format_time(cast(datetime, found.ended_at))}
+    if found.pulls:
+        detail["pulls"] = found.pulls
+    audit(connection, HUB, "task.close", closed, now, detail=detail, session_id=found.session_id)
+    effects.org_frame(closed.org_id, "task", rows.task_json(connection, task_id) or {})
+    return True
