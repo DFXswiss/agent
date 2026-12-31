@@ -3735,7 +3735,7 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     proven = {name for kind, workflow, name in rows if kind == "check_run" and not workflow}
     repo = handoff.Repo(pull.repo_id, org_id, None, frozenset())
     for ident, places in left.items():
-        handoff.uncover(connection, repo, sha, ident, {place for place in places if place[1] not in proven}, now)
+        handoff.uncover(connection, repo, sha, ident, {place for place in places if place[1] not in proven}, now=now)
 
 
 _NEWER = (

@@ -597,7 +597,7 @@ key of `hub.core_check`."""
 
 
 def uncover(
-    connection: Any, repo: Repo, head_sha: str, run: int, left: Collection[tuple[str, str]], now: datetime
+    connection: Any, repo: Repo, head_sha: str, run: int, left: Collection[tuple[str, str]], *, now: datetime
 ) -> None:
     """Bring back the runs that `run` had replaced in the rows (`workflow`, `name`) it `left`: for each the newest
     proven one of the name the mirror holds (`hub.gh_check_run`), unless it has a row. Where the mirror holds none, it
@@ -697,7 +697,7 @@ def _release(
         for _, workflow, name in rows
         if not workflow.startswith(derive.APART) and (back or name != check.name)
     }
-    uncover(connection, repo, check.head_sha, check.github_id, left, now)
+    uncover(connection, repo, check.head_sha, check.github_id, left, now=now)
 
 
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
