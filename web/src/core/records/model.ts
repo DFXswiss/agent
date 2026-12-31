@@ -114,6 +114,8 @@ export const OUTSIDE_HOLDS = [
   'base_moved',
   'base_unread',
   'out_of_scope',
+  'ready_refused',
+  'light_refused',
 ] as const;
 
 /** The key of the words of such a hold; every other code reads as a blocker of the stored decision. */

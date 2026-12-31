@@ -1003,7 +1003,9 @@ Everything below acts only while `pull_records_all_repositories` is on, for a pu
 
 ### The hub acts outside the core repositories
 
-#2531 builds the first part of the hub's own access to the repositories outside the core list, behind the switch `pull_records_outside_hub` of `src/agent_hub/features.json`, off in every environment.
+#2531 builds the first part of the hub's own access to the repositories outside the core list, behind the switch `pull_records_outside_hub`.
+The owner decided on 2026-12-31 that the hub acts in every repository it can reach, in every environment, with the author rules, the release bases and the holds below unchanged.
+`src/agent_hub/features.json` states in which environment the switch is on.
 It acts only together with `pull_records` and `pull_records_all_repositories`; with any of the three off, every statement, answer and job stays as before.
 No device reads or writes GitHub for it: the hub reads in the background and writes itself ([KONZEPT E-88](KONZEPT.md#e-88), [KONZEPT E-93](KONZEPT.md#e-93)).
 
@@ -1053,6 +1055,9 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It waits for the first read of the row, for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_change_yet`, `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
   The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
   A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
+- A write that is refused (#4756), for example in a repository the App may only read: the hub does not send it again at that head by itself.
+  The page of the pull request names it instead of a hold of the merge: `ready_refused` for a refused Ready while the pull request is a draft, `light_refused` for a refused start of the light checks while its checks are not green, both with a person as the one who goes on (`store.OUTSIDE_PULL`).
+  It is audited once per write as `pr.merge_held` with the reason `ready_refused:<code>` or `light_refused:<code>` (`outside_write.tell_refused`).
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
 - The merge (#2558): the hub's one merge executor merges such a pull request on the rule and the conditions of a core pull request, never on a list of its own (`agent_hub.records.outside_merge`, migration `20261224121328_pull_record_pull_merge`), and only while the merge executor runs (`merge_executor`).
@@ -1319,6 +1324,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   With `records` false or absent in an answer it is the comment rule as before (`_by_comments`, `src/agent_runner/ci/controller.py:2985` and `src/agent_runner/ci/controller.py:2997`): this device's record of the Review 1 comment, else GitHub at most once per poll interval, and a comment the comment rule counted stays counted without a new read at GitHub (`src/agent_runner/ci/controller.py:3007`).
   The refusal `unknown_op` of an older runner is the one refusal that means the comment rule (`src/agent_runner/ci/controller.py:2982`).
   A runner that is away, answers `not_ready` or `internal` or refuses otherwise leaves the rule unknown: the head is held, `ci.review_unknown` is logged, each held check's status and `agent/ci` name the runner's wait (`WAIT_RUNNER`) instead of the general hold until the runner answers, and the next poll or tick asks again.
+  A draft that is not followed yet is asked for again on every tick until an answer comes (`Controller.missed`).
+  The runner reads the hub's count beside its main loop and gives a clean record whose answer came too late to the next question, within 30 s (`src/agent_runner/ci/beside.py`); every other late answer is read anew.
   One behaviour differs from before the review records while the switch is off, as the owner decided: a runner that is away or refuses holds a start until it answers again - a delay, never a wrong start.
   With the switch off the runner answers `review` without a hub call: `review_records.read` returns `COMMENTS` before any request (`src/agent_runner/github/review_records.py:215`), and the runner answers from this device's record (`src/agent_runner/ci/area.py:734`).
   Nothing that starts something relies on a remembered Review 1 (`Head.reviewed`) or switch: a queued check asks `_review1` at every tick (`src/agent_runner/ci/controller.py:2885`), and the gate at every poll for every head except a followed head with a held check, which the tick of the same round reads (`src/agent_runner/ci/controller.py:1561`).
