@@ -549,15 +549,18 @@ class Reader:
             if page.cursor is None:
                 break
             cursor = page.cursor
-        for number, row in stored.items():
-            if row.state == "open" and number not in seen:
-                queued.add(self._find(repo, number, Found(_open, records, unsaid=True)))
-        # every page is answered: complete now, or once every pull request queued here is written (`_written`)
-        if queued:
-            self.reconciling[repo.id] = Reconciling(now, queued)
-        else:
-            self._complete(context, repo, now)
+        gone = [number for number, row in stored.items() if row.state == "open" and number not in seen]
+        queued.update(self._find(repo, number, Found(_open, records, unsaid=True)) for number in gone)
+        self._listed_all(context, repo, now, queued)
         return changed
+
+    def _listed_all(self, context: Any, repo: store.Repo, started: datetime, queued: set[Key]) -> None:
+        """Every page of the reconciliation is answered: it is complete now, or once every pull request it `queued` is
+        written (`_written`)."""
+        if queued:
+            self.reconciling[repo.id] = Reconciling(started, queued)
+        else:
+            self._complete(context, repo, started)
 
     def _find(self, repo: store.Repo, number: int, found: Found) -> Key:
         """Queue a pull request the reconciliation found, due at once: the pass that found it reads it."""
