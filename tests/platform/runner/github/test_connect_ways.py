@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner.credentials import cache
 from agent_runner.github.device_flow import OAUTH_SCOPES
-from agent_runner.sync.ws import CENTRAL_FEATURES, features
+from agent_runner.sync.ws import CENTRAL_FEATURES, DEVICE_WORK, features
 
 from ..credentials.kit import ALICE, CLIENT_ID, Env
 from .conftest import GitHub
@@ -76,6 +76,7 @@ ANNOUNCED = (
     "subscriptions.own_words",
     "child.refusal",
     "idle.live",
+    *DEVICE_WORK,
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
 `ready.hub`, `review.ended`, `wait.self_pull`, `mac.refusal`, `loki.pending`, `log.capacity` and `child.program` as that
@@ -90,7 +91,8 @@ list names them; `subscriptions.addresses`: ADR-1892 section 6e; `model.program_
 `model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
 order of 2026-12-15, SUBAGENT-RETRY; `program.sessions`: ADR-544; `start.confirmed`, `subagent.beside`: ADR-2928;
-`log.capacity`: VM-SLOTS; `work.placed`: ML-18; `child.refusal`: ADR-4487; `idle.live`: ADR-4588)."""
+`log.capacity`: VM-SLOTS; `work.placed`: ML-18; `child.refusal`: ADR-4487; `idle.live`: ADR-4588;
+`DEVICE_WORK`: ADR-1316)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:
