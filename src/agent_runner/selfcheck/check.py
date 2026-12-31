@@ -65,8 +65,9 @@ session that starts or resumes (`SESSION_START`: the next daemon fails a start c
 `device_shutdown`) and an image build beside the daemon (`IMAGE_BUILD`: it uses the daemon's store until its last step,
 `vm.building`). While one of them runs, `ask` answers False and logs `runner.selfcheck restart_waits reason=<reason>
 for=<work>` once per wait; the asking task asks again and gets its restart in the first moment without such work. Each
-kind of work holds the restart back for at most `PLANNED_WAIT_S`, then it comes all the same (`runner.selfcheck
-restart_wait_over reason=<reason> for=<work>`), so a busy device still takes the hub's decision. On 2026-12-31 such
+kind of work holds the restart back for at most `PLANNED_WAIT_S` after the restart first met it, also when the kinds
+take turns, then it comes all the same (`runner.selfcheck restart_wait_over reason=<reason> for=<work>`), so a busy
+device still takes the hub's decision; a restart nobody asked for during `WAIT_LEFT_S` begins anew. On 2026-12-31 such
 restarts ended starting sessions and broke an image build in its last step. Once a restart is decided or the daemon
 stops (`ending`), no session of the device state is started any more: it stays `requested` and the next daemon starts
 it. A restart for a fault of the process waits for nothing.
@@ -113,11 +114,14 @@ PLANNED_REASONS = ("vm_class", "decisions")
 the alert `agent-runner-self-check-failed` leaves a single one out and counts them only once `RESTARTS_PER_HOUR` came
 within an hour, so a decision that flaps still shows as a loop. `metrics_stalled` and `metrics_stuck` are faults."""
 SESSION_START, IMAGE_BUILD = "session_start", "image_build"
-"""The work a planned restart waits for (module docstring, `selfcheck.tasks.work`)."""
+"""The work a planned restart waits for (module docstring, `selfcheck.tasks.ask`)."""
 PLANNED_WAIT_S = {SESSION_START: 1200.0, IMAGE_BUILD: 7200.0}
 """How long each kind of work holds a planned restart back at most: starts that follow one another without a gap as long
 as a release's drain holds a device (`operations.drain.MAX_DRAIN_S`), an image build longer than its longest step may
 take (an hour, `workvm.image.PROVISION_TIMEOUT_S`)."""
+WAIT_LEFT_S = 300.0
+"""How long nobody asks for a waiting restart before its wait counts as left: the asking tasks ask again within seconds
+(`vm.device_class.INTERVAL_S`, every reconcile), so a longer silence says the decision was taken back."""
 COUNTED_REASONS = (*REASONS, *ASKED_REASONS)
 """Every reason of `agent_runner_device_self_restarts_total`."""
 RESTART_MEMORY_BYTES = 4 * 1024**3
@@ -260,8 +264,9 @@ class SelfCheck:
         """The restart of the current series was held back by the bound (logged once)."""
         self.asked_held: set[str] = set()
         """The asked reasons (`ask`) whose restart the bound held back, each logged once."""
-        self.waits: dict[str, float] = {}
-        """The work a planned restart waits for now and since when (`_waits`)."""
+        self.waits: dict[str, tuple[float, dict[str, float]]] = {}
+        """Per reason of a planned restart that waits: when it was last asked for, and since when it waits for each
+        kind of work it met (`_waits`)."""
         self.due: str | None = None
         self.due_at = 0.0
         """The wall time of the restart in `due`; it counts (`restarts`, `recent`) once it is stored (`recorded`)."""
@@ -309,13 +314,17 @@ class SelfCheck:
     def _waits(self, reason: str, work: Collection[str]) -> bool:
         """Whether the planned restart waits for `work`, which runs now (module docstring)."""
         now = self.clock()
+        asked, since = self.waits.get(reason, (now, {}))
+        if now - asked > WAIT_LEFT_S:
+            since = {}  # nobody asked for a while: that restart was no longer wanted, this one is another
+        self.waits[reason] = now, since
         for kind in work:
-            if kind not in self.waits:
+            if kind not in since:
+                since[kind] = now
                 self._line(f"runner.selfcheck restart_waits reason={reason} for={kind}")
-        self.waits = {kind: self.waits.get(kind, now) for kind in work}
-        if any(now - since < PLANNED_WAIT_S[kind] for kind, since in self.waits.items()):
+        if any(now - since[kind] < PLANNED_WAIT_S[kind] for kind in work):
             return True
-        for kind in self.waits:
+        for kind in work:
             self._line(f"runner.selfcheck restart_wait_over reason={reason} for={kind}")
         return False
 

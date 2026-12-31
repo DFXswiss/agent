@@ -158,7 +158,13 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
   It writes `runner.selfcheck restart_waits reason=<reason> for=session_start|image_build` once per wait, `restart_wait_over` when the time is up and the restart comes all the same.
+  Each limit counts from the moment the restart first met that kind of work, also when the kinds take turns; a restart nobody asked for during 5 minutes begins its wait anew (`check.WAIT_LEFT_S`).
+  A start counts from the moment it is scheduled.
   A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
+  It takes that lock behind the gate `$AGENT_RUNNER_HOME/image-build.gate`.
+  A daemon that decided a planned restart keeps the gate closed until its process ends, also when the time for a running build is over, so a build begun meanwhile waits at the gate and says so on stderr.
+  While a build passes the gate the daemon decides no planned restart and asks again.
+  Then it waits until the next daemon has the store, at most 60 seconds (`building.NEXT_DAEMON_S`), and uses that store; a build that took the store first would hold the next daemon up until its end.
   Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
   A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
@@ -3533,8 +3539,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
 - **The order of the kinds, the crossing rules and the choice within the organization's subscriptions** are the
   hub's (`agent_hub.models.access`, 03-api.md `sessions[].access`): own subscription → own API key → the
   organization's subscriptions → DFX platform access, the owner's preference, `fallback` and the task's
-  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one with
-  the most free quota.
+  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one
+  the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names.
   The runner reads none of these inputs for a decision; `sessions[].fallback` and
   `sessions[].model_consent` of the device state are not read any more.
 - **The operator's pool** (`model.operator`): the operator's further subscriptions with `use: pool`, entries of the next point.

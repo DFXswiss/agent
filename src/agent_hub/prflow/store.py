@@ -67,7 +67,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 from psycopg import Connection
@@ -113,6 +113,16 @@ LIMITED = "refused:limited_"
 """The start of the outcome of a claimed start of the light checks (`_marked`) that GitHub answered with its rate limit
 before it accepted any request of it (`live._carried_out`), with the code of the answer (`limited_github_403`): at most
 `plan.LIMITED_TRIES` are lost (`_lost_limited`). A `403` for a missing permission is `refused:github_403`."""
+READY_PASSES: LiteralString = (
+    "^refused:(unsent_|limited_|github_5|(github_429|throttled|timeout|unreachable|unavailable|invalid_answer)$)"
+)
+"""The outcomes of a hub Ready (`prflow.ready`) that say only that GitHub could not be asked or did not answer, as a
+regular expression PostgreSQL and Python read alike: nothing left the hub, a rate limit, a server error, no answer or
+none it could read. They pass by themselves, so none is an attempt of the head (`readying.MAX_ATTEMPTS`), and the next
+Ready waits longer after each (`plan.unsent_wait`). A refusal (a missing permission, `graphql_error`), `stale` and
+`failed` do not."""
+READY_UNCLEAR: LiteralString = "^(failed$|refused:(github_5|(timeout|unreachable|invalid_answer)$))"
+"""The outcomes after which GitHub may have carried out a hub Ready (`prflow.ready.unclear`), read as `READY_PASSES`."""
 LIVE_WINDOW = timedelta(hours=1)
 """How long after its record `prflow.live` still carries out a `live` intent (`live.LIVE_WINDOW`); one that has not
 run by then never runs."""

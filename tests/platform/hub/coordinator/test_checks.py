@@ -220,6 +220,71 @@ def test_at_most_reads_annotations_per_build() -> None:
     assert found["rerun"] == []  # the runs beyond the bound are unread: never re-run
 
 
+LOST = "The self-hosted runner lost communication with the server. Verify the machine is running."
+SHUTDOWN = "The runner has received a shutdown signal."
+STOPPED = "The operation was canceled."
+FAILED_STEP = "Process completed with exit code 1."
+SIGNALLED = "Process completed with exit code 143."
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "messages", "outside"),
+    [
+        ("startup_failure", [], True),
+        ("failure", [LOST], True),
+        ("failure", [SHUTDOWN, SIGNALLED], True),
+        ("failure", ["The job was not acquired by Runner of type hosted even after multiple attempts"], True),
+        ("failure", ["GitHub Actions has encountered an internal error when running your job."], True),
+        ("cancelled", [SHUTDOWN, STOPPED], True),
+        ("cancelled", [STOPPED], True),
+        # a step failed by itself: a failing test, whatever happened to the runner afterwards
+        ("failure", [FAILED_STEP], False),
+        ("failure", [LOST, FAILED_STEP], False),
+        ("cancelled", [STOPPED, FAILED_STEP], False),
+        ("failure", [STOPPED], False),
+        ("failure", [SIGNALLED], False),  # a signal alone proves no runner's end
+        ("failure", ["assert 1 == 2"], False),
+        ("failure", [], False),
+        # somebody, or a newer run, cancelled it
+        ("cancelled", ["The run was canceled by @dev-one.", STOPPED], False),
+        ("cancelled", ["Canceling since a higher priority waiting request for 'x' exists", STOPPED], False),
+        ("cancelled", [], False),
+    ],
+)
+def test_only_a_proven_failure_of_the_runner_or_of_github_is_outside_the_change(
+    conclusion: str, messages: list[str], outside: bool
+) -> None:
+    assert checks.outside(conclusion, messages) is outside
+
+
+def test_the_runs_a_time_limit_and_a_runner_ended_are_named_apart() -> None:
+    limit = "The job running on runner x has exceeded the maximum execution time of 20 minutes."
+    read = Answers(
+        {
+            notes(1): [{"message": limit}, {"message": STOPPED}],
+            notes(2): [{"message": LOST}, {"message": None}, "x"],
+            notes(3): [{"message": FAILED_STEP}],
+            notes(4): {"not": "a list"},
+            notes(6): [],
+        }
+    )
+    red = [run_(1, "cancelled"), run_(2), run_(3), run_(4), run_(5), run_(6, "startup_failure")]
+    others = [run_(7, "success"), run_(8, name="agent/approval"), {**run_(9), "id": None}, run_(10, "timed_out")]
+
+    def ended(runs: list[dict[str, Any]]) -> dict[str, list[int]]:
+        return asyncio.run(checks.ended_outside(read, REPO, runs, VERDICTS))
+
+    assert ended([*red, *others]) == {"time_limit": [1], "runner": [2, 6]}
+    assert read.reads == [notes(ident) for ident in range(1, 7)]
+    assert ended([run_(3)]) == {"time_limit": []}  # the kept facts stay as they were without one
+    read.reads.clear()
+    ended([run_(ident) for ident in range(1, checks.READS + 3)])
+    assert len(read.reads) == checks.READS
+    read.answers[notes(1)] = GitHubAppError("rate_limited", 403)
+    with pytest.raises(GitHubAppError, match="rate_limited"):
+        ended(red)
+
+
 @pytest.mark.parametrize("path", [notes(1), RUNS])
 def test_the_budget_holds_the_triage(path: str) -> None:
     read = Answers({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1)]}})
