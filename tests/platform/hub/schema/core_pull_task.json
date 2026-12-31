@@ -36,7 +36,7 @@
   "notes": {
     "columns": [
       "`pull_id`: GitHub's ID of the pull request a creation or adoption named, so a later incarnation of the repository",
-      "under the same name does not inherit it by that ID, apart from the gap the addendum names",
+      "under the same name does not inherit it by that ID, apart from the gaps the addendum names",
       "(ADR-695, addendum of 2026-12-31, migration 20261231054500_core_pull_task_pull_id)"
     ],
     "append_only_sample": [

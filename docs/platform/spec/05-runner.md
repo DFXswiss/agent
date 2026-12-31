@@ -721,6 +721,7 @@ Steps (each idempotent):
   (ADR-819 §4, 03-api.md §4.6.2).
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
+  When the read of the sessions fails, the heartbeat carries `sessions` null and never an empty list (`runner.sync heartbeat_section_failed`, ADR-371).
   Order on reconnect: reconcile → push outbox → pull.
   A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`, `work.call`) is handled as it arrives, also while the reconnect steps run.
   The others (`prompt`, `session.control`, `credentials`, `ping`, `browser`, `hello`) wait in arrival order, at most 256; beyond, they become one `reconcile` (`hints_overflow buffer=256`).
@@ -2950,11 +2951,13 @@ A hub that went back to a version from before them gets none: what waits is writ
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
 - Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
   operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
-  a session that finds its own pull request again -, pushed,
+  a session that finds its own pull request again, of equal pull request and head repository IDs where both name
+  one -, pushed,
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
-  A read counts once per session and pull request; outside the core repositories, while the hub keeps those, every
+  A read counts once per session and pull request (a read that names another head repository ID or head branch than
+  an earlier one is of another pull request); outside the core repositories, while the hub keeps those, every
   `github.get_pull_request` that showed a head is registered, never with the head, and without the repository or the
   number unless the installation of the core organization reaches the repository, as for every other operation
   ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
@@ -2965,16 +2968,33 @@ A hub that went back to a version from before them gets none: what waits is writ
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
   before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
-  find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
-  the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
-  lies in, and a closing without an ID or a branch counts against every one of its number that may be open then
-  (begun by then and not ended by a newer one before it, or a newer one not known opened; Review 2 of #4461), and a
-  reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
-  with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
-  class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
-  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
-  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
-  excludes, and one of which nothing is known counts only while none fits by an ID or a name.
+  find it open (also the session's own pull request found again after a lost answer, as on develop: ADR-650, addendum
+  of 2026-12-31; no candidate is refused for an unknown order of openings, so after the wait other tasks are asked
+  only where no row of the task's own names a candidate), are never one pull request, and they follow each
+  other, as on develop: from the first row that proves the next one, begun after the older one's last proof, the
+  older one is over (only the next one; ADR-650, addendum of 2026-12-31: the extensions past the neighbour and of a
+  recorded merge over other groups did worse than develop and are taken out), a newer one not known opened takes no
+  push before the last proof of the one before it, a row without an ID that names no branch (or one both name) counts
+  whole for each one that may be open then only where it states a state (an adoption without IDs goes only to the
+  pull request in whose time it lies), a recorded merge or closing counts for the group of its creation, and a
+  closing without an ID or a branch
+  counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
+  or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
+  for the same ones (Review 1 of #4532); a number with more than `store.ENOUGH` closings, reads and merge preparations
+  is read as the first and the last row of each class in each stretch of time the rule compares with (index
+  `operation_pull_seen`; rows that name no branch and no head repository ID without their task, by type and state,
+  index `operation_pull_unnamed`; the rows placed by time are cut only at the openings (never at an adoption), the push
+  and when each pull request begins and is last proven): at most two steps per class and stretch, 2K + 3 stretches for
+  K openings and 2(K + 2P) + 3 for the classes placed by time with P pull requests of the number by their facts, so
+  the steps of these reads grow with the classes times the openings and with the reads that name a branch without a
+  head repository ID times the pull requests of the number, never with the tasks of the rows that name neither, while
+  `_CLASSES` finds every class with its task, two steps each, so its steps grow with the tasks that made such rows (up
+  to ten classes each), a pair of a class and
+  a stretch is asked only where the stretch overlaps the time of the class's first to last row, and the pairs are read
+  in statements of at most `store._BATCH`, which bounds each statement while the work grows with the distinct spans
+  of the number (ADR-650, addendum of 2026-12-31); the head's repository only excludes, and one of which nothing is
+  known counts only while none fits by an ID or a name.
+  Both scopes of one push or rebase read one snapshot of the store (`REPEATABLE READ`, `store.snapshot`).
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries
@@ -3387,7 +3407,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 
 ## 9. Pings (ADR-020)
 
-- Sources: hub `ping` hint and the durable `pings` list of `GET /v1/device/state` (hub table `session_ping`; whiteboard entry with notification), runner-internal `subagent.finished`,
+- Sources: hub `ping` hint and the durable `pings` list of `GET /v1/device/state` (hub table `session_ping`; whiteboard entry with notification, and the end of a step the session's task waits for, ADR-4685), runner-internal `subagent.finished`,
   `operation.finished` (operation finished after the MCP call returned `pending`).
 - Runner → `POST /v1/sessions/{id}/pings` for every active session in scope (org level: all sessions of that org
   on this device; wg level: of the wg; task level: of the task).
@@ -3438,10 +3458,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   or times out pings like a turn's end (§13), a failed or expired operation is final like a successful one (§12 step
   7), a ping survives a runner restart in `runner.ping` and the next reconcile run hands its wake over, and the
   pipeline sends the notice before it marks the answer answered, so a restart in between sends it again.
-  The wake
+  This wake
   needs nothing of the hub.
+  The hub lists the same end in `pings` as well, with the ID of the runner's own ping, so the device stores and wakes once; for a session that ended, or a step the hub ended itself, that listed ping is the only one (ADR-4685).
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
-  marks the hub `session_ping` row delivered, the runner's own pings have no hub row (KOR-07).
+  marks the hub `session_ping` row delivered; a ping only the runner made has no hub row (KOR-07).
   Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)
@@ -4744,6 +4765,10 @@ what the runner does: it carries the order out and reports facts.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
+  A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
+  It takes the same three waits with a count of its own, it follows a wait of its order, and after the last one the subagent fails as before (runner migration `20261231100500_turn_retry_login`).
+  Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
+  Continue the interrupted work where you stopped."; a main session is left to `model.revocation`.
   A person's waiting prompt or
   an ended session drops it; while a credit or model pause holds the session it stays due.
   A model pause counts the
@@ -5689,6 +5714,7 @@ Pipeline for every `request_operation`:
    go to the identity's fork (found by its parent, also under another name, or created at execution when the
    repository allows forks; the result names it as `fork`), `github.create_pull_request` comes from that fork, and
    without a usable fork the pre-check fails `repo_read_only` at once with the account, its rights and the next step.
+   Before it looks for a fork, the pre-check takes another identity of the task that writes the repository itself (`github.branch_home`, HOT-33 addendum of 2026-12-31), except for a branch the task already has in its fork.
    The hold is for what a person can change and the runner then sees by itself (a connection, an installation, an
    approval, an authorisation); a missing right to push is not such a state.
    While the task owner's credential is
@@ -6737,7 +6763,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   (§9 "Wake").
   A turn that ends with
   `StopFailure` fails the child `agent_exited` - except a retryable model error (`rate_limit`, `overloaded`,
-  `server_error`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
+  `server_error`, and a refused login, `authentication_failed`): that turn stays the instruction's turn and the platform continues it (§ "Model rate limit"), and
   only when it gives up does the child fail.
   Until then the parent's next instruction waits as behind any running
   turn and the result answers `working`; `subagent.stop` ends the wait.

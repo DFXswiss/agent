@@ -466,7 +466,8 @@ agent-platform task prompt --task <task_id> --text "…"           # a further p
 # names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
 # no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
 # record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
-# on after five minutes; it also names a session that has been resuming for more than ten minutes (session_resume_stuck)
+# on after five minutes at the earliest, later while the reports of the session's device are late; it also names a
+# session that has been resuming for more than ten minutes (session_resume_stuck)
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -1269,7 +1270,10 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `idle`, `failed` or `closed`.
 - `working` holds as long as any session of the task works, a subagent of it starts or resumes, or an operation of it runs whose end wakes it (a test run, a review, a wait for checks).
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
-- `idle` with a stop by the model provider as `state_reason` is the one exception: read `stop.continues` to know whether the platform continues the turn by itself.
+- `idle` with a stop by the model provider as `state_reason` is one exception: read `stop.continues` to know whether the platform continues the turn by itself.
+- `idle` with `agent_reason` `wake_pending` is the other one: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
+- `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
 - A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.
 - `task.state_reason` names why a `scheduling` task waits, why a `failed` task failed, and on an `idle` task the stop by the model provider.
@@ -1287,6 +1291,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
+- It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -1397,6 +1402,7 @@ agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <us
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
+agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --since <time> --compare   # how the pull requests of named tasks went, with and without the mode coordinator; --task once per task, --until
 ```
 
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
@@ -1404,6 +1410,14 @@ It is a setting of each workgroup, off by default (owner order of 2026-12-28).
 On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
 Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
+
+`wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
+`all` holds every figure with its number, median, 90th percentile and maximum in seconds, `tasks` the same per task, `items` each wait without a named reason and each doubled, skipped or lost step, and `hub` the load of the hub.
+What the hub did again on purpose is `repeated`, and a merge without a review its repository's rules do not ask for before the merge is `permitted`: neither is an error.
+The waits of the whole hub for the budget of GitHub are `withheld` from everybody but a platform admin.
+With `--compare`, `compare` puts each figure of the tasks with the working mode `coordinator` beside the one of those without it.
+A figure with `count` null was not measured, and `not_measured` says why; it is never a 0.
+The hub computes the figures in the background and keeps them for five minutes: `state` `computing` after two minutes means the same command with the `until` of that answer shows them later.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
@@ -1587,6 +1601,7 @@ Its setting bounds the VMs that run at the same time, by day and by night: 2 wit
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
+A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
@@ -2841,6 +2856,9 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
+agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest

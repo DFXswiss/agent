@@ -180,12 +180,12 @@ def test_two_facts_of_one_push_lock_their_task_rows_after_the_push(keys: Keys, w
     assert (_current(keys, one)[:4], _current(keys, other)[:4]) == ((2, "subscription", SHARED, second),) * 2
     assert [row[1] for row in _log(keys, other)] == ["start", "observation"]
     assert watch.pushed == [True, True]
-    # the observation locked both task rows, the refusal the row of its session again - each session's decision in a
-    # transaction of its own after the push (`pending.decide`): its task lock finds the audit chain's lock free and
-    # takes it right before the row (`taskstate.lock_tasks_sent`), so no task row is locked after the audit lock
+    # the observation locked both task rows - each session's decision in a transaction of its own after the push
+    # (`pending.decide`): its task lock finds the audit chain's lock free and takes it right before the row
+    # (`taskstate.lock_tasks_sent`), so no task row is locked after the audit lock. The refusal changes no order any
+    # more: its session is looked at without a lock
     tasks = sorted([_task(keys, one), _task(keys, other)])
-    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], False)]
-    assert watch.locked[2:] == [(_task(keys, other), False)]
+    assert sorted(watch.locked) == [(tasks[0], False), (tasks[1], False)]
     assert watch.late() == []
 
 
