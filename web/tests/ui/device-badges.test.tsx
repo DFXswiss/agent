@@ -40,7 +40,11 @@ describe('the warning of what fills the disk', () => {
     expect(screen.getByTestId('storage')).toHaveTextContent(/^Disk too full for another VM1 GiB free, 2 GiB needed$/);
     unmount();
     show(
-      <StorageWarning notice={{ held_vms: { count: 2, bytes: null, reasons: [] }, low_disk: null }} detail testId="storage" />,
+      <StorageWarning
+        notice={{ held_vms: { count: 2, bytes: null, reasons: [] }, low_disk: null }}
+        detail
+        testId="storage"
+      />,
     );
     expect(screen.getByTestId('storage')).toHaveTextContent(/^Stopped VMs held for long2$/);
   });

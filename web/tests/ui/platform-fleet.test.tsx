@@ -4490,7 +4490,10 @@ describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', 
   it('says it in short with the name in the list and names each cause on the page of the device', async () => {
     const answer = (w: Awaited<ReturnType<typeof adminWorld>>) =>
       fleetBody(w, {
-        devices: [deviceJson({ storage_notice: NOTICE }), deviceJson({ device_id: OTHER_DEVICE, storage_notice: null })],
+        devices: [
+          deviceJson({ storage_notice: NOTICE }),
+          deviceJson({ device_id: OTHER_DEVICE, storage_notice: null }),
+        ],
         vms: [],
       });
     const w = await adminWorld();

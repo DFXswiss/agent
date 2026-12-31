@@ -9,8 +9,9 @@ device holds for stopped outdated VMs, and whether it still takes a VM start.
   `goldens=<n>,golden_bytes=<n>`, the goldens only these VMs keep. With `held_too_long` the value counts the causes
   older than the figure alone. `bytes` are the allocated blocks of the VMs' instance directories; a clone shares blocks
   with its golden, so a deletion gives back at most that much.
-- `disk_room`: ok `room` while the measured room takes one more VM start, warn `low` when it does not: then neither a new
-  VM nor the VM that replaces one of an older golden is made (`vm.golden_switch_failed`, `vm.golden_replace_failed`).
+- `disk_room`: ok `room` while the measured room takes one more VM start, warn `low` when it does not: then neither a
+  new VM nor the one that replaces a VM of an older golden is made (`vm.golden_switch_failed`,
+  `vm.golden_replace_failed`).
   The rule is the one of the device's last check before a start (`vm.diskfit.Figures.room_mib`, `START_GIB`), which the
   hub places by as well. Warn `unreadable` when the volume cannot be measured. Value
   `free_mib=<n>,room_mib=<n>,needed_mib=<n>`.

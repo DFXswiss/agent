@@ -1042,7 +1042,7 @@ AGENT_DETAILS_SQL = (
     " WHERE v.state <> 'deleted' ORDER BY k.n"
 )
 """The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
-VM by its primary key: one part of `agent_details`. Last, of a stopped VM alone, what holds it on its golden (ADR-093)."""
+VM by its primary key: one part of `agent_details`. Last, of a stopped VM alone, what holds it on its golden."""
 HOLDS = "holds"
 """The key under which `agent_vms` gives `assemble` the holds of a stopped VM; it leaves the VM before the answer."""
 

@@ -2,10 +2,10 @@
 `GET /v1/platform/fleet`, 03-api.md section 4.11; contracts/changes/STORAGE-NOTICE.md).
 
 A stopped outdated workgroup VM keeps its disk and the golden it was cloned from until its last hold ends (ADR-093
-section 1). The device reports each hold with `since` (`hub.vm.upgrade`) and each VM's written blocks in its samples; the
-hub alone decides from when a hold is worth a look (`HELD_SECONDS`, rule E-76) and tells the device the same figure
-(`agent_hub.vmswitch.decisions`), so `agent-runner doctor` judges by it. A notice releases nothing: unsaved work is never
-deleted for room (rule E-66).
+section 1). The device reports each hold with `since` (`hub.vm.upgrade`) and each VM's written blocks in its samples.
+The hub alone decides from when a hold is worth a look (`HELD_SECONDS`, rule E-76) and tells the device the same figure
+(`agent_hub.vmswitch.decisions`), so `agent-runner doctor` judges by it. A notice releases nothing: unsaved work is
+never deleted for room (rule E-66).
 
 Both figures are computed while the background pass builds the overview; no request computes them (KONZEPT E-101).
 """

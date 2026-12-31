@@ -34,9 +34,8 @@ from agent_runner.crypto import central as central_crypto
 from agent_runner.crypto.encoding import canonical
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.platform import verify_platform_log
-from agent_runner.doctor import checks
+from agent_runner.doctor import checks, storage
 from agent_runner.doctor import cli as doctor_cli
-from agent_runner.doctor import storage
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.identity import Device, ensure_private_dir, load_identity, write_device, write_keys
@@ -98,7 +97,7 @@ class Case:
     wall: float = WALL
     login_timeout: float = checks.LOGIN_VERSION_TIMEOUT_S
     err: str = ""
-    disk: diskfit.Figures | None = diskfit.Figures(102_400, 0, None, 0, 250_880)
+    disk: diskfit.Figures | None = field(default_factory=lambda: diskfit.Figures(102_400, 0, None, 0, 250_880))
     """The measured volumes: 100 GiB free of 245 GiB."""
 
     def cli(self, *argv: str, platform: str = "darwin") -> tuple[int, str, str]:
@@ -225,8 +224,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     found = check_map(out)
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk",
-        "stopped_vms", "disk_room", "landlock", "login_cli", "program_login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions",
-        "operator_github",
+        "stopped_vms", "disk_room", "landlock", "login_cli", "program_login_cli", "hardware_only", "hub", "clock",
+        "textfile", "operator_subscriptions", "operator_github",
         "test_mode",
         "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
