@@ -8,6 +8,7 @@ import { FullListPage } from '../../../calm/FullListPage';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
+import { useListSorts } from '../../../screens/task/work/sorts';
 import { useAppEnv } from '../../../shell/context';
 import { useReleasable, useWorkgroupNames } from '../../ReleaseChoice';
 
@@ -36,6 +37,8 @@ export function NotMovedAll() {
     (wg) => releasable.get(wg),
     (workgroup, org) => t('github.release.workgroup', { workgroup, org }),
   );
+  const items = wgs.map((wg): Waiting => ({ wg, name: name(wg) }));
+  const sorts = useListSorts(items, waitingKey, { given: { label: t('calm.list.sort.given') }, name: waitingText });
   return (
     <FullListPage<Waiting>
       listId="settings.github"
@@ -44,7 +47,8 @@ export function NotMovedAll() {
       {...(notMoved !== null && {
         intro: <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>,
       })}
-      items={wgs.map((wg) => ({ wg, name: name(wg) }))}
+      items={items}
+      sorts={sorts}
       getKey={waitingKey}
       Row={WaitingRow}
       rowAttributes={waitingAttributes}

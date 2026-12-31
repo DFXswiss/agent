@@ -2,8 +2,8 @@
 // page"; calm pages C4), on the sub-page of its page (`/github/:owner/:repo/pull/:number/all`), whose section shows the
 // first ten of each (`PullRecords.tsx`):
 //
-// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the one order of the hub), read
-//   from the hub in pages while scrolling, with a search over the kind and the head.
+// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the one order of
+//   the hub), read from the hub in pages while scrolling, with a search over the kind and the head.
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
 //   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
 // - `BlockersAll` (`?list=blockers&org=`): everything the stored decision of the head names as missing, in the hub's
