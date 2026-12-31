@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Event
@@ -73,6 +74,7 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(withdraw, "STATE", withdraw.State())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
+    monkeypatch.setattr(jobs, "_alarm", [math.inf])
 
 
 @pytest.fixture
@@ -185,7 +187,7 @@ def test_the_setting_off_ends_the_modes_the_hub_switched_on_and_no_other(
     assert _modes(ops, chosen) == [("coordinator", "on", "web")]
     assert _modes(ops, elsewhere) == [("coordinator", "on", "hub")]
     assert woken == [STEP]  # the guard answers for the task's pull request at once
-    assert noted.NOTED.take() == (set(), {UUID(led)})
+    assert noted.NOTED.take() == ([], [UUID(led)])
     [row] = audit_rows(ops.desk, "task.mode_off")
     assert (row[0], row[1], str(row[2])) == ("hub", None, led)
     detail = {"mode": "coordinator", "reason": "hub_leads_off", "chosen_by": ANY, "operation_id": None}
@@ -253,7 +255,7 @@ def test_a_held_task_is_tried_again_and_one_failure_stops_no_other(
         assert _withdraw(ops) == 1
     assert [_reason(ops, task)[0] for task in (held, broken, fine)] == ["on", "on", "off"]
     assert woken == [STEP, (withdraw.JOB, withdraw.RETRY_SECONDS)]
-    assert noted.NOTED.take() == (set(), {UUID(fine)})
+    assert noted.NOTED.take() == ([], [UUID(fine)])
     assert f"coordinator.withdraw task={broken} failed" in caplog.text
     assert _withdraw(ops) == 2
 
@@ -385,7 +387,7 @@ def test_the_switches_wake_the_jobs_that_follow_them(ops: Ops, woken: list[tuple
     _fresh(woken)
     _off(ops, task)
     assert woken == [STEP]
-    assert noted.NOTED.take() == (set(), {UUID(task)})
+    assert noted.NOTED.take() == ([], [UUID(task)])
     _off(ops, task)
     assert len(woken) == 1  # off already
     assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/test", json={}).status_code == 200
@@ -570,7 +572,7 @@ def test_the_end_of_the_mode_is_one_row_of_each_kept_pull_request(ops: Ops, reas
     _session(ops, session, "idle")
     _sweep(ops, _now(ops))
     _hub_ends(ops, task, reason)
-    row = {"mode": store.MODE, "step": machine.OBSERVE}
+    row: dict[str, Any] = {"mode": store.MODE, "step": machine.OBSERVE}
     assert _ends(ops) == [("hub", {**row, "head": NEXT_HEAD}), ("hub", {**row, "head": HEAD, "number": NUMBER})]
     last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")
     assert last == [("task.mode_off", reason)]
@@ -725,6 +727,7 @@ def test_a_busy_audit_lock_costs_the_word_one_more_try(ops: Ops) -> None:
         _pass(ops)
         assert _notices(ops) == []
         assert set(jobs._waiting) == {UUID(task)}
+    jobs._waiting[UUID(task)] = 0.0  # its time has come
     _pass(ops)
     _told(ops, session)
     assert jobs._waiting == {}

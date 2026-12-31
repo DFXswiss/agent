@@ -19,6 +19,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub import person_waits
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -252,10 +253,10 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
     request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
     push and then only the pull request it wrote; nor does a review whose pull request the hub cannot tell
-    (ADR-3486)."""
+    (ADR-3486), once the `DELIVERY_BOUND` in which it may be of any head is over (point 10, `test_own_way.py`)."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
+    helper = _helper(ops, session, now - DELIVERY_BOUND - timedelta(minutes=1), profile=profile)
     ops.desk.execute(
         "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
         *(session, helper),
@@ -274,8 +275,9 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert _driver(ops, task)["order"]["id"] == job["id"]  # its work goes on
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
-        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat (ADR-3364)
-        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(may_work=True)
+        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat
+        # (ADR-3364), and it may build a head, which only keeps the hour of the author's own turn (ADR-3486 point 2)
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(building=True, may_work=True)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:

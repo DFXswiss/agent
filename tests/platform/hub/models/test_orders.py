@@ -180,9 +180,9 @@ def test_the_device_state_carries_the_order_of_every_session(keys: Keys) -> None
         assert set(access.orders(connection, [UUID(shared), new_id()])) == {shared}
 
 
-def test_simultaneous_starts_on_two_devices_both_get_the_highest_figure_through_the_device_state(keys: Keys) -> None:
-    """The owner's rule of 2026-12-16: the second start waits for the first one's placement and counts it, and the
-    count decides nothing against the higher figure - both runners are ordered the subscription with 80 % free."""
+def test_simultaneous_starts_on_two_devices_spread_through_the_device_state(keys: Keys) -> None:
+    """ADR-818 amendment of 2026-12-31: the second start waits for the first one's placement and counts it - 75 %
+    for one session beat 80 % for two, so the two runners are ordered different subscriptions."""
     writer = keys.bill.scene.writer.id
     first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
     devices = [keys.device, keys.issuer]
@@ -209,9 +209,8 @@ def test_simultaneous_starts_on_two_devices_both_get_the_highest_figure_through_
     go.set()
     for thread in threads:
         thread.join(30)
-    # each runner is ordered the higher figure: the second start counted the first, which outweighs nothing
     orders = [_listed(keys, device)[session] for device, session in zip(devices, sessions, strict=True)]
-    assert [None if order is None else order["subscription_id"] for order in orders] == [first, first]
+    assert [None if order is None else order["subscription_id"] for order in orders] == [first, second]
     assert [_current(keys, session)[6] for session in sessions] == [True, True]
     assert _candidates(keys, sessions[1])[first]["placements"] == 1
     assert _candidates(keys, sessions[1])[second]["rank"] == 75.0
@@ -233,7 +232,7 @@ def test_an_order_counts_only_for_a_runner_that_obeys(keys: Keys, caplog: pytest
     assert (_current(keys, other)[6], _log(keys, other)[0][7]) == (True, True)
     with caplog.at_level("INFO", logger="agent_hub.scheduler"):
         third, order = _placed(keys, keys.issuer)
-    assert order == Order("subscription", SHARED, first)  # the higher figure, whatever the placements
+    assert order == Order("subscription", SHARED, second)  # 75 for one session beat 80 for two
     assert _candidates(keys, third)[first]["placements"] == 1  # the applied order counts, the other one does not
     assert f"session={third}" in caplog.text
     assert "applied=yes" in caplog.text
@@ -286,8 +285,8 @@ def test_a_runner_that_announces_the_feature_gets_orders_that_count(
         {"trigger": "runner", "reason": None},
         True,
     )
-    # the session without an order is decided for the first time: the higher figure, 80 against 75
-    assert _current(keys, undecided)[:4] == (1, "subscription", SHARED, first)
+    # the session without an order is decided for the first time, after the adopted one counts: 75 against 80 for two
+    assert _current(keys, undecided)[:4] == (1, "subscription", SHARED, second)
     assert _candidates(keys, undecided)[second]["rank"] == 75.0
     assert _current(keys, undecided)[6] is True
     assert _current(keys, nothing)[0] == 1
@@ -372,7 +371,7 @@ def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the
         {"trigger": "runner", "reason": None},
         True,
     )
-    # it counts as a start in flight since it started, not since the runner announced the feature
+    # its placement is as old as its start, not as the runner's announcement of the feature
     assert _placed_at(keys, old) == started
     # a token file is no access any more: the session cannot stay there and gets the highest figure, `first` (80)
     assert _current(keys, on_file)[1:4] == ("subscription", SHARED, first)
@@ -402,8 +401,8 @@ def test_a_session_its_runner_moved_from_a_record_to_a_token_file_is_not_adopted
     later request went by without a record. A token file is no access any more, so the session gets a new choice."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    record = _measured(keys, writer, 20)  # 80 free
-    freest = _measured(keys, writer, 10)  # 90 free: what a new choice takes
+    record = _measured(keys, writer, 60)  # 40 free
+    freest = _measured(keys, writer, 10)  # 90 free: what a new choice takes, also the second one (45)
     later = _now(keys) + timedelta(minutes=10)  # after the five-minute slot of the record's use
 
     def session(tokens: int, received: datetime, guess: str | None = None) -> str:
@@ -483,16 +482,14 @@ def test_the_wait_of_an_adopted_session_reaches_the_browsers(keys: Keys) -> None
 
 
 def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -> None:
-    """ADR-818 section 4: the count of the sessions placed on a subscription since its reading (a tie breaker since the
-    amendment of 2026-12-16). A session that
-    gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
-    its place in the count stays its first placement."""
+    """A session that gets a new order for the subscription it is on (a wait that ended, a change of the wait) was
+    placed there before: `placed_at` keeps the time of its first placement. No count reads that time
+    (`agent_hub.models.assigned`)."""
     writer = keys.bill.scene.writer.id
     first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, first)
     placed = _placed_at(keys, session)
-    # a newer reading of the subscription holds that session's use already
     _wait(keys, 60)
     for record in (first, second):
         keys.execute("UPDATE hub.subscription_quota SET fetched_at = %s WHERE credential_id = %s", _now(keys), record)
@@ -500,9 +497,12 @@ def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -
     _wait(keys, 60)
     assert _decide(keys, session, _now(keys), applied=True) == order
     assert (_current(keys, session)[0], _placed_at(keys, session)) == (2, placed)
-    # so the next start does not count it again: `first` keeps its 80 against 75
+    # once it has ended the next start does not count it
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     other = _session(keys)
     assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)
+    assert _candidates(keys, other)[first]["placements"] == 0
+    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
     # a session that moves to another subscription is placed there now
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)

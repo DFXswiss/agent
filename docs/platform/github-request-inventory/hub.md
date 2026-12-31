@@ -148,6 +148,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   No new exit.
 - Amended on 2026-12-31: #4629 wakes `cicontrol.statuses` and `cicontrol.plan` by the event, so a check that ended before its start was written costs two writes instead of one, and lets a facts build read the lists of a name in two more cases (note 8).
 - Amended on 2026-12-31: a facts build of a head with a skipped run no list names asks for the tip of the base and its workflow listing, and where the workflow is gone for the comparison and the trusted configuration at that commit (H-126, ADR-695); no new caller and no new exit.
+  Before it leaves the run out it asks for the jobs of the run, once per run and attempt while the answer proves them.
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
   In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
@@ -181,7 +182,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **Rules over stored rows, release and stages:** `release/{approvals,gate,stale,trust,text,targets,routes}.py` and `glance/{stages,read,routes}.py`.
 - **Stored identity and budget data:** `github/{routes,identities,device_state}.py`, `dfx_app/{binding,identity,boundary,socket_key,shared}.py`, `github_budgets/*`, `credentials/*`, `central*`, `autofix/*`.
 - **Operations:** `operations/*` are carried out by devices, not by the hub.
-- **Command line tool:** `agent_platform/{pulls,identities,automerge,repos,waiting,prmerge,pullstate,displays}.py` call only the hub's API.
+- **Command line tool:** `agent_platform/{pulls,identities,automerge,repos,waiting,prmerge,prrules,pullstate,displays}.py` call only the hub's API.
 
 ## 2. Inventory table
 
@@ -313,7 +314,7 @@ One row per distinct call site: one endpoint in one function.
 | H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
 | H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
 | H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses`, by event or 5 s: a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` | Not replaceable |
-| H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}` | Facts build of a head with a skipped run (note 27) | Files once per commit, ref ≤ 4 per such build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
+| H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 
 Notes:
 
@@ -664,7 +665,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
-| H-126 | 2 per commit of a base with such a head, 1 per such head and commit, ≤ 4 ref reads per build of one (note 27) |
+| H-126 | 2 per commit of a base, 1 per such head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 
 Notes to the formulas:
 
@@ -694,6 +695,8 @@ Notes to the formulas:
     A listing or configuration GitHub does not find costs one more read of it and one of the commit.
     A comparison that does not read or does not fit GitHub's figures of the pull request is not kept, so each further build of the head asks for it once more (`UNFIT`): at most four soon after an event, then one per rebuild.
     A pull request with 300 files or more asks for none.
+    Where all of that lets the run go, the build reads the jobs of each workflow run of the suite (`GET …/actions/runs/{run_id}/attempts/{n}/jobs?per_page=100`), usually one.
+    The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not is asked again by each further build of the head, like the comparison.
 
 ### Figures in the repository
 
@@ -905,7 +908,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-123 | `write` | Its own `pull_request` delivery confirms it | The write; its comparison runs only when the two heads the deliveries gave differ | - |
 | H-124 | `b` | `push` (the ref and `after`) | At the last read of a build, since a lost delivery would leave an old definition | S8 |
 | H-125 | `write` | Its own `check_run` delivery confirms it, and names the check run of a creation without an answer | The write | - |
-| H-126 | `c-key` | No delivery carries a listing, a comparison or a file | Once per commit (the comparison per head and commit), kept; the tips at the end of a build that left a run out | S6 |
+| H-126 | `c-key` | No delivery carries a listing, a comparison or a file, and the mirror keeps no address of a check run | Once per commit, the comparison also per head, the jobs per run, kept; the tips again at the end of such a build | S6 |
 
 Notes to the verdicts:
 

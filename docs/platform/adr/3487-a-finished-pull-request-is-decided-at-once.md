@@ -83,11 +83,12 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    The flow notes a pull request in the same way once it recorded that the start of its light checks is lost (`ci_lost`, #4824), because no build follows that record.
    Each pass decides every noted task once, whatever number of its pull requests changed: the first note waits 0.3 seconds for others of the same event.
    A task the job decided less than 0.6 seconds ago waits for the rest of that time, because a push to the base changes the facts of its pull requests one after another.
-   A task whose row another transaction holds is tried again after 0.2 seconds.
-   Each of these waits together with the first one stays below one second, so no event waits longer for its step because of them.
+   A task whose row another transaction holds is tried again after 0.2 seconds, and not before, whatever else wakes the job.
+   Each of these waits together with the first one stays below one second.
+   That bound holds for these waits alone: a pass decides its tasks one after another, so with many tasks noted at once the later ones wait for the decisions before them too.
    So ten pull requests of a task whose facts change within 0.3 seconds are one decision, ten that change 0.08 seconds after each other are two, and ten that change a second after each other are ten.
    When the job cannot read the tasks, it puts every note back and tries again after 0.2 seconds, then after twice as long each time, at most a minute; a new note does not wait for that.
-   A note lost with a restart costs the time until the next sweep.
+   A note lost with a restart costs the time until the sweep reaches its task: a pass decides at most 500 tasks, the first pass of a new process the first 500, and each further pass goes on after them.
 6. **A dropped Ready names its reason in the log**: `ready not recorded … reason=…` and `automerge.hub_decide ready dropped … reason=…`.
    The log is the place, because the decision is rolled back together with its audit rows.
    A hub process writes `ready not recorded` again for a pull request only when its head or the reason changed.

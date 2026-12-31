@@ -86,6 +86,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   the target's workgroup, once per request and person (`agent_hub.deploy.attention`), `ref` =
   `deploy:<target>:<request ID>`, no task; written in the transaction that inserts the person's attention record and
   sent after its commit (also as a push notification).
+- `measuring.standstill` (`standstill_rule`, ADR-2852): to the assignee, else the owner, of the task the measuring
+  runs of an organization belong to when one of its runs stands still, only while that person reads the task's
+  workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes
+  the row in the transaction that keeps the standstill, and sends it after its commit.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -254,6 +258,20 @@ def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:
         (wg_id, user_id),
     ).fetchone()
     return found is not None
+
+
+MEASURING_STANDSTILL = "measuring.standstill"
+
+
+def standstill_rule(connection: Connection, task_id: UUID, run_id: UUID, now: datetime) -> list[Notification]:
+    """`measuring.standstill` to one person (module docstring); the caller asks for it once per standstill."""
+    found = connection.execute(
+        "SELECT org_id, wg_id, COALESCE(assignee_id, owner_id) FROM hub.task WHERE id = %s", (task_id,)
+    ).fetchone()
+    if found is None or not _wg_reader(connection, found[1], found[2]):
+        return []
+    org, wg, person = found
+    return _write(connection, person, MEASURING_STANDSTILL, now, org_id=org, wg_id=wg, task_id=task_id, ref=str(run_id))
 
 
 def whiteboard_recipients(connection: Connection, event: BoardEvent) -> list[UUID]:

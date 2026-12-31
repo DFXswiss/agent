@@ -1,0 +1,6 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 42,
+  "head_sha": "2222222222222222222222222222222222222222",
+  "released_by": "example-user"
+}

@@ -548,7 +548,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.
 3. **The reads.**
    The primary record is found first and the further ones by one statement of their own (`shared.ORG_FURTHER`, for the organizations of ADR-1907 `shared.ADMIN_FURTHER` under the same volume bound).
-   Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
+   Limits, readings, needs, probation and `429` marks and the counted sessions (`agent_hub.models.assigned`) are one statement each for all records, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
@@ -1028,7 +1028,7 @@ A person with several subscriptions could not say that a second one serves the o
    `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
    The field exists for the order of deployment: a hub from before refuses it, so it never ends the mark of a record it could not serve afterwards.
 4. The marked record goes on serving the own sessions without any choice.
-   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the one with more free quota, else the one that is free again first.
+   The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the free one the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names, else the one that is free again first.
    Among each other the others are chosen like the subscriptions of an organization, by the same reads and the same rules.
    A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
    One its owner logged out of needs a login at once, like the marked one, though no device reports it.

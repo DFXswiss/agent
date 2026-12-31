@@ -27,7 +27,7 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.records import kinds
 from agent_hub.sessions.effects import Effects
 
-from . import SWEEP_JOB, store
+from . import SWEEP_JOB, store, wakes
 
 LOG = logging.getLogger("agent_hub.openpulls")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -35,7 +35,7 @@ SWEEP_LIMIT = 500
 _after: list[tuple[UUID, int]] = [store.FIRST]
 """The last pull request of the pass before: the next pass goes on after it. A position of this process only, never a
 fact: a new process starts at the first pull request."""
-_ORDERS = (store.NOTICE, store.START, store.GAVE_UP)
+_ORDERS = (store.NOTICE, store.START, store.GAVE_UP, wakes.LIMIT, wakes.UNHEARD)
 
 
 def _decide(context: Any, repo_id: UUID, number: int, now: datetime) -> store.Step | None:

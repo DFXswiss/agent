@@ -33,6 +33,9 @@ The mapping:
   fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.
 - `light_timed_out`: a failed light state that only the time limit of its jobs, or a proven failure of a runner or of
   GitHub, ended (`time_limited`).
+- `light_rerunnable`: the fact `triage` (`coordinator.checks.triage`, ADR-1467) names runs to re-run (`rerun`), so every
+  red check is a run no person cancelled, no gate held and whose annotations read. Facts without a triage prove nothing
+  of that and allow no re-run. `light_rerun_waits`: the triage waits for the end of a red run (`going`).
 - `proven_at`: until when the facts prove what GitHub did not show, such as a run that never came
   (`hub.core_pull_facts.proven_at`): as far as the delivery ledger had compared GitHub's lists where the mirror answered
   the workflow runs, else when the build was taken, before it asked GitHub (`hubfacts._proven_at`); a renewal moves it
@@ -334,12 +337,15 @@ def assessment_of(
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
     ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
     refused = _refused(kept or {})
+    triage = (kept or {}).get("triage")
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
+        light_rerunnable=isinstance(triage, Mapping) and bool(triage.get("rerun")),
+        light_rerun_waits=isinstance(triage, Mapping) and triage.get("going") is True,
         heavy_rows_open=checks.rows_state(kept or {}) in ("failure", checks.OPEN) or bool(refused),
         heavy_rows_unjudged=_unjudged(kept or {}),
         ignores_refused=tuple(sorted({reason for _row, reason in refused})),
