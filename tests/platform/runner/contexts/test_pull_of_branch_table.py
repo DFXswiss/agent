@@ -1363,8 +1363,13 @@ PURPOSES = (
     "head_ids_present",
     "head_ids_absent",
     "other_branch",
+    "cached_read_of_an_old_pull",
+    "outcome_of_an_adoption",
+    "outcome_ahead",
 )
-"""What the histories must reach (`_purposes`), each at least five times."""
+"""What the histories must reach (`_purposes`), each at least five times; the last three since the reviews of #4598 at
+da68f602 (a read of the old pull request from the cache after the new one of its number began, an outcome recorded of
+an adoption, an outcome recorded by GitHub's clock ahead of the runner's)."""
 STATED = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -1435,10 +1440,17 @@ def _died(history: History, pull: Opened) -> int:
     return LATE if pull.life == 1 or history.gone is None else history.gone
 
 
+def _outcome(rng: random.Random, pull: Opened, last: int) -> tuple[str, int]:
+    """The outcome recorded of a creation of `pull` closed at `last`: `merged` or `closed`, at `last` or, in half of
+    them, by GitHub's clock up to `SKEW` s ahead of the runner's (the reviews of #4598 at da68f602)."""
+    return "merged" if pull.merged else "closed", last + (rng.randint(1, SKEW) if rng.random() < 0.5 else 0)
+
+
 def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[int]) -> None:
     """The rows of `pull` (`History.rows`): its creation as `pull.stored` says (a recovery also keeps the failed
-    creation at the opening) and most often the outcome `merged` or `closed` of its last closing; in one of four an
-    adoption (a creation that found it open) with and without the IDs; most of its closings and reopenings
+    creation at the opening) and most often the outcome `merged` or `closed` of its last closing (`_outcome`); in about
+    one of three an adoption (a creation that found it open) with and without the IDs, in half of them with that
+    outcome recorded too; most of its closings and reopenings
     (`github.update_issue`, no branch); up to one read of it as an issue and two as a pull request (with and without
     the state and the ID of its head's repository); and a merge preparation while it is open in four of ten, by
     either task."""
@@ -1455,8 +1467,8 @@ def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[in
     if creation is not None:
         history.rows.append(creation)
         if last < died and rng.random() < 0.7:
-            creation.recorded = ("merged" if pull.merged else "closed", last)
-    if rng.random() < 0.25:
+            creation.recorded = _outcome(rng, pull, last)
+    if rng.random() < 0.35:
         start, end = rng.choice(pull.spans)
         found: dict[str, Any] = {"number": pull.number, "existing": True}
         if rng.random() < 0.5:
@@ -1464,7 +1476,10 @@ def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[in
         if rng.random() < 0.5:
             found["head_repo_id"] = HEAD_IDS[pull.life]
         at = _free(taken, rng.randint(start, end - 1))
-        history.rows.append(Kept(at, rng.choice((pull.task, OWN, OTHER)), CREATE, "succeeded", pull, create, found))
+        adoption = Kept(at, rng.choice((pull.task, OWN, OTHER)), CREATE, "succeeded", pull, create, found)
+        history.rows.append(adoption)
+        if last < died and rng.random() < 0.5:
+            adoption.recorded = _outcome(rng, pull, last)  # the reviews at da68f602: an outcome of an adoption
     changes = [(end, "closed") for _start, end in pull.spans[: len(pull.spans) - pull.merged] if end < died]
     changes += [(start, "open") for start, _end in pull.spans[1:]]
     for at, state in changes:
@@ -1476,7 +1491,9 @@ def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[in
 
 def _read_rows(rng: random.Random, history: History, pull: Opened, taken: set[int]) -> None:
     """The reads of `pull` (`_kept_rows`): up to one as an issue and two as a pull request, with and without the state
-    and the ID of its head's repository, by either task, and a merge preparation while it is open in four of ten."""
+    and the ID of its head's repository, by either task, a merge preparation while it is open in four of ten, and for
+    a pull request of a repository later made anew, in six of ten, one or two reads from the response cache after the
+    new pull request of its number began."""
     named = {"repo": history.repo, "number": pull.number}
     opened, died = pull.spans[0][0], _died(history, pull)
     result: dict[str, Any]
@@ -1499,6 +1516,16 @@ def _read_rows(rng: random.Random, history: History, pull: Opened, taken: set[in
         if rng.random() < 0.5:
             result["head_repo_id"] = HEAD_IDS[pull.life]
         history.rows.append(Kept(at, pull.task, MERGE, "succeeded", pull, named, result))
+    newer = [other.spans[0][0] for other in history.pulls if other.life == 1 and other.number == pull.number]
+    if pull.life == 0 and newer and rng.random() < 0.6:
+        # the reviews of #4598 at da68f602: a read of the old pull request from the response cache, after the new one
+        # of its number began - it still says open and names the old head
+        for _read in range(rng.randint(1, 2)):
+            at = _free(taken, rng.randint(newer[0], min(newer[0] + 300, LATE - 1)))
+            result = {"head": {"ref": pull.branch}, "state": "open"}
+            if rng.random() < 0.7:
+                result["head_repo_id"] = HEAD_IDS[0]
+            history.rows.append(Kept(at, rng.choice((OWN, OTHER)), READ, "succeeded", pull, named, result))
 
 
 def _open_spans(rng: random.Random, start: int, died: int) -> tuple[list[tuple[int, int]], bool]:
@@ -1660,6 +1687,20 @@ def _named(meant: Meant) -> str:
     )
 
 
+def _of_the_reviews(history: History, rows: list[Kept]) -> set[str]:
+    """The purposes of the reviews of #4598 at da68f602 the succeeded rows `rows` of `history` reach (`_purposes`)."""
+    found: set[str] = set()
+    if any(row.recorded is not None and (row.result or {}).get("existing") for row in rows):
+        found.add("outcome_of_an_adoption")
+    if any(row.recorded is not None and row.recorded[1] > row.pull.spans[-1][1] for row in rows):
+        found.add("outcome_ahead")
+    begun = {pull.number: pull.spans[0][0] for pull in history.pulls if pull.life == 1}
+    old = [row for row in rows if row.kind == READ and row.pull.life == 0 and row.pull.number in begun]
+    if any(row.at >= begun[row.pull.number] for row in old):
+        found.add("cached_read_of_an_old_pull")
+    return found
+
+
 def _purposes(history: History, push: tuple[int, int | None]) -> set[str]:
     """What of the purpose of these histories (`PURPOSES`) the push reaches, besides `another_task`."""
     at, head_id = push
@@ -1681,6 +1722,7 @@ def _purposes(history: History, push: tuple[int, int | None]) -> set[str]:
     if any(row.kind == CREATE and (row.result or {}).get("existing") for row in rows):
         found.add("adopted")
     found |= {f"outcome_{row.recorded[0]}" for row in rows if row.recorded is not None}
+    found |= _of_the_reviews(history, rows)
     ids = any("head_repo_id" in (row.result or {}) for row in rows if row.kind in NAMING)
     found |= {"head_ids_absent"} if head_id is None else ({"head_ids_present"} if ids else set())
     if history.gone is not None:
@@ -1712,59 +1754,13 @@ async def _compared(conn: AsyncConnection[Any], histories: list[History], start:
                 failures.append("a wrong link develop did not give: " + seen)
             if own is None and head is not None and head != true and old_own is not None:
                 failures.append("another task's wrong pull request where develop's own rows gave one: " + seen)
+            if (own, head) != (old_own, old):
+                failures.append("otherwise than develop: " + seen)
     if asked <= 800 or any(reached[purpose] < 5 for purpose in PURPOSES):
         failures.append(f"too few pushes or purposes reached: {asked} pushes, {dict(reached)}")
-    return failures, f"{asked} pushes, {linked} linked, {equal} as develop, reached {dict(reached)}"
-
-
-Written = tuple[int, str, dict[str, Any], dict[str, Any]]
-"""A row of `DIFFERING`: its second, type (`merged`: that outcome of the creation at the second `params["of"]`),
-params beyond the repository and result."""
-
-
-def _seen(at: int, branch: str, head: int) -> Written:
-    """A read of #1 of `branch` whose head lies in the repository of ID `head`, open."""
-    return (at, READ, {"number": 1}, {"head": {"ref": branch}, "state": "open", "head_repo_id": head})
-
-
-DIFFERING: dict[str, tuple[list[Written], str, int, int]] = {
-    "merged_half": (
-        [
-            (1, CREATE, {"head": "a", "base": "develop"}, {"number": 1, "id": 1001, "head_repo_id": 5}),
-            _seen(2, "b", 7),
-            (3, CREATE, {"head": "b", "base": "develop"}, {"number": 1, "id": 2001, "existing": True}),
-            _seen(4, "b", 7),
-            (5, "merged", {"of": 3}, {}),
-        ],
-        "b",
-        6,
-        7,
-    ),
-    "third": ([_seen(1, "a", 5), _seen(2, "b", 7), _seen(3, "a", 5), _seen(4, "c", 9)], "a", 5, 5),
-    "third_begun": ([_seen(1, "a", 5), _seen(2, "b", 7), _seen(4, "a", 5), _seen(5, "c", 9)], "c", 3, 9),
-}
-"""The only histories where the rule may answer otherwise than develop (findings (a) and (b) of Review 2 of #4532,
-`test_involvement.test_every_row_of_a_pull_request_counts_for_all_of_it`): its rows, the branch, second and ID of the
-head's repository of the push of `OWN`. `merged_half`: the merge of an adoption stored without the ID of its head's
-repository between two reads that name one; develop links the push after the merge to the reads' group of the merged
-pull request, the rule to none. `third`: #1 of `a` read between two reads of #1 of `b` (they interleave), then #1 of
-`c`; develop links the push to `a` to the first one, which the third ended, the rule to none. `third_begun`: a push to
-`c` between the reads of `a`; develop links it to the third one, which began only after the last read of `a`, the rule
-to none."""
-
-
-def _written(name: str, rows: list[Written]) -> History:
-    """The history of `DIFFERING` `name`: its rows, all of `OWN`, held by one pull request the comparison does not
-    read."""
-    history = History(f"owner/differing-{name}", None, [Opened(1, 0, OWN, "b", [(0, LATE)])])
-    by_second: dict[int, Kept] = {}
-    for at, kind, params, result in rows:
-        if kind == "merged":
-            by_second[params["of"]].recorded = ("merged", at)
-            continue
-        by_second[at] = Kept(at, OWN, kind, "succeeded", history.pulls[0], {"repo": history.repo, **params}, result)
-        history.rows.append(by_second[at])
-    return history
+    kinds = dict(Counter(failure.split(":", 1)[0] for failure in failures))
+    stats = f"{asked} pushes, {linked} linked, {equal} as develop, failures {kinds}, reached {dict(reached)}"
+    return failures, stats
 
 
 async def _kept(ck: Any, histories: list[History], start: datetime) -> None:
@@ -1797,37 +1793,25 @@ def test_the_rule_never_does_worse_than_develop_over_generated_histories(rig: Ri
     as a pull request, merge preparations, another branch under the numbers, a repository made anew, two tasks, the
     resolution delayed past the task's own wait (the others' rows where the task's own name none), and pushes with and
     without the ID of their repository, exactly `SKEW` s and one second around an opening or a recovery; and the two
-    examples of Review 2 of #4598 at de3a2718 (`_examples`). Where develop gives the true pull request, the rule gives
-    the same; it gives no wrong one develop did not give; and where the task's own rows give none, it takes no other
-    task's wrong pull request where develop's own rows gave one. The only histories where it answers otherwise are
-    named (`DIFFERING`): there develop links the push and the rule does not."""
+    examples of Review 2 of #4598 at de3a2718 (`_examples`). Since the reviews at da68f602 also reads of the old pull
+    request from the response cache after the new one of its number began, outcomes recorded of adoptions, and
+    outcomes recorded by GitHub's clock up to `SKEW` s ahead of the runner's (`_outcome`). Where develop gives the true
+    pull request, the rule gives the same; it gives no wrong one develop did not give; where the task's own rows give
+    none, it takes no other task's wrong pull request where develop's own rows gave one; and it answers nowhere
+    otherwise than develop (the extensions that did were taken out at da68f602)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         start = ck.contexts.now() - timedelta(days=1)
         examples = _examples()
         histories = [_history(random.Random(9000 + seed), seed) for seed in range(HISTORIES)]
-        differing = {
-            name: (_written(name, rows), branch, at, head) for name, (rows, branch, at, head) in DIFFERING.items()
-        }
-        kept = [*histories, *(history for history, _right in examples), *(item[0] for item in differing.values())]
-        await _kept(ck, kept, start)
+        await _kept(ck, [*histories, *(history for history, _right in examples)], start)
         async with ck.contexts.sessions.transaction() as conn:
             failures, stats = await _compared(conn, histories, start)
             for history, right in examples:
                 own, _head, _old_own, _old = await _pushed(conn, history, start, (100, None))
                 if own != frozenset({history.pulls[right]}):
                     failures.append(f"{history.repo}: the rule names {_named(own)}")
-            for name, (history, branch, at, head) in differing.items():
-                asked: dict[str, Any] = {
-                    "at": start + timedelta(seconds=at),
-                    "head_repo": history.repo,
-                    "head_repo_id": head,
-                }
-                rule = await store.proof_of_branch(conn, OWN, history.repo, branch, others=False, **asked)
-                old = await develop_proof(conn, OWN, history.repo, branch, others=False, **asked)
-                if rule is not None or old is None:
-                    failures.append(f"{name}: the rule {rule}, develop {old}")
         print(stats)
         assert failures == [], failures[:5]
 

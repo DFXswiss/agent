@@ -19,6 +19,7 @@ from agent_runner.sync.http import HubRefusal
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import ORG, TASK, WG, session_id
+from .develop_pull import develop_proof
 from .kit import CKit, ckit, transport_error
 
 REPO = "Owner/Repo"
@@ -1202,12 +1203,16 @@ repository it names; type `merged` (or `closed`) records that outcome of the cre
 
 
 def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
-    """Follow-up of #4532, each red at develop 7e0b2964. (a) The recorded merge of an adoption stored without the ID of
-    its head's repository, between reads that name one, reached only the adoption's group, so the reads' group of the
-    same pull request took the push after the merge: no link now. (b) A third pull request of a number ended only the
-    one next to it: #1 of `a` in 5, read between two reads of #1 of `b` in 7 (they interleave), then #1 of `c` in 9;
-    the push to `a` in 5 after it took the first one, which the third ended - none now; and a push to `c` in 9 between
-    the reads of `a` went to the third one, though it began only after the last read of `a` - none now."""
+    """Develop's answer, pinned: each case gives what develop's own rule (`develop_pull.develop_proof`) gives. The two
+    extensions that closed the gaps (a) and (b) of the follow-up of #4532 did worse than develop in other histories
+    (the reviews of #4598 at da68f602) and are taken out, so these gaps stay open. (a) merged_half: the recorded merge
+    of an adoption stored without the ID of its head's repository, between reads that name one, reaches only the
+    adoption's group, and the reads' group of the same pull request takes the push after the merge - #1, an old gap
+    that stays open. (b) third: #1 of `a` in 5, read between two reads of #1 of `b` in 7 (they interleave), then #1 of
+    `c` in 9; the push to `a` in 5 after it takes the first one, which the third ended - #1, an old gap that stays open;
+    third_begun: a push to `c` in 9 between the reads of `a` goes to the third one, though it began only after the last
+    read of `a` - #1, an old gap that stays open. closed_half: a recorded closing stays with the creation's group, and
+    the reads' group takes the push - #1, as on develop."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1238,9 +1243,7 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
                 )
             return op_id
 
-        async def answer(
-            repo: str, branch: str, head_id: int, steps: list[Step]
-        ) -> tuple[tuple[int, tuple[str, ...], tuple[bool, bool, float, float]] | None, list[str]]:
+        async def answer(repo: str, branch: str, head_id: int, steps: list[Step]) -> int | None:
             made: list[str] = []
             pushed = ""
             for step in steps:
@@ -1260,10 +1263,11 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
                 cur = await conn.execute("SELECT created_at FROM runner.operation WHERE id = %s", (pushed,))
                 row = await cur.fetchone()
                 assert row is not None
-                found = await store.proof_of_branch(
-                    conn, TASK, repo, branch, at=row[0], others=False, head_repo=repo, head_repo_id=head_id
-                )
-            return found, made
+                asked: dict[str, Any] = {"at": row[0], "others": False, "head_repo": repo, "head_repo_id": head_id}
+                found = await store.proof_of_branch(conn, TASK, repo, branch, **asked)
+                old = await develop_proof(conn, TASK, repo, branch, **asked)
+            assert (found and found[:2]) == old, (repo, found, old)
+            return None if found is None else found[0]
 
         def seen(number: int, branch: str, head: int) -> Step:
             return (read, {"number": number}, {"head": {"ref": branch}, "state": "open"}, head)
@@ -1281,10 +1285,8 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         ]
         third = [seen(1, "a", 5), seen(1, "b", 7), seen(1, "a", 5), seen(1, "c", 9), push("a", 5)]
         third_begun = [seen(1, "a", 5), seen(1, "b", 7), push("c", 9), seen(1, "a", 5), seen(1, "c", 9)]
-        # Review 1 of #4598 at 1ab81b29: a recorded closing stays with the creation's group, for the pull request may
-        # have been reopened unseen; the reads' group takes the push, as on develop. The same rows as `merged_half` but
-        # the outcome: without the creation of `a` the rows name no two pull requests, form one group, and the closing
-        # before the push shuts it, on develop too
+        # the same rows as `merged_half` but the outcome: without the creation of `a` the rows name no two pull
+        # requests, form one group, and the closing before the push shuts it, on develop too
         closed_half: list[Step] = [
             (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
             seen(1, "b", 7),
@@ -1293,12 +1295,126 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
             ("closed", {"of": 2}, {}, None),
             push("b", 7),
         ]
-        assert (await answer("owner/case-merged-half", "b", 7, merged_half))[0] is None
-        found, _made = await answer("owner/case-closed-half", "b", 7, closed_half)
+        assert await answer("owner/case-merged-half", "b", 7, merged_half) == 1  # the old gap (a) stays open
+        assert await answer("owner/case-closed-half", "b", 7, closed_half) == 1
+        assert await answer("owner/case-third", "a", 5, third) == 1  # the old gap (b) stays open
+        assert await answer("owner/case-third-begun", "c", 9, third_begun) == 1  # the old gap (b) stays open
+
+    run(rig, body)
+
+
+READ = "github.get_pull_request"
+ReviewStep = tuple[int, str, str, dict[str, Any], dict[str, Any]]
+"""A row of `test_the_histories_of_the_reviews_at_da68f602_answer_as_on_develop`: its second after the start, its task
+(`Y` the task that pushes, `X` another one), type, params and result (with `head_repo_id` where it names one)."""
+
+
+@pytest.mark.parametrize("case", ["ends", "ends_read_first", "after", "merge_ahead"])
+def test_the_histories_of_the_reviews_at_da68f602_answer_as_on_develop(rig: Rig, case: str) -> None:
+    """The histories in which the reviews of #4598 at da68f602 found the rule worse than develop; each now gives #1,
+    develop's answer. `ends` (both reviews): Y adopts the new #1 of `a` (ID 2001, no ID of its head's repository), X
+    reads #1 of `a` in 7, Y adopts it again, X's cached read of the old #1 of `b` in 5, Y pushes `a` in 7, #2 of `a`
+    opens later; a pull request that is not the neighbour ended #1 because their facts contradict, and #2 took the push.
+    `ends_read_first` (Review 2): Y reads the new #1 of `a` in 7, X adopts it without an ID of its head's repository,
+    Y reads it again, X's cached read of the old #1 of `b` in 5, Y pushes `a` in 7: no link. `after`: X reads the old
+    #1 of `b` in 5, X adopts the new #1 of `a` without an ID, Y pushes `a` in 7, X's cached read of the old #1 again,
+    Y reads #1 of `a` in 7, Y opens #2 of `a` later; the cached read delayed the beginning of Y's #1 past the push, and
+    #2 took it. `merge_ahead` (Review 2): X reads the old #1 of `b` in 5 and adopts it without an ID; it is merged at
+    the runner's 30 with GitHub's clock 20 s ahead (recorded at 50); the repository is made anew; Y reads the new #1 of
+    `b` in 7 at 45 and pushes at 60; the merge was copied into the group of the new repository's #1, which gave no
+    candidate."""
+    x, y = "X", "Y"
+    a_new: dict[str, Any] = {"number": 1, "id": 2001, "existing": True}
+    histories: dict[str, tuple[str, list[ReviewStep], int | None]] = {
+        "ends": (
+            "a",
+            [
+                (1, y, CREATE, {"head": "a"}, a_new),
+                (2, x, READ, {"number": 1}, {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}),
+                (3, y, CREATE, {"head": "a"}, a_new),
+                (4, x, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 5}),
+                (5, y, "github.push", {"branch": "a"}, {"sha": "d" * 40, "head_repo_id": 7}),
+                (9, y, CREATE, {"head": "a"}, {"number": 2, "id": 2002, "head_repo_id": 7}),
+            ],
+            None,
+        ),
+        "ends_read_first": (
+            "a",
+            [
+                (1, y, READ, {"number": 1}, {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}),
+                (2, x, CREATE, {"head": "a"}, a_new),
+                (3, y, READ, {"number": 1}, {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}),
+                (4, x, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 5}),
+                (5, y, "github.push", {"branch": "a"}, {"sha": "d" * 40, "head_repo_id": 7}),
+            ],
+            None,
+        ),
+        "after": (
+            "a",
+            [
+                (1, x, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 5}),
+                (2, x, CREATE, {"head": "a"}, a_new),
+                (3, y, "github.push", {"branch": "a"}, {"sha": "d" * 40, "head_repo_id": 7}),
+                (4, x, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 5}),
+                (5, y, READ, {"number": 1}, {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}),
+                (9, y, CREATE, {"head": "a"}, {"number": 2, "id": 2002, "head_repo_id": 7}),
+            ],
+            None,
+        ),
+        "merge_ahead": (
+            "b",
+            [
+                (10, x, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 5}),
+                (20, x, CREATE, {"head": "b"}, {"number": 1, "id": 1001, "existing": True}),
+                (45, y, READ, {"number": 1}, {"head": {"ref": "b"}, "state": "open", "head_repo_id": 7}),
+                (60, y, "github.push", {"branch": "b"}, {"sha": "d" * 40, "head_repo_id": 7}),
+            ],
+            20,
+        ),
+    }
+    branch, steps, merged = histories[case]
+    repo = f"owner/review-{case.replace('_', '-')}"
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        pushed: datetime | None = None
+        async with ck.contexts.sessions.transaction() as conn:
+            for second, who, op_type, params, result in steps:
+                op_id = f"0193000e-0000-7000-8000-{second:012d}"
+                at = start + timedelta(seconds=second)
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)",
+                    (
+                        op_id,
+                        session_id(1 if who == y else 4),
+                        TASK if who == y else OTHER_TASK,
+                        WG,
+                        ORG,
+                        op_type,
+                        Jsonb({"repo": repo, **params}),
+                        Jsonb(result),
+                        at,
+                    ),
+                )
+                pushed = at if op_type == "github.push" else pushed
+                if merged is not None and second == merged:
+                    # merged at the runner's 30, GitHub's clock 20 s ahead: the recorded time is 50
+                    await conn.execute(
+                        "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                        " VALUES (%s, 'merged', %s, %s)",
+                        (op_id, start + timedelta(seconds=50), start + timedelta(seconds=30)),
+                    )
+        assert pushed is not None
+        async with ck.contexts.sessions.transaction() as conn:
+            asked: dict[str, Any] = {"at": pushed, "others": False, "head_repo": repo, "head_repo_id": 7}
+            found = await store.proof_of_branch(conn, TASK, repo, branch, **asked)
+            old = await develop_proof(conn, TASK, repo, branch, **asked)
+        assert old is not None
+        assert old[0] == 1
         assert found is not None
-        assert found[0] == 1
-        assert (await answer("owner/case-third", "a", 5, third))[0] is None
-        assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
+        assert found[:2] == old
 
     run(rig, body)
 

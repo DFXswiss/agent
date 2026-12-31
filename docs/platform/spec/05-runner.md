@@ -2970,13 +2970,12 @@ A hub that went back to a version from before them gets none: what waits is writ
   find it open (also the session's own pull request found again after a lost answer, as on develop: ADR-650, addendum
   of 2026-12-31; no candidate is refused for an unknown order of openings, so after the wait other tasks are asked
   only where no row of the task's own names a candidate), are never one pull request, and they follow each
-  other: from the first row that proves a newer one begun after the older one's last proof the older one is over -
-  the next one, or a later one whose facts contradict the older one's (follow-up of #4532; a group that only names
-  less ends or delays only its neighbour, Review 1 of #4598) -, a newer one not known opened takes no push before the
-  last proof of the one before it or of an older one whose facts it contradicts, a row without an ID that names no
-  branch (or one both name) counts whole for each one that may be open then, as on develop, a recorded merge of a
-  creation reaches every other group of its part that began before it was recorded and that the facts of its own group
-  do not exclude (a recorded closing stays with its group), and a closing without an ID or a branch
+  other, as on develop: from the first row that proves the next one, begun after the older one's last proof, the
+  older one is over (only the next one; ADR-650, addendum of 2026-12-31: the extensions past the neighbour and of a
+  recorded merge over other groups did worse than develop and are taken out), a newer one not known opened takes no
+  push before the last proof of the one before it, a row without an ID that names no branch (or one both name) counts
+  whole for each one that may be open then, a recorded merge or closing counts for the group of its creation, and a
+  closing without an ID or a branch
   counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
   or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
   for the same ones (Review 1 of #4532); a number with more than `store.ENOUGH` closings, reads and merge preparations
