@@ -834,10 +834,11 @@ def off_at(alias: str, repo: str, number: str) -> str:
 
 def tie_allows(setting: str, pull: str) -> str:
     """Whether the link of the setting row aliased `setting` may be the pull request its name says (`pull`, an alias
-    with `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or exactly
-    this one, as after the organization took the repository off its list. The tie comes from what the link's task did
-    there, while a name may be given by hand, so a link tied to another pull request is that one's whatever its name
-    says (`off_at` finds it there). One probe of the primary key of `hub.core_repo`, and only for a tied link."""
+    with `org_id`, `repo` and `number`): the row keeps no core pull request (`hub.pr_link_auto_merge.repo_id`), or
+    exactly this one, as after the organization took the repository off its list. The tie comes from what the link's
+    task did there, while a name may be given by hand, so a link tied to another pull request is that one's whatever
+    its name says (`off_at` finds it there). One probe of the primary key of `hub.core_repo`, and only for a tied
+    link."""
     return (
         f"({setting}.repo_id IS NULL OR ({setting}.number = {pull}.number AND EXISTS (SELECT 1 FROM hub.core_repo"
         f" {setting}r WHERE {setting}r.id = {setting}.repo_id AND {setting}r.org_id = {pull}.org_id"
