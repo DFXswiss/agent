@@ -386,7 +386,7 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
 
 
 WAITING = 2_000
-"""The attempts and the first children each that wait in `_waiting`, all for another reason than room: the read passes
+"""The attempts and the first children each that `_SESSIONS` adds, all for another reason than room: the read passes
 over every one of them, its worst case."""
 ENDED = 20_000
 """The ended sessions beside them; production holds far more of them than waiting ones."""
