@@ -25,10 +25,10 @@ of it as `effect`):
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
   none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
   holds for a `model_not_in_plan` of such a session (`FIRST_PLACEMENT_FACTS`, amendment of 2026-12-28): a model the
-  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs; and for a
-  `429` of such a session (amendment of 2026-12-31). A graced `429` keeps the access from the refused session alone
-  ("The refused session" below); one whose wait ends when the session's former access is free again is `late`: it
-  answers a request that still carried that one;
+  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs. A `429`
+  within `GRACE` is graced for every session, a first placement too. A graced `429` keeps the access from the refused
+  session alone ("The refused session" below); one whose wait ends when the session's former access is free again is
+  `late`: it answers a request that still carried that one;
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
@@ -256,11 +256,12 @@ REFUSALS = frozenset({"401", "403"})
 """The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
 access before (`Observed.before`)."""
 RATE_LIMIT = "429"
-FIRST_PLACEMENT_FACTS = REFUSALS | {MODEL_NOT_IN_PLAN, RATE_LIMIT}
+FIRST_PLACEMENT_FACTS = REFUSALS | {MODEL_NOT_IN_PLAN}
 """The observations that count within `GRACE` for a session that ran on no other access before: the refusals of the
-credential, the refusal of the session's model (`model_not_in_plan`) and - since 2026-12-31 - a `429`: a used-up
-subscription refuses a new session within seconds, so while such a `429` was graced each new session was placed on it
-again. No request of such a session can have carried
+credential and the refusal of the session's model (`model_not_in_plan`). A `429` is none of them: within `GRACE` it
+marks nothing for anybody, also on a first placement - the time of an observation is the device's word, so a session
+could date its first refusal where it costs it no act - and only the refused session leaves (`rate_limited`). No
+request of such a session can have carried
 another access, so a model refused at the session's start is a fact about this access and its model, for both agent
 programs alike (amendment of 2026-12-28: before it, every such refusal was graced, no `refused_model` limit was made,
 and the next session started on the same model again)."""

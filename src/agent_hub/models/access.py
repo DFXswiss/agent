@@ -889,6 +889,46 @@ def order_key(rank: float | None, placements: int, key: str) -> tuple[int, float
     return (1, 0.0, float(placements), key) if rank is None else (0, -rank, float(placements), key)
 
 
+DECIDED = "decided"
+"""The field of the chosen candidate in the decision log that says what put it first (`decided_by`)."""
+BY_FREE = "free"
+BY_SESSIONS = "sessions"
+
+
+def decided_by(found: Sequence[Candidate], key: str | None, source: str | None, waits: bool) -> str | None:
+    """What put the subscription `key` of an order first in the order of the choice, said once, when the decision is
+    made, and kept with it (`log_of`; KONZEPT E-101: the request for a session reads it and derives nothing):
+    `BY_SESSIONS` when another eligible candidate had no less free quota and more counted sessions, else `BY_FREE`.
+    None when the session does not run on a chosen subscription of the organization - the order names none or waits
+    (`waits`), the chosen one is excluded or has no figure - and for a session that keeps its subscription while
+    another eligible one ranks before it now."""
+    if key is None or source not in (SHARED, FILE) or waits:
+        return None
+    chosen = next((item for item in found if item.key == key), None)
+    if chosen is None or chosen.reason is not None or chosen.free is None:
+        return None
+    others = [item for item in found if item is not chosen and item.reason is None]
+    place = order_key(chosen.rank, chosen.placements, chosen.key)
+    if any(order_key(item.rank, item.placements, item.key) < place for item in others):
+        return None
+    free, sessions = chosen.free, chosen.placements
+    busier = any(item.free is not None and item.free >= free and item.placements > sessions for item in others)
+    return BY_SESSIONS if busier else BY_FREE
+
+
+def log_of(found: Sequence[Candidate], key: str | None, source: str | None, waits: bool) -> list[dict[str, Any]]:
+    """The candidates of a decision as its log keeps them (`Candidate.as_json`), the chosen one with what put it first
+    (`DECIDED`, only where `decided_by` names it)."""
+    factor = decided_by(found, key, source, waits)
+    listed = [candidate.as_json() for candidate in found]
+    if factor is not None:
+        for item in listed:
+            if item["key"] == key:
+                item[DECIDED] = factor
+                break
+    return listed
+
+
 def _order(candidate: Candidate) -> tuple[int, float, float, str]:
     """The order of the eligible candidates (`order_key`)."""
     return order_key(candidate.rank, candidate.placements, candidate.key)
@@ -2553,7 +2593,7 @@ def record(
         "wait": None if wait is None else Jsonb(wait),
         "cause": Jsonb(cause_of(trigger, order, former, pool)),
         "reason": order.reason,
-        "candidates": Jsonb([candidate.as_json() for candidate in found]),
+        "candidates": Jsonb(log_of(found, order.key, order.source, wait is not None)),
         "applied": applies(facts, order),
         "at": facts.now,
         "placed": since or facts.now,

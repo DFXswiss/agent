@@ -116,6 +116,7 @@ def test_the_sessions_of_a_used_up_subscription_see_each_others_move(keys: Keys,
     sessions = [_placed(keys)[0] for _ in range(12)]
     assert _on(keys, full) == sorted(sessions)
     others = [_further(keys, owner, 40) for _ in range(6)]
+    _wait(keys, limits.GRACE.total_seconds() + 1)  # within the grace of its order a `429` marks nothing for anybody
     if state == "idle":
         keys.execute(
             "UPDATE hub.session SET state = 'idle', retry_wait_until = %s WHERE id = ANY(%s::uuid[])",
@@ -140,12 +141,12 @@ def test_a_hundred_sessions_spread_over_ten_subscriptions_and_leave_a_used_up_on
     assert _now(keys) - started < MINUTE
     assert set(_spread(keys, free)) == set(free)
 
-    # the fullest one is used up: one `429` with four hours of wait, within a minute of the orders. All its sessions
+    # the fullest one is used up: one `429` with four hours of wait, past the grace of the orders. All its sessions
     # have an order for a free one right after the push, on several of them, and nobody else moved
     wave, before = _on(keys, first), _orders(keys)
     assert len(wave) > 10
+    _wait(keys, limits.GRACE.total_seconds() + 1)
     ends = _use_up(keys, first, wave[0], HOURS)
-    assert _now(keys) - started < MINUTE
     left = {key: value for key, value in free.items() if key != first}
     _spread(keys, left)
     after = _orders(keys)

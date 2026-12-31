@@ -423,7 +423,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-28: so does a `model_not_in_plan` of such a session (amendment entry below).
-  Amended 2026-12-31: so does a `429` of such a session, a deferral ends at the time the provider named, and a reading ends a provider's wait only when it is settled and shows no full window (amendment entry "a refused session leaves at once" below).
+  Amended 2026-12-31: a `429` within these 60 s still marks nothing for anybody, on a first placement too, but the refused session leaves; a deferral ends at the time the provider named, and a reading ends a provider's wait only when it is settled and shows no full window (amendment entry "a refused session leaves at once" below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -518,10 +518,12 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   `most_free` and `in_flight` say what put the chosen one first, its free quota or the counted sessions, never both (since 2026-12-31).
 - **Amendment 2026-12-31: a refused session leaves at once, and a deferral only keeps new placements away.**
   In the waves of refusals of 2026-12-31 sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
-  Four rules caused it: a `429` within the grace counted for nobody, also on a first placement; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
+  Four rules caused it: a `429` within the grace counted for nobody, not even for the refused session; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
   **What a deferral is for.**
   A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
-  It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before, and that is either past the grace of its order or ran on no other access before.
+  It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
+  Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
+  A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
   A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
   It ends at the time the provider named, at least 60 s after the refusal (`limits.SHORTEST_WAIT`) and at most 300 s, which it lasts without a named time.
   A wait longer than 300 s marks the subscription used up until its end besides, and then every session leaves it.

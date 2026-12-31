@@ -8,8 +8,8 @@ ended the provider's wait. So sessions waited for hours, or were placed on the u
 were free.
 
 Now the refused session leaves the subscription right after the push whatever the `429` means for everybody
-(`limits.rate_limited`), a first placement's `429` counts at once, an ambiguous long wait marks nothing for anybody
-however many sessions report it, and only a settled reading without a full window ends a provider's wait. No test
+(`limits.rate_limited`), a `429` within the grace of an order marks nothing for anybody - on a first placement too,
+and however many sessions report it -, and only a settled reading without a full window ends a provider's wait. No test
 here runs the periodic review unless it says so: every move is the worker's right after the push."""
 
 from __future__ import annotations
@@ -83,23 +83,29 @@ def _moved(keys: Keys, count: int) -> tuple[list[str], str, str, str]:
 # --- a first placement ---
 
 
-def test_a_long_wait_of_a_first_placement_uses_the_subscription_up_at_once(keys: Keys) -> None:
-    """A session that ran nowhere before carried no other access: its `429` with hours of wait, seconds after the
-    order, is a fact about this subscription. Everybody leaves it at once and no new session is placed there."""
+@pytest.mark.parametrize("dated", [0, 700], ids=["now", "before-the-order"])
+def test_a_first_placements_429_within_the_grace_marks_nothing_for_anybody(keys: Keys, dated: int) -> None:
+    """The time of an observation is the device's word. A `429` with hours of wait seconds after a session's first
+    order, or dated before that order (where no later refusal of the session falls within `ONE_ACT` of it), marks
+    the subscription for nobody: no deferral, no used-up mark, nobody else moves and the next start is placed there.
+    Only the refused session leaves. So a session cannot use its first refusal to mark one subscription and its
+    next one to mark another."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     session, stayer = _placed(keys)[0], _placed(keys)[0]
     assert _on(keys, session, stayer) == [first, first]
-    _wait(keys, 5)
-    assert _observe(keys, session, "429", retry_after=HOURS) == ("ok", None)
-    now = _now(keys)
-    assert _effects(keys, session) == ["deferred"]
-    assert sorted(_held(keys, first)) == [
-        ("deferred", now + limits.DEFER, None),
-        ("exhausted", now + timedelta(seconds=HOURS), None),
-    ]
-    assert _on(keys, session, stayer) == [second, second]
-    assert _placed(keys)[1].key == second
+    at = _wait(keys, 5) - timedelta(seconds=dated)
+    body = {"session_id": session, "seq": 1, "status": "429", "at": format_time(at), "retry_after": HOURS}
+    assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, first) == []
+    assert _on(keys, session, stayer) == [second, first]
+    assert _placed(keys)[1].key == first
+    # past the grace of its new order the session's `429` there is its one act, as for every session
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _observe(keys, session, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    assert _effects(keys, session) == ["grace", "deferred"]
+    assert _held(keys, first) == []
 
 
 @pytest.mark.parametrize(
@@ -112,7 +118,7 @@ def test_a_deferral_ends_at_the_providers_time(keys: Keys, wait: int | None, hol
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     session, stayer = _placed(keys)[0], _placed(keys)[0]
-    _wait(keys, 5)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
     named: dict[str, Any] = {} if wait is None else {"retry_after": wait}
     assert _observe(keys, session, "429", **named) == ("ok", None)
     until = _now(keys) + timedelta(seconds=holds)
@@ -207,7 +213,7 @@ def test_a_late_429_of_the_former_subscription_marks_nothing(keys: Keys) -> None
     first, second, spare = _further(keys, writer, 1), _further(keys, writer, 55), _further(keys, writer, 90)
     sessions = [_placed(keys)[0] for _ in range(2)]
     assert _on(keys, *sessions) == [first, first]
-    _wait(keys, 5)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
     assert _observe(keys, sessions[0], "429", retry_after=HOURS) == ("ok", None)
     [ends] = [until for kind, until, _ended in _held(keys, first) if kind == "exhausted"]
     assert _on(keys, *sessions) == [second, second]
@@ -325,7 +331,7 @@ def test_only_a_settled_reading_without_a_full_window_ends_the_wait(
     meter, writer = keys.bill.meter, keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     session = _placed(keys)[0]
-    _wait(keys, 5)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
     assert _observe(keys, session, "429", retry_after=HOURS) == ("ok", None)
     at = _now(keys)
     until = at + timedelta(seconds=HOURS)

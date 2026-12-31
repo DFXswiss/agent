@@ -168,7 +168,7 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
             keys.org,
             keys.device.id,
             chosen.key,
-            json.dumps([item.as_json() for item in found]),
+            json.dumps(access.log_of(found, chosen.key, SHARED, False)),
             AT,
         )
         shown = _get(writer, session)["decision"]
@@ -178,10 +178,12 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
         assert shown["in_flight"] is True
 
 
-def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys: Keys) -> None:
-    """A decision logged under a former rule keeps the rank it was made with, and the explanation reads it as it is:
-    the chosen one with 70 % free ranked first against one with 80 % free and a placement of the same rank, so
-    `in_flight` says that the counted sessions decided, and `most_free` does not hold."""
+def test_what_decided_is_read_as_the_decision_kept_it_and_never_derived(keys: Keys) -> None:
+    """KONZEPT E-101: the request for a session reads what put the chosen subscription first from the log of the
+    decision and derives nothing. A decision logged before the hub kept it - the chosen one with 70 % free first
+    against one with 80 % free and a placement of the same rank - names neither `most_free` nor `in_flight`, whatever
+    its figures would give; the same candidates with the kept value say exactly that value, also one the figures would
+    not give."""
     writer = keys.bill.scene.writer
     chosen, freer = sorted([_further(keys, writer.id, 30), _further(keys, writer.id, 20)])
     session = _session(keys)
@@ -210,22 +212,48 @@ def test_a_decision_logged_before_the_amendment_is_explained_as_it_was_made(keys
             "until": None,
         },
     ]
-    keys.execute(
+    logged = (
         "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
-        " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, 2, %s, %s, 'timer', 'subscription',"
-        " 'shared', %s, NULL, NULL, %s::jsonb, true, %s)",
-        uuid7(),
-        session,
-        keys.org,
-        keys.device.id,
-        chosen,
-        json.dumps(old),
-        AT,
+        " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'timer', 'subscription',"
+        " 'shared', %s, NULL, NULL, %s::jsonb, true, %s)"
     )
+    keys.execute(logged, uuid7(), session, 2, keys.org, keys.device.id, chosen, json.dumps(old), AT)
     shown = _get(writer, session)["decision"]
     assert (shown["seq"], shown["chosen"]["subscription_id"], shown["chosen"]["rank"]) == (2, chosen, 70.0)
-    assert (shown["most_free"], shown["in_flight"]) == (False, True)
+    assert (shown["most_free"], shown["in_flight"]) == (False, False)
     assert [(item["subscription_id"], item["rank"]) for item in shown["candidates"]] == [(freer, 70.0)]
+    kept = {access.BY_SESSIONS: (False, True), access.BY_FREE: (True, False)}
+    for seq, (factor, said) in enumerate(kept.items(), start=3):
+        entries = [{**old[0], access.DECIDED: factor}, old[1]]
+        keys.execute(logged, uuid7(), session, seq, keys.org, keys.device.id, chosen, json.dumps(entries), AT)
+        shown = _get(writer, session)["decision"]
+        assert (shown["seq"], shown["most_free"], shown["in_flight"]) == (seq, *said)
+        assert access.DECIDED not in shown["chosen"]  # the kept value is no field of a candidate
+
+
+def test_the_decision_says_what_put_the_chosen_subscription_first() -> None:
+    """`access.decided_by`, said when the decision is made: the free quota, or the counted sessions when another
+    eligible candidate had no less free quota and more sessions; nothing for an order that waits or names no
+    subscription of the organization, for a chosen one that is excluded or has no figure, and for a session that keeps
+    its subscription while another one ranks before it. `access.log_of` keeps it with the chosen candidate alone."""
+    chosen = access.Candidate("a", SHARED, None, 70.0, T0)
+    lower = access.Candidate("b", SHARED, None, 40.0, T0)
+    busier = access.Candidate("c", SHARED, None, 80.0, T0, 1)
+    higher = access.Candidate("d", SHARED, None, 90.0, T0)
+    used = access.Candidate("e", SHARED, "used_up", 95.0, T0, 3)
+    unread = access.Candidate("f", SHARED, None)
+    assert access.decided_by([chosen, lower, used], "a", SHARED, False) == access.BY_FREE
+    assert access.decided_by([chosen, lower, busier], "a", SHARED, False) == access.BY_SESSIONS
+    assert access.decided_by([chosen, higher], "a", SHARED, False) is None  # kept while another ranks before it
+    assert access.decided_by([chosen, lower], "a", SHARED, True) is None  # it waits
+    assert access.decided_by([chosen, lower], "a", access.OWN, False) is None
+    assert access.decided_by([chosen, lower], None, None, False) is None
+    assert access.decided_by([used, lower], "e", SHARED, False) is None
+    assert access.decided_by([unread], "f", SHARED, False) is None
+    assert access.decided_by([lower], "a", SHARED, False) is None  # the log does not list it
+    listed = access.log_of([lower, chosen, busier], "a", SHARED, False)
+    assert [item.get(access.DECIDED) for item in listed] == [None, access.BY_SESSIONS, None]
+    assert all(access.DECIDED not in item for item in access.log_of([chosen, higher], "a", SHARED, False))
 
 
 def test_a_former_decision_on_a_token_file_names_it_for_the_members_of_a_granted_organization(keys: Keys) -> None:
@@ -312,25 +340,11 @@ def test_a_session_that_waits_on_a_used_up_subscription_does_not_run_on_the_most
     assert (chosen["free_percent"], chosen["until"]) == (pytest.approx(0.0), format_time(LATER))
     assert found["candidates"] == []
     assert found["most_free"] is False
-    # each of the two alone is enough: a chosen one that was not eligible, and an order with a wait
-    copied = (
-        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
-        " reason, candidates, applied, decided_at) SELECT %s, session_id, %s, org_id, device_id, trigger, kind,"
-        " source, chosen, {wait}, reason, {candidates}, applied, decided_at FROM hub.access_decision"
-        " WHERE session_id = %s AND seq = 1"
-    )
-    keys.execute(copied.format(wait="NULL", candidates="candidates"), uuid7(), 2, session)
-    excluded = _get(writer, session)["decision"]
-    assert (excluded["seq"], excluded["wait"], excluded["chosen"]["eligible"]) == (2, None, False)
-    assert excluded["most_free"] is False
-    eligible = "jsonb_set(candidates, '{0,eligible}', 'true')"
-    keys.execute(copied.format(wait="wait", candidates=eligible), uuid7(), 3, session)
-    waits = _get(writer, session)["decision"]
-    assert (waits["seq"], waits["wait"], waits["chosen"]["eligible"]) == (3, found["wait"], True)
-    assert waits["most_free"] is False
-    # and a session that runs on it: eligible, no wait, a figure, nobody before it
-    keys.execute(copied.format(wait="NULL", candidates=eligible), uuid7(), 4, session)
-    assert _get(writer, session)["decision"]["most_free"] is True
+    assert found["in_flight"] is False
+    # the decision kept nothing that would say so: each of the two alone is enough, a chosen one that was not eligible
+    # and an order with a wait (`test_the_decision_says_what_put_the_chosen_subscription_first`)
+    [kept] = keys.rows("SELECT candidates FROM hub.access_decision WHERE session_id = %s AND seq = 1", session)
+    assert [access.DECIDED in item for item in kept[0]] == [False]
 
 
 def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys: Keys) -> None:

@@ -18,14 +18,17 @@ is the one the decision was made with and logged.
   without a name) is a candidate only while the decision
   excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its figures - when it competed
   with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
-- `most_free` and `in_flight`: what put the chosen one first in the order of the choice, at most one of the two. Both
+- `most_free` and `in_flight`: what put the chosen one first in the order of the choice, at most one of the two. The
+  decision says it when it is made and keeps it with the chosen candidate of its log
+  (`agent_hub.models.access.decided_by`); this module only reads it (KONZEPT E-101). Both
   need that the session runs on it - it was eligible and the order has no wait -, that it had a figure and that no
   eligible candidate ranked before it. `in_flight`: the sessions on the subscriptions decided, because another eligible
-  one had at least as much free quota and more sessions (`_busier`). `most_free`: its free quota decided. Both are false
+  one had at least as much free quota and more sessions. `most_free`: its free quota decided. Both are false
   for a session that keeps the subscription it runs on while another one ranks higher now (ADR-818 section 6: it is
   moved only when its access must change, no running work is interrupted), for a session that waits on a subscription
-  that is used up or refuses its model (the one with the earliest release), for a chosen one without a figure and
-  without a chosen one. The hub says it, so no client compares figures (E-58);
+  that is used up or refuses its model (the one with the earliest release), for a chosen one without a figure,
+  without a chosen one, and for a decision logged before the hub kept it. The hub says it, so no client compares
+  figures (E-58);
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
   (`agent_hub.models.access.order_key`), then the excluded ones.
 
@@ -60,7 +63,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.access import order_key
+from agent_hub.models.access import BY_FREE, BY_SESSIONS, DECIDED, order_key
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTIONS
 from agent_hub.subscriptions.shared import serving, usable_by
@@ -173,14 +176,6 @@ def _order(item: Mapping[str, Any]) -> tuple[int, int, float, float, str]:
     return (0 if item["eligible"] else 1, *chosen)
 
 
-def _busier(item: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
-    """An eligible candidate with at least the logged free quota of `than` and more sessions: by its quota alone it was
-    no worse."""
-    if not item["eligible"] or item["free"] is None:
-        return False
-    return float(item["free"]) >= float(than["free"]) and int(item["placements"]) > int(than["placements"])
-
-
 def _unlisted(key: str, source: str) -> dict[str, Any]:
     """The chosen subscription of a decision whose log names no candidate for it (it was kept without a new look at
     the others): known by its key alone."""
@@ -228,12 +223,8 @@ def decision(
     own_listed = any(item["source"] == OWN for item in looked_at)
     provider = own_family(connection, session) if own_listed else UNPINNED
     names = shown(connection, reader, org, platform, records, admin_on=admin_on, own_provider=provider)
-    # the others are in the order of the choice: the chosen one ranked first when none of them is before it
-    rival = next((item for item in others if item["eligible"]), None)
-    # only of a subscription the session runs on: one it waits on is used up or refuses its model
-    runs_on = chosen if wait is None and chosen is not None and chosen["eligible"] else None
-    first = runs_on is not None and runs_on["free"] is not None and (rival is None or _order(runs_on) <= _order(rival))
-    flight = first and runs_on is not None and any(_busier(item, runs_on) for item in others)
+    # what put the chosen one first is read as the decision kept it (`access.log_of`): nothing is derived here
+    factor = None if chosen is None else chosen.get(DECIDED)
     return {
         "seq": int(seq),
         "trigger": trigger,
@@ -244,7 +235,7 @@ def decision(
         "wait": wait,
         "reason": reason,
         "chosen": None if chosen is None else _candidate(chosen, names),
-        "most_free": first and not flight,
-        "in_flight": flight,
+        "most_free": factor == BY_FREE,
+        "in_flight": factor == BY_SESSIONS,
         "candidates": [_candidate(item, names) for item in others],
     }
