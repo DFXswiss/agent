@@ -713,6 +713,55 @@ def test_a_changed_access_is_counted_later_while_another_hub_holds_the_figures(
     assert (readers.run_job(context), len(frames(published))) == (0, sent + 1)
 
 
+def test_a_count_that_fails_waits_longer_each_time(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outage is not tried five times a second, and the first pass that counts ends the longer wait."""
+    bars_world(desk, seed, monkeypatch)
+    context, org = desk.hub.app.state.hub, UUID(str(desk.scene.org))
+    woken: list[float] = []
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    monkeypatch.setattr(readers, "_failed", [0])
+    monkeypatch.setattr(readers, "wake", lambda _name, after=0.0: woken.append(after))
+
+    def fail(*_args: Any) -> int:
+        raise ValueError("invented")
+
+    readers.ask(org)
+    with monkeypatch.context() as patch:
+        patch.setattr(shown, "refigure_persons", fail)
+        assert [readers.run_job(context) for _ in range(10)] == [0] * 10
+    first = readers.AGAIN_SECONDS
+    assert woken[:5] == [0.0, first, 2 * first, 4 * first, 8 * first]
+    assert woken[-1] == readers.INTERVAL_SECONDS
+    assert readers.ASKED.open(org)
+    assert readers.run_job(context) == 1
+    assert (readers._failed, readers.ASKED.open(org), len(woken)) == ([0], False, 11)
+
+
+def test_the_safety_net_logs_a_changed_access_whose_event_was_lost(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """KONZEPT E-105 point 6; not one whose event is noted and only not counted yet, and nothing without a change."""
+    world, org = bars_world(desk, seed, monkeypatch), UUID(str(desk.scene.org))
+    monkeypatch.setattr(readers, "ASKED", readers.Asked())
+    row = {"wg": world.wg, "user": str(desk.scene.reader.id)}
+    change = "UPDATE hub.wg_access SET revoked_seq = %s WHERE wg_id = %%(wg)s AND user_id = %%(user)s"
+
+    def lost() -> int:
+        caplog.clear()
+        with desk.hub.pool.connection() as connection, shown.held(connection, [org]), connection.transaction():
+            shown.refigure(connection, org, desk.hub.clock())
+        return caplog.text.count("event lost")
+
+    assert lost() == 0
+    seed.run(change % "granted_seq + 1", row)
+    assert (lost(), lost()) == (1, 0)
+    seed.run(change % "NULL", row)
+    readers.ask(org)
+    assert lost() == 0
+
+
 def test_a_bar_goes_with_its_last_pull_request(desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch) -> None:
     """Its figures are removed with the next pass, and the bar is gone rather than one of nothing."""
     world = bars_world(desk, seed, monkeypatch)

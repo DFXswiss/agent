@@ -526,7 +526,9 @@ def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
             for wg, person, older, kind, name, key in changed[start : start + WRITE]
         ]
         connection.execute(FIGURES, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    return len(changed) + persons.keep(connection, org_id, cells, now)
+    whole = (None, ALL, ALL, OPEN, "")  # the total of a workgroup: which ones had a counted pull request before
+    before = [key[0] for key in kept if key[0] is not None and key[1:] == whole]
+    return len(changed) + persons.keep(connection, org_id, cells, now, before)
 
 
 # -------------------------------------------------------------------------------------------------------- the setting
