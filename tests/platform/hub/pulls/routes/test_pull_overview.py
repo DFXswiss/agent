@@ -829,8 +829,8 @@ def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: 
             for scope in ({}, {"wg": str(desk.scene.wg)}):
                 assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
                 assert asked(route, person=person, form=every.FORM_WG, **scope) == (200, None), (route, person)
-                # the history is stored per workgroup, so it takes no person of the form that means every workgroup
-                present = (400, "request_invalid") if route == "open-history" else (200, None)
+                # the course over time counts a person over every workgroup and takes none (ADR-1516 section 17)
+                present = (400, "request_invalid") if route == "open-history" and scope else (200, None)
                 assert asked(route, person=person, form=every.FORM, **scope) == present, (route, person)
         assert asked(route) == (200, None), route
         # what is no value of a query is refused as before
