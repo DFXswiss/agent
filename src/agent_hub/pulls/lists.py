@@ -67,10 +67,10 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 )
 """The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
 read as well (ADR-2777 point 1; `_columns`). The hub keeps no maximum: it reads past those columns."""
-READER = "6df1b8f642a9"
+READER = "8b9df3d1afe5"
 """The rules by which this hub reads a file, as a part of every `mark`: the digest of the code that turns GitHub's
-answer into rows. `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails with the new value once
-that code changes; with it every hub reads each list once more."""
+answer into rows or refuses it (`read`). `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails
+with the new value once that code changes; with it every hub reads each list once more."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
 MAX_FILES = 3000
