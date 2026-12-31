@@ -11,6 +11,9 @@ The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read c
 2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`). An answer that is older than what a
    delivery stored meanwhile writes nothing (`store.write_read`, `store.write_gone`).
 
+Of a repository without an owner webhook the hub keeps only the pull requests the platform created (ADR-4675): its turn
+asks for no list and makes those due (`recheck`), in the same lanes, bounds and budget.
+
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
 state, or gets what the list says of it, marked as not current (`_read`, `store.write_unread`); one the hub holds as
@@ -45,8 +48,8 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.pulls.covered import created, store
 from agent_hub.pulls.covered import repos as covered
-from agent_hub.pulls.covered import store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -205,7 +208,8 @@ class Reader:
         core = frozenset(listed)
         repos = [repo for repo in repos if repo.full_name not in core and self.scope.reaches(repo.full_name)]
         by_id = {repo.id: repo for repo in repos}
-        self.waiting = {repo: found for repo, found in self.waiting.items() if repo in by_id}
+        listing = {repo.id for repo in repos if not repo.only_created}
+        self.waiting = {repo: found for repo, found in self.waiting.items() if repo in listing}
         done = 0
 
         def goes(repo: store.Repo) -> bool:
@@ -219,7 +223,10 @@ class Reader:
         ready = [repo for repo in wanted if repo.id not in self.waiting and repo.id not in held_back]
         for repo in ready[:RECONCILE_MAX]:
             if goes(repo):
-                done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
+                if repo.only_created:
+                    self.recheck(context, repo, budget)
+                else:
+                    done += await self._guarded(context, repo, self.reconcile(context, repo, budget))
         done += await self._read_due(context, by_id, goes)
         return done + await self._read_new(context, by_id, goes)
 
@@ -255,6 +262,7 @@ class Reader:
             self.waiting.pop(repo.id, None)
             with transaction(context.pool) as connection:
                 store.write_refused(connection, repo, str(refusal), context.clock())
+            created.wake()  # an end a device reported counts from now on
             return 0
         except Exception as error:
             code, kind = failure_of(error), type(error).__name__
@@ -289,6 +297,16 @@ class Reader:
                 self._written(connection, repo, number)
         LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
         raise Unread
+
+    def recheck(self, context: Any, repo: store.Repo, budget: Budget) -> None:
+        """The turn of a repository without an owner webhook: nothing asks GitHub for its list, and the pull requests
+        the platform created in it are due for a full read each (`_read_due`, within its bounds)."""
+        started = context.clock()
+        with transaction(context.pool) as connection:
+            newest = created.mark(connection, repo, started)
+            fast = budget.fast(repo.full_name, started)
+            interval = lane(newest, fast=fast, now=started) if repo.state == covered.COVERED else QUIET
+            created.write_rechecked(connection, repo, started, interval)
 
     async def reconcile(self, context: Any, repo: store.Repo, budget: Budget) -> None:
         """Compare every open pull request GitHub lists with the stored ones (module docstring)."""
@@ -348,6 +366,8 @@ class Reader:
                 store.write_gone(connection, repo, number, again=again, now=context.clock())
             else:
                 store.write_read(connection, repo, pull, asked=asked, again=again, now=context.clock())
+            if repo.only_created:
+                created.write_answered(connection, repo, context.clock())
             self._written(connection, repo, number)
 
     def _written(self, connection: Any, repo: store.Repo, number: int) -> None:

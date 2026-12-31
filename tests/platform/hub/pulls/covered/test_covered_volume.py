@@ -11,6 +11,7 @@ machine is asserted: each statement ran, and none of them read all pull requests
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +22,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.http import timing
 from agent_hub.pulls import shown, states
-from agent_hub.pulls.covered import delivery, repos, store
+from agent_hub.pulls.covered import created, delivery, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
 from tests.platform.hub.quiet import quiet
@@ -185,3 +186,31 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, given).fetchall())
     assert "covered_pull_" in plan, plan
     assert "Seq Scan on covered_pull " not in plan, plan
+
+
+REGISTRATIONS = f"""
+INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)
+SELECT {V7}, l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, 'created', %(sealed)s, %(at)s, %(at)s
+FROM hub.pr_link l
+"""
+
+
+def test_the_take_over_of_every_pull_request_the_platform_created(
+    full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session."""
+    owner.execute(REGISTRATIONS, {"sealed": "I" * 378 + "Q", "at": full.clock() - timedelta(days=1)})
+    owner.execute("ANALYZE hub.pr_involvement")
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    registered = (OPEN + ENDED) // 3
+    passes = (OPEN + ENDED) // (created.BATCH * created.BATCHES) + 2
+    for expected in (registered, 0):  # another process walks over all of them again and takes in none twice
+        monkeypatch.setattr(created, "STATE", created._State())
+        assert sum(created.run_job(full.context) for _pass in range(passes)) == expected
+    kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
+    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
+    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
+    given = {"at": created.EPOCH, "id": created.NOBODY, "limit": created.BATCH}
+    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + created.INVOLVED, given).fetchall())
+    assert "pr_involvement_created" in plan, plan

@@ -109,7 +109,7 @@ def test_the_number_of_statements_does_not_grow_with_the_sessions(desk: Desk) ->
     for more in (0, 4, 20, read.SESSIONS_MAX):
         add_sessions(desk, task, main, more)
         with desk.hub.pool.connection() as connection, timing.attributed("task read") as owner:
-            found = read.get_task(connection, UUID(task))
+            found = read.get_task(connection, UUID(task), desk.hub.clock())
         counted[len(found["sessions"])] = owner.statements
     assert list(counted) == [1, 5, 25, read.SESSIONS_MAX]
     assert len(set(counted.values())) == 1, counted

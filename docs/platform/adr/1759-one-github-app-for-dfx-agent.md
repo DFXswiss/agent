@@ -238,7 +238,9 @@ The App stays the organization's, and the provider goes on serving one organizat
 - Every token of the installation shares one rate limit at GitHub, so the provider keeps one rate guard (the rule of ADR-1137 section 3) for every mint and for every request of its clients.
 - The merge executor's writer sends its requests with its own client and its token of exactly its scope (section 4), so the guard holds and observes only the mints of its tokens; the writer handles GitHub's rate limit itself (`rate_limited` as unclear, never repeated blindly, ADR-1660 section 4).
 - A rate-limit answer holds every operation until the time GitHub names, and the provider shows it (`quota`).
-- The provider retries nothing; the merge executor still never repeats an unclear write (ADR-1660 section 4), and a 401 drops only the token of its key.
+- The provider retries nothing but a request GitHub answers with 401; the merge executor still never repeats an unclear write (ADR-1660 section 4).
+- A 401 drops only the token of its key.
+  GitHub did nothing of that request, so the provider mints a new token and sends the same request once more, as the merge executor's writer does; a second 401 is the answer.
 - The provider is used by the hub's jobs only: no Agent API route imports it (`tests/platform/hub/dfx_app/test_config.py`), so no request and no SQL statement waits for GitHub (ADR-1191, rule E-87).
 - Its state is kept in memory and read without a statement.
 

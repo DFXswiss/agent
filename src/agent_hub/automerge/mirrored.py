@@ -116,6 +116,12 @@ AHEAD = sessionread.AHEAD
 PROVEN_S = SLACK_S + ledger.SETTLE_SECONDS
 """How far the ledger's newest compared delivery lies beyond what its list proves: an answer `2XX` counts as lost only
 `ledger.SETTLE_SECONDS` after it was sent, and GitHub's time of a change and its delivery differ by up to `SLACK_S`."""
+UNSEEN_S = ledger.COMPARED_SECONDS + ledger.LEASE_SECONDS + PROVEN_S
+"""The longest a lost delivery stays unseen by a build these rows answer: the lists were compared at most
+`ledger.COMPARED_SECONDS` before it (`gapless`), by a walk that began at most one pass earlier
+(`ledger.LEASE_SECONDS`), and prove what was sent `PROVEN_S` before that. So whoever acts because GitHub shows nothing,
+such as no run after a start, takes facts for proven only until this long before their build (`agent_hub.prflow.facts`).
+The lease is far longer than a pass takes, so it covers a walk over a few passes too, a pass every 30 seconds."""
 EVENTS = (
     "pull_request",
     "pull_request_review",

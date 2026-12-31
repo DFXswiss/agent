@@ -1,5 +1,0 @@
-7e8d3435,2026-12-28T12:00:27.110Z,10.6,,POST /v1/me/credentials/rotate
-7e8d3435,2026-12-28T12:00:07.063Z,11.2,,POST /v1/orgs/{org}/credentials/rotate
-7e8d3435,2026-12-28T12:00:22.339Z,8.9,,POST /v1/orgs/{org}/credentials/rotations/{id}/finish
-7e8d3435,2026-12-28T11:59:32.702Z,21.6,,PUT /v1/device/subscriptions/{id}
-7e8d3435,2026-12-28T11:59:59.135Z,13.4,,PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}
