@@ -54,13 +54,17 @@ def later(ops: Ops, seconds: float, *, online: bool = True) -> None:
 
 
 def main_of(ops: Ops) -> tuple[str, str]:
-    """A task and its working main session with all its transitions, on the scene's device: the placement gives a second
-    task to the other device, since the devices take turns."""
+    """A task and its working main session with all its transitions, on the scene's device."""
     task, session = ops.desk.started()
-    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, session)
     ops.desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     ops.scene.sessions[session] = (task, ops.desk.wg)
     return task, session
+
+
+def two_mains(ops: Ops) -> tuple[tuple[str, str], tuple[str, str]]:
+    """`main_of` twice: only the scene's device is online, so the second session is not placed on the other one."""
+    ops.desk.offline(ops.scene.other_device)
+    return main_of(ops), main_of(ops)
 
 
 def step_of(ops: Ops, session: str, op_type: str = "github.get_checks") -> str:
@@ -966,7 +970,7 @@ def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(op
 @pytest.mark.parametrize("seen", [True, False])
 def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, seen: bool) -> None:
     """A main session that fails while it rests only rests, unless an ended step nobody told it is open: then the task
-    needs its next session, which the hub starts with that end."""
+    needs its next session, which the hub starts with the failure and which takes the end over."""
     task, session, operation = kept(ops)
     if seen:
         delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
@@ -975,13 +979,14 @@ def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, see
         assert recovery.open_below(connection, UUID(session)) is not seen
     ops.desk.transition(session, "suspended", "device_restart")
     ops.desk.transition(session, "failed", "agent_exited")
-    current = newest_main(ops, task)
-    assert (current == session) is seen
+    following = newest_main(ops, task)
+    assert (following == session) is seen
     if seen:
         with ops.hub.pool.connection() as connection:
-            assert recovery.rests(connection, UUID(task), UUID(session)) is True
+            assert recovery.rests(connection, UUID(task), UUID(session))
     else:
-        assert pings(ops, current) == [("operation.finished", operation, 1, True, None)]
+        assert pings(ops, following) == [("operation.finished", operation, 1, True, None)]
+        assert wakes(ops) == [(operation, "carried", 1)]
 
 
 # --- the wait is shown as a wait (KONZEPT E-106) ---
@@ -1062,7 +1067,7 @@ def test_a_faulty_ping_stops_no_other_and_is_given_up_within_its_bound(
 ) -> None:
     """The ping looked at first fails in every pass: that of the other task gets all its attempts, the faulty one is
     logged by its ID, tried again no more often than any other, and ends with its reason stored and shown."""
-    (ill_task, ill), (well_task, well) = main_of(ops), main_of(ops)
+    (ill_task, ill), (well_task, well) = two_mains(ops)
     broken, sound = step_of(ops, ill), step_of(ops, well)
     rest(ops, ill)
     rest(ops, well)
@@ -1094,7 +1099,7 @@ def test_a_faulty_ping_stops_no_other_and_is_given_up_within_its_bound(
 
 def test_a_missed_end_whose_ping_fails_is_kept_and_stops_no_other(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The safety net reads a subagent once: the ping it could not tell is kept, and the job asks for it later."""
-    (_ill_task, ill), (_well_task, well) = main_of(ops), main_of(ops)
+    (_ill_task, ill), (_well_task, well) = two_mains(ops)
     broken, sound = child_of(ops, ill), child_of(ops, well)
     rest(ops, ill)
     rest(ops, well)

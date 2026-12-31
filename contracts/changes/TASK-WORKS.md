@@ -39,3 +39,13 @@ All changes are additive (ADR-027 section 3).
   The rows of `transitions` stay as the runner reported them.
   The `reason` of a paused hosted orchestrator (`api/me-orchestrator-get.response.json`) stays the reason of the pause and never names a stop.
 - No field changes its type, and no value is new.
+
+## Follow-up: the refused last turn of the main session, served by the hub
+- New optional field `main_stop` of `api/task-get.response.json`: a `model_stop_reason` (`common.json`) or null.
+  It is the class of the refusal when the last turn of the task's main session ended because the model provider refused the request, and null otherwise: no main session, one that works, starts or has ended, or one whose last turn was not refused.
+  The hub reads it over the whole history of that session: the newest of its `working` transitions and its `idle` ones with a stop decides, while the session is `idle`, `suspended` or `resuming`.
+  It does not depend on the `state_reason` of the session row, which names the reason of a pause or of a wake while that lasts, nor on the 100 transitions the answer serves of a session.
+  A hub before this change sends no such field; a reader then falls back to the session row and the served transitions.
+- The CLI's `task wait` reads the field to know that the main session's own turn was refused and has no final message.
+- Fixtures: `task-get.response/valid/main-stop.json`, `valid/main-stop-null.json`, `invalid/main-stop-unknown-class.json`, `invalid/main-stop-not-a-class.json`.
+- No existing field changes its type or its meaning.

@@ -37,8 +37,9 @@ voids the booking of a request the runner ends, in the same outbox item).
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
 tasks that work, wait or are unknown and of those with a running operation. The states follow a device or the place of
 a test by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside that path,
-settles the waits whose known end passed, derives again what else it still finds and logs each such task it corrected
-as a defect of that path, once and after its commit. It reads without a lock, `PAGE` tasks per statement, and takes the
+settles the waits whose known end passed, derives again what else it still finds and logs each such task it corrected,
+once and after its commit: a task that path lost, or one whose device's offline time a heartbeat cleared, for which
+there is no signal by decision (`settle_lagging`). It reads without a lock, `PAGE` tasks per statement, and takes the
 audit lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
@@ -270,12 +271,19 @@ def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
 def settle_lagging(context: Any) -> int:
     """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
     follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
-    has no event and is settled here. Every other change has its writer or its signal (`agent_hub.sessions.signals`),
-    so a task corrected here for anything but that passed end, also beside one, is one that path lost - a hub process
-    that ended before the work ran, or a state stored before
-    ADR-4759 - and it is logged as a defect of that path (`LAGGING_METRIC`). Found without a lock and settled `BATCH`
-    tasks per transaction under the audit lock, which is only tried: while another transaction holds it, the pass
-    leaves the rest to the next one and logs nothing of it. How many it corrected.
+    has no event and is settled here without a log entry. Every other change has its writer or its signal
+    (`agent_hub.sessions.signals`), so a task corrected here for anything but that passed end, also beside one, is one
+    of two: one that path lost - a hub process that ended before the work ran, or a state stored before ADR-4759 -,
+    which is a defect of that path, or one whose device's offline time a heartbeat cleared
+    (`agent_hub.stream.presence.heartbeat`; only a connect through a hub process of an older release leaves such a time
+    on the row of a device whose connection lives). For the second there is no signal by decision, so the comparison is
+    its only path and its correction no defect (ADR-4581 section 1): it derives the parts of the task again, so what
+    waited still waits, and only what demonstrably runs works. The comparison cannot tell the two apart, so its log
+    line names both under one metric (`LAGGING_METRIC`).
+
+    Found without a lock and settled `BATCH` tasks per transaction under the audit lock, which is only tried: while
+    another transaction holds it, the pass leaves the rest to the next one and logs nothing of it. How many it
+    corrected.
 
     Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
     reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
@@ -295,7 +303,8 @@ def settle_lagging(context: Any) -> int:
         lost = [task for task in corrected if not lagging[task]]
         if lost:
             LOG.warning(
-                "metric %s tasks=%s: the stored state did not follow its parts, the event path lost it",
+                "metric %s tasks=%s: the stored state did not follow its parts: the event path lost it, or a heartbeat"
+                " cleared the offline time of the device, for which there is no event by decision (ADR-4581 section 1)",
                 LAGGING_METRIC,
                 ",".join(str(task) for task in lost),
             )
