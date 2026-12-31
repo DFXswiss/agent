@@ -77,6 +77,7 @@ What the three tasks show:
   The job `notifications.wake_steps` asks again after 2 minutes and after 10 more, while the session neither acknowledged the ping nor began a turn.
 - 10 minutes after the third attempt the hub gives up and stores `undelivered` on the ping.
 - No attempt counts while the session starts, holds its prompts on purpose (credit, budget, model quota), or while its device is offline; after an hour offline the hub gives up with `device_offline`.
+  The first attempt is no exception: a wake written then has none yet, is listed to the device all the same, and the job asks for the first time once the session can be woken.
 - A task whose wake the hub gave up shows `blocked/wake_undelivered` until its session begins a turn.
 - Such a ping stays in the desired state, and the next main session takes it over, so a device that comes back still delivers it.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
@@ -123,6 +124,8 @@ What the three tasks show:
 ## Bounds
 
 - The end of an operation adds one read by primary keys and by the task's sessions, and at most one insert and one audit row.
+- A new main session takes over all open wakes of its task with one update, one insert and one append to the audit chain, however many there are.
+  Both are measured at volume (`tests/platform/hub/operations/test_step_wake_timing.py`).
 - The job runs every 30 seconds with two statements: the due pings by the partial index `session_ping_due`, and the subagents with a transition since its last pass by `session_child_active`.
   Both run without a lock; it takes the audit lock only when it found one, for at most ten pings and ten subagents.
 - A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.

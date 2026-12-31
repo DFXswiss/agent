@@ -319,7 +319,7 @@ def test_given_up_wakes_leave_room_for_newer_pings(
                     None if step else "workgroup",
                     name,
                     at,
-                    1 if step else None,
+                    1 if step and name != "wake-2" else None,  # that one was not asked for yet
                     at if gave_up else None,
                     "undelivered" if gave_up else None,
                 ),

@@ -111,8 +111,8 @@ def undelivered_read(device_id: UUID) -> Read:
         "SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at FROM hub.session_ping p"
         " JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %s AND p.delivered_at IS NULL"
         " AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%s)"
-        " ORDER BY p.gave_up_at IS NOT NULL, p.attempts IS NULL, p.created_at, p.id LIMIT %s",
-        (device_id, list(FINAL), STATE_LIMIT),
+        " ORDER BY p.gave_up_at IS NOT NULL, p.kind = %s, p.created_at, p.id LIMIT %s",
+        (device_id, list(FINAL), ENTRY, STATE_LIMIT),
     )
 
 

@@ -40,9 +40,10 @@ does (`agent_hub.attention.derive`, KONZEPT E-106); neither notifies anybody. An
 stores the reason on the ping (`gave_up_reason`) and the task shows `blocked/wake_undelivered` until it works again.
 No attempt is counted while the session cannot be woken: it is on its way to a turn of its own, it holds its prompts on
 purpose (credit, budget, model quota, `watchdog.HOLDS_SQL`), or its device is offline - after `OFFLINE_LIMIT` the hub
-gives up with `device_offline`. A ping the hub gave up stays in the desired state, so a device that comes back still
-delivers it, and the next main session of the task takes it over like that of a session that ended. Everything is
-stored, so a restart of the hub changes nothing.
+gives up with `device_offline`. That holds for the first attempt too: a ping written then has none yet (NULL, `_write`),
+is listed to the device all the same, and the job asks for the first time once the session can be woken. A ping the hub
+gave up stays in the desired state, so a device that comes back still delivers it, and the next main session of the task
+takes it over like that of a session that ended. Everything is stored, so a restart of the hub changes nothing.
 
 **One faulty ping stops no other** (`_alone`). The job handles every ping in a savepoint of its own, as the coordinator
 does its pull requests (`agent_hub.coordinator.failing`): a fault of one - an audit row the chain refuses, a statement
@@ -78,7 +79,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, AuditRow, append_audit, brief_audit_lock
+from agent_hub.audit.chain import AuditHeld, AuditRow, append_audit, append_audits, brief_audit_lock
 from agent_hub.notifications.pings import hint_body
 from agent_hub.sessions.derive import FINAL, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
@@ -161,8 +162,7 @@ _ASKER = (
 working mode has a driver of its own (module docstring)."""
 
 
-def _audit(
-    connection: Connection,
+def _row(
     scope: tuple[UUID, UUID, UUID],
     session: UUID,
     device: UUID | None,
@@ -171,24 +171,36 @@ def _audit(
     action: str = "session.wake",
     result: str = "ok",
     **detail: str | int,
-) -> None:
+) -> AuditRow:
     org, wg, task = scope
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="hub",
-            action=action,
-            result=result,
-            org_id=org,
-            wg_id=wg,
-            task_id=task,
-            session_id=session,
-            device_id=device,
-            target_kind="session",
-            target_id=str(session),
-            detail=detail,
-        ),
+    return AuditRow(
+        at=now,
+        actor_kind="hub",
+        action=action,
+        result=result,
+        org_id=org,
+        wg_id=wg,
+        task_id=task,
+        session_id=session,
+        device_id=device,
+        target_kind="session",
+        target_id=str(session),
+        detail=detail,
+    )
+
+
+def _wake(
+    scope: tuple[UUID, UUID, UUID],
+    session: tuple[UUID, UUID | None],
+    now: datetime,
+    step: tuple[str, str],
+    cause: str,
+    attempt: int,
+) -> AuditRow:
+    """The audit row `session.wake` of a ping: its session and that session's device, its step `(kind, ref)`."""
+    kind, ref = step
+    return _row(
+        scope, *session, now, step=STEPS[kind], step_id=ref, cause=cause, attempt=attempt, attempts=MAX_ATTEMPTS
     )
 
 
@@ -204,32 +216,34 @@ def _write(
     effects: Effects,
     cause: str,
 ) -> bool:
-    """Store the ping of `ref` for the main session `(id, state, device)` and ask its device to deliver it (attempt 1;
-    0 for a session that ended, whose ping waits for the next one); False when the ping exists already."""
+    """Store the ping of `ref` for the main session `(id, state, device)` and ask its device to deliver it: attempt 1.
+    No attempt (NULL) while the session cannot be asked (`_askable`), 0 for a session that ended, whose ping waits for
+    the next one. False when the ping exists already."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `_holds`
+
     session_id, state, device = session
-    over = state in FINAL
-    attempt = 0 if over else 1
     written = connection.execute(
         "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
-        " VALUES (%s, %s, %s, NULL, %s, %s, %s, CASE WHEN %s THEN 'infinity'::timestamptz ELSE %s::timestamptz END)"
-        " ON CONFLICT (id) DO NOTHING RETURNING id",
-        (ping, session_id, kind, str(ref), now, attempt, over, now + WAITS[0]),
+        " SELECT %(ping)s, s.id, %(kind)s, NULL, %(ref)s, %(now)s,"
+        f" CASE WHEN %(over)s THEN 0 WHEN {_askable()} THEN 1 END,"
+        " CASE WHEN %(over)s THEN 'infinity'::timestamptz ELSE %(next)s::timestamptz END"
+        " FROM hub.session s WHERE s.id = %(session)s ON CONFLICT (id) DO NOTHING RETURNING attempts",
+        {
+            "ping": ping,
+            "session": session_id,
+            "kind": kind,
+            "ref": str(ref),
+            "now": now,
+            "over": state in FINAL,
+            "next": now + WAITS[0],
+            "holding": list(watchdog.HOLDING_REASONS),
+        },
     ).fetchone()
     if written is None:
         return False
-    _audit(
-        connection,
-        scope,
-        session_id,
-        device,
-        now,
-        step=STEPS[kind],
-        step_id=str(ref),
-        cause=cause,
-        attempt=attempt,
-        attempts=MAX_ATTEMPTS,
-    )
-    if device is not None and not over:
+    attempt = int(written[0] or 0)
+    append_audit(connection, _wake(scope, (session_id, device), now, (kind, str(ref)), cause, attempt))
+    if device is not None and attempt:
         effects.hint(device, HINT, hint_body(TASK, *scope, ref))
     return True
 
@@ -315,11 +329,11 @@ _WORKED = (
 """SQL over `hub.session_ping p`: its session began a turn since, which shows it every ping of its device."""
 
 
-def carry(
-    connection: Connection, scope: tuple[UUID, UUID, UUID], session_id: UUID, now: datetime, effects: Effects
-) -> int:
+def carry(connection: Connection, scope: tuple[UUID, UUID, UUID], session_id: UUID, now: datetime) -> int:
     """Hand the pings of steps no earlier main session of the task was told of over to its new main session (module
-    docstring, "A session that ended"); how many. Called with the insert of the session, under the audit lock."""
+    docstring, "A session that ended"); how many. Called with the insert of the session, under the audit lock, so it
+    takes the same three statements for one ping and for many. No attempt is counted: the device of the session is
+    chosen later, and the pings go out with the desired state of that device."""
     rows = connection.execute(
         "UPDATE hub.session_ping p SET next_at = NULL FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
         " AND s.id <> %s AND p.session_id = s.id AND p.delivered_at IS NULL AND p.next_at IS NOT NULL"
@@ -327,12 +341,18 @@ def carry(
         (scope[2], session_id),
     ).fetchall()
     open_steps = sorted({(str(kind), str(ref)) for kind, ref, worked in rows if not worked})
-    for kind, ref in open_steps:
-        step = UUID(ref)
-        # its device is chosen later: the ping goes out with the desired state of that device
-        session = (session_id, "requested", None)
-        ping = ping_id(kind, step, session_id)
-        _write(connection, ping, kind, step, session, scope=scope, now=now, effects=effects, cause=CARRIED)
+    if not open_steps:
+        return 0
+    ids = [ping_id(kind, UUID(ref), session_id) for kind, ref in open_steps]
+    written = connection.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+        " SELECT u.id, %s, u.kind, NULL, u.ref, %s, NULL, %s FROM unnest(%s::uuid[], %s::text[], %s::text[])"
+        " AS u (id, kind, ref) ON CONFLICT (id) DO NOTHING RETURNING id",
+        (session_id, now, now + WAITS[0], ids, [kind for kind, _ in open_steps], [ref for _, ref in open_steps]),
+    ).fetchall()
+    new = {found for (found,) in written}
+    carried = [step for ping, step in zip(ids, open_steps, strict=True) if ping in new]
+    append_audits(connection, [_wake(scope, (session_id, None), now, step, CARRIED, 0) for step in carried])
     return len(open_steps)
 
 
@@ -348,6 +368,15 @@ def _holds() -> str:
     from agent_hub.failover import watchdog  # noqa: PLC0415 - it ends sessions, which creates their next ones here
 
     return watchdog.HOLDS_SQL.replace("%s", "%(holding)s")
+
+
+def _askable() -> str:
+    """SQL over `hub.session s`: a hint reaches its device now and the session can take the ping - it rests or works,
+    does not hold its prompts, and its device is connected (`presence.expire` ends a connection that went silent)."""
+    return (
+        f"(s.state IN ('{RESTS[0]}', '{RESTS[1]}', '{WORKING}') AND NOT {_holds()} AND EXISTS (SELECT 1"
+        " FROM hub.device_presence v WHERE v.device_id = s.device_id AND v.disconnected_at IS NULL))"
+    )
 
 
 def _params(context: Any, now: datetime) -> dict[str, Any]:
@@ -497,18 +526,20 @@ def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
     ping, session, kind, ref, _created, attempts = row[:6]
     device, org, wg, task = row[7:11]
     _stop_asking(connection, ping, reason, now)
-    _audit(
+    append_audit(
         connection,
-        (org, wg, task),
-        session,
-        device,
-        now,
-        action="session.wake_undelivered",
-        result="failed",
-        step=STEPS[kind],
-        step_id=ref,
-        reason=reason,
-        attempts=attempts,
+        _row(
+            (org, wg, task),
+            session,
+            device,
+            now,
+            action="session.wake_undelivered",
+            result="failed",
+            step=STEPS[kind],
+            step_id=ref,
+            reason=reason,
+            attempts=attempts,
+        ),
     )
     LOG.warning("step_wake_undelivered session=%s kind=%s ref=%s reason=%s", session, kind, ref, reason)
     attention.refresh(connection, task, now, effects)
@@ -543,18 +574,9 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
             "UPDATE hub.session_ping SET attempts = %s, next_at = %s WHERE id = %s",
             (attempt, now + WAITS[attempt - 1], ping),
         )
-        _audit(
-            connection,
-            (org, wg, task),
-            session,
-            device,
-            now,
-            step=STEPS[kind],
-            step_id=ref,
-            cause=AGAIN if attempts else ENDED,  # attempt 0: until now its own runner was to tell it (`_keep`)
-            attempt=attempt,
-            attempts=MAX_ATTEMPTS,
-        )
+        # no attempt before: its own runner was to tell it (`_keep`), or the session could not be asked (`_write`)
+        cause = AGAIN if attempts else ENDED
+        append_audit(connection, _wake((org, wg, task), (session, device), now, (kind, ref), cause, attempt))
         effects.hint(device, HINT, hint_body(TASK, org, wg, task, UUID(ref)))
         return True
     return False
@@ -591,8 +613,8 @@ def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str,
     with context.pool.connection() as connection, connection.transaction():
         brief_audit_lock(connection)
         rows = connection.execute(
-            "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, p.attempts, s.state, s.device_id, t.org_id,"
-            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE},"
+            "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, COALESCE(p.attempts, 0), s.state, s.device_id,"
+            f" t.org_id, t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE},"
             " s.active_at FROM hub.session_ping p"
             " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
             f" WHERE p.id IN ({DUE_SQL}) AND p.next_at <= %(now)s ORDER BY p.next_at, p.id FOR UPDATE OF p SKIP LOCKED",
