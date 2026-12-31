@@ -2264,6 +2264,19 @@ The backup exports none of them: a restored hub projects its audit again.
     That binding is unverified (Review 1 of #2092): it shows that GitHub signed the delivery for an installation of this App and that a public organization named it, not that the organization owns or installed it.
     So until package S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's stored deliveries are fed to the platform devices' sealed feed but never handed to the pull reader, whose rows an organization's members read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); the relay reads the kind with the stored row.
     A rotation ends the older hooks of the same kind and owner, for an `app` hook of the same App; the feed's hooks and the budgets' hooked owners read `owner` hooks only.
+- Table: `ops_source` **(new, ADR-4755)**
+  - Columns: `id` PK, `kind` text (`hub_env` or `live_tests`), `name` text (lower-case letters, digits and hyphens, at most 63), `origin` text NULL (set exactly for `hub_env`), `token_sha256` bytea UNIQUE (32 bytes), `created_by`, `created_at`, `retired_at` NULL; unique index `ops_source_live_name` (`name`) WHERE `retired_at` IS NULL
+  - Notes: an operations source a platform operator registered (hub migration `20261231121540_ops_sources`): a hub environment with its public origin, or the live tests of the platform.
+    Which sources exist is data only: no migration, setting or file of the repository names one.
+    The report token is answered once and only its SHA-256 is kept; retiring sets `retired_at` once and no row is deleted (E-66).
+    Not exported: a restored hub gets its sources from an operator again.
+- Table: `ops_report` **(new, ADR-4755)**
+  - Columns: (`source_id` → `ops_source`, `kind`) PK, `state` text, `colour` text (`green`, `yellow`, `red`, `grey`), `value` jsonb object, `measured_at`, `received_at`, `stale_at` (all three NULL until the first result), `changed_at`; a colour other than `grey` needs `stale_at`
+  - Kinds: `hub`, `postgres`, `tunnel`, `backup` (written by the job `ops.probe`), `host`, `log_access` and `live_tests` (written by `POST /v1/ops/reports`)
+  - Notes: the newest result per source and kind, entered grey and `not_reported` with its source (same migration).
+    An older measurement never replaces a newer one, and the job turns a row grey (`outdated`) once its `stale_at` has passed; the list answers it so from that moment on, so a missing or old result is never green.
+    History triggers `ops_report_history` and `ops_report_history_host`: replaced states, colours and values stay in `row_history`, of a `host` only a change of state, since its next report carries the figures again.
+    They are selected by the ID of the source, which no organization's export selects; not exported.
 - Table: `github_delivery`
   - Columns: `seq` bigint PK (one above the highest, under a transaction lock), `delivery_id` text UNIQUE (the replay guard), `hook_id`, `event`, `action`, `sent_at`, `received_at`, `epoch` NULL, `sealed` NULL (both or neither;
     hub migration `0102_github_delivery_sealed`, which dropped the plaintext columns `repo`, `head_sha`, `number`, `state` of `0100_github_webhooks` and rewrote the table, so its files keep none of their values); indexes (`hook_id`, `seq` DESC), (`received_at`)
@@ -4111,6 +4124,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
     every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`),
+    `ops_source` (`retired_at` is set once by a retire, audited; `20261231121540_ops_sources`),
     `gh_delivery_gap` (a gap is appended once and `closed_at` and `closed_by` set once, the only columns the writer may update; `20261222182000_github_delivery_ledger`),
     `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;

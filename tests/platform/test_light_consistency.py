@@ -870,6 +870,7 @@ WEB_NOT_READ = {
     },
     "docs/platform/measurements/page-times.csv": {"web/e2e/volume/maximum.ts"},
     "docs/platform/measurements/response-times.csv": {"web/e2e/volume/maximum.ts"},
+    "docs/platform/runbooks/hub-operation.md": {"web/tests/ui/platform-ops-sources.test.tsx"},
     "docs/platform/spec/06-web.md": {"web/tests/ui/shell.test.tsx"},
     "scripts/hub_test_server.py": {"web/e2e/fixtures/global-setup.ts"},
     "scripts/list_entries.py": {"web/e2e/volume/maximum.ts"},
