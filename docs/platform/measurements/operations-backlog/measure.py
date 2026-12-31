@@ -482,6 +482,21 @@ def states(database: Any, operations: list[str]) -> dict[str, int]:
     return {state: int(count) for state, count in rows}
 
 
+def failures(lines: list[str]) -> Counter[str]:
+    """The errors of the hub's log: of each traceback the exception it ends with and the hub's line that raised it."""
+    found: Counter[str] = Counter()
+    place: str | None = None
+    for line in lines:
+        if line.startswith("Traceback"):
+            place = ""
+        elif place is not None and line.startswith("  "):
+            place = line.strip() if "agent_hub" in line else place
+        elif place is not None and line.strip():
+            found[f"{line[:200]} ({place})"] += 1
+            place = None
+    return found
+
+
 def slowest(lines: list[str]) -> None:
     """The slowest single requests and statements the hub named in its log during a phase."""
     requests = [(float(m[3]), float(m[4]), f"{m[1]} {m[2]}") for m in map(SLOW.search, lines) if m]
@@ -672,8 +687,9 @@ def main() -> int:
                     break
             lines = log.read_text(encoding="utf-8").splitlines()
             print("\n" + "\n".join([line[:600] for line in lines if "hub.load" in line][-2:]))
-            errors = [line for line in lines if "ERROR" in line or "Traceback" in line]
-            print(f"Error lines of the hub: {len(errors)}", *errors[:5], sep="\n")
+            print("\nErrors of the hub's log by their last line:")
+            for text, count in failures(lines).most_common(12):
+                print(f"- {count} x {text}")
         finally:
             hub.terminate()
             hub.wait(timeout=60)
