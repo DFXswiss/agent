@@ -22,6 +22,8 @@
   "people.count.needs_decision": "warten auf eine Entscheidung",
   "people.count.blocked": "stecken fest",
   "people.count.working": "laufen",
+  "people.count.pending": "laufen von selbst weiter",
+  "people.count.unknown": "nicht bekannt",
   "people.count.subagents": "Helfer aktiv",
   "people.toggle.show": "Agenten zeigen",
   "people.toggle.hide": "Agenten ausblenden",

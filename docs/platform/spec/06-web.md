@@ -191,7 +191,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
-    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
+    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its seven task states as tiles,
     the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations";
     the period filter stands in the header (§4.0, ADR-4707)
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
@@ -1108,7 +1108,7 @@ It shows, in this order, and nothing else:
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
 2. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
 3. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the seven task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known", "No agent" and "Finished today";
 5. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
 6. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 7. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
@@ -1140,7 +1140,7 @@ A failed read, also the first one, says so at both places with "Reload" (`home.s
 While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
 Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
 A failed read of their counters says so once below the tiles (`home.work.failed`).
-When the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
+When the organization changes, the tiles that count one organization (the deploy requests, the seven task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
 "Tasks assigned to you" counts every organization and keeps its number then, unless the page first has to load the new organization.
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
@@ -1224,7 +1224,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `working`
     - English: Running
     - Deutsch: Läuft
-    - Counter: records: `open_working`: `working`
+    - Counter: records: `open_working`: `working`: a session is in a turn or a machine carries out an operation (ADR-4759)
+  - Tile: `pending`
+    - English: Goes on by itself
+    - Deutsch: Läuft von selbst weiter
+    - Counter: records: `open_pending`: `pending`: nothing of the task works now, and it waits for something other than a person
+  - Tile: `unknown`
+    - English: Not known
+    - Deutsch: Nicht bekannt
+    - Counter: records: `open_unknown`: `unknown`: its computer does not answer, so the hub cannot see whether it works
 
   Every task that is not closed counts in exactly one of them; their sum, the hub's `open_total`, is shown as "n
   open" (the same numbers as
@@ -1733,7 +1741,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `working`
     - English: Agent is working
     - Deutsch: Agent arbeitet
-    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, `working/github_wait`
+    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`
+  - State: `waits`
+    - English: Waits and goes on by itself
+    - Deutsch: Wartet und läuft von selbst weiter
+    - When (the hub's record): every `pending` record except those of `starting` and `paused` below (ADR-4759); the reason beside the word names the cause
+  - State: `unknown`
+    - English: Not known whether it works
+    - Deutsch: Nicht bekannt, ob er arbeitet
+    - When (the hub's record): `unknown/device_silent`
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -1757,7 +1773,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `starting`
     - English: Starting
     - Deutsch: Startet
-    - When (the hub's record): `working/queued`, `working/starting`
+    - When (the hub's record): `pending/queued`, `pending/starting`
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
@@ -1767,7 +1783,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
-    - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+    - When (the hub's record): also `pending/quota_wait` and `pending/urgency_hold`, the same waits of a part of the task other than its main session (ADR-4759).
+    - When (the hub's record): also `pending/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1789,7 +1806,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Each tile of the sub-page of the situations holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
-  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
+  "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working", "Goes on by itself" the cards "Waits and goes on by itself", "Starting" and
+  the "Paused" ones of `pending`, "Not known" the cards "Not known whether it works",
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a
   person" the cards "Waiting for …".
   A card belongs to a tile's list by the `situation` the hub names on its record, to
@@ -1816,12 +1834,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
-  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `working`, HOT-52: an operation
+  quota – continues at 14:05") and needs nobody (ADR-081 §5); `github_wait` (category `pending`, HOT-52: an operation
   waits for the GitHub account's quota) names the time of its next check ("Waiting for GitHub quota – checks again at
-  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
+  00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `pending`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
-  `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
+  `model_refused` (category `needs_decision`, ADR-4581 and ADR-4759) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /
@@ -1844,7 +1862,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
   2. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
-  3. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  3. the organization card (`home.org-card`) with the seven task states as tiles, as on Home;
   4. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
   5. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
@@ -2362,7 +2380,7 @@ On the landing page and in the filter bar of the full list, "Situation" offers f
 ("Waiting for me", "Stuck", "Running", "Finished today"); it is kept in the address
 (`?situation=mine|blocked|working|done`; an unknown value is ignored).
 The start page has no counters for them and lists no task (§4.0, ADR-3861).
-The tiles of its organization card count the five task states and lead to the full list: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+The tiles of its organization card count the seven task states and lead to the full list: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
 The lists of the situations are the sub-pages `/o/:org/situation?show=<tile>`, which the start page opens with its one link "Situations".
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
@@ -2430,7 +2448,7 @@ The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, 
 It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), once under Home's tiles "Waiting for you" and "My open tasks" (`home.work.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
 The badge of the entry Home, which shows nothing at zero, shows a grey dash instead of the red count, with the note as its title and as the text of a screen reader (`shell.badge.attention.counting`).
 The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
-The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
+The hub counts the seven task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, Goes on by itself `pending`, Not known `unknown`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 A row in the state `noagent` whose record is `done/pull_*` shows the words of that reason instead of "No agent" (`workStateKey`), for example "Review missing" / "Review fehlt": what the task's pull request lacks.
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
@@ -2682,7 +2700,7 @@ A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
 The board uses the same loaded, filtered rows as the list except for the situation filter.
-Its five columns are the five task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
+Its seven columns are the seven task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
 A row without a `work_state`, or without an attention record, stands in no column: the browser derives no state.
 A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, no chosen task state and no "Finished today".
 Otherwise the columns name no number, never the number of the loaded rows (rule E-58).

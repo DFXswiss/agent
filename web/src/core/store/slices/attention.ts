@@ -31,14 +31,15 @@ import type { Slice, Store } from '../store';
 import { frameOrg } from './session';
 
 /** The categories in the order of the view (`contracts/enums/attention.json`). */
-export const CATEGORIES = ['needs_decision', 'blocked', 'working', 'done'] as const;
+export const CATEGORIES = ['needs_decision', 'blocked', 'working', 'pending', 'unknown', 'done'] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 /**
- * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md): "Running", "Needs a decision"
- * and "No agent". The hub names the overview of every record (`overview`, null for a closed task) and counts them.
+ * The overview of the open tasks on the start page (contracts/changes/HOME-COUNTS.md): "Running", "Goes on by itself",
+ * "Not known" (ADR-4759), "Needs a decision" and "No agent". The hub names the overview of every record (`overview`,
+ * null for a closed task) and counts them.
  */
-export const OVERVIEWS = ['working', 'waiting', 'no_agent'] as const;
+export const OVERVIEWS = ['working', 'pending', 'unknown', 'waiting', 'no_agent'] as const;
 export type Overview = (typeof OVERVIEWS)[number];
 
 /**
@@ -56,16 +57,21 @@ export const SITUATIONS = [
   'pull',
   'result',
   'todo',
+  // its device does not answer, so the hub cannot see whether it works (ADR-4759)
+  'unknown',
+  // nothing of it works now and it goes on by itself (ADR-4759)
+  'pending',
   'working',
 ] as const;
 export type Situation = (typeof SITUATIONS)[number];
 
 /**
- * The five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), in its order: "Waiting for
- * merge", "Waiting", "Running", "No agent" and "Finished". The hub names the state of every record (`work_state`) and
- * counts them (`by_work_state` of the task counters); the client derives none of them.
+ * The seven task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md and TASK-WAITS.md), in its order:
+ * "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known", "No agent" and "Finished". The hub names
+ * the state of every record (`work_state`) and counts them (`by_work_state` of the task counters); the client derives
+ * none of them.
  */
-export const WORK_STATES = ['merge', 'waiting', 'working', 'noagent', 'done'] as const;
+export const WORK_STATES = ['merge', 'waiting', 'working', 'pending', 'unknown', 'noagent', 'done'] as const;
 export type WorkState = (typeof WORK_STATES)[number];
 
 /**
@@ -106,6 +112,9 @@ export const situationCategory = (situation: Situation): Category | 'no_agent' =
  */
 export const AGENT_STATES = [
   'working',
+  // a wait that ends by itself and a device that does not answer (ADR-4759)
+  'waits',
+  'unknown',
   'result',
   'question',
   'merge',
@@ -123,6 +132,8 @@ export type AgentState = (typeof AGENT_STATES)[number];
  *  duration. */
 export const SINCE_KINDS = [
   'working',
+  'waits',
+  'unknown',
   'done',
   'needs_decision',
   'pull',
@@ -174,6 +185,8 @@ export function kindCategory(kind: ListKind): Category | 'no_agent' {
 /** The list that shows the tasks of an overview number. */
 export const OVERVIEW_LIST: Readonly<Record<Overview, ListKind>> = {
   working: 'working',
+  pending: 'pending',
+  unknown: 'unknown',
   waiting: 'needs_decision',
   no_agent: 'no_agent',
 };
@@ -226,8 +239,12 @@ export interface AttentionSummary {
   readonly blocked: number;
   readonly working: number;
   readonly done_since: number;
-  /** The overview of the open tasks: every task that is not closed counts in exactly one of the three. */
+  /** The overview of the open tasks: every task that is not closed counts in exactly one of the five. */
   readonly open_working: number;
+  /** The tasks that wait and go on by themselves, and those whose device does not answer (ADR-4759); absent from an
+   *  older hub, which names no such task. */
+  readonly open_pending?: number;
+  readonly open_unknown?: number;
   readonly open_waiting: number;
   readonly open_no_agent: number;
   /** The closed part of `done_since`: "Finished today", by whoever booked it (HOT-53). */
@@ -398,8 +415,15 @@ const SUMMARY_FIELDS = [
   'open_total',
 ] as const;
 
+/** The counters an older hub does not name (ADR-4759). */
+const NEWER_FIELDS = ['open_pending', 'open_unknown'] as const;
+
 export function isSummary(value: unknown): value is AttentionSummary {
-  return isRecord(value) && SUMMARY_FIELDS.every((field) => isCount(value[field]));
+  return (
+    isRecord(value) &&
+    SUMMARY_FIELDS.every((field) => isCount(value[field])) &&
+    NEWER_FIELDS.every((field) => value[field] === undefined || isCount(value[field]))
+  );
 }
 
 const isAcrossEntry = (value: unknown): value is AcrossEntry =>

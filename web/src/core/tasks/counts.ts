@@ -14,14 +14,14 @@ import { browserZone, markRefused, zoneRefused } from '../work/zone';
 import { filterParams, type Overview, OVERVIEWS, parseFilter, rowStatus } from './filters';
 import type { TasksContext } from './pull';
 import { STATUSES, type TaskStatus, URGENCIES, type Urgency } from './tickets';
-import { readWorkStateCounts, type WorkStateCounts } from './workStates';
+import { readWorkStateCounts, WAIT_STATES, type WorkStateCounts } from './workStates';
 
 export interface TaskCounts {
   readonly byStatus: Readonly<Record<TaskStatus, number>>;
   readonly byUrgency: Readonly<Record<Urgency, number>>;
   readonly byOverview: Readonly<Record<Overview, number>>;
   readonly total: number;
-  /** The five task states of the design DFX Work and "Finished today" (DFX-WORK-STATES); absent from an older hub. */
+  /** The seven task states of the design DFX Work and "Finished today" (DFX-WORK-STATES); absent from an older hub. */
   readonly workStates?: WorkStateCounts;
 }
 
@@ -38,6 +38,8 @@ export const NO_COUNTS: TaskCounts = {
     pull: 0,
     result: 0,
     todo: 0,
+    unknown: 0,
+    pending: 0,
     working: 0,
   },
   total: 0,
@@ -45,10 +47,13 @@ export const NO_COUNTS: TaskCounts = {
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-const countsOf = (value: unknown, names: readonly string[]): Record<string, number> | null =>
-  isRecord(value) && names.every((name) => isCount(value[name]))
-    ? Object.fromEntries(names.map((name) => [name, value[name] as number]))
-    : null;
+/** The counters of `value` named by `names`, null for another form; a wait or an unknown state (`WAIT_STATES`) an older
+ *  hub does not name counts 0, because that hub names no such task. */
+const countsOf = (value: unknown, names: readonly string[]): Record<string, number> | null => {
+  if (!isRecord(value)) return null;
+  const counts = names.map((name) => [name, value[name] ?? (WAIT_STATES.includes(name) ? 0 : undefined)] as const);
+  return counts.every(([, count]) => isCount(count)) ? (Object.fromEntries(counts) as Record<string, number>) : null;
+};
 
 /** The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, repeated; the hub's
  *  `EXCLUDED_MAX`, `400 request_invalid` beyond). */
@@ -169,7 +174,7 @@ export async function loadCounts(
   const byUrgency = countsOf(body.by_urgency, URGENCIES);
   // the situations of the open tasks, the start page's tiles (HOT-53)
   const byOverview = countsOf(body.by_situation, OVERVIEWS);
-  // the five task states of DFX Work, counted by the hub (DFX-WORK-STATES); none from an older hub
+  // the seven task states of DFX Work, counted by the hub (DFX-WORK-STATES); none from an older hub
   const workStates = readWorkStateCounts(body);
   if (byStatus === null || byUrgency === null || byOverview === null || workStates === undefined) {
     throw new HubError('unavailable', 200);

@@ -55,6 +55,8 @@ function summaryOf(rows: readonly AttentionRow[], after: string): AttentionSumma
     done_since: count((row) => row.category === 'done' && row.since >= after),
     closed_since: count((row) => closed(row) && row.since >= after),
     open_working: count((row) => row.category === 'working'),
+    open_pending: count((row) => row.situation === 'pending'),
+    open_unknown: count((row) => row.situation === 'unknown'),
     open_waiting: count((row) => row.category === 'needs_decision'),
     open_no_agent: count((row) => row.category === 'blocked' || (row.category === 'done' && !closed(row))),
     open_answer: count((row) => row.situation === 'answer'),
@@ -112,6 +114,12 @@ describe('the one overview of all tasks', () => {
     // nothing to say while the counters are unknown or name no shown organization
     expect(tileSplit('stuck', 'unknown', across)).toBeNull();
     expect(tileSplit('stuck', 'dfx', null)).toBeNull();
+    // a hub of before ADR-4759 names no counter of the waits: it counts no such task
+    const { open_pending: _pending, open_unknown: _unknown, ...older } = base;
+    expect(tileSplit('pending', 'dfx', { total: older, orgs: [{ org_id: 'dfx', summary: older }] })).toEqual({
+      here: 0,
+      total: 0,
+    });
     // the subscriptions at the head of "Needs a decision" stand in the tile and in the list: both sides count them
     const waiting = tileSplit('decision', 'dfx', across)!;
     expect(tileSplit('decision', 'dfx', across, 1)).toEqual({ here: waiting.here + 1, total: waiting.total + 1 });
@@ -129,6 +137,8 @@ describe('the one overview of all tasks', () => {
       'pull',
       'result',
       'todo',
+      'unknown',
+      'pending',
       'working',
       'done',
     ]);

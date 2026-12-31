@@ -29,7 +29,8 @@ final class TextsTests: XCTestCase {
                        ["Niedrig", "Normal", "Hoch", "Dringend", "other"])
         XCTAssertEqual(WindowPage.allCases.map(\.title), ["Meine Abos", "Tasks", "Einstellungen"])
         XCTAssertEqual(TaskSituation.allCases.map(\.label),
-                       ["Wartet auf Antwort", "Bei einer Person", "Läuft", "Steckt fest"])
+                       ["Wartet auf Antwort", "Bei einer Person", "Läuft", "Läuft von selbst weiter", "Nicht bekannt",
+                        "Steckt fest"])
     }
 
     func testNumbersAreWrittenAsTheWebClientWritesThem() {

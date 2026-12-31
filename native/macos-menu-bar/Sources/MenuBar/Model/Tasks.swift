@@ -2,7 +2,9 @@ import Foundation
 
 enum WindowPage: String, CaseIterable, Sendable { case subscriptions, tasks, settings }
 enum TaskScope: String, CaseIterable, Sendable { case mine, all }
-enum TaskSituation: String, CaseIterable, Sendable { case answer, person, working, stuck }
+/// `pending` waits and goes on by itself, `unknown` runs on a device that does not answer: neither is shown as running
+/// (ADR-4759).
+enum TaskSituation: String, CaseIterable, Sendable { case answer, person, working, pending, unknown, stuck }
 
 enum Platform {
     private static let origin = "https://agent.dfx.swiss"

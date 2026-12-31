@@ -176,6 +176,8 @@
   "work-state.merge": "Wartet auf Merge",
   "work-state.waiting": "Wartet",
   "work-state.working": "Läuft",
+  "work-state.pending": "Läuft von selbst weiter",
+  "work-state.unknown": "Nicht bekannt",
   "work-state.noagent": "Kein Agent",
   "work-state.done": "Fertig",
   "history.col.when": "Wann",

@@ -104,6 +104,8 @@ const HINTS: Readonly<Record<Tile, string>> = {
   pull: 'attention.overview.hint.pull',
   result: 'attention.overview.hint.result',
   todo: 'attention.overview.hint.todo',
+  unknown: 'attention.overview.hint.unknown',
+  pending: 'attention.overview.hint.pending',
   working: 'attention.overview.hint.working',
   done: 'attention.overview.hint.done',
 };

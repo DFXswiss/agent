@@ -27,6 +27,8 @@ const COUNTS: readonly [string, keyof Person][] = [
   ['needs_decision', 'needs_decision'],
   ['blocked', 'blocked'],
   ['working', 'working'],
+  ['pending', 'pending'],
+  ['unknown', 'unknown'],
   ['subagents', 'subagents_active'],
 ];
 
@@ -57,7 +59,8 @@ function Row({ org, person, name, state, userId, directory, now }: PersonRowProp
           {name}
         </span>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700">
-          {COUNTS.map(([suffix, field]) => (
+          {/* a count an older hub does not name is left out (ADR-4759) */}
+          {COUNTS.filter(([, field]) => person[field] !== undefined).map(([suffix, field]) => (
             <li key={suffix}>
               <span className="font-semibold text-gray-900" data-testid={`agents.person.count.${suffix}`}>
                 {formatNumber(person[field] as number, locale)}

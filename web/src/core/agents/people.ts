@@ -19,6 +19,8 @@ import { sendErrorCode } from '../tasks/send';
 export const PAGE_SIZE = 50;
 
 const COUNTS = ['agents', 'needs_decision', 'blocked', 'working', 'subagents_active'] as const;
+/** The counts an older hub does not name (ADR-4759). */
+const NEWER_COUNTS = ['pending', 'unknown'] as const;
 const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
 
 export function isPersonRow(value: unknown): value is PersonRow {
@@ -26,7 +28,8 @@ export function isPersonRow(value: unknown): value is PersonRow {
     isRecord(value) &&
     typeof value.owner_id === 'string' &&
     value.owner_id !== '' &&
-    COUNTS.every((field) => isCount(value[field]))
+    COUNTS.every((field) => isCount(value[field])) &&
+    NEWER_COUNTS.every((field) => value[field] === undefined || isCount(value[field]))
   );
 }
 

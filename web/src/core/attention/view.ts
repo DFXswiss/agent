@@ -34,6 +34,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'assigned',
     // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
     'merge',
+    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
+    // itself (ADR-4581, ADR-4759): a person decides; the "since" line names the time of the stop
+    'model_refused',
   ],
   blocked: [
     'session_failed',
@@ -59,21 +62,40 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
-    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
-    // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
-    'model_refused',
   ],
+  // the causes of a wait that ends by itself (ADR-4759, `common.json#/$defs/wait_cause`): nothing of the task works now.
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
+  pending: [
+    'queued',
+    'starting',
+    'operation',
+    'test_vm',
+    'work_vm',
+    'github_wait',
+    'checks',
+    'mail',
+    'host',
+    'subagent',
+    'model_retry',
+    'quota_wait',
+    'urgency_hold',
+    'device',
+  ],
+  // the task's device does not answer: the hub cannot see whether it works (ADR-4759)
+  unknown: ['device_silent'],
+  // only what really works: a session in a turn, an operation a machine carries out, a subagent in a turn (ADR-4759)
+  working: ['working', 'operation', 'subagents'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
   done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
 };
 
-/** The message key of a reason's plain words (`attention` catalog). */
+/** The message key of a reason's plain words (`attention` catalog); `operation` is an action that runs in `working` and
+ *  one that waits in `pending`, so the waiting one has words of its own. */
 export function reasonKey(category: Category, reason: string): string {
+  if (category === 'pending' && reason === 'operation') return 'attention.reason.operation.waits';
   return REASONS[category].includes(reason) ? `attention.reason.${reason}` : `attention.generic.${category}`;
 }
 

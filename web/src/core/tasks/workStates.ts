@@ -1,6 +1,6 @@
-// The five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md, 06-web.md section 5.1a): "Waiting
-// for merge" (`merge`), "Waiting" (`waiting`), "Running" (`working`), "No agent" (`noagent`) and "Finished" (`done`;
-// Home shows "Finished today"). The hub derives the state of every task (`work_state` of its attention record) and
+// The seven task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md and TASK-WAITS.md, 06-web.md
+// section 5.1a): "Waiting for merge" (`merge`), "Waiting" (`waiting`), "Running" (`working`), "Goes on by itself"
+// (`pending`), "Not known" (`unknown`), "No agent" (`noagent`) and "Finished" (`done`; Home shows "Finished today"). The hub derives the state of every task (`work_state` of its attention record) and
 // counts them (`by_work_state` and `done_today` of `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`,
 // rule E-58); this module reads both and derives and adds up nothing. A list of one state is the hub's filter
 // `work_state` (list key `work_state`, `withWorkState`), so its rows are exactly the tasks the counters count for it.
@@ -19,6 +19,10 @@ export interface WorkStateCounts {
   readonly doneToday: number;
 }
 
+/** The states of ADR-4759 (a wait that ends by itself, a device that does not answer): a hub of before it names no such
+ *  task and leaves their counters out, which counts as 0. */
+export const WAIT_STATES: readonly string[] = ['pending', 'unknown'];
+
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /**
@@ -28,8 +32,10 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
 export function readWorkStateCounts(body: Readonly<Record<string, unknown>>): WorkStateCounts | null | undefined {
   const { by_work_state: counts, done_today: today } = body;
   if (counts === undefined && today === undefined) return null;
-  if (!isRecord(counts) || !WORK_STATES.every((state) => isCount(counts[state])) || !isCount(today)) return undefined;
-  const byWorkState = Object.fromEntries(WORK_STATES.map((state) => [state, counts[state] as number]));
+  if (!isRecord(counts) || !isCount(today)) return undefined;
+  const entries = WORK_STATES.map((state) => [state, counts[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const);
+  if (!entries.every(([, count]) => isCount(count))) return undefined;
+  const byWorkState = Object.fromEntries(entries);
   return { byWorkState: byWorkState as Record<WorkState, number>, doneToday: today };
 }
 

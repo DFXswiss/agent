@@ -30,10 +30,10 @@ struct DemoData {
         summary = Self.summary(state, overview: overview)
         tokenUse = Self.tokenUse(summary, days: overview.tokens, at: date)
         counts = state == .big
-            ? TaskCounts(mine: ["answer": 120, "person": 300, "working": 40, "stuck": 60],
-                         all: ["answer": 900, "person": 2800, "working": 900, "stuck": 400])
-            : TaskCounts(mine: ["answer": 4, "person": 6, "working": 1, "stuck": 9],
-                         all: ["answer": 32, "person": 100, "working": 18, "stuck": 45])
+            ? TaskCounts(mine: ["answer": 120, "person": 300, "working": 40, "pending": 80, "unknown": 5, "stuck": 60],
+                         all: ["answer": 900, "person": 2800, "working": 900, "pending": 700, "unknown": 30, "stuck": 400])
+            : TaskCounts(mine: ["answer": 4, "person": 6, "working": 1, "pending": 3, "unknown": 0, "stuck": 9],
+                         all: ["answer": 32, "person": 100, "working": 18, "pending": 12, "unknown": 1, "stuck": 45])
     }
 
     /// The first provider in the state asked for; the others are nearly free.

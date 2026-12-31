@@ -1,7 +1,8 @@
 // The organization card of Home in the DFX Work design (the prototype's `PROTO.tileCard`, `pages/home.js`): the
 // heading "Organization <name>", the hub's number of the organization's open tasks beside it and the way to its
-// members, then the five task states as tiles in one row where they fit (at least 180 px each, 140 px below `md`):
-// "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", each with its ring, its word and the hub's
+// members, then the seven task states as tiles, as many in a row as fit (at least 180 px each, 140 px below `md`):
+// "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known" (ADR-4759), "No agent" and "Finished
+// today", each with its ring, its word and the hub's
 // number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and `done_today` for the last
 // tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
@@ -89,9 +90,9 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
       <div
         role="group"
         aria-label={t('home.org.tiles')}
-        // as many tiles as fit (180 px each, 140 px below `md`); from `lg` the five in one row: beside the full sidebar
-        // the card is 762 px inside at 1100 px, too narrow for five of 180 px, so each takes a fifth (139 px there)
-        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 pt-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4 lg:grid-cols-5"
+        // as many tiles as fit (180 px each, 140 px below `md`); from `lg` four in a row, the seven in two rows: beside
+        // the full sidebar the card is 762 px inside at 1100 px, so each of four has 178 px there
+        className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 pt-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4 lg:grid-cols-4"
         data-testid="home.org-card.tiles"
       >
         {WORK_STATES.map((name) => (

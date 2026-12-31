@@ -41,7 +41,7 @@ const ANSWER = {
     todo: 0,
     working: 1,
   },
-  by_work_state: { merge: 1, waiting: 1, working: 1, noagent: 1, done: 3 },
+  by_work_state: { merge: 1, waiting: 1, working: 1, pending: 0, unknown: 0, noagent: 1, done: 3 },
   done_today: 2,
   total: 7,
 };
@@ -69,11 +69,23 @@ const RECORD: AttentionRow = {
 };
 
 describe('task states of DFX Work', () => {
-  it('names the five states in the order of the design', () => {
-    expect(WORK_STATES).toEqual(['merge', 'waiting', 'working', 'noagent', 'done']);
+  it('names the seven states in the order of the design', () => {
+    expect(WORK_STATES).toEqual(['merge', 'waiting', 'working', 'pending', 'unknown', 'noagent', 'done']);
   });
 
-  it('reads the counters of the five states as the hub counts them', async () => {
+  it('counts the waits as the hub counts them and as none for a hub of before ADR-4759', async () => {
+    const waits = { ...ANSWER.by_work_state, pending: 4, unknown: 2 };
+    expect(readWorkStateCounts({ ...ANSWER, by_work_state: waits })?.byWorkState).toEqual(waits);
+    const situations = { ...ANSWER.by_situation, pending: 4, unknown: 2 };
+    const counts = await loadCounts(client({ ...ANSWER, by_situation: situations }), ['o'], null, []);
+    expect(counts.byOverview).toEqual(situations);
+    const { pending: _pending, unknown: _unknown, ...older } = ANSWER.by_work_state;
+    expect(readWorkStateCounts({ ...ANSWER, by_work_state: older })?.byWorkState).toEqual(ANSWER.by_work_state);
+    expect((await loadCounts(client(ANSWER), ['o'], null, [])).byOverview).toMatchObject({ pending: 0, unknown: 0 });
+    expect(readWorkStateCounts({ ...ANSWER, by_work_state: { ...waits, pending: -1 } })).toBeUndefined();
+  });
+
+  it('reads the counters of the seven states as the hub counts them', async () => {
     const counts = await loadCounts(client(ANSWER), ['o'], null, []);
     expect(counts.workStates).toEqual({ byWorkState: ANSWER.by_work_state, doneToday: 2 });
     expect(readWorkStateCounts(ANSWER)).toEqual({ byWorkState: ANSWER.by_work_state, doneToday: 2 });

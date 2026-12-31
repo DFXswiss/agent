@@ -33,7 +33,16 @@ export const TENTHS_BELOW_MS = 3_000;
 /** The screen-reader announcement repeats at this interval (06-web.md section 12.3). */
 export const ANNOUNCE_EVERY_MS = 5_000;
 /** Task states (`contracts/common.json` `task_state`), the filter of the task list. */
-export const TASK_STATES = ['scheduling', 'starting', 'working', 'idle', 'failed', 'closed'] as const;
+export const TASK_STATES = [
+  'scheduling',
+  'starting',
+  'working',
+  'pending',
+  'unknown',
+  'idle',
+  'failed',
+  'closed',
+] as const;
 /** Reasons a waiting task names (03-api.md section 4.6.2). */
 export const WAITING_REASONS = ['device_offline', 'capacity_exhausted'] as const;
 
