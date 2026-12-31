@@ -1213,6 +1213,7 @@ A base without any workflow file cannot be told from a commit GitHub does not se
 Right after a push that answer may also be wrong, so a first `404` of the listing or of the trusted configuration at a commit is not kept as final: like the one of the check definition (#4601) it counts as unread, GitHub is asked once more after 30 seconds, and only a second `404` stands.
 A comparison that does not read, a `404` among them, or that fails point 3 by its count or form is not kept as final either (`hubfacts.UNFIT`).
 The head stays held, is built again after 0, 4, 15 and 60 seconds and then at its ordinary rebuilds, and each of these builds asks for the comparison once more; its facts are not renewed without a build meanwhile.
+A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
 A skipped run in general stays no pass.
 
