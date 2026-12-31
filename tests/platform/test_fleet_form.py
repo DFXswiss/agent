@@ -34,7 +34,7 @@ FORMS = {
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
 have the same fields and differ in the index stored beside them (`fleet_store.FORM`). Form 5 stayed when the optional
-`operations_waiting` of a device came: an answer stored before it still fits the contract."""
+`operations_waiting` and `storage_notice` of a device came: an answer stored before them still fits the contract."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:
