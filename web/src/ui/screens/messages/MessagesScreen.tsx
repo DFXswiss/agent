@@ -4,8 +4,8 @@
 // counts (conversations, unread messages), "Show all {n}" to the full list and the control to write to another member
 // (the design's People column is a later step). The full list of conversations is
 // the sub-page `/o/:org/messages/all`, read page by page from the hub as it is scrolled, with its search by name and
-// its order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time
-// of the newest one).
+// its order; the one by name waits for the whole list (`useWholeList`), because the hub holds no name. A row is a link
+// to the conversation (its name, the hub's unread count, the number of messages and the time of the newest one).
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { useId, useMemo, useState } from 'react';
@@ -14,6 +14,7 @@ import type { Conversation } from '../../../core/direct/messages';
 import { formatNumber } from '../../../core/i18n';
 import { memberRows } from '../../../core/org/members';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { byText, useWholeList } from '../../calm/orders';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import { PickerSelect } from '../../lists/PickerSelect';
@@ -265,10 +266,13 @@ export function ConversationsScreen() {
   const sorts = useMemo(
     (): SortDef<Item>[] => [
       { id: 'newest', label: t('direct.sort.newest'), compare: byNewest },
-      { id: 'name', label: t('direct.sort.name'), compare: (a, b) => a.name.localeCompare(b.name, locale) },
+      { id: 'name', label: t('direct.sort.name'), compare: byText((item) => item.name, locale) },
     ],
     [t, locale],
   );
+  const hasMore = load.status === 'ready' && load.data.nextBefore !== null;
+  const failed = moreError !== null;
+  useWholeList(sorts, { hasMore, loading: busy, failed, loadMore: more });
   return (
     <FullListPage<Item>
       title={t('direct.all.title')}
@@ -282,9 +286,9 @@ export function ConversationsScreen() {
       searchLabel={t('direct.all.search')}
       sorts={sorts}
       ready={load.status === 'ready'}
-      hasMore={load.status === 'ready' && load.data.nextBefore !== null}
+      hasMore={hasMore}
       loading={busy}
-      failed={moreError !== null}
+      failed={failed}
       onLoadMore={more}
       empty={
         load.status === 'ready' ? (

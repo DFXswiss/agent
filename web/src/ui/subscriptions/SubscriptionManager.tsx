@@ -25,6 +25,7 @@ import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../..
 import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { ofWhole } from '../calm/orders';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
@@ -235,8 +236,8 @@ function OwnAll() {
       {
         id: 'name',
         label: t('subscription-login.sort.name'),
-        // titled by the address, as the rows are
-        compare: (a, b) => byTitle(a.item, b.item, locale),
+        // titled by the address, as the rows are; over the whole list, which reads its parts by itself
+        compare: ofWhole((a, b) => byTitle(a.item, b.item, locale)),
       },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },
@@ -334,8 +335,8 @@ function OrgAllList({ org }: { readonly org: string }) {
       {
         id: 'name',
         label: t('subscription-login.sort.name'),
-        // titled by the address, as the rows are
-        compare: (a, b) => byTitle(a.item, b.item, locale),
+        // titled by the address, as the rows are; over the whole list, which reads its parts by itself
+        compare: ofWhole((a, b) => byTitle(a.item, b.item, locale)),
       },
     ],
     [t, locale],

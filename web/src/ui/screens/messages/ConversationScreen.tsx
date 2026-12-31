@@ -28,6 +28,7 @@ import { USER } from '../../../core/log/state';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { useWholeList } from '../../calm/orders';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type ComposerTexts, TextComposer } from '../../composer/TextComposer';
@@ -455,6 +456,9 @@ function ThreadPage() {
     ],
     [t],
   );
+  const hasMore = load.status === 'ready' && load.data.nextBefore !== null;
+  const failed = moreError !== null;
+  useWholeList(sorts, { hasMore, loading: busy, failed, loadMore: more });
   return (
     <FullListPage<Item>
       title={t('direct.messages.all.title', { name })}
@@ -469,9 +473,9 @@ function ThreadPage() {
       searchLabel={t('direct.messages.all.search')}
       sorts={sorts}
       ready={load.status === 'ready'}
-      hasMore={load.status === 'ready' && load.data.nextBefore !== null}
+      hasMore={hasMore}
       loading={busy}
-      failed={moreError !== null}
+      failed={failed}
       onLoadMore={more}
       empty={
         load.status === 'ready' ? (

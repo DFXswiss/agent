@@ -17,6 +17,7 @@ import { deepLinkPath, deepLinkRef } from '../../core/pulls/deeplink';
 import { requestErrorCode } from '../../core/requests/client';
 import { ciStartOn } from '../../core/work/features';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { useWholeList } from '../calm/orders';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -44,6 +45,9 @@ type Read =
       readonly failed: boolean;
     }
   | { readonly kind: 'failed'; readonly code: string };
+
+/** The paging before the first page is read. */
+const NO_PAGE = { cut: false, more: false, failed: false };
 
 /** The sub-page of the route (module comment). */
 export function CiStartsAllScreen() {
@@ -151,6 +155,8 @@ function Starts({
     ],
     [t],
   );
+  const { cut: hasMore, more: loading, failed } = read.kind === 'ready' ? read : NO_PAGE;
+  useWholeList(sorts, { hasMore, loading, failed, loadMore });
   const text = useCallback(
     (item: CiStart) =>
       [t(`ci.start.state.${item.state}`), item.headSha, item.checks.join(' ') || t('ci.start.every')].join(' '),
@@ -171,9 +177,9 @@ function Starts({
       searchPlaceholder={t('ci.starts.all.search')}
       sorts={sorts}
       ready={read.kind === 'ready'}
-      hasMore={read.kind === 'ready' && read.cut}
-      loading={read.kind === 'ready' && read.more}
-      failed={read.kind === 'ready' && read.failed}
+      hasMore={hasMore}
+      loading={loading}
+      failed={failed}
       onLoadMore={loadMore}
       testId="ci.starts.all"
       empty={

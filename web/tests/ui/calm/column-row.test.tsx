@@ -51,5 +51,7 @@ describe('a row laid out from the columns of a table', () => {
     expect(by(0)).toEqual(['a', 'b', 'c']);
     // numbers: the largest first
     expect(by(1)).toEqual(['c', 'b', 'a']);
+    // a list read in pages keeps the order of the hub until its last page is read
+    expect(sorts.map(({ compare }) => compare.whole)).toEqual([true, true]);
   });
 });

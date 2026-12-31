@@ -136,6 +136,17 @@ describe('the answers of the runs of a task', () => {
     expect(page?.next).toBe('0193a000-0000-7000-8000-000000001408');
     expect(parseTaskRuns(fixture('task-rule-runs.response/invalid/outcome-unknown.json'))).toBeNull();
   });
+
+  it('takes the cursor of the order it asked for: a run for the newest first, the text of the hub for the oldest', () => {
+    const newest = fixture('task-rule-runs.response/valid/basic.json');
+    const oldest = fixture('task-rule-runs.response/valid/oldest.json') as { next_before: string };
+    expect(parseTaskRuns(oldest, 'oldest')?.next).toBe(oldest.next_before);
+    expect(parseTaskRuns(oldest, 'newest')).toBeNull();
+    expect(parseTaskRuns(newest, 'oldest')).toBeNull();
+    expect(parseTaskRuns({ ...oldest, next_before: 'not a cursor' }, 'oldest')).toBeNull();
+    // the last page names none in either order
+    expect(parseTaskRuns({ ...oldest, next_before: null }, 'oldest')?.next).toBeNull();
+  });
 });
 
 describe('the reads', () => {

@@ -371,6 +371,21 @@ describe('the sub-page of every start', () => {
     expect(order()).toEqual([old.id, young.id]);
   });
 
+  it('reads the earlier starts by itself when the oldest come first', async () => {
+    const t = await taskWorld();
+    switchOn(t, true);
+    const old = start({ created_at: '2026-12-22T18:00:00.000Z' });
+    const young = start();
+    t.client.on(`GET ${startsPath(t.wg)}`, (_body, target) =>
+      target.includes('before=') ? { starts: [old], cut: false } : { starts: [young], cut: true },
+    );
+    open(t, `${PULL}/ci-starts/${t.wg}?sort=oldest`);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('ci.start.row').map((item) => item.dataset.start)).toEqual([old.id, young.id]),
+    );
+    expect(t.client.of(`GET ${startsPath(t.wg)}`)).toHaveLength(2);
+  });
+
   it('asks for no further page when the hub names more starts but answered none', async () => {
     const t = await taskWorld();
     switchOn(t, true);

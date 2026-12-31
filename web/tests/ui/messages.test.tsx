@@ -307,6 +307,38 @@ describe('the full list of the conversations', () => {
     expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
   });
 
+  it('keeps the order of the hub until every page is read, also after a failed one, and then orders by name', async () => {
+    const w = await setup();
+    const first = [conversation(w.carol.id, { last_at: '2026-11-21T12:09:00.000Z' }), conversation(w.bob.id)];
+    let answer: (list: unknown[] | null) => void = () => undefined;
+    w.client.on('GET /v1/direct-messages/conversations', (_body, target) => {
+      if (!target.includes('before='))
+        return page(w.org, first, { total: 3, complete: false, next_before: conversationsPaged.next_before });
+      return new Promise((resolve, reject) => {
+        answer = (list) =>
+          list === null ? reject(new HubError('unavailable', 503)) : resolve(page(w.org, list, { total: 3 }));
+      });
+    });
+    open(w, `/o/${w.org}/messages/all?sort=name`);
+    const shown = () => screen.getAllByTestId('direct.conversation.name').map((name) => name.textContent);
+    // the page asks for the rest by itself; a part of the list is never ordered by name
+    await waitFor(() => expect(w.client.of('GET /v1/direct-messages/conversations')).toHaveLength(2));
+    expect(shown()).toEqual(['Carol', 'Bob']);
+    expect(screen.getByTestId('direct.all.reading')).toHaveTextContent('once the whole list is loaded');
+    await act(async () => answer(null));
+    expect(await screen.findByTestId('direct.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    expect(shown()).toEqual(['Carol', 'Bob']);
+    expect(screen.getByTestId('direct.all.reading')).toBeInTheDocument();
+    // a failed page is read again on request only
+    expect(w.client.of('GET /v1/direct-messages/conversations')).toHaveLength(2);
+    readOn('direct.all.rows');
+    await waitFor(() => expect(w.client.of('GET /v1/direct-messages/conversations')).toHaveLength(3));
+    await act(async () => answer([conversation(w.ada.id, { last_at: '2026-11-21T12:01:00.000Z' })]));
+    await waitFor(() => expect(shown()).toEqual(['Ada', 'Bob', 'Carol']));
+    expect(screen.queryByTestId('direct.all.reading')).toBeNull();
+    expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
+  });
+
   it('shows the loading state and the failure in place of the list, and the empty list', async () => {
     const w = await setup();
     w.client.on('GET /v1/direct-messages/conversations', () => {
@@ -853,6 +885,14 @@ describe('the full list of a conversation', () => {
     await waitFor(() => expect(w.client.of('GET /v1/direct-messages')).toHaveLength(4));
     expect(w.client.of('GET /v1/direct-messages')[3]!.target).toContain('before=page-2');
     expect(await texts()).toHaveLength(6);
+  });
+
+  it('reads the older messages by itself when the oldest come first', async () => {
+    const w = await setup();
+    await bobThread(w, { more: true });
+    open(w, `/o/${w.org}/messages/${w.bob.id}/all?sort=oldest`);
+    await waitFor(() => expect(screen.getAllByTestId('direct.message')).toHaveLength(6));
+    expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('before=page-2');
   });
 
   it('says when "Load more" of the messages failed, until the newest page is read again', async () => {

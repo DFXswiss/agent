@@ -193,6 +193,20 @@ describe('the full to-do list of a task', () => {
     );
   });
 
+  it('reads the further pages by itself when the open ones come first', async () => {
+    const t = await world();
+    const dropped = { state: 'dropped', dropped_by: t.me.id };
+    t.client.on(TODOS, (_body, target) =>
+      target.includes('after=2') ? todosAnswer([todo(3)], 2) : todosAnswer([todo(1, dropped), todo(2)], 2, 2),
+    );
+    mountPage(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(pageTargets(t)).toEqual(['']);
+    fireEvent.change(screen.getByTestId('task.todos.page.sort'), { target: { value: 'open' } });
+    await waitFor(() => expect(rows().map((row) => row.getAttribute('data-todo'))).toEqual([id(2), id(3), id(1)]));
+    expect(pageTargets(t)).toEqual(['', 'after=2']);
+  });
+
   it('says a failed first read instead of the list, and reads again on request', async () => {
     const t = await world();
     let fail = true;

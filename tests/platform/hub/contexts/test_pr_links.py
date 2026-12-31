@@ -444,6 +444,14 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
         task=first,
     )
     assert [item["tag"] for item in found] == [*sorted(same, reverse=True), tags[2], tags[0]]
+    # the cursor of the older order names a place alone, so the list of another task goes on behind it
+    for order in [{}, {"sort": "newest"}]:
+        query = {"task": first, "limit": "3", **order}
+        page = scene.reader.browser.get(links(checkpoints), params=query).json()
+        assert page["items"][-1]["tag"] == tags[2]
+        other = {"task": second, "cursor": page["next_cursor"], **order}
+        status, rest_of_other = error(scene.reader.browser.get(links(checkpoints), params=other))
+        assert (status, [item["tag"] for item in rest_of_other["items"]]) == (200, [tags[1]])
 
 
 def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: Checkpoints) -> None:

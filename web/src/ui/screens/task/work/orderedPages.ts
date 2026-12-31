@@ -7,6 +7,9 @@ import { sendErrorCode } from '../../../../core/tasks/send';
 export interface RowsPage<T> {
   readonly items: readonly T[];
   readonly next: string | null;
+  /** Whether a new row is the last of the whole list: the page came with the oldest first, not only asked for so (an
+   *  older hub answers the newest first). */
+  readonly atEnd?: boolean;
 }
 
 export interface OrderedPages<T> extends RowsPage<T> {
@@ -64,6 +67,7 @@ export function useOrderedPages<T>(load: Load<T>, keyOf: (item: T) => string, en
           status: 'ready',
           code: null,
           next: page.next,
+          atEnd: page.atEnd ?? false,
         })),
       // the cursor stays the one that failed: "Read again" reads that page again
       (failure: unknown) =>
@@ -77,12 +81,13 @@ export function useOrderedPages<T>(load: Load<T>, keyOf: (item: T) => string, en
     () => setHeld((was) => ({ ...was, status: 'loading', code: null, asked: { cursor: next } })),
     [next],
   );
-  /** Changes the rows read so far in place; with `atEnd` a row it adds is the last of the whole list, so every further
-   *  page stands before it. */
+  /** Changes the rows read so far in place; `by` learns where the pages read have a new row (`RowsPage.atEnd`): one at
+   *  the end is the last of the whole list, so every further page stands before it. */
   const change = useCallback(
-    (by: (items: readonly T[]) => readonly T[], atEnd = false) =>
+    (by: (items: readonly T[], atEnd: boolean) => readonly T[]) =>
       setHeld((was) => {
-        const items = by(was.items);
+        const atEnd = was.atEnd ?? false;
+        const items = by(was.items, atEnd);
         return { ...was, items, late: was.late + (atEnd ? items.length - was.items.length : 0) };
       }),
     [],

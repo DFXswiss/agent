@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-rule-runs.response.json",
   "title": "GET /v1/tasks/{task}/rule-runs response",
-  "description": "The runs of every rule on the task, newest first.",
+  "description": "The runs of every rule on the task, newest first or in the order of sort.",
   "type": "object",
   "properties": {
     "runs": {
@@ -13,7 +13,8 @@
       "maxItems": 200
     },
     "next_before": {
-      "$ref": "../common.json#/$defs/next_before"
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the ID of the last run, with sort oldest a cursor of that order (LISTS-VIEWS-TIMES); null at the end"
     }
   },
   "required": [
