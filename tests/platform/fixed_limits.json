@@ -726,6 +726,10 @@
   "src/agent_hub/coordinator/enrol.py": {
    "LIMIT": "page"
   },
+  "src/agent_hub/coordinator/failing.py": {
+   "LIMIT": "retry",
+   "NAME_MAX": "size"
+  },
   "src/agent_hub/coordinator/finish.py": {
    "RING_MAX": "answer"
   },
