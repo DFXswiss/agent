@@ -57,6 +57,7 @@ export function useAgentSetup(wg: string, on: boolean): AgentSetupRead {
 /** The words of the parts of a combination. */
 export function useCombinationText(): {
   readonly program: (code: string) => string;
+  readonly agent: (code: string) => string;
   readonly family: (code: string) => string;
   readonly kind: (code: string) => string;
   readonly triple: (triple: AgentTriple) => string;
@@ -69,6 +70,11 @@ export function useCombinationText(): {
     return text === key ? code : text;
   };
   const program = (code: string) => name('program', code);
+  // how a line calls the agent of a program: its short name, else the program's name
+  const agent = (code: string) => {
+    const short = name('agent', code);
+    return short === code ? program(code) : short;
+  };
   const family = (code: string) => name('family', code);
   const kind = (code: string) => name('kind', code);
   const triple = (value: AgentTriple) =>
@@ -77,7 +83,7 @@ export function useCombinationText(): {
       family: family(value.provider_family),
       kind: kind(value.access_kind),
     });
-  return { program, family, kind, triple };
+  return { program, agent, family, kind, triple };
 }
 
 /** The words of a `held` code of the hub (an unknown one: "not offered now"). */
