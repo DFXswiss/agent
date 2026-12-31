@@ -326,8 +326,11 @@ class Channel:
         """The reports of ended streams the hub has not got yet."""
         self._told: float | None = None
         """When a `run.renew` or `run.ended` went out that nothing has answered since."""
+        self._refused = False
+        """The hub closed the last device socket right after such a frame (`detach`)."""
         self._older_hub = False
-        """The hub refused such a frame (`detach`): it gets no further one before it sends `run.relay` again."""
+        """The hub refused such a frame on two sockets in a row (`detach`): it gets no further one before it sends
+        `run.relay` again."""
 
     def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
         """A device socket is open: frames go out on it, first the reports that waited for it."""
@@ -343,12 +346,15 @@ class Channel:
     def detach(self, *, refused: bool = False) -> None:
         """The device socket ended: every end on it breaks (the caller begins its phase again); one that is paired over
         the relay goes on. `refused`: the hub closed it as it does for a frame it does not know. Right after a frame
-        about a relayed stream that means a hub from before the relay (a rollback): a further one would close the next
-        socket as well, so the open streams end with their tickets."""
+        about a relayed stream that may mean a hub from before the relay (a rollback). The hub closes a socket in the
+        same way for other causes, such as a missed heartbeat, so only a second time on the next socket counts: a
+        further frame would close every socket, so the open streams then end with their tickets."""
         self._send = None
-        if refused and self._told is not None and time.monotonic() - self._told < RENEW_AGAIN_SECONDS:
+        told, self._told = self._told, None
+        again = self._refused
+        self._refused = refused and told is not None and time.monotonic() - told < RENEW_AGAIN_SECONDS
+        if again and self._refused:
             self._older_hub = True
-        self._told = None
         for end in list(self.ends.values()):
             if end.wire is None or not end.paired.is_set():
                 end.fail("socket_closed")
@@ -358,9 +364,12 @@ class Channel:
         if frame.get("type") == "run.relay" and self._older_hub:
             self._older_hub = False
             self._report_waiting()
-        if frame.get("type") in ("run.relay", "run.closed"):
-            self._told = None
         end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
+        # a hub from before the relay closes streams on the device sockets too: only a word about a relayed one counts
+        relayed = end is not None and end.relaying is not None
+        if frame.get("type") == "run.relay" or (frame.get("type") == "run.closed" and relayed):
+            self._told = None
+            self._refused = False
         if end is not None:
             end.take(frame)
 
@@ -377,8 +386,14 @@ class Channel:
         """Send a frame about a relayed stream, unless the hub does not know the relay any more (`detach`)."""
         if self._older_hub:
             raise StreamBroken("relay_unknown")
-        self._told = time.monotonic()  # before the frame: the hub may refuse it before the sending returns
-        await self.emit(frame)
+        before, now = self._told, time.monotonic()
+        self._told = now  # the hub may refuse it before the sending returns
+        try:
+            await self.emit(frame)
+        except StreamBroken:
+            if self._told == now:  # not sent, so nothing can answer or refuse it; `detach` already forgot both
+                self._told = before
+            raise
 
     async def report(self, frame: dict[str, Any]) -> None:
         """Tell the hub how a relayed stream ended; what cannot be sent now waits for the next device socket."""

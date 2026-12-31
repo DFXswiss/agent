@@ -25,7 +25,7 @@ from uuid import UUID
 
 from agent_hub.relay import ticket
 from agent_hub.relay.server import PATH
-from agent_hub.runplace.stream import text
+from agent_hub.runplace.stream import PEER, text
 
 CHOICE_SECONDS = 3600
 """How long the hub remembers a stream after its last ticket: the source may report its end late."""
@@ -65,14 +65,19 @@ class Paths:
         self.direct[key] = now + DIRECT_SECONDS
         return False
 
-    def frame(self, device: UUID, placement: UUID, phase: str, role: str, *, opening: bool = True) -> tuple[str, bool]:
-        """`(the frame run.relay with the ticket of an admitted end, whether both ends of a stream opened now)`;
-        `opening` False for a renewal. A role that opens again begins a new stream."""
+    def frame(
+        self, device: UUID, placement: UUID, phase: str, role: str, *, renewing: UUID | None = None
+    ) -> tuple[str, bool]:
+        """`(the frame run.relay with the ticket of an admitted end, whether both ends of a stream opened now)`.
+        A role that opens again begins a new stream. `renewing`: for a renewal, the device of the other end. It is
+        recorded as well, so a hub that restarted knows both ends of the stream from the first renewal on (`peers`)."""
         now = self.clock()
         choice = self.choices.setdefault((placement, phase), Choice(0.0))
         choice.until = now + CHOICE_SECONDS
         joined = False
-        if opening:
+        if renewing is not None:
+            choice.devices[PEER[role]] = renewing
+        else:
             if role in choice.opened or (not choice.opened and role in choice.devices):
                 choice.unreported = choice.unreported or len(choice.opened) != 1
                 choice.opened.clear()

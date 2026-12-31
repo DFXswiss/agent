@@ -196,6 +196,17 @@ def _both_open(live: LiveHub, scene: Moves) -> tuple[dict[str, Actor], dict[str,
     return devices, sockets
 
 
+def _heard(socket: ClientConnection) -> list[str]:
+    """The types of all frames, hints too, until the socket is silent for half a second."""
+    kinds: list[str] = []
+    while len(kinds) < 20:
+        try:
+            kinds.append(json.loads(socket.recv(timeout=0.5))["type"])
+        except TimeoutError:
+            break
+    return kinds
+
+
 def _gone(live: LiveHub, device: Actor) -> None:
     deadline = time.monotonic() + 10
     while UUID(device.id) in live.service.devices:
@@ -234,6 +245,45 @@ def test_a_connection_that_finds_the_device_unusable_ends_its_stream(
     with pytest.raises(InvalidStatus):
         _device(live, scene, devices["source"])
     assert _next(sockets["target"])["reason"] == "not_found"
+
+
+def test_a_device_disabled_while_it_was_away_loses_its_stream_when_the_gate_refuses_it(
+    live: LiveHub, scene: Moves, relay: server.Relay
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    sockets["source"].close()
+    _gone(live, devices["source"])
+    scene.desk.execute("UPDATE hub.principal SET disabled_at = now() WHERE id = %s", devices["source"].id)
+    with pytest.raises(InvalidStatus):
+        _device(live, scene, devices["source"])  # the signature gate refuses it (`key_revoked`)
+    assert _next(sockets["target"])["reason"] == "not_found"
+
+
+def test_the_refused_device_itself_is_told_nothing_on_its_older_socket(
+    live: LiveHub, scene: Moves, relay: server.Relay
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    scene.desk.execute("UPDATE hub.principal SET disabled_at = now() WHERE id = %s", devices["source"].id)
+    with pytest.raises(InvalidStatus):
+        _device(live, scene, devices["source"])
+    assert _next(sockets["target"])["reason"] == "not_found"
+    heard = _heard(sockets["source"])
+    assert "unusable" not in heard
+    assert not [kind for kind in heard if kind.startswith("run.")]
+
+
+@pytest.mark.parametrize("renewing", ["source", "target"])
+def test_after_a_restart_a_decertified_device_loses_its_stream_before_it_renewed(
+    live: LiveHub, scene: Moves, relay: server.Relay, renewing: str
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, _)] = live.service.relay.choices
+    live.service.relay.choices.clear()  # a hub that restarted remembers none
+    _send(sockets[renewing], "run.renew", str(placement), renewing)
+    assert _next(sockets[renewing])["type"] == "run.relay"
+    hint(UUID(devices[stream.PEER[renewing]].id), "decertified")
+    assert _next(sockets[renewing])["reason"] == "not_found"
 
 
 def test_a_device_that_only_connects_again_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
