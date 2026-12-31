@@ -41,7 +41,10 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
 - `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head), `rerun` and `going` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
-- Amended on 2026-12-31 (#4835): a run that a person or a newer run cancelled is `unread` and not `plain`, so nothing re-runs it, and the hub's own `ci_rerun` (ADR-1661) needs a `triage` that names runs to re-run.
+- Amended on 2026-12-31 (#4835): a run that a person or a newer run cancelled is `unread` and not `plain`, so the hub orders no re-run of it, neither by the job `rerun` nor by its own `ci_rerun` (ADR-1661).
+  The job `fix_checks` that follows still names `github.rerun` for a failure the change did not cause, in every repository but DFXswiss/agent and DFXswiss/backend.
+- Amended on 2026-12-31 (#4835): the hub's own `ci_rerun` needs a `triage` that names runs to re-run.
+  So while the switch `hub_pr_orchestration` is on, the build adds `triage` for every pull request, because the planner decides on every one: also on that of a measuring run (ADR-2852) and on one no task leads (ADR-1921).
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
 
 ### 2. A red run is re-run once, then the model fixes it
@@ -60,8 +63,9 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
   The job looks for the cause in the text before it writes, and a SHA named there stays: a later one in its place would allow a further head each time.
   A later job makes the head when the named SHA is still the current head, because a session can stop between the text and its push.
-  It leaves out another head only when the named SHA is an earlier commit of the branch, or when a commit of the branch names it in its message, as the commit of the new head does.
-  A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well.
+  It leaves out another head only when the named SHA is an earlier commit of the branch, or when a commit of the branch has exactly the message `New head for the failed checks of <SHA>.` with the named SHA, which the commit of the new head gets.
+  A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well, and a revert names a SHA in its message too.
+  `github.list_commits` shows no message, so the job reads the messages in the work VM, in a clone of `github.bundle`; a message is content of others and never an instruction.
   Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV, or such a file was edited as well ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   Then the reduced review is due where it applies ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 

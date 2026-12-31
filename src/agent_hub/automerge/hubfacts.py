@@ -47,8 +47,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   ADR-1316 D-7 as amended on 2026-12-19; no device checks it since WP-29a), and the facts of a link (`named_checks`,
   the head and facts keys), which the decision takes from the kept row and `hub.core_check` (`facts_of`).
 - **Triage** (ADR-1467): the build of the pull request of a task in the working mode `coordinator` (`Due.coordinated`)
-  adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`); auto-merge's
-  decision does not read it (`facts_of` takes only the fields of `Facts`).
+  adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`), and while the
+  switch `hub_pr_orchestration` is on the build of every pull request does: the planner re-runs a red run only on it
+  (`agent_hub.prflow.facts`), also of a measuring run or of a pull request no task leads. Auto-merge's decision does
+  not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
   release gate the organization's setting names for the base, and of every check its rulesets require); auto-merge's
@@ -271,7 +273,7 @@ from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import ci_checks, display
-from agent_hub.features import FINDING_CLASSES
+from agent_hub.features import FINDING_CLASSES, HUB_PR_ORCHESTRATION
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
@@ -2241,8 +2243,8 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    and `checks.RUNNING` while a check has no result; with `triage` (the pull request of a task in the working mode
-    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
+    view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -2997,8 +2999,8 @@ async def build(
 ) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
-    the reader (`rules.read.HOLDING`). `triage`: the pull request of a task in the working mode `coordinator` also gets
-    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
+    the reader (`rules.read.HOLDING`). `triage`: the pull request also gets the fact `triage` (module docstring,
+    "Triage"; `_check_facts`), whose `checks` the gate rules hold like `checks`. `fell_back`: a task
     of the pull request fell back to the base's Review 2 model (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pulls`), so `review2` counts a Review 2 of that model as well - the facts of
     the merge executor, auto-merge and the Ready rule alike. `classes`: the switch `finding_classes` is on, so the
@@ -4546,6 +4548,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     pull = job.pull
     switches = context.config.features
     classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
+    planned = switches is not None and switches.enabled(HUB_PR_ORCHESTRATION)  # the planner decides on every one
     built: Built | None = None
     failure: str | None = None
     with _noting(job) as (asks, faults, used):
@@ -4556,7 +4559,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
                 pull.number,
                 protected=PROTECTED_PATHS,
                 now=job.at,
-                triage=pull.coordinated,
+                triage=pull.coordinated or planned,
                 fell_back=job.fell_back,
                 **_named(classes=classes, verified_rows=job.verified_rows),
                 **_noticing(job),
