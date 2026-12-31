@@ -181,6 +181,16 @@ def test_the_file_of_the_mirror_process_is_read_by_its_name(tmp_path: Path) -> N
     assert found is not None
     assert found.at == 12.5
     assert set(found.series) == rules.SPLIT
+    # the hub's own text and that file make the figures of a pass
+    now = EPOCH + timedelta(seconds=60)
+    textfile.LATEST["text"] = f'{rules.MIRROR_DUTY}{{holder="mirror"}} 1\n{TIMESTAMP} 60\n'
+    both = inputs.fresh(now, tmp_path)
+    assert both is not None
+    assert (both.at, both.incomplete, set(both.series)) == (60, frozenset(), {rules.MIRROR_DUTY, *rules.SPLIT})
+    alone = inputs.fresh(now, None)
+    assert alone is not None
+    assert alone.incomplete == rules.SPLIT
+    assert inputs.fresh(now + timedelta(seconds=inputs.FRESH_SECONDS + 1), tmp_path) is None
 
 
 def test_the_stored_deliveries_need_the_free_bytes() -> None:
