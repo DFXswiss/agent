@@ -486,10 +486,11 @@ def push_to(branch: str, before: str, after: str, *, forced: bool = False) -> di
 
 def hand(scene: Scene, *payloads: dict[str, Any]) -> None:
     """Hand the pushes over as the relay does, each in its transaction; what they queue is left out, so a test sees the
-    reader's own retry."""
+    reader's own retry. A hand-off that failed answers a plain list; one that queues nothing, `handoff.Reads`."""
     for seq, payload in enumerate(payloads, start=1):
         with scene.writer.transaction():
-            assert handoff.hand_off_safely(scene.writer, "push", payload, seq, scene.clock())
+            handed = handoff.hand_off_safely(scene.writer, "push", payload, seq, scene.clock())
+        assert isinstance(handed, handoff.Reads)
 
 
 STATE = "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL"

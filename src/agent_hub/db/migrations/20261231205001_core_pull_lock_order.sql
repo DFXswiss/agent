@@ -19,6 +19,8 @@
 -- The triggers and the rights of both functions stay (`CREATE OR REPLACE`). No row is written.
 
 CREATE OR REPLACE FUNCTION hub.core_pull_changed_by() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  due boolean;
 BEGIN
   IF current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
     RETURN NULL;  -- a restore writes `changed_at` as it was kept
@@ -30,11 +32,15 @@ BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.status, NEW.conclusion) IS NOT DISTINCT FROM (OLD.status, OLD.conclusion) THEN
       RETURN NULL;
     END IF;
-    -- every pull request of the head, in the order of the numbers (the header)
-    UPDATE hub.core_pull p SET changed_at = NEW.read_at
-      FROM (SELECT q.id FROM hub.core_pull q WHERE q.repo_id = NEW.repo_id AND q.head_sha = NEW.head_sha
-        ORDER BY q.number FOR NO KEY UPDATE) n
-      WHERE p.id = n.id AND (p.changed_at IS NULL OR p.changed_at < NEW.read_at);
+    -- every pull request of the head, locked in the order of the numbers (the header); the update runs only when one is
+    -- due, so of the many checks of one read only the first pays for it, and a head without a pull request none
+    SELECT bool_or(q.changed_at IS NULL OR q.changed_at < NEW.read_at) INTO due
+      FROM (SELECT p.changed_at FROM hub.core_pull p WHERE p.repo_id = NEW.repo_id AND p.head_sha = NEW.head_sha
+        ORDER BY p.number FOR NO KEY UPDATE) q;
+    IF due THEN
+      UPDATE hub.core_pull SET changed_at = NEW.read_at
+        WHERE repo_id = NEW.repo_id AND head_sha = NEW.head_sha AND (changed_at IS NULL OR changed_at < NEW.read_at);
+    END IF;
     RETURN NULL;
   END IF;
   IF TG_OP = 'UPDATE' AND (NEW.run, NEW.head_sha, NEW.result, NEW.defects)
