@@ -67,10 +67,10 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   repository or permission the installation lacks), and the App's webhook (ADR-2032 S1): ``GET /app/hook/deliveries``,
   ``GET /app/hook/deliveries/{id}``, ``POST /app/hook/deliveries/{id}/attempts`` and ``GET /app/hook/config``
   (`hookdeliveries.HookLedger`). An installation token acts as the bot user ``<slug>[bot]``: it reaches only its
-  repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub), writes only with its permissions (``403 Resource not
-  accessible by integration``), has no user routes (``GET /user`` and the others are ``403``), lists ``GET
-  /installation/repositories``, and expires (``401 Bad credentials``). Pull requests, comments and reviews it creates
-  are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
+  repositories (``404`` otherwise; a public repository's data it reads like anyone, as at GitHub), writes only with
+  its permissions (``403 Resource not accessible by integration``), has no user routes (``GET /user`` and
+  the others are ``403``), lists ``GET /installation/repositories``, and expires (``401 Bad credentials``).
+  Pull requests, comments and reviews it creates are the bot's (``user.type`` ``Bot``). ``POST …/git/commits`` with it and without ``author``, ``committer`` and
   ``signature`` makes the bot author and committer (``<bot id>+<slug>[bot]@users.noreply.github.com``) and is
   verified ``valid`` (signed by GitHub; the double stores the commit object without GitHub's ``gpgsig`` and names its
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
