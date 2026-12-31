@@ -668,9 +668,9 @@ core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
   entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
-  pulls_unnamed:number checks:clear
+  pulls_unnamed:number checks:clear before_lists:flag
 core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
-  carriers:clear ignored_checks:clear stuck_minutes:number set_at:time
+  carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number

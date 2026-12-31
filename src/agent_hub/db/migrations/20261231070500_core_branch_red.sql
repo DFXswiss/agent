@@ -13,13 +13,16 @@
 -- it with its own begin and end, the red checks that named it, the commit that brought it and the last one without it.
 -- `unjudged` counts the heads between those two that say nothing about it; `pulls` is null where the hub does not know
 -- what lies between them, and `pulls_unnamed` counts the heads there whose pull request it does not know. Where no
--- commit brought the cause, `pulls` is empty, whether or not the hub knows a commit without it.
+-- commit brought the cause, `pulls` is empty, whether or not the hub knows a commit without it. `before_lists` says that
+-- the checks named the cause on a head without the statuses of the lists (`lists_after_checks` below).
 --
 -- `core_branch_rule` says what the check names of a repository mean, as a setting and no constant: the two commit
 -- statuses that judge the lists of test runs and response times, the branches they are judged on, the checks that turn
--- red with them, the checks and workflows that judge something else than the branch, and how long a run may stay without
--- a result. The row without an organization holds for every organization that lists the repository, now or later; an
--- organization's own row goes before it. Without a row every failed check counts as itself.
+-- red with them, the checks and workflows that judge something else than the branch, how long a run may stay without a
+-- result, and whether the statuses of the lists are posted only after earlier steps of these checks passed
+-- (`lists_after_checks`), so that such a status proves those steps. The row without an organization holds for every
+-- organization that lists the repository, now or later; an organization's own row goes before it. Without a row every
+-- failed check counts as itself.
 
 ALTER TABLE hub.core_branch
   ADD COLUMN light_state text CHECK (light_state IN ('green', 'red')),
@@ -68,22 +71,24 @@ CREATE TABLE hub.core_branch_red_cause (
   pulls          integer[]   CHECK (cardinality(pulls) <= 200),
   pulls_unnamed  integer     NOT NULL CHECK (pulls_unnamed >= 0),
   checks         text[]      NOT NULL DEFAULT '{{}}' CHECK (cardinality(checks) <= 200),
+  before_lists   boolean     NOT NULL DEFAULT false,
   -- pull requests are named only between two known commits
   CHECK (COALESCE(cardinality(pulls), 0) = 0 OR last_good_sha IS NOT NULL)
 );
 CREATE UNIQUE INDEX core_branch_red_cause_open ON hub.core_branch_red_cause (red_id, kind) WHERE ended_at IS NULL;
 
 CREATE TABLE hub.core_branch_rule (
-  id              uuid        PRIMARY KEY,
-  org_id          uuid,
-  repo            text        NOT NULL CHECK (repo ~ '^[a-z0-9][a-z0-9-]{{0,38}}/[a-z0-9._-]{{1,100}}$'),
-  tests_check     text        CHECK (octet_length(tests_check) BETWEEN 1 AND 255),
-  times_check     text        CHECK (octet_length(times_check) BETWEEN 1 AND 255),
-  list_branches   text[]      NOT NULL,
-  carriers        text[]      NOT NULL,
-  ignored_checks  text[]      NOT NULL DEFAULT '{{}}',
-  stuck_minutes   integer     NOT NULL DEFAULT 120 CHECK (stuck_minutes BETWEEN 10 AND 1440),
-  set_at          timestamptz NOT NULL,
+  id                  uuid        PRIMARY KEY,
+  org_id              uuid,
+  repo                text        NOT NULL CHECK (repo ~ '^[a-z0-9][a-z0-9-]{{0,38}}/[a-z0-9._-]{{1,100}}$'),
+  tests_check         text        CHECK (octet_length(tests_check) BETWEEN 1 AND 255),
+  times_check         text        CHECK (octet_length(times_check) BETWEEN 1 AND 255),
+  list_branches       text[]      NOT NULL,
+  carriers            text[]      NOT NULL,
+  ignored_checks      text[]      NOT NULL DEFAULT '{{}}',
+  stuck_minutes       integer     NOT NULL DEFAULT 120 CHECK (stuck_minutes BETWEEN 10 AND 1440),
+  lists_after_checks  boolean     NOT NULL DEFAULT false,
+  set_at              timestamptz NOT NULL,
   CONSTRAINT core_branch_rule_once UNIQUE NULLS NOT DISTINCT (repo, org_id)
 );
 
@@ -103,10 +108,16 @@ GRANT SELECT, INSERT, UPDATE ON hub.core_branch_head, hub.core_branch_red, hub.c
   hub.core_branch_rule TO {writer};
 
 -- the checks of this platform's own repository as `.github/workflows/platform-pr-check.yml` names them; its lists are
--- judged by a check on develop alone, and the release gate judges a release, no branch. ID and time are the migration's
--- own, so every hub and every backup holds the same row
-INSERT INTO hub.core_branch_rule (id, repo, tests_check, times_check, list_branches, carriers, ignored_checks, set_at)
+-- judged by a check on develop alone, and that workflow posts both statuses only when lint, format and types passed.
+-- Four workflows judge no branch, each named with its job: the release gate and the check of a release's source, the
+-- release automation (auto-release-pr.yaml) and the gate after a review (ci-after-review-1.yml), whose job stands on the
+-- head of the default branch for every comment. `heavy results check run` only repeats the status its workflow posts; that
+-- workflow has the name of the status and is not named here. ID and time are the migration's own, so every hub and every
+-- backup holds the same row
+INSERT INTO hub.core_branch_rule (id, repo, tests_check, times_check, list_branches, carriers, ignored_checks,
+  lists_after_checks, set_at)
 VALUES ('01a2cb00-0000-7000-8000-000000000001', 'dfxswiss/agent', 'heavy results check', 'response times check', ARRAY['develop'],
   ARRAY['check', 'light checks of develop', 'platform tests'],
-  ARRAY['release gate', 'release gate run', 'release source branch', 'platform-release-source'],
-  TIMESTAMPTZ '2026-12-31 07:05:00+00');
+  ARRAY['release gate', 'release gate run', 'release source branch', 'platform-release-source', 'Create Release PR',
+    'Auto Release PR', 'dispatch light checks', 'ci after review 1', 'heavy results check run'],
+  true, TIMESTAMPTZ '2026-12-31 07:05:00+00');

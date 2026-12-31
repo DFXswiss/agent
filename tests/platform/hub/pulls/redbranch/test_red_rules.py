@@ -3,6 +3,7 @@ red with its causes, and what they leave open. Pure functions, no database."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -288,7 +289,76 @@ def test_the_rows_of_a_list_the_hub_lost_are_named_beside_new_ones() -> None:
     held = Held("rows", "row_expired", ago(20), (lost,))
     found = judge(status("heavy results", "failure"), rule=RULE, held=[held], entries=[ROW], known={ROW.list})
     assert found is not None
-    assert found.causes[0].entries == (ROW, lost)
+    assert found.causes[0].entries == (lost, ROW._replace(late=True))
+    assert found.on == {"rows"}
+
+
+def test_an_open_cause_goes_on_only_with_a_check_that_named_it() -> None:
+    held = Held("code", "failed_check", ago(40), (), ("tests", "types"))
+    found = judge(run("types", "failure"), run("tests"), run("lint", "failure"), held=[held])
+    assert found is not None
+    assert (found.causes[0].checks, found.on) == (("types",), {"code"})
+    found = judge(run("types"), run("tests"), run("lint", "failure"), held=[held])
+    assert found is not None
+    assert (found.causes[0].checks, found.on) == (("lint",), set())
+    # a run that never ends may have no check to go on by
+    stuck = Held("infrastructure", "unfinished_run", ago(400))
+    found = judge(running=[ago(300)], held=[stuck])
+    assert found is not None
+    assert found.on == {"infrastructure"}
+
+
+def test_a_check_that_turns_red_with_others_names_a_defect_only_alone() -> None:
+    lists = (status("heavy results"), status("times"))
+    found = judge(*lists, run("check", "failure"), run("types", "failure"), rule=RULE)
+    assert found is not None
+    assert found.causes[0].checks == ("types",)
+    found = judge(*lists, run("check", "failure"), rule=RULE)
+    assert found is not None
+    assert (found.causes[0].checks, found.causes[0].before_lists) == (("check",), False)
+
+
+def test_the_statuses_of_the_lists_prove_only_the_steps_before_them() -> None:
+    after = replace(RULE, lists_after_checks=True)
+    red = (status("heavy results", "failure"), status("times"), run("check", "failure"))
+    before = Held("code", "failed_check", ago(40), (), ("check",), before_lists=True)
+    beside = before._replace(before_lists=False)
+    for rule, held, kept in ((after, before, ()), (after, beside, (beside,)), (RULE, beside, (beside,))):
+        found = judge(*red, rule=rule, held=[held])
+        assert found is not None
+        assert (said(found), found.kept) == ([("rows", "list_check_failed")], kept)
+    # one of the two statuses may come from a start by hand, so it proves nothing
+    found = judge(red[0], red[2], rule=after, held=[before])
+    assert found is not None
+    assert found.kept == (before,)
+    # on the head that named the cause they only came later
+    late = judge(status("heavy results"), *red[1:], rule=after, held=[before._replace(here=True)])
+    assert late is not None
+    assert (late.on, late.causes[0].before_lists) == ({"code"}, False)
+
+
+@pytest.mark.parametrize(
+    ("checks", "names", "early", "expected"),
+    [
+        ((run("types", "failure"),), {"types"}, False, True),
+        ((run("types"),), {"types"}, False, False),
+        ((run("types", "timed_out"),), {"types"}, False, None),
+        ((), {"types"}, False, None),
+        # the checks that turn red with others: one that passed rules the defect out
+        ((run("check"),), {"check"}, False, False),
+        ((status("heavy results"), status("times"), run("check", "failure")), {"check"}, False, True),
+        ((status("heavy results", "failure"), status("times"), run("check", "failure")), {"check"}, False, None),
+        ((status("heavy results"), status("times"), run("check", "failure")), {"check"}, True, False),
+        ((run("check", "failure"),), {"check"}, True, True),
+        ((run("check", "failure"),), {"check"}, False, None),
+        ((run("check", "failure"), run("types", "failure")), {"check"}, True, None),
+    ],
+)
+def test_an_earlier_head_says_by_its_own_checks_whether_it_had_a_defect(
+    checks: tuple[Check, ...], names: set[str], early: bool, expected: bool | None
+) -> None:
+    facts = Facts("develop", SEEN, checks, rule=replace(RULE, lists_after_checks=True))
+    assert rules.has(facts, "code", frozenset(names), early) is expected
 
 
 def test_the_names_of_the_red_checks_are_bounded() -> None:

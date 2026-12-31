@@ -1,11 +1,12 @@
 """The red phases of the listed branches on a real PostgreSQL (ADR-4679, `agent_hub.pulls.redbranch.store`): from the
 deliveries of GitHub to the stored state, its causes with their commits and pull requests, and the audit rows. The
-first test replays the night of 2026-12-31, on which both causes were open at once."""
+first test replays the night of 2026-12-31, on which both causes were open at once, with the check names and the rule of
+this platform's own repository."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -17,12 +18,14 @@ from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, TI
 
 RUN = "repository/contracts"
 MINUTE = timedelta(minutes=1)
+WORKFLOWS = Path(__file__).resolve().parents[5] / ".github" / "workflows"
+CARRIERS = ("check", "light checks of develop", "platform tests")
 
 
 def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch_together(world: World) -> None:
-    world.rule()
+    world.platform_rule()
     world.push("a")
-    world.light_checks("a")
+    world.platform_run("a")
     world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
     assert world.step(60)
     assert world.state() == ("green", START)
@@ -42,33 +45,35 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
 
     # two pull requests, each green alone, break the type check together; the runs of the first merge never ended
     world.push("b", "a", pull=4600)
-    world.check("b", types=None)
+    world.check("b", platform_tests=None)
     assert not world.step(60)  # pending: the state before stays
     world.push("c", "b", pull=4601)
     world.runs()
-    world.check("b", types="cancelled")
-    world.light_checks("c", types="failure", runs="failure")
+    world.check("b", platform_tests="cancelled")
+    world.platform_run("c", static="failure")  # so nothing judged the lists
     assert world.step(60)
     causes = world.causes()
     assert set(causes) == {"rows", "code"}
     assert (causes["code"].reason, causes["code"].since) == ("failed_check", world.clock() - MINUTE)
+    assert (causes["code"].checks, causes["code"].before_lists) == (CARRIERS, True)
     assert causes["code"].came == Origin(sha("c"), sha("a"), unjudged=1, pulls=(4600, 4601))
     # the row is still the old cause, with its own begin
-    assert (causes["rows"].id, causes["rows"].reason, causes["rows"].since) == (rows.id, "list_check_failed", expired)
+    assert (causes["rows"].id, causes["rows"].reason, causes["rows"].since) == (rows.id, "row_expired", expired)
     assert causes["rows"].came == rows.came
 
-    # the type check is repaired, the row is not
+    # the type check is repaired, the row is not: the same three checks fail, now only because of the row
     world.push("d", "c", pull=4616)
     world.runs()
-    world.light_checks("d", runs="failure")
+    world.platform_run("d", runs="failure")
     assert world.step(60)
     assert set(world.causes()) == {"rows"}
+    assert (world.causes()["rows"].id, world.causes()["rows"].reason) == (rows.id, "list_check_failed")
     assert world.state() == ("red", expired)
 
     # the new row
     world.push("e", "d", pull=4623)
     world.runs(**{RUN: MINUTE})
-    world.light_checks("e")
+    world.platform_run("e")
     assert world.step(60)
     assert world.state() == ("green", world.clock() - MINUTE)
     assert store.episodes(world.writer, world.org) == []
@@ -80,10 +85,67 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
     assert ends[0][1] < ends[1][1] == world.clock()
     assert world.audit() == [
         ("opened", "row_expired", "none", "rows:row_expired"),
-        ("changed", "causes_changed", "rows:row_expired", "code:failed_check,rows:list_check_failed"),
-        ("changed", "causes_changed", "code:failed_check,rows:list_check_failed", "rows:list_check_failed"),
+        ("changed", "causes_changed", "rows:row_expired", "code:failed_check,rows:row_expired"),
+        ("changed", "causes_changed", "code:failed_check,rows:row_expired", "rows:list_check_failed"),
         ("closed", "checks_green", "rows:list_check_failed", "none"),
     ]
+
+
+def test_a_defect_beside_judged_lists_stays_open_behind_a_red_one(world: World) -> None:
+    """The consistency tests run after the static checks and may fail while the lists are judged: the statuses of the
+    lists do not say that they pass."""
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.platform_run("b", tests="failure")
+    assert world.step(60)
+    code = world.causes()["code"]
+    assert (code.checks, code.before_lists) == (CARRIERS, False)
+    world.push("c", "b", pull=13)
+    world.runs(missing=None)
+    world.platform_run("c", runs="failure")  # repaired or not: nothing the hub reads tells
+    assert world.step(60)
+    assert set(world.causes()) == {"code", "rows"}
+    assert world.causes()["code"] == code
+    world.push("d", "c", pull=14)
+    world.runs(missing=MINUTE)
+    world.platform_run("d")
+    assert world.step(60)
+    assert world.state() == ("green", world.clock() - MINUTE)
+
+
+def test_defects_before_and_beside_the_lists_have_their_own_origins(world: World) -> None:
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.platform_run("b", tests="failure")
+    assert world.step(60)
+    assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+    # the static checks passed there, so what stops them now is new
+    world.push("c", "b", pull=13)
+    world.platform_run("c", static="failure")
+    assert world.step(60)
+    assert world.causes()["code"].came == Origin(sha("c"), sha("b"), pulls=(13,))
+    # with them repaired the older defect shows again, with the pull request that brought it
+    world.push("d", "c", pull=14)
+    world.platform_run("d", tests="failure")
+    assert world.step(60)
+    assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
+
+
+def test_a_check_that_judges_no_branch_leaves_it_green(world: World) -> None:
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    jobs = ("Create Release PR", "dispatch light checks", "heavy results check run", "release gate run")
+    world.check("a", **dict.fromkeys(jobs, "failure"))
+    world.running("a", "in_progress", name="Auto Release PR")
+    assert world.step(60)
+    assert world.state() == ("green", START)
 
 
 @pytest.mark.parametrize("branch", ["develop", "staging", "main"])
@@ -128,7 +190,7 @@ def test_a_new_red_head_keeps_the_cause_with_its_first_commit(world: World) -> N
     world.green("a")
     world.push("b", "a")
     world.merged(12, "b")
-    world.check("b", types="failure")
+    world.check("b", types="failure", tests="success")
     assert world.step(1)
     first = world.causes()["code"]
     world.push("c", "b")
@@ -136,10 +198,124 @@ def test_a_new_red_head_keeps_the_cause_with_its_first_commit(world: World) -> N
     world.check("c", types="failure", tests="failure")
     assert world.step(1)
     assert first.checks == ("types",)
-    assert world.causes()["code"] == replace(first, checks=("tests", "types"))
+    assert world.causes()["code"] == first
     (episode,) = store.episodes(world.writer, world.org)
     assert (episode.head_sha, episode.checks) == (sha("c"), ("tests", "types"))
     assert len(world.audit()) == 1
+    # the first defect is repaired: the second one came with the commit in between
+    world.push("d", "c", pull=14)
+    world.check("d", types="success", tests="failure")
+    assert world.step(1)
+    second = world.causes()["code"]
+    assert second.id != first.id
+    assert (second.checks, second.came) == (("tests",), Origin(sha("c"), sha("b"), pulls=(13,)))
+
+
+def test_a_commit_that_repairs_a_check_and_breaks_another_brings_a_cause_of_its_own(world: World) -> None:
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure", tests="success")
+    assert world.step(1)
+    first = world.causes()["code"]
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(12,))
+    world.push("c", "b", pull=13)
+    world.check("c", types="success", tests="failure")
+    assert world.step(1)
+    second = world.causes()["code"]
+    assert (second.checks, second.since) == (("tests",), world.clock() - timedelta(seconds=1))
+    assert second.came == Origin(sha("c"), sha("b"), pulls=(13,))
+    ended = world.rows("SELECT id, ended_at FROM hub.core_branch_red_cause WHERE ended_at IS NOT NULL")
+    assert ended == [(first.id, world.clock())]
+    assert world.audit()[1:] == [("changed", "causes_changed", "code:failed_check", "code:failed_check")]
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+
+
+@pytest.mark.parametrize("renewed", [True, False])
+def test_a_row_a_pull_request_turns_red_beside_an_expired_one_names_that_pull_request(
+    world: World, renewed: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    assert world.step(10 * 60)
+    first = world.causes()["rows"]
+    assert first.came == Origin(None, sha("a"), pulls=())
+    world.push("b", "a", pull=13)
+    world.runs(broken=None)
+    if renewed:
+        world.runs(**{RUN: MINUTE})
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    second = world.causes()["rows"]
+    assert second.id != first.id
+    assert second.came == Origin(sha("b"), sha("a"), pulls=(13,))
+    light = world.light()
+    assert light is not None
+    (shown,) = store.shown(light)["red"]["causes"]
+    rows = [{"list": "test-results", "entry": name} for name in (["broken"] if renewed else ["broken", RUN])]
+    assert (shown["entries"], shown["pulls"]) == (rows, [13])
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+
+
+def test_rows_that_follow_other_failing_rows_have_an_origin_of_their_own(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(one=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    world.push("c", "b", pull=13)
+    world.runs(one=MINUTE, two=None)
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    second = world.causes()["rows"]
+    assert second.came == Origin(sha("c"), sha("b"), pulls=(13,))
+    # a row that joins an open cause takes nothing from its origin
+    world.push("d", "c", pull=14)
+    world.runs(three=None)
+    world.light_checks("d", runs="failure")
+    assert world.step(60)
+    assert (world.causes()["rows"].id, world.causes()["rows"].came) == (second.id, second.came)
+    assert world.causes()["rows"].entries_total == 2
+    # once it is alone the hub names every commit that may have brought it: it keeps no rows of an earlier head
+    world.push("e", "d", pull=15)
+    world.runs(two=MINUTE)
+    world.light_checks("e", runs="failure")
+    assert world.step(60)
+    third = world.causes()["rows"]
+    assert third.id != second.id
+    assert third.came == Origin(sha("e"), sha("a"), unjudged=3, pulls=(12, 13, 14, 15))
+
+
+def test_a_forced_push_that_drops_the_first_red_commit_drops_its_pull_requests(world: World) -> None:
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure")
+    assert world.step(1)
+    first = world.causes()["code"]
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(12,))
+    world.push("c", "b", forced=True, pull=13)
+    world.check("c", types="failure")
+    assert world.step(1)
+    cause = world.causes()["code"]
+    assert (cause.id, cause.since) == (first.id, first.since)
+    assert cause.came == Origin(sha("c"))  # nobody knows what lies before a forced push
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+    # the next plain push still holds that commit
+    world.push("d", "c", pull=14)
+    world.check("d", types="failure")
+    assert world.step(1)
+    assert world.causes()["code"].came == cause.came
 
 
 def test_a_cancelled_run_makes_a_branch_red_only_once_no_newer_one_follows(world: World) -> None:
@@ -391,14 +567,12 @@ def test_a_rerun_on_a_head_of_long_ago_leaves_its_state(world: World) -> None:
 
 
 def test_a_repository_listed_later_gets_the_rule_that_holds_for_everyone(world: World) -> None:
-    seeded = world.rows("SELECT org_id, tests_check, ignored_checks FROM hub.core_branch_rule")
-    assert seeded == [
-        (
-            None,
-            "heavy results check",
-            ["release gate", "release gate run", "release source branch", "platform-release-source"],
-        )
-    ]  # no core repository was listed when the migration ran
+    # no core repository was listed when the migration ran
+    (seeded,) = world.rows("SELECT org_id, tests_check, lists_after_checks, ignored_checks FROM hub.core_branch_rule")
+    assert seeded[:3] == (None, "heavy results check", True)
+    lines = [line.strip() for file in WORKFLOWS.glob("*.y*ml") for line in file.read_text("utf-8").splitlines()]
+    names = {line.removeprefix("name: ") for line in lines if line.startswith("name: ")}
+    assert {"Create Release PR", "dispatch light checks"} < set(seeded[3]) <= names
     world.rule(org=None, stuck=60)
     world.push("a")
     (one,) = store.standings(world.writer, world.clock())

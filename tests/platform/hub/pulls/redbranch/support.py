@@ -85,6 +85,19 @@ class World:
         self.status(head, TESTS, runs)
         self.status(head, TIMES, "success")
 
+    def platform_run(
+        self, head: str, *, static: str = "success", tests: str = "success", runs: str = "success"
+    ) -> None:
+        """The light checks of `head` as `.github/workflows/platform-pr-check.yml` reports a push to develop: the job
+        `platform tests` runs the static checks, then the consistency tests, then judges the lists, whose statuses are
+        posted only when the static checks passed. `check` and `light checks of develop` repeat its result."""
+        result = "success" if static == tests == runs == "success" else "failure"
+        self.check(head, static="success", web_checks_and_release_build="success", platform_tests=result, check=result)
+        if static == "success":
+            self.status(head, "heavy results check", runs)
+            self.status(head, "response times check", "success")
+        self.status(head, "light checks of develop", result)
+
     def merged(self, number: int, head: str, owner: str = OWNER) -> None:
         """The pull request `number` whose merge gave the commit `head`, as the hub mirrors it from a delivery of the
         GitHub owner `owner`."""
@@ -138,6 +151,17 @@ class World:
             " ignored_checks, stuck_minutes, set_at)"
             " VALUES (%s, %s, 'invented-org/core', %s, %s, '{develop}', '{check}', '{release gate}', %s, %s)",
             (new_id(self.clock()), org, TESTS, TIMES, stuck, self.clock()),
+        )
+
+    def platform_rule(self) -> None:
+        """The rule the migration writes for this platform's own repository, for the listed one."""
+        self.writer.execute(
+            "INSERT INTO hub.core_branch_rule (id, org_id, repo, tests_check, times_check, list_branches, carriers,"
+            " ignored_checks, stuck_minutes, lists_after_checks, set_at)"
+            " SELECT %s, %s, 'invented-org/core', tests_check, times_check, list_branches, carriers, ignored_checks,"
+            " stuck_minutes, lists_after_checks, set_at FROM hub.core_branch_rule"
+            " WHERE org_id IS NULL AND repo = 'dfxswiss/agent'",
+            (new_id(self.clock()), ORG),
         )
 
     def lost(self) -> None:

@@ -28,8 +28,8 @@ HEADS: LiteralString = (
     " JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL AND (b.head_sha = a.head OR EXISTS"
     " (SELECT 1 FROM hub.core_branch_head h WHERE h.branch_id = b.id AND h.head_sha = a.head))"
 )
-"""The listed repositories with one of the commits as a head of a listed branch, also an earlier one - its merge may name
-a pull request of an open cause -, each commit by the repository and the GitHub owner that delivered it
+"""The listed repositories with one of the commits as a head of a listed branch, also an earlier one - its merge may
+name a pull request of an open cause -, each commit by the repository and the GitHub owner that delivered it
 (`agent_hub.ghmirror.store`, "The binding")."""
 
 

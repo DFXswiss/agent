@@ -8,6 +8,11 @@ nothing, so the way goes past it. Where the hub does not know the head before - 
 a head from before this record - it ends without a last good commit, and then nothing is said about the pull requests
 either: a wrong name would be worse than none.
 
+A head on the way that had a cause of the same kind need not have had this one. Its own checks tell (`rules.has`): where
+those that named the cause passed it is the last good commit, where they failed the same way the cause is that old, and
+else it says nothing. The hub keeps no rows of an earlier head, so for rows only the caller may know such a head
+(`Sought.without`).
+
 No commit brought a cause that began on a commit that was green before, nor rows of the lists that all expired while a
 good commit stood, on whatever head the hub noticed them: `first_red_sha` is null and `pulls` empty. No pull request
 stops a runner, so a cause of the infrastructure names none.
@@ -22,6 +27,8 @@ from itertools import takewhile
 from typing import Any, LiteralString
 from uuid import UUID
 
+from agent_hub.pulls.derive import ROLLUP_KINDS
+from agent_hub.pulls.redbranch import rules
 from agent_hub.pulls.redbranch.rules import INFRASTRUCTURE, ROWS
 
 STEPS = 200
@@ -29,20 +36,36 @@ STEPS = 200
 
 _GOOD: LiteralString = (
     "((h.green_at IS NOT NULL AND NOT (h.kinds = '{}' AND %(kind)s = ANY(h.unsure)))"
-    " OR COALESCE(NOT %(kind)s = ANY(h.kinds) AND NOT %(kind)s = ANY(h.unsure), false))"
+    " OR COALESCE(NOT %(kind)s = ANY(h.kinds) AND NOT %(kind)s = ANY(h.unsure), false)"
+    " OR COALESCE(h.head_sha = %(without)s::text, false))"
 )
 """Whether a head was free of the cause: green once - unless its last verdict is still that green one and left the kind
-open -, or judged without it."""
+open -, judged without it, or known to the caller as free of it."""
 CHAIN: LiteralString = (
     "WITH RECURSIVE chain AS ("
-    "SELECT h.head_sha, h.before_sha, h.seen_at, h.kinds, h.green_at, " + _GOOD + " AS good, 0 AS step"
+    "SELECT h.head_sha, h.before_sha, h.seen_at, h.green_at, " + _GOOD + " AS good, 0 AS step"
     " FROM hub.core_branch_head h WHERE h.branch_id = %(branch)s AND h.head_sha = %(head)s"
-    " UNION ALL SELECT h.head_sha, h.before_sha, h.seen_at, h.kinds, h.green_at, " + _GOOD + ", c.step + 1 FROM chain c"
+    " UNION ALL SELECT h.head_sha, h.before_sha, h.seen_at, h.green_at, " + _GOOD + ", c.step + 1 FROM chain c"
     " JOIN hub.core_branch_head h ON h.branch_id = %(branch)s AND h.head_sha = c.before_sha"
     " WHERE c.step < %(steps)s AND NOT c.good"
-    ") SELECT head_sha, seen_at, kinds, green_at, good FROM chain ORDER BY step"
+    ") SELECT head_sha, seen_at, green_at, good FROM chain ORDER BY step"
 )
 """The head and those before it, up to the first one without the cause `kind`, by the key of the table."""
+WAY: LiteralString = (
+    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, 0 AS step FROM hub.core_branch_head h"
+    " WHERE h.branch_id = %(branch)s AND h.head_sha = %(head)s"
+    " UNION ALL SELECT h.head_sha, h.before_sha, w.step + 1 FROM way w"
+    " JOIN hub.core_branch_head h ON h.branch_id = %(branch)s AND h.head_sha = w.before_sha"
+    " WHERE w.step < %(steps)s) SELECT head_sha FROM way"
+)
+"""The head and every one known before it, by the key of the table."""
+CHECKS: LiteralString = (
+    "SELECT c.head_sha, c.kind, c.workflow, c.name, c.github_id, c.conclusion,"
+    " COALESCE(c.completed_at, c.updated_at), c.started_at FROM hub.core_branch b"
+    " JOIN hub.core_check c ON c.repo_id = b.repo_id"
+    " WHERE b.id = %s AND c.head_sha = ANY(%s::text[]) AND c.kind = ANY(%s::text[])"
+)
+"""The checks of earlier heads of a branch, by the unique key of the table."""
 MERGED: LiteralString = (
     "SELECT p.number, g.merge_sha FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'merged' AND p.base = b.name"
@@ -83,27 +106,68 @@ class Rows:
     known: bool = True
 
 
-def find(connection: Any, branch: UUID, head: str, kind: str, rows: Rows | None = None) -> Origin:
-    """The origin of the cause `kind` first seen on the head `head` of `branch`, whose row names it already; `rows` for
-    a cause `rows`."""
-    asking = {"branch": branch, "head": head, "kind": kind, "steps": STEPS}
+@dataclass(frozen=True)
+class Sought:
+    """The cause whose origin is asked for: the red checks that named it, on the branch named `branch` whose check
+    names `rule` explains, `rows` for a cause `rows`, and a head `without` it the caller knows of."""
+
+    kind: str
+    branch: str
+    checks: frozenset[str] = frozenset()
+    before_lists: bool = False
+    rule: rules.Rule | None = None
+    rows: Rows | None = None
+    without: str | None = None
+
+
+def way(connection: Any, branch: UUID, head: str) -> set[str] | None:
+    """The commits known to lie on the way back from `head`, itself included; None where the way is too long to say."""
+    rows = connection.execute(WAY, {"branch": branch, "head": head, "steps": STEPS}).fetchall()
+    return None if len(rows) > STEPS else {str(row[0]) for row in rows}
+
+
+def _said(connection: Any, branch: UUID, heads: Sequence[Sequence[Any]], sought: Sought) -> list[bool | None]:
+    """What each of the earlier `heads` (rows of `CHAIN`) says about the cause by its own checks (`rules.has`)."""
+    checks: dict[str, list[rules.Check]] = {}
+    asked = (branch, [row[0] for row in heads], list(ROLLUP_KINDS))
+    for row in connection.execute(CHECKS, asked).fetchall():
+        checks.setdefault(str(row[0]), []).append(rules.Check(*row[1:]))
+    found = []
+    for row in heads:
+        facts = rules.Facts(sought.branch, row[1], checks.get(str(row[0]), []), rule=sought.rule)
+        found.append(rules.has(facts, sought.kind, sought.checks, sought.before_lists))
+    return found
+
+
+def find(connection: Any, branch: UUID, head: str, sought: Sought) -> Origin:
+    """The origin of the cause `sought` that the head `head` of `branch` has, whose row names its kind already."""
+    kind, rows = sought.kind, sought.rows
+    asking = {"branch": branch, "head": head, "kind": kind, "steps": STEPS, "without": sought.without}
     chain = connection.execute(CHAIN, asking).fetchall()
-    if chain[0][4]:
+    if chain[0][3]:
         return Origin(None, last_good_sha=head, pulls=())
-    span = list(takewhile(lambda row: not row[4], chain))
+    span = list(takewhile(lambda row: not row[3], chain))
     good = chain[len(span)] if len(span) < len(chain) else None
-    if kind == ROWS and rows is not None:
+    oldest = 0
+    if kind != ROWS and len(span) > 1:
+        for step, has in enumerate(_said(connection, branch, span[1:], sought), 1):
+            if has is False:
+                good, span = span[step], span[:step]
+                break
+            if has:
+                oldest = step
+    if rows is not None:
         times = [at for at in rows.expired if at is not None]
-        if times and len(times) == len(rows.expired) and (good is None or min(times) >= (good[3] or good[1])):
+        if times and len(times) == len(rows.expired) and (good is None or min(times) >= (good[2] or good[1])):
             return Origin(None, last_good_sha=None if good is None else str(good[0]), pulls=())
     # from the oldest head known to have the cause back to the good one: those between say nothing about it, and each
     # of them may have brought it
-    asked = span[max((step for step, row in enumerate(span) if kind in (row[2] or ())), default=0) :]
+    asked = span[oldest:]
     first, unjudged = str(asked[0][0]), len(asked) - 1
     last = None if good is None else str(good[0])
     if kind == INFRASTRUCTURE:
         return Origin(first, last, unjudged, pulls=())
-    if last is None or (kind == ROWS and rows is not None and not rows.known and not rows.expired):
+    if last is None or (rows is not None and not rows.known and not rows.expired):
         # without the rows nobody can tell an expired one from one a commit brought
         return Origin(first, last, unjudged)
     heads = [str(row[0]) for row in asked]

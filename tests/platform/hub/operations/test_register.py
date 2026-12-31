@@ -579,6 +579,7 @@ CORE_SETTINGS = {
         "carriers",
         "ignored_checks",
         "stuck_minutes",
+        "lists_after_checks",
         "set_at",
     ),
 }

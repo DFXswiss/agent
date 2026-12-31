@@ -9,6 +9,7 @@
     ["carriers", "ARRAY"],
     ["ignored_checks", "ARRAY"],
     ["stuck_minutes", "integer"],
+    ["lists_after_checks", "boolean"],
     ["set_at", "timestamp with time zone"]
   ],
   "primary_key": ["id"],

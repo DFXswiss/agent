@@ -2569,16 +2569,19 @@ The backup exports none of them: a restored hub projects its audit again.
     `agent_hub.pulls.redbranch.store.episodes` reads the open ones of an organization with their causes.
 - Table: `core_branch_red_cause` **(new, ADR-4679)**
   - Columns: `id` PK, `org_id`, `red_id` → `core_branch_red`, `kind` (`code`, `rows`, `infrastructure`, `unclear`), `reason`, `since`, `ended_at` NULL,
-    `entries` jsonb (at most 200 rows of the lists by `list` and `entry`), `entries_total`,
+    `entries` jsonb (at most 200 rows of the lists by `list` and `entry`; `late` marks one that did not come with the cause), `entries_total`,
     `first_red_sha` NULL (the commit that brought it; NULL when none did), `last_good_sha` NULL (the last commit without it), `unjudged`, `pulls` integer[] NULL (at most 200), `pulls_unnamed`,
-    `checks` text[] (the red checks that named it, at most 200)
+    `checks` text[] (the red checks that named it and still fail, at most 200), `before_lists` (default false: they named it on a head without the statuses of the lists, `lists_after_checks` below)
   - Keys: PK (`id`); UNIQUE (`red_id`, `kind`) WHERE `ended_at` IS NULL (`core_branch_red_cause_open`)
   - Notes: one cause of a red phase with its own begin and end; several may be open at once.
+    It ends when none of its `checks`, or of the rows that came with it, fails any more; another defect of the same kind is a new row with an origin of its own.
+    A new head from which the way back does not reach `first_red_sha`, as after a forced push, has the origin looked up again.
     `pulls` holds the pull requests merged after `last_good_sha` up to `first_red_sha`; it is NULL where the hub does not know what lies between, and empty where no commit brought the cause and for `infrastructure`.
     `unjudged` counts the heads between the two that say nothing about the cause, `pulls_unnamed` those whose pull request the hub does not know.
 - Table: `core_branch_rule` **(new, ADR-4679)**
   - Columns: `id` PK, `org_id` NULL (NULL: every organization that lists the repository), `repo` (`owner/name` in lower case), `tests_check` NULL and `times_check` NULL (the commit statuses that judge the two lists), `list_branches` text[],
-    `carriers` text[] (the checks that turn red with them), `ignored_checks` text[] (the checks and workflows that judge no branch), `stuck_minutes` (10 to 1440, default 120), `set_at`
+    `carriers` text[] (the checks that turn red with them), `ignored_checks` text[] (the checks and workflows that judge no branch), `stuck_minutes` (10 to 1440, default 120),
+    `lists_after_checks` (default false: the two statuses are posted only after earlier steps of `carriers` passed, so both together prove these steps), `set_at`
   - Keys: UNIQUE NULLS NOT DISTINCT (`repo`, `org_id`) (`core_branch_rule_once`)
   - Notes: what the check names of a repository mean for that judge; an organization's own row goes before the one for every organization, and without a row every failed check counts as itself.
     The migration writes the row of dfxswiss/agent for every organization with a fixed ID; there is no route to change one yet.
