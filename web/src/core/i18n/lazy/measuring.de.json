@@ -64,7 +64,7 @@
   "reason.lists_not_read": "Der Hub konnte die Listen des Repositorys nicht lesen.",
   "reason.lists_moved": "Die Listen auf develop haben sich beim Start geändert. Bitte nochmals starten.",
   "reason.lists_refused": "Der Hub hat eine Liste des Repositorys abgelehnt: Er kennt ihre Form nicht, oder sie ist zu lang.",
-  "reason.nothing_changed": "Auf develop stand schon für jede Zeile ein neuerer Wert.",
+  "reason.nothing_changed": "Es gab nichts einzutragen: Jede Zeile hatte auf develop schon einen neueren Wert oder passte nicht in ihre Liste.",
   "reason.other": "Der Lauf endete aus einem Grund, für den diese Seite keinen Satz hat.",
   "nights": "Nächte ohne Lauf",
   "nights.intro": "Jede Nacht zwischen 02:00 und 05:00 Uhr (Zürich) startet der Hub einen Lauf je Repository. Hier steht jede Nacht, in der er keinen gestartet hat, mit dem Grund.",
