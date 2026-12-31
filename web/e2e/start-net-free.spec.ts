@@ -92,7 +92,8 @@ function headerProblems(page: Page): Promise<string[]> {
       if (box.width <= 1 || !control.checkVisibility()) continue;
       const name = control.dataset.testid ?? control.textContent;
       if (box.left < end - 0.5) problems.push(`${name} starts at ${box.left}, before ${end}`);
-      if (box.right > bar.right + 0.5 || box.top < bar.top || box.bottom > bar.bottom) problems.push(`${name} is outside`);
+      const inside = box.right <= bar.right + 0.5 && box.top >= bar.top && box.bottom <= bar.bottom;
+      if (!inside) problems.push(`${name} is outside`);
       end = box.right;
     }
     return problems;
