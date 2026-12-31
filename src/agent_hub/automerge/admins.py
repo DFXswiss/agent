@@ -42,9 +42,9 @@ OWNER: LiteralString = (
 by their keys). A session of such a task gives the review record of another task's pull request
 (`agent_hub.operations.review_records`, ADR-4405)."""
 CREATION_SKEW: LiteralString = "interval '60 seconds'"
-"""How far the hub's time of a creation's end (`hub.core_pull_task.at`, the hub's clock) may lie before GitHub's
-creation time of the pull request (`hub.core_pull.created_at`, GitHub's clock) and still be its creation: the clocks of
-the hub's processes and GitHub's differ (as `agent_hub.automerge.heads.SKEW_S`)."""
+"""How far the time the hub received a creation's end (`hub.core_pull_task.at`, `hub.operation.finished_at`, the hub's
+clock) may lie before GitHub's creation time of the pull request (`hub.core_pull.created_at`, GitHub's clock) and still
+be its creation: the clocks of the hub's processes and GitHub's differ (as `agent_hub.automerge.heads.SKEW_S`)."""
 
 
 def creation_counts(row: LiteralString) -> LiteralString:
@@ -55,11 +55,15 @@ def creation_counts(row: LiteralString) -> LiteralString:
     one. A row of another role, or of a title, always counts. A creation or adoption counts when its `pull_id` is
     GitHub's ID of the pull request the hub mirrors for the number (`hub.gh_pull.id` under the repository's present
     GitHub ID, by its unique key), never when the two differ. Without one of them - a row of an older device or from
-    before the ID was kept, or no mirror yet - it counts only by what the hub proves itself: the operation ended no
-    earlier than GitHub created the present pull request (`hub.core_pull.created_at`, `CREATION_SKEW` for the clocks),
-    as no operation creates or takes over a pull request that does not exist yet. Without the pull request's row it does
-    not count: in doubt it is nobody's. Every decision reads it again, so a row the hub cannot compare yet counts once
-    the mirror or the row arrives, and a rightful creation never loses the exemption for good."""
+    before the ID was kept, or no mirror yet - it counts only by what the hub proves itself: the hub received the end of
+    the operation (`at`, the hub's receive time `hub.operation.finished_at`) no earlier than GitHub created the present
+    pull request (`hub.core_pull.created_at`, `CREATION_SKEW` for the clocks), as no operation creates or takes over a
+    pull request that does not exist yet. Without the pull request's row it does not count: in doubt it is nobody's.
+    Every decision reads it again, so a row the hub cannot compare yet counts once the mirror or the row arrives, and a
+    rightful creation never loses the exemption for good. Two gaps stay, no worse than before: an end the hub received
+    late still counts by the times for a replacement GitHub created before the report arrived; and until the next read
+    of the repository moves `hub.core_repo.github_id`, the mirror's row of the old pull request matches the old ID
+    (ADR-695, addendum of 2026-12-31)."""
     return (
         "(" + row + ".role IS NULL OR " + row + ".role NOT IN ('created', 'adopted') OR EXISTS (SELECT 1"
         " FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"

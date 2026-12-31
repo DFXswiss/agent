@@ -142,13 +142,15 @@ def pull(pull_id: int | None) -> dict[str, Any]:
     return {"repo": REPO, "number": NUMBER, **({} if pull_id is None else {"id": pull_id})}
 
 
-@pytest.mark.parametrize("named", [OLD_PULL, None], ids=["with-id", "older-device"])
+@pytest.mark.parametrize("named", [OLD_PULL, None], ids=["with-id", "no-id-end-received-in-time"])
 def test_a_creation_registered_late_after_a_replacement_is_nobody_s(
     ops: Ops, core_org: CoreOrg, named: int | None
 ) -> None:
-    """The owner's task created old #544; an outage delayed the registration, the repository was replaced under the same
-    name and somebody else opened new #544 an hour later. The late row names the old pull request (or, from an older
-    device, no ID; its operation ended before the new one existed): new #544 is not the owner's."""
+    """The owner's task created old #544 and the hub received the end of its operation at once; only the registration
+    of the involvement was delayed, the repository was replaced under the same name and somebody else opened new #544
+    an hour later. The late row names the old pull request (or, from an older device, no ID, decided by the hub's
+    receive time of the end, which lies before the new one existed): new #544 is not the owner's. An end the hub
+    receives late is a gap ADR-695 names (addendum of 2026-12-31); this test does not cover it."""
     _task, session, repo_id = owner_task(ops)
     created = done(ops, session, "github.create_pull_request")  # ends at the hub's time: the old #544
     incarnation(ops, repo_id, NEW_REPO, NEW_PULL, ops.hub.clock() + HOUR)
@@ -158,7 +160,7 @@ def test_a_creation_registered_late_after_a_replacement_is_nobody_s(
     assert exempt(ops, repo_id) == NOBODY
 
 
-@pytest.mark.parametrize("named", [OLD_PULL, None], ids=["with-id", "older-device"])
+@pytest.mark.parametrize("named", [OLD_PULL, None], ids=["with-id", "no-id-end-received-in-time"])
 def test_a_registered_creation_does_not_pass_to_the_pull_request_of_a_replacement(
     ops: Ops, core_org: CoreOrg, named: int | None
 ) -> None:
@@ -179,7 +181,8 @@ def test_a_creation_the_hub_cannot_compare_yet_counts_by_its_times_and_keeps_its
 ) -> None:
     """A rightful creation never loses the exemption for good: before the reader and the mirror know the pull request
     it counts for nothing, without the mirror by the times (GitHub's clock may run up to `admins.CREATION_SKEW` ahead),
-    and by its ID once the mirror has it. The ID is kept with the row, so a later replacement inherits nothing."""
+    and by its ID once the mirror has it. The ID is kept with the row, so a later replacement inherits nothing by it
+    once the mirror holds the new pull request under the repository's new GitHub ID."""
     _task, session, repo_id = owner_task(ops)
     core_org(ops.scene.org)
     created = done(ops, session, "github.create_pull_request")
