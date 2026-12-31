@@ -166,8 +166,9 @@ def states(
     connection: Connection, org_id: UUID, user: UUID, *, after: UUID | None, records: bool, now: datetime, names: bool
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/states` (module docstring) for the caller `user`; `400 request_invalid`
-    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`
-    and `now` the time of the request (`review_source.params`), `names` whether the caller is an admin of the organization."""
+    for an `after` that is no pull request of the organization. `records` is the switch `records_decide`,
+    `now` the time of the request (`review_source.params`) and `names` whether the caller is an admin of the
+    organization."""
     place: Sequence[Any] = (UUID(int=0), 0)
     if after is not None:
         found = connection.execute(PLACE, {"after": after, "org": org_id}).fetchone()

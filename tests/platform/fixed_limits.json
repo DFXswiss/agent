@@ -1675,6 +1675,9 @@
    "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
   },
+  "src/agent_hub/pulls/review_source.py": {
+   "FACTS_MAX_AGE_S": "time"
+  },
   "src/agent_hub/pulls/routes.py": {
    "NUMBER_MAX": "integer"
   },
