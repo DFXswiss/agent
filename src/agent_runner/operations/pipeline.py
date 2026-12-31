@@ -66,6 +66,8 @@
    `_report_wait`), whose overview shows `working/github_wait` with that time.
    An operation whose VM waits for room (`vm_wait`, contracts/changes/VM-ROOM-WAITING.md) is told the same way: the
    reason `vm_room`, the hub's sentence with the figures, and when the wait ends.
+   A `subagent.request` whose child does not run yet (`start_wait`, contracts/changes/SUBAGENT-START-WAITING.md) names
+   the reason `subagent_start` in its `pending` answer: the sentence of the hub's reason, and the next look.
 2. **Registration** (`register.build`, `register.Registrar`): the encrypted `operation.params` event, the dedupe
    tag with the current workgroup epoch (an idempotency key reused for other content is `params_invalid`, KOR-28),
    `local_check` and the error code, stored before the first attempt; posted
@@ -372,6 +374,12 @@ VM_ROOM_TEXT = (
 """`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures,
 `{time}` this device's own bound, which counts anew from the last answer of a rollout; the hub ends a wait for disk or
 without an eligible device earlier (`agent_hub.capacity.starts.BACKSTOP`)."""
+SUBAGENT_START_TEXT = (
+    "{said} The platform looks again by itself. Do not request the subagent again; read the result of this operation"
+    " with get_operation or wait for the notice that it finished."
+)
+"""`waiting.message` of a `subagent.request` whose child does not run yet: `{said}` is the sentence of
+`subagents.retries.cause_of`."""
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
@@ -476,6 +484,9 @@ class Pipeline:
         self._vm_waits: dict[str, tuple[str, float]] = {}
         """Operation ID -> (the hub's sentence, wall-clock time the wait ends) of each operation whose VM waits for
         room now (`vm_wait`)."""
+        self._start_waits: dict[str, tuple[str, float]] = {}
+        """Operation ID -> (why it waits, seconds until the next look) of each `subagent.request` whose child does not
+        run yet (`start_wait`)."""
         self._telling: set[asyncio.Task[None]] = set()
         """The early answers of `vm_wait` on their way (kept until they end)."""
         self._reported: dict[str, float] = {}
@@ -942,8 +953,16 @@ class Pipeline:
 
     def waiting_of(self, op: Operation) -> dict[str, Any] | None:
         """`waiting` of a `pending` answer: why the operation waits for GitHub and when the platform checks it again,
-        to go on by itself or hold it again (the platform's sentence only), or why its VM waits for room (`vm_wait`);
-        None when it waits for neither."""
+        to go on by itself or hold it again (the platform's sentence only), why its VM waits for room (`vm_wait`), or
+        why the subagent it asked for does not run yet (`start_wait`); None when it waits for none of them."""
+        start = self._start_waits.get(op.id)
+        if start is not None and op.state == "executing":
+            said, seconds = start
+            return {
+                "reason": guest_features.SUBAGENT_START,
+                "until": session_records.time_text(self.env.wall() + seconds),
+                "message": SUBAGENT_START_TEXT.format(said=said),
+            }
         room = self._vm_waits.get(op.id)
         if room is not None and op.state == "executing":
             said, end = room
@@ -1003,6 +1022,15 @@ class Pipeline:
             telling = asyncio.create_task(self._tell_vm_wait(operation_id), name=f"tell-vm-wait-{operation_id}")
             self._telling.add(telling)
             telling.add_done_callback(self._telling.discard)
+
+    def start_wait(self, operation_id: str, said: str | None, seconds: float) -> None:
+        """Why the subagent of a `subagent.request` does not run yet (`subagents.remote.Remote.start`, before each
+        pause of `seconds`), None once the request waits no more. Unlike `vm_wait` it answers no open call early: a
+        start usually ends within the call, and the `pending` answer after `PENDING_AFTER_S` carries the reason."""
+        if said is None:
+            self._start_waits.pop(operation_id, None)
+        else:
+            self._start_waits[operation_id] = (said, seconds)
 
     async def _tell_vm_wait(self, operation_id: str) -> None:
         """`_tell_waiting` for `vm_wait`: it only informs, so a failure is logged and never ends the start."""

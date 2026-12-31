@@ -4,10 +4,11 @@ of the pass before), each in a transaction of its own (`store.step`), so it hold
 one decision (ADR-1191 section 3). A new job is told to the device of the task's newest main session after the
 commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
 take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
-decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. Each pass
-first switches the mode on for the tasks whose open pull requests nobody leads in the workgroups where the hub leads
-them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same pass decides them; each decision
-reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
+decision fails as a whole is logged with its ID, its transaction rolled back and the failure counted on the task
+(`store.failed`); the pass goes on with the next task. One pull request that fails stops no other of its task
+(`failing`). Each pass first switches the mode on for the tasks whose open pull requests nobody leads in the
+workgroups where the hub leads them (`enrol`, the workgroup's setting `agent_hub.coordinator.hubleads`), so the same
+pass decides them; each decision reads that setting of its task's workgroup with the mode's row (`store.STEP_ROW`).
 
 A task whose pull request changed, or whose session ended its turn, does not wait for the next pass: the job
 `coordinator.step` is woken by the event (`noted`) and takes the same step for the noted tasks, each once per pass,
@@ -24,12 +25,14 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
+
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, nextstore, noted, passes, store, writes
+from . import enrol, figurestore, nextstore, noted, passes, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -98,14 +101,34 @@ def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_eve
             )
     except _Held:
         raise
-    except Exception:
+    except Exception as error:
         LOG.exception("%s task=%s failed", job, task_id)
+        _failed(context, job, task_id, error)
         return False
     told = stepped is not None and stepped.device is not None
     if stepped is not None and stepped.device is not None:
         effects.hint(stepped.device, NOTICE_HINT, {})
     effects.flush()
     return told
+
+
+def _outage(error: Exception) -> bool:
+    """The database was not there (no connection, or the server ended it), so nothing about the task failed."""
+    state = getattr(error, "sqlstate", None)
+    return isinstance(error, psycopg.OperationalError) and (state is None or state.startswith(("08", "57P")))
+
+
+def _failed(context: Any, job: str, task_id: UUID, error: Exception) -> None:
+    """Count the failure of the whole decision on the task (`store.failed`), so it becomes visible there and not only
+    in the log. During an outage of the database the log is all there is: no second connection is tried for every
+    task. Where the count fails, the pass goes on."""
+    if _outage(error):
+        return
+    try:
+        with transaction(context.pool) as connection:
+            store.failed(connection, task_id, context.clock(), error)
+    except Exception:
+        LOG.exception("%s task=%s failure not counted", job, task_id)
 
 
 def sweep(context: Any) -> int:
@@ -169,7 +192,8 @@ JOBS = (
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
     nextstore.JOB,
     *writes.JOBS,
+    figurestore.JOB,
 )
 """The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), and the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21); the hub discovers
-jobs only here."""
+(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21) and the figures somebody
+asked for (`figurestore`); the hub discovers jobs only here."""

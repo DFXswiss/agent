@@ -264,6 +264,14 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert job("job lost targets" + switched(closing)) == store.DUE_MAX
     after = post("/poll", {"ids": lost})["placements"]
     assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
+    # what that round left on the lost device would fill the next ones, since a round takes lost placements first
+    desk.execute(
+        "UPDATE hub.ci_placement SET state = 'gone', reason = 'lost', ended_at = %s WHERE id = ANY(%s::uuid[])"
+        " AND state IN ('placed', 'running') AND NOT target_id = ANY(%s::uuid[])",
+        hub.clock(),
+        lost,
+        list(roomy),
+    )
     # the end path (Review 2 defects 1 and 3): requests the job ends `unplaced` without the placement lock
     waiting = [placed(index, 3000 + index)["id"] for index in range(TRIES)]
     assert _job(hub, figures, "job unplaced", place=False) == TRIES

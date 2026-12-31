@@ -1069,6 +1069,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/wg-settings (whether the hub leads the pull requests of the workgroup, switched by the admins of the organization, ADR-1417 addendum of 2026-12-28)
   - Command: `wg hub-leads --wg --on|--off`
   - State: done
+- Action: wg-coordinator-figures
+  - Screen: none yet (the figures of the pull request process of named tasks with and without the working mode coordinator, [coordinator-figures.md](coordinator-figures.md): the order that brought them named one command and no web page)
+  - Command: `wg coordinator-figures --wg --task --since --until --compare`
+  - State: done
 - Action: merge-target
   - Screen: screens/github-pull (the section "Merge by the hub": the pull request as the hub keeps it - base, head, state, draft - with one line of state and the tree of every condition of its merge, ADR-1660)
   - Command: `merge target --wg`
@@ -2372,6 +2376,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
+- Route: `POST /v1/workgroups/{wg}/coordinator-figures`
+  - Actions: wg-coordinator-figures
 - Route: `GET /v1/workgroups/{wg}/hub-leads`
   - Actions: wg-hub-leads
 - Route: `PUT /v1/workgroups/{wg}/hub-leads`

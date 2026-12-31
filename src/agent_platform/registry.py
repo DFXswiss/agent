@@ -21,6 +21,7 @@ from agent_platform import (
     community,
     connector,
     consumption,
+    coordinatorfigures,
     costs,
     credkey,
     creds,
@@ -147,6 +148,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     pulls.register,
     automerge.register,
     hubleads.register,  # after `automerge`: `wg hub-leads` follows `wg auto-merge` and `wg merge-orders`
+    coordinatorfigures.register,  # after `hubleads`: a search for the coordinator finds its setting first
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
     prrules.register,

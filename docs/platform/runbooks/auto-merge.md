@@ -394,7 +394,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: a person with the right to it sets the pull request's auto-merge to `on` or `inherit` (its page, or `agent-platform pr auto-merge`), which ends the wait at once
 - Shown: `earlier_open`
   - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
-  - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text
+  - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line is corrected in the text, also one of pull requests that name each other: while the hub leads them, one of them gets that job by itself (ADR-3371 point 5)
 - Shown: `no_change_yet`
   - Meaning: the head changes no file against its base, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-29)
   - Remedy: the task's session pushes the change, and the new head is reviewed; a pull request that needs none is closed
@@ -439,4 +439,4 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: check the rulesets (step 3), or fix what the code names
 - Shown: `stopped`
   - Meaning: three refusals of one head
-  - Remedy: fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head is decided anew by itself
+  - Remedy: fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head starts it again as well, and while the hub leads the pull request its session gets that job at once (ADR-3371 point 2)

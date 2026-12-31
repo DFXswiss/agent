@@ -1,8 +1,8 @@
 // The range switch of a time-series chart (06-web.md sections 9.1 and 12.3): one button per range as a radio group, the
 // arrow keys move the choice and the focus (one tab stop: the chosen button, else the first). The charts of the
-// monitoring screen and the course of "net free" on "My subscriptions" use it with the monitoring's ranges, and the start
-// page once for all its charts (`PeriodFilter`, ADR-3861); the cost
-// monitoring (06-web.md section 9.3) uses it for its period and its bucket, with a name and words of its own.
+// monitoring screen and the course of "net free" on "My subscriptions" use it with the monitoring's ranges, and the
+// start page once for all its charts (`PeriodFilter`, ADR-3861); the cost monitoring (06-web.md section 9.3) uses it
+// for its period and its bucket, with a name and words of its own.
 import '../../core/i18n/lazy/monitoring';
 import type { KeyboardEvent } from 'react';
 import type { Range } from '../../core/monitoring/series';

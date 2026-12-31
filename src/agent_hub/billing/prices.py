@@ -16,6 +16,8 @@ A price list is configuration (a JSON document the operator adds as a new versio
   size name. A list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
 - `in_force(connection, at)` is the version with the greatest `valid_from` at or before `at` (ties: the highest
   version), None before the first version: then nothing is charged and nothing is blocked.
+- `priced(versions, start, end, now, runtime_ms)` splits a runtime at every `valid_from` inside its interval: each
+  part is priced by the version in force while it ran.
 - `token_charge` and `runtime_charge` price one booking in micro-USD, rounded once, half-even, with exact decimals:
   token prices are USD per million tokens (= micro-USD per token) times the factor of the DFX access kind; runtime
   prices are USD per VM hour (micro-USD = runtime_ms x hourly price / 3.6), the hourly price of a Lima VM under the
@@ -29,7 +31,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -370,6 +372,58 @@ def in_force(connection: Connection, at: datetime) -> Version | None:
     """The version in force at `at` (module docstring)."""
     row = next(iter(rows(connection, in_force_read(at))), None)
     return None if row is None else _version(row)
+
+
+BETWEEN = (
+    "SELECT p.version, p.valid_from, p.document FROM hub.price_list p WHERE p.valid_from <= %(end)s"
+    " AND p.valid_from >= COALESCE((SELECT max(q.valid_from) FROM hub.price_list q WHERE q.valid_from <= %(start)s),"
+    " p.valid_from) ORDER BY p.valid_from, p.version"
+)
+
+
+def between_sent(connection: Connection, start: datetime, end: datetime) -> Callable[[], list[Version]]:
+    """The versions in force at any time from `start` to `end`, in the order they begin (of two that begin at once the
+    higher one last, which is the one in force), each document parsed once; the answer is taken by the returned call,
+    for a statement that goes out in a pipeline."""
+    asked = connection.execute(BETWEEN, {"start": start, "end": end})
+    return lambda: [_version(row) for row in asked.fetchall()]
+
+
+@dataclass(frozen=True)
+class Priced:
+    """A part of a runtime interval with one version in force, and the part of the runtime that falls into it."""
+
+    begin: datetime
+    end: datetime
+    runtime_ms: int
+    version: Version
+
+
+def priced(versions: Sequence[Version], start: datetime, end: datetime, now: datetime, runtime_ms: int) -> list[Priced]:
+    """The runtime of the interval `[start, end)` in parts of one version each, oldest first: split by the exact length
+    of each part, as the market prices split it (`agent_hub.consumption.prices.shares`). `versions` are those of
+    `between_sent` for a span that covers the interval up to `now`. A part without a version in force is left out, it is
+    free, and so is one too short for a millisecond. The device's clock may run ahead of the hub's: a version that
+    begins after `now` prices nothing yet."""
+    from agent_hub.consumption import prices as market  # noqa: PLC0415 - its imports lead back to this module
+
+    begun = [version for version in versions if version.valid_from <= min(end, now)]
+    known = {"runtime": [(number, version.valid_from) for number, version in enumerate(begun, 1)]}
+    periods = market.in_force(known, "runtime", start, end)
+    shares = market.shares(runtime_ms, periods)
+    return [
+        Priced(begin, stop, share, begun[number - 1])
+        for (number, begin, stop), (_number, share) in zip(periods, shares, strict=True)
+        if number and (share > 0 or len(periods) == 1)
+    ]
+
+
+def priced_alone(
+    connection: Connection, start: datetime, end: datetime, now: datetime, runtime_ms: int
+) -> list[Priced]:
+    """`priced` for an item that reads its versions itself."""
+    until = min(end, now)
+    return priced(between_sent(connection, min(start, until), until)(), start, end, now, runtime_ms)
 
 
 def stored(connection: Connection, version: int, at: datetime) -> Version | None:
