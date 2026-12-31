@@ -206,6 +206,8 @@ def test_an_open_step_of_before_holds_no_booking(ops: Ops) -> None:
     open, and the report books the asking task all the same; the step itself stays in the person's list."""
     task, session = ops.session()
     step = open_step(ops, session, ops.scene.admin.id)
+    [(request,)] = ops.desk.rows("SELECT request_operation_id::text FROM hub.task WHERE id = %s", step)
+    ops.finish(request)  # the recording ended; the step it left is what stays open
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)

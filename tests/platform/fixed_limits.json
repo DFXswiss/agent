@@ -1930,6 +1930,12 @@
   "src/agent_hub/supervision/rules.py": {
    "MAX_WAKES": "retry"
   },
+  "src/agent_hub/supervision/texts.py": {
+   "MAX_NAMED": "answer"
+  },
+  "src/agent_hub/supervision/todos.py": {
+   "MAX_TODOS": "answer"
+  },
   "src/agent_hub/support/routes.py": {
    "RELEASES_MAX": "page",
    "RELEASES_TOTAL_MAX": "page"
@@ -1941,6 +1947,9 @@
   "src/agent_hub/tasks/days.py": {
    "DAY_MAX": "integer",
    "INSTANT_MAX": "integer"
+  },
+  "src/agent_hub/tasks/delivered.py": {
+   "LIMIT": "page"
   },
   "src/agent_hub/tasks/history.py": {
    "OLDER_MAX": "page",

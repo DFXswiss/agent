@@ -111,10 +111,10 @@ def _blocker(checkpoints: Checkpoints, repo: str) -> None:
 UNCLEAR = {
     "review_1_with_defects": "review1_result = 'defects'",
     "review_2_with_defects": "review2_result = 'defects'",
-    "review_2_missing": "review2_count = 0, review2_result = NULL, review2_on_head = NULL",
+    "review_2_missing": "review2_count = 0, review2_result = NULL, review2_on_head = false",
     "review_1_of_an_older_head": "review1_on_head = false",
     "review_2_not_parsed": "review2_result = 'invalid'",
-    "row_of_the_delivery_alone": "written_by = 'delivery'",
+    "row_of_the_delivery_alone": "written_by = 'delivery', delivery_seq = 1",
     "read_before_the_merge": "read_at = merged_at - interval '1 second'",
 }
 

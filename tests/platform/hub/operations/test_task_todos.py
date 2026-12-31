@@ -658,6 +658,13 @@ def _state(ops: Ops, task: str) -> str:
     return str(ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)[0][0])
 
 
+def _finish_running(ops: Ops, session: str) -> None:
+    """The device reports the end of every operation of the session: a task with a running one works (ADR-4581)."""
+    rows = ops.desk.rows("SELECT id::text FROM hub.operation WHERE session_id = %s AND state = 'accepted'", session)
+    for (operation,) in rows:
+        ops.finish(operation)
+
+
 def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> None:
     task, session = ops.session()
     _ours(ops, _repo(ops), task)
@@ -665,11 +672,12 @@ def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> N
     _body, answer = _register(ops, session, "task.complete", task_todo={})
     assert answer["todo"] == {"error": "params_invalid", "reason": "open_todos", "open_todos": 1}
     # a device that does not know the second condition is not asked; the hub's booking holds the task all the same
-    older, _answer = ops.decide(session, "task.complete")
-    ops.finish(older)
+    ops.decide(session, "task.complete")
+    _finish_running(ops, session)
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
     _done(ops, session, todo["id"])
+    _finish_running(ops, session)
     body, booked = _register(ops, session, "task.complete", task_todo={})
     assert "todo" not in booked
     ops.finish(body["operation_id"])
@@ -694,10 +702,12 @@ def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> No
     assert reported.json()["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}
     assert _state(ops, task) != "closed"
     # the job takes no task with a working session, so the turn ends first: from here the open to-do alone holds it
+    _finish_running(ops, session)
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 0
     _done(ops, session, todo["id"])
+    _finish_running(ops, session)
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
     assert _state(ops, task) == "closed"
 

@@ -310,7 +310,7 @@ def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
         "no_answer": "no_answer",
         "turn_cut": "turn_cut",
         "monitor": "led",
-        "operation_runs": "works",
+        "operation_runs": "not_quiet",  # the task itself is `working` (ADR-4581)
         "link_awaited": completion.PULLS_OPEN,
     }
 
