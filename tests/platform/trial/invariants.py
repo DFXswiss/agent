@@ -23,8 +23,10 @@ UNNAMED_MINUTES = 10
 IDLE_MINUTES = 20
 """How long the hub may name work nobody does or a run nobody has open, unless a disturbance explains it (`Crew.idles`):
 it gives such a job again after 15 minutes (`machine.REVIEW_IDLE`, `machine.RERUN_WAIT`), and the job then needs a poll
-of the device and a pass of the hub on each side, at most a minute each, and a sample of a minute sees it. An end of a
-run whose delivery was lost the hub finds sooner, by its own reading."""
+of the device and a pass of the hub on each side, at most a minute each, and a sample of a minute sees it."""
+MISSED_MINUTES = 10
+"""How long the hub may wait for checks that had ended (`actors.ENDED_CHECKS`): it waits for nothing of its own then,
+and its own reading finds an end whose delivery was lost within five minutes (`actors.READ_AGAIN`)."""
 SAME = 0.001
 """The seconds two times may differ and still be the same moment: one is kept as a date, the other as a number."""
 CALL_MS = 100
@@ -173,6 +175,8 @@ def steps(work: Work, repo: Repo) -> list[str]:
         found.append(f"waits without a named reason: {name}: {work.longest_unnamed / 60:.0f} minutes")
     if work.longest_idle > IDLE_MINUTES * 60:
         found.append(f"nobody does the work the hub names: {name}: {work.longest_idle / 60:.0f} minutes")
+    if work.longest_missed > MISSED_MINUTES * 60:
+        found.append(f"waits for ended checks: {name}: {work.longest_missed / 60:.0f} minutes")
     for (run, _head), count in Counter((one[1], one[2]) for one in work.reviewed).items():
         if count > 1:
             found.append(f"doubled step: {name}: Review {run} of one head was recorded {count} times")
@@ -283,6 +287,8 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     own = [line for work in works for line in steps(work, repo)]
     unnamed = max((work.longest_unnamed for work in works), default=0) / 60
     idle = max((work.longest_idle for work in works), default=0) / 60
+    missed = max((work.longest_missed for work in works), default=0) / 60
+    missed_lines = tuple(line for line in own if line.startswith("waits for ended checks"))
     unnamed_lines = tuple(line for line in own if line.startswith("waits without "))
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
     unseen = result["unobserved_minutes"]
@@ -293,6 +299,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         *(_none(name, (line for line in own if line.startswith(begins))) for name, begins in STEPS),
         Criterion("longest unnamed wait", f"{unnamed:.0f} min", f"{UNNAMED_MINUTES} min", unnamed_lines),
         Criterion("longest wait for work nobody does", f"{idle:.0f} min", f"{IDLE_MINUTES} min", idle_lines),
+        Criterion("longest wait for ended checks", f"{missed:.0f} min", f"{MISSED_MINUTES} min", missed_lines),
         _none("failing decisions of the hub", (f"decision fails: {one}" for one in result["step_failed"])),
         _none("doubled writes", (f"doubled write: {line}" for line in result["doubled_writes"])),
         _none("writes outside", (f"write outside the core repositories: {line}" for line in result["writes_outside"])),
@@ -324,6 +331,8 @@ def first_cause(result: Mapping[str, Any], works: Sequence[Work], lines: Sequenc
             timed.append((work.began.get("unnamed", 0), f"{name} begins to wait without a named reason"))
         if work.longest_idle > IDLE_MINUTES * 60:
             timed.append((work.began.get("idle", 0), f"{name} begins to wait for named work nobody does"))
+        if work.longest_missed > MISSED_MINUTES * 60:
+            timed.append((work.began.get("missed", 0), f"{name} begins to wait for ended checks"))
         if work.doubled:
             timed.append((work.began.get("doubled", 0), f"{name}: {work.doubled[0]}"))
     if not lines:
