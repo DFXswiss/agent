@@ -771,6 +771,11 @@ _REFERS = (
 )
 """The write by which the previous hub code orders a text that refers to a recorded merge (`approvals._order` of
 c250e541, which read the owner alone)."""
+_OWNS = (
+    "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, merge_owner = true, updated_at = %s"
+    " WHERE id = %s"
+)
+"""The write by which a text's own approval orders the merge request it creates and owns (`approvals._order`)."""
 _COPY = (
     "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
     " proposal_sig, issued, not_after, state, created_by, created_at, updated_at)"
@@ -796,6 +801,14 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_REFERS, mine, now, third)
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
+    # an owner's write beside the valid referring text B passes the trigger, which runs before the row is written, and
+    # the unique index `release_request_merge` refuses it as a second owner of A's record (Review 2 of the follow-up)
+    fourth = uuid4()
+    release.desk.execute(_COPY, fourth, "f" * 64, now + timedelta(hours=12), now, now, second)
+    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+        release.desk.execute(_OWNS, mine, now, fourth)
+    assert refused.value.diag.constraint_name == "release_request_merge"
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", fourth) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
     assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
 
