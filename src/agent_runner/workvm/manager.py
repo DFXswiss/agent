@@ -1433,6 +1433,9 @@ class UnheardStore:
         """Per kind: what is kept per VM, and what keeps a failure there unless it is outdated."""
         self.stored: dict[tuple[str, str], Unheard] | None = None
         """What the store holds per VM and kind; None: not read yet."""
+        self.began = time.monotonic()
+        """What the process before left failed before this, whatever the wall clock did meanwhile, so every opening and
+        start of this process is newer."""
         self.lock = asyncio.Lock()
         self.saves: set[asyncio.Task[None]] = set()
 
@@ -1480,7 +1483,7 @@ class UnheardStore:
         rows = await records.unheard_read(self.deps.db, since=now - timedelta(seconds=UNCLAIMED_SECONDS), until=now)
         found: dict[tuple[str, str], Unheard] = {}
         for (workvm_id, kind), (message, at) in rows.items():
-            failed = clock - (now - at).total_seconds()
+            failed = min(clock - (now - at).total_seconds(), self.began)
             found[workvm_id, kind] = Unheard(message, failed, failed)
             kept, keep = self.kinds[kind]
             if workvm_id not in kept:

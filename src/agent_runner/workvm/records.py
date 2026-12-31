@@ -675,7 +675,7 @@ async def unheard_write(
             )
 
 
-async def wait_add(db: Any,ticket: str, slot: int | None, at: datetime) -> None:
+async def wait_add(db: Any, ticket: str, slot: int | None, at: datetime) -> None:
     """Record a request that waits for a slot (`slot`: the own slot a stopped VM waits for)."""
     async with db.connection() as conn:
         await conn.execute(
