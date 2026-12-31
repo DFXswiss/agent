@@ -730,7 +730,7 @@
    "NAME_MAX": "size"
   },
   "src/agent_hub/coordinator/finish.py": {
-   "RING_MAX": "answer"
+   "RING_MAX": "page"
   },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -1362,6 +1362,9 @@
   "src/agent_hub/models/pending.py": {
    "RETRY_MAX_SECONDS": "time"
   },
+  "src/agent_hub/models/refused_login.py": {
+   "OPEN_LIMIT": "page"
+  },
   "src/agent_hub/monitor/routes.py": {
    "FIELDS_JSON_MAX": "size",
    "HIT_JSON_MAX": "size",
@@ -1706,6 +1709,9 @@
    "MAX_STEPS": "rate",
    "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
+  },
+  "src/agent_hub/pulls/review_source.py": {
+   "FACTS_MAX_AGE_S": "time"
   },
   "src/agent_hub/pulls/routes.py": {
    "NUMBER_MAX": "integer"

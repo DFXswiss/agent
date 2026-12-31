@@ -420,6 +420,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - `/o/:org/pulls/open` (ADR-1516 sections 10 and 15, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenScreen.tsx`): the hub's list of every open pull request of the counted repositories, with or without a task (`GET /v1/orgs/{org}/pulls/open-all`)
     - each row has the four columns of ADR-1516 section 15: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
+    - a pull request the hub's merge decision holds is no ready one: its row, here and on the page of one repository, names the condition of the hub's answer (`merge_hold`, `pulls.every.hold`, `repos.pull.hold`)
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
     - the filter repository offers every repository the hub counts (`GET /v1/orgs/{org}/pulls/open-counts` without a limit), above ten choices as a searched field
@@ -2872,6 +2873,7 @@ While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
 Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
+Where the hub's stored decision holds a pull request that is clean otherwise, the card says "Not ready to merge" with the condition and what the hub found instead (`merge_hold`, `ui/merges/MergeHoldLine.tsx`, `glance.pull.hold`).
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
 The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
