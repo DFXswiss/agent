@@ -6,17 +6,19 @@ it: it goes on once the session has an access that works.
 - `renewed(connection, session, stopped_at, now)`: the session's current order names an access without a wait that no
   `blocked` limit holds, and something changed since the stop: the hub made the order after it (another access the task
   may use, chosen by the unchanged rules of `agent_hub.models.access`), the login of the access was written after it, or
-  a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works. A login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
+  a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works. A
+  login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
   token. All kinds of access are read alike - an own subscription, one of the organization, an own API key.
 - `tell(connection, stop, now, waited=...)`: one account-level notification `subscription.attention` (cause
   `provider_refused`) to the person who can renew the login - the owner of the record, for an organization's one its
   admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one was written since
-  the login became usable last (`_works_since`), read or not; an unread one from before is replaced. It is sent once the hub counts the access as `blocked`, or, when it does not,
-  once the stop has `waited` for the runner's own renewal and the login is still the refused one: a request that crossed
-  an automatic renewal tells nobody. None (instead of rows) for an access without a subscription record: the caller then
-  notifies the task's owner once per workgroup (`agent_hub.notifications.rules.attention_rule`).
-- `close(connection, now)`: the unread notices of a login that became usable after them and that no `blocked` limit holds
-  are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it after
+  the login became usable last (`_works_since`), read or not; an unread one from before is replaced. It is sent once the
+  hub counts the access as `blocked`, or, when it does not, once the stop has `waited` for the runner's own renewal and
+  the login is still the refused one: a request that crossed an automatic renewal tells nobody. None (instead of rows)
+  for an access without a subscription record: the caller then notifies the task's owner once per workgroup
+  (`agent_hub.notifications.rules.attention_rule`).
+- `close(connection, now)`: the unread notices of a login that became usable after them and that no `blocked` limit
+  holds are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it after
   every change of an access and every 300 seconds. No frame of its own tells an open page: it shows the count of the
   next `notification` frame or of its next read of the profile.
 """

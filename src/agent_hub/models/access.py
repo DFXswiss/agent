@@ -176,9 +176,9 @@ but is used up, blocked or refused by the runner for a time nobody knows (`HELD`
 time of its next try after
 `limits.PROBE` (`pool`, `own_step`). A running child also waits that long, with the reason `model_access_unavailable`,
 for a released subscription that only needs a login, for the owner's own one that is refused, and for a credential it
-ran on that was deleted (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running child keeps its
-gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
-`agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
+ran on that was deleted (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running
+child keeps its gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access`
+`KEEP`, `agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
 like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
 and a new main session whose only access is blocked or refused by the runner gets an order without a kind that waits,
 and fails at its start with `model_access_unavailable` - a running one is suspended until that time. Every wait is

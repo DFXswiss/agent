@@ -79,9 +79,10 @@ def sealed_notice(link: watch.Link, *, conflict: str = KEY, text: str = "Fix it.
 def test_a_notice_waits_while_the_session_cannot_take_it(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A session that is starting, whose refused turn the platform still continues, whose deliverer lock is taken, whose guest refuses or without a running VM: a
-    notice waits for a later round; a relayed notice for another session, task, state or conflict is never handed over,
-    nor one that does not open or names another conflict inside."""
+    """A session that is starting, whose refused turn the platform still continues, whose deliverer lock is taken,
+    whose guest refuses or without a running VM: a notice waits for a later round; a relayed notice for another
+    session, task, state or conflict is never handed over, nor one that does not open or names another conflict
+    inside."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)

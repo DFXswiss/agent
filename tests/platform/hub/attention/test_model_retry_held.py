@@ -126,7 +126,7 @@ def test_a_device_silent_past_the_bound_no_longer_counts_as_continuing(situation
 
 
 def test_the_end_of_an_access_wait_starts_the_continuation(situation: Situation) -> None:
-    """The order names an access again: the runner continues the refused turn now, and the hub plans nothing beside it."""
+    """The order names an access again: the runner continues the refused turn now; the hub plans nothing beside it."""
     task, session = _refused(situation, False)
     now = situation.hub.clock()
 

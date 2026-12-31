@@ -12,11 +12,11 @@ answers of `get_subagent_result`.
   its turn ended and the child is not working (`HANDABLE`; one instruction per turn, in the order of creation). A
   suspended child is resumed first (`prompts.resume.Resumer`, with the child's limits and harness line,
   `controller.Subagents.resume_request`); while its order waits and names no access the instruction waits with it,
-  because a resume without an access ends the child (ADR-4686). The prompt is registered at the child's guest with the child's sender line
-  (`speaker.for_child`: written by the parent, which works on an instruction of the operation's acting user) and
-  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before), also
-  after a restart of the daemon, which takes the operation up again (PR 3021). One that failed for good is not handed
-  over and holds back no later one (`hand_over_waiting`). The
+  because a resume without an access ends the child (ADR-4686). The prompt is registered at the child's guest with the
+  child's sender line (`speaker.for_child`: written by the parent, which works on an instruction of the operation's
+  acting user) and prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered
+  before), also after a restart of the daemon, which takes the operation up again (PR 3021). One that failed for good
+  is not handed over and holds back no later one (`hand_over_waiting`). The
   result is `{session_id, instruction_id}` once registered. A child that ended (or is stopping) while the instruction
   waited fails it `not_found`; a guest that cannot be reached, or a resume to try again, fails it retryable
   (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`. An instruction to a
@@ -644,7 +644,7 @@ class Turns:
         if outcome == RESUMED:
             self.resumed[child_id] = self.c.wall()
 
-    async def rest(self, resuming:list[LocalSession], newest: Mapping[str, Instruction]) -> None:
+    async def rest(self, resuming: list[LocalSession],newest: Mapping[str, Instruction]) -> None:
         """The `resuming` children without an open instruction - the guest refused the one they were resumed for, at
         once or later (`session_state`), or its operation ended before the hand-over - leave that state, like a main
         session (`Resumer.rest`)."""

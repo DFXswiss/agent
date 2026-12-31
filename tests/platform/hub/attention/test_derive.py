@@ -582,8 +582,8 @@ def test_a_continuation_after_a_model_error_is_a_wait_with_its_time_and_never_wo
 
 def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle() -> None:
     """ADR-4581: an idle task whose reason is a stop by the model provider is `needs_decision/model_refused`, a
-    wait for a person (ADR-4686), before what its pull requests lack; while the platform's continuation is due the record names that time
-    (rule 3d), and a task that works shows its work."""
+    wait for a person (ADR-4686), before what its pull requests lack; while the platform's continuation is due the
+    record names that time (rule 3d), and a task that works shows its work."""
     stopped = Attention("needs_decision", "model_refused", "session", MAIN)
     for reason in sorted(MODEL_STOP_REASONS):
         assert derive.derive(_inputs("idle", main_state="idle", task_reason=reason)) == stopped

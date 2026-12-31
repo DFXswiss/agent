@@ -43,9 +43,10 @@ idle until a person wrote again, although the instruction was not done.
   the wait of each attempt, the seconds the sessions are spread over (`_fraction`, a fixed place per session and
   failure, so a restart and `align` find the same time), how many continuations each error class gets, and the time a
   continued turn must have run to start the count anew. Each class is judged by its own continuations since another one
-  refused the turn (`attempts_before`), and all of them together by the largest number of the schedule. The spread is added after the latest of the wait, the
-  provider's `not_before` and the end the order names, so sessions that wait for the same moment start apart. Towards
-  a hub that sends none, `BACKOFF_S`, `MAX_ATTEMPTS` and `LIMIT_ATTEMPTS` hold as described above, without a spread.
+  refused the turn (`attempts_before`), and all of them together by the largest number of the schedule. The spread is
+  added after the latest of the wait, the provider's `not_before` and the end the order names, so sessions that wait
+  for the same moment start apart. Towards a hub that sends none, `BACKOFF_S`, `MAX_ATTEMPTS` and `LIMIT_ATTEMPTS`
+  hold as described above, without a spread.
   One answer tells it for every session on an access (`held`): while one continuation after a rate limit waits for its
   answer (`answer`) the others on the same access stay due, a refusal holds them for `refused` more, and one that goes
   on frees them all. A session is held for a refusal at most the longest wait past its own time, and never when a
@@ -138,7 +139,7 @@ session and the order it came under (`note`)."""
 LOGIN_WAITS = "model_login_waits"
 """The attribute of the session environment with the refused sign-in each subagent waits on (`_LoginWait`)."""
 REPORTED = "model_retry_reported"
-"""The attribute of the session environment with the time each session's continuation was named to the hub (`_report`)."""
+"""The attribute of the session environment with the time named to the hub per session (`_report`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -178,7 +179,7 @@ def _fraction(session_id: str, failed_at: datetime) -> float:
 
 
 def _wait(
-    env: Any, session_id: str, error: str, attempts: int, failed_at: datetime, before: int = 0
+    env: Any, session_id: str, error: str, failed_at: datetime, *, attempts: int, before: int
 ) -> tuple[float, float] | None:
     """The wait after the failure and the session's own part of the spread, both in seconds, by the hub's schedule
     (`policy.continuations`), else `backoff` without a spread; None when the platform gives up: the number of the class
@@ -360,7 +361,7 @@ async def align(
     found = await cursor.fetchone()
     if found is None:
         return
-    wait = _wait(env, session_id, found[0], int(found[1]), found[2], int(found[6]))
+    wait = _wait(env, session_id, found[0], found[2], attempts=int(found[1]), before=int(found[6]))
     if wait is None:
         return  # the schedule changed since the row was recorded: its continuation stays due at the recorded time
     if found[0] == LOGIN:
@@ -461,7 +462,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     if found is not None and not _worked(env, found[2], now):
         attempts = found[0]
         before = found[4] if found[3] == error else attempts  # another class begins its own count
-    wait = _wait(env, session.id, error, attempts, now, before)
+    wait = _wait(env, session.id, error, now, attempts=attempts, before=before)
     if wait is None:
         await _drop(env, conn, session.id)
         if session.depth > 0:
@@ -593,13 +594,12 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime, str] |
             await _drop(env, conn, session_id)
             return None
     if credit.deferred(env, session):
-        return None  # a credit or model pause holds the session: the row stays due (module docstring)
-    if session.state == "suspended":
-        if await _wake(deliverer, session) != RESUMED:
-            return None
-    elif await _emptied(env, session):
-        return None  # nothing serves it yet: the row stays due until its gateway holds an access again
-    return found[0], found[1], found[3]
+        ready = False  # a credit or model pause holds the session: the row stays due (module docstring)
+    elif session.state == "suspended":
+        ready = await _wake(deliverer, session) == RESUMED
+    else:
+        ready = not await _emptied(env, session)  # nothing serves it: due until its gateway holds an access again
+    return (found[0], found[1], found[3]) if ready else None
 
 
 async def _emptied(env: Any, session: LocalSession) -> bool:
