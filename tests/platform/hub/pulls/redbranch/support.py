@@ -57,10 +57,13 @@ class World:
 
     # --- what GitHub sends ---
 
-    def push(self, after: str, before: str = "0", *, forced: bool = False) -> None:
-        """A push of the commit `after`; the default `before` creates the branch."""
+    def push(self, after: str, before: str = "0", *, forced: bool = False, pull: int | None = None) -> None:
+        """A push of the commit `after`, the merge of the pull request `pull`; the default `before` creates the
+        branch."""
         payload = gh.push(double(), f"refs/heads/{self.branch}", sha(before), sha(after), self.at)
         self.deliver("push", {**payload, "forced": forced})
+        if pull is not None:
+            self.merged(pull, after)
 
     def check(self, head: str, **results: str | None) -> None:
         """A run of each named check on `head` with its result; None while it runs, `_` stands for a space."""
@@ -71,6 +74,13 @@ class World:
 
     def status(self, head: str, name: str, state: str) -> None:
         self.deliver("status", gh.status(double(), CommitStatus(self.seq + 1, sha(head), name, state), self.at))
+
+    def light_checks(self, head: str, *, types: str = "success", runs: str = "success") -> None:
+        """The checks of `head` as this platform's repository has them: the type check, the two lists, and `check`,
+        which turns red with any of them."""
+        self.check(head, types=types, check="success" if types == runs == "success" else "failure")
+        self.status(head, TESTS, runs)
+        self.status(head, TIMES, "success")
 
     def merged(self, number: int, head: str) -> None:
         """The pull request `number` whose merge gave the commit `head`, as the hub mirrors it."""
@@ -86,17 +96,17 @@ class World:
             "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
             " base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha, auto_merge,"
             " declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source)"
-            " VALUES (%s, 'invented-org', %s, %s, 'closed', true, false, 'feature', %s, %s, %s, '{}', '{}', %s, %s, %s,"
-            " %s, false, '{}', 1, sha256('t'), sha256('f'), 1, %s, %s, 'delivery')",
+            " VALUES (%s, 'invented-org', %s, %s, 'closed', true, false, 'feature', %s, %s, %s, '{}', '{}', %s, %s,"
+            " %s, %s, false, '{}', 1, sha256('t'), sha256('f'), 1, %s, %s, 'delivery')",
             (number, GITHUB_ID, number, "9" * 40, self.branch, "8" * 40, now, now, now, sha(head), now, now),
         )
 
     def running(self, head: str, status: str) -> None:
         """The state of the one workflow run of `head`."""
         self.writer.execute(
-            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, linked_numbers, fact_digest,"
-            " seq, as_of, written_at, source, owner) VALUES (5, %s, %s, 1, %s, '{}', sha256('f'), 1, %s, %s, 'delivery',"
-            " 'invented-org') ON CONFLICT (id, attempt) DO UPDATE SET status = EXCLUDED.status",
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, linked_numbers,"
+            " fact_digest, seq, as_of, written_at, source, owner) VALUES (5, %s, %s, 1, %s, '{}', sha256('f'), 1, %s,"
+            " %s, 'delivery', 'invented-org') ON CONFLICT (id, attempt) DO UPDATE SET status = EXCLUDED.status",
             (GITHUB_ID, sha(head), status, self.clock(), self.clock()),
         )
 
@@ -156,6 +166,10 @@ class World:
     def light(self) -> store.Light | None:
         found = [light for light in store.lights(self.writer, self.org) if light.branch == self.branch]
         return found[0] if found else None
+
+    def state(self) -> tuple[str, datetime] | None:
+        light = self.light()
+        return None if light is None else (light.state, light.since)
 
     def causes(self) -> dict[str, store.Cause]:
         """The open causes of the branch, which is red."""

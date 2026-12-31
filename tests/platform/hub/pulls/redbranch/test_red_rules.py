@@ -93,9 +93,7 @@ def test_a_check_that_failed_before_the_runs_were_cancelled_names_its_cause() ->
 @pytest.mark.parametrize("conclusion", ["timed_out", "startup_failure"])
 def test_a_stopped_run_is_a_failure_of_the_infrastructure(conclusion: str) -> None:
     found = judge(run("tests", conclusion, 9), run("check", "failure", 8), run("lint", "cancelled", 8))
-    assert found == Verdict(
-        ago(9), (Cause("infrastructure", "stopped_run", ago(9)),), ("check", "lint", "tests")
-    )
+    assert found == Verdict(ago(9), (Cause("infrastructure", "stopped_run", ago(9)),), ("check", "lint", "tests"))
     both = judge(run("types", "failure", 12), run("tests", conclusion, 9))
     assert said(both) == [("code", "failed_check"), ("infrastructure", "stopped_run")]
     assert said(judge(run("tests", conclusion, None))) == [("infrastructure", "stopped_run")]
@@ -106,7 +104,8 @@ def test_a_run_that_never_ends_is_a_failure_of_the_infrastructure() -> None:
     assert judge(run("tests", None), now=late - timedelta(seconds=1)) is None
     assert said(judge(run("tests", None), now=late)) == [("infrastructure", "unfinished_run")]
     assert said(judge(run("tests"), running=True, now=late)) == [("infrastructure", "unfinished_run")]
-    found = judge(run("tests", None), run("types", "failure"), now=SEEN + RULE.stuck, rule=RULE)  # the setting says when
+    # the setting says when
+    found = judge(run("tests", None), run("types", "failure"), now=SEEN + RULE.stuck, rule=RULE)
     assert said(found) == [("code", "failed_check"), ("infrastructure", "unfinished_run")]
 
 
@@ -123,9 +122,7 @@ def test_a_failed_check_of_a_list_names_its_rows_and_no_defect_of_the_code() -> 
     other = Entry("response-times", "GET /v1/me")
     checks = (status("heavy results", "failure", 6), status("times"), run("check", "failure", 5), run("types"))
     found = judge(*checks, rule=RULE, entries=[other, ROW])
-    assert found == Verdict(
-        ago(6), (Cause("rows", "list_check_failed", ago(6), (ROW,)),), ("check", "heavy results")
-    )
+    assert found == Verdict(ago(6), (Cause("rows", "list_check_failed", ago(6), (ROW,)),), ("check", "heavy results"))
     # both at once: what no list turns red is a cause of its own
     both = judge(*checks[:-1], run("types", "failure", 7), rule=RULE, entries=[ROW])
     assert said(both) == [("code", "failed_check"), ("rows", "list_check_failed")]

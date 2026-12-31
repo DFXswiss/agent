@@ -9,9 +9,9 @@ judged by what it has.
 
 **The causes**, any number of them at once:
 
-- `rows`: a row of the lists of test runs or response times expired, is missing or names a failed run. Either the check that judges the
-  list failed (`list_check_failed`), or it did not run or passed and the rows say so themselves (`row_expired`): a row
-  expires without an event of GitHub.
+- `rows`: a row of the lists of test runs or response times expired, is missing or names a failed run. Either the check
+  that judges the list failed (`list_check_failed`), or it did not run or passed and the rows say so themselves
+  (`row_expired`): a row expires without an event of GitHub.
 - `code`: a check failed that judges the code (`failed_check`). While the check of a list is red, the checks that turn
   red with it (`Rule.carriers`) name no cause of their own.
 - `infrastructure`: a run timed out or never began (`stopped_run`), or never ended (`unfinished_run`).

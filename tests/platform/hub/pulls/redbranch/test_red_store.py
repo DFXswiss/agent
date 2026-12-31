@@ -12,7 +12,7 @@ import pytest
 
 from agent_hub.pulls.redbranch import store
 from agent_hub.pulls.redbranch.origin import Origin
-from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, TIMES, World, sha
+from tests.platform.hub.pulls.redbranch.support import MAX_AGE, START, TESTS, World, sha
 
 RUN = "repository/contracts"
 MINUTE = timedelta(minutes=1)
@@ -21,24 +21,18 @@ MINUTE = timedelta(minutes=1)
 def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch_together(world: World) -> None:
     world.rule()
     world.push("a")
-    world.check("a", types="success", check="success")
-    for name in (TESTS, TIMES):
-        world.status("a", name, "success")
+    world.light_checks("a")
     world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
     assert world.step(60)
-    light = world.light()
-    assert light is not None
-    assert (light.state, light.since, light.red) == ("green", START, None)
+    assert world.state() == ("green", START)
     assert not world.step(5 * 60)
 
     # the row expires: no delivery says so, and no commit brought it
     assert world.step(5 * 60)
     expired = START + 10 * MINUTE
-    light = world.light()
-    assert light is not None
-    assert (light.state, light.since) == ("red", expired)
-    assert light.red is not None
-    assert (light.red.head_sha, light.red.checks) == (sha("a"), ())
+    assert world.state() == ("red", expired)
+    (episode,) = store.episodes(world.writer, world.org)
+    assert (episode.head_sha, episode.checks) == (sha("a"), ())
     assert set(world.causes()) == {"rows"}
     rows = world.causes()["rows"]
     assert (rows.reason, rows.since, rows.entries_total) == ("row_expired", expired, 1)
@@ -46,17 +40,13 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
     assert rows.came == Origin(None, sha("a"), pulls=())
 
     # two pull requests, each green alone, break the type check together; the runs of the first merge never ended
-    world.push("b", "a")
-    world.merged(4600, "b")
+    world.push("b", "a", pull=4600)
     world.check("b", types=None)
     assert not world.step(60)  # pending: the state before stays
-    world.push("c", "b")
-    world.merged(4601, "c")
+    world.push("c", "b", pull=4601)
     world.runs()
     world.check("b", types="cancelled")
-    world.check("c", types="failure", check="failure")
-    world.status("c", TESTS, "failure")
-    world.status("c", TIMES, "success")
+    world.light_checks("c", types="failure", runs="failure")
     assert world.step(60)
     causes = world.causes()
     assert set(causes) == {"rows", "code"}
@@ -67,29 +57,19 @@ def test_a_night_with_an_expired_row_and_two_pull_requests_that_broke_the_branch
     assert causes["rows"].came == rows.came
 
     # the type check is repaired, the row is not
-    world.push("d", "c")
-    world.merged(4616, "d")
+    world.push("d", "c", pull=4616)
     world.runs()
-    world.check("d", types="success", check="failure")
-    world.status("d", TESTS, "failure")
-    world.status("d", TIMES, "success")
+    world.light_checks("d", runs="failure")
     assert world.step(60)
     assert set(world.causes()) == {"rows"}
-    light = world.light()
-    assert light is not None
-    assert (light.state, light.since) == ("red", expired)
+    assert world.state() == ("red", expired)
 
     # the new row
-    world.push("e", "d")
-    world.merged(4623, "e")
+    world.push("e", "d", pull=4623)
     world.runs(**{RUN: MINUTE})
-    world.check("e", types="success", check="success")
-    for name in (TESTS, TIMES):
-        world.status("e", name, "success")
+    world.light_checks("e")
     assert world.step(60)
-    light = world.light()
-    assert light is not None
-    assert (light.state, light.since, light.red) == ("green", world.clock() - MINUTE, None)
+    assert world.state() == ("green", world.clock() - MINUTE)
     assert store.episodes(world.writer, world.org) == []
     assert world.rows("SELECT since, ended_at, green_sha FROM hub.core_branch_red") == [
         (expired, world.clock(), sha("e"))
@@ -165,16 +145,12 @@ def test_a_cancelled_run_makes_a_branch_red_only_once_no_newer_one_follows(world
     world.push("b", "a")
     world.check("b", types="cancelled")
     assert not world.step(9 * 60)
-    light = world.light()
-    assert light is not None
-    assert light.state == "green"
+    assert world.state() == ("green", START)
     assert world.step(60)
     assert world.causes()["unclear"].reason == "cancelled"
     world.check("b", types="success")  # the newer run of the name
     assert world.step(60)
-    light = world.light()
-    assert light is not None
-    assert light.state == "green"
+    assert world.state() == ("green", world.clock() - MINUTE)
 
 
 def test_a_failure_of_the_infrastructure_hides_nothing_of_the_code_behind_it(world: World) -> None:

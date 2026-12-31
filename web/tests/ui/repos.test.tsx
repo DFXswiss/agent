@@ -1079,7 +1079,9 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     serveSummary(t, () => summary([summaryRepo({ branches: branches([rows, code]) })]));
     mount(t, `/o/${t.org}/repos`);
     const words = await screen.findAllByTestId('repos.causes');
-    expect(words.map((found) => [found.dataset.branch, found.textContent])).toEqual([['develop', 'Row of a list, Code']]);
+    expect(words.map((found) => [found.dataset.branch, found.textContent])).toEqual([
+      ['develop', 'Row of a list, Code'],
+    ]);
   });
 
   it('shows on the page of the repository since when and why a branch is red, with its commits and pull requests', async () => {
@@ -1092,7 +1094,9 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     const lights = within(card).getAllByTestId('repos.light');
     expect(lights.map((light) => light.dataset.branch)).toEqual(['develop', 'staging']);
     expect(within(lights[0]!).getByTestId('repos.light.since')).toBeInTheDocument();
-    expect(within(lights[0]!).getByTestId('repos.light.checks')).toHaveTextContent('Red checks: heavy results check, types');
+    expect(within(lights[0]!).getByTestId('repos.light.checks')).toHaveTextContent(
+      'Red checks: heavy results check, types',
+    );
     const [row, defect] = within(lights[0]!).getAllByTestId('repos.cause');
     expect(row).toHaveTextContent('Row of a list – the check of the test runs or response times failed');
     expect(within(row!).getByTestId('repos.cause.entries')).toHaveTextContent('repository/contracts and 2 more');
@@ -1128,7 +1132,9 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     expect(within(first!).getByTestId('repos.cause.pulls')).toHaveTextContent(
       'The hub does not know which pull requests are in question.',
     );
-    expect(within(second!).getByTestId('repos.cause.pulls')).toHaveTextContent('Commits without a known pull request: 2');
+    expect(within(second!).getByTestId('repos.cause.pulls')).toHaveTextContent(
+      'Commits without a known pull request: 2',
+    );
   });
 
   it('shows no card before the hub judged a branch', async () => {

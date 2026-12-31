@@ -24,7 +24,12 @@ export function CauseWords({ light }: { readonly light: Light | undefined }) {
 
 function Commit({ repo, sha }: { readonly repo: string; readonly sha: string }) {
   return (
-    <a className={`${LINK} font-mono`} href={`https://github.com/${repo}/commit/${sha}`} target="_blank" rel="noreferrer">
+    <a
+      className={`${LINK} font-mono`}
+      href={`https://github.com/${repo}/commit/${sha}`}
+      target="_blank"
+      rel="noreferrer"
+    >
       {sha.slice(0, 8)}
     </a>
   );
@@ -66,9 +71,7 @@ function Origin({ repo, cause }: { readonly repo: string; readonly cause: Cause 
           </>
         )}
       </span>
-      {cause.unjudged > 0 && (
-        <span>{t('repos.cause.unjudged', { count: formatNumber(cause.unjudged, locale) })}</span>
-      )}
+      {cause.unjudged > 0 && <span>{t('repos.cause.unjudged', { count: formatNumber(cause.unjudged, locale) })}</span>}
       <Pulls repo={repo} cause={cause} />
     </p>
   );

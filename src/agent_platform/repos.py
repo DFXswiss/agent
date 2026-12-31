@@ -572,9 +572,9 @@ def register(tree: Tree) -> None:
         group,
         "overview",
         _overview,
-        "every core repository with its open pull requests, counts and CI and why develop, staging or main is red",
+        "every core repository with its open pull requests, counts and why develop, staging or main is red",
         example="agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]",
-        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot ursache cause branch core",
+        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot ursache cause branch",
         then="agent-platform repo ignore list --org <org_id>",
     )
     sub.add_argument("--org", required=True)

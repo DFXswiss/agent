@@ -1,8 +1,14 @@
 # ADR-4679: The hub names a red branch with its cause
 
-- Status: accepted
-- Date: 2026-12-31
-- Related: [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md), [ADR-2852](2852-the-hub-measures-develop-every-night.md)
+Status: Accepted (2026-12-31), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
+It builds on the branches and checks of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md).
+
+- [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-105](../KONZEPT.md#e-105), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
+- Deviates from DESIGN.md: no
+- Summary: The hub stores since when a listed branch is red, why, and which commit and pull requests brought each cause.
+  It judges from its stored state only and says so where it does not know something.
+
+(Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
@@ -18,9 +24,9 @@ The orders for open pull requests start from pull requests alone, and the note a
 1. **The job `pulls.red_branches` judges every listed branch** (`agent_hub.pulls.redbranch`) from what the hub stores; it never asks GitHub.
    A push, a result of a check and a new list wake it for the branches of that repository.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
-2. **Which branches.** The listed branches of a listed core repository in effect.
+2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
-3. **No verdict without a result.** While a check or a workflow run of the head has not ended, the state before stays.
+3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
    A run that a newer one replaced does not count, so neither does one cancelled by it.
    A cancelled run nothing replaced gets ten minutes for the push that cancelled it, and a head is green only one minute after its last check passed.
    A run without a result after two hours (`stuck_minutes`) is judged as infrastructure.
@@ -36,12 +42,12 @@ The orders for open pull requests start from pull requests alone, and the note a
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    After a forced push or a lost delivery the hub says that it does not know, and names no pull request.
    A cause that began on a commit that was green before came with no commit.
-8. **What is stored.** One open red phase per branch (`hub.core_branch_red`) with its causes (`hub.core_branch_red_cause`), each with its begin and end.
+8. **What is stored:** one open red phase per branch (`hub.core_branch_red`) with its causes (`hub.core_branch_red_cause`), each with its begin and end.
    The same facts judged twice write nothing.
    Opening, a change of the causes and closing are audited as `branch.red`, each with its reason.
-9. **Where it shows.** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route.
+9. **Where it shows:** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route.
    No request computes anything.
-10. **What it does not do.** It orders nothing, tells nobody and holds no merge.
+10. **What it does not do:** it orders nothing, tells nobody and holds no merge.
     `store.episodes` is the read a later change starts from.
 
 ## Consequences

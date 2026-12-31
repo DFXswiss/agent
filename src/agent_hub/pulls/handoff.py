@@ -799,9 +799,7 @@ def _check(hand: Hand) -> list[Read]:
         and (named or _known_head(connection, repo, check.head_sha))
         and write_check(connection, repo, check, hand.now)
     ):
-        changed, counted = recompute_head(
-            connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches
-        )
+        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
         if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
             hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
@@ -858,7 +856,7 @@ def _push(hand: Hand) -> list[Read]:
         chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
         connection.execute(LINEAR, chain)
         if after is not None:
-            red_heads.pushed(connection, repo.id, branch, after, before if plain else None, hand.now)
+            red_heads.pushed(connection, repo.id, branch, after, before=before if plain else None, now=hand.now)
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
             ci, counts = branch_ci(connection, repo.id, after)

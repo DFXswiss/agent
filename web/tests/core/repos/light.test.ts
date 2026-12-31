@@ -63,7 +63,10 @@ describe('the verdict on a branch', () => {
   });
 
   it('reads a kind and a reason of a newer hub as unclear and without a reason', () => {
-    const found = lightOf('develop', withCause({ ...code, kind: 'weather', reason: 'storm', pulls: null, entries: [1] }));
+    const found = lightOf(
+      'develop',
+      withCause({ ...code, kind: 'weather', reason: 'storm', pulls: null, entries: [1] }),
+    );
     expect(found?.causes[0]).toMatchObject({ kind: 'unclear', reason: null, pulls: null, entries: [] });
   });
 

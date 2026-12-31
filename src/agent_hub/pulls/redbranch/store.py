@@ -143,9 +143,7 @@ def _lights(rows: Sequence[Sequence[Any]]) -> list[Light]:
         red = None
         if red_id is not None:
             causes = tuple(_cause(row) for row in held)
-            red = Episode(
-                red_id, org_id, repo_id, repo, branch_id, name, red_since, str(head), tuple(checks), causes
-            )
+            red = Episode(red_id, org_id, repo_id, repo, branch_id, name, red_since, str(head), tuple(checks), causes)
         lights.append(Light(repo_id, name, state, since, red))
     return lights
 

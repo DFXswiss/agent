@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 
-def pushed(connection: Any, repo: UUID, branch: str, head: str, before: str | None, now: datetime) -> None:
+def pushed(connection: Any, repo: UUID, branch: str, head: str, *, before: str | None, now: datetime) -> None:
     """Keep the head a delivered push gave a listed branch, with the one before it; `before` is None for a push that is
     no plain one, after which nobody knows what lies between. A row the judge wrote first learns it later."""
     connection.execute(
