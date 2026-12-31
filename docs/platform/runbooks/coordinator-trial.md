@@ -1,39 +1,58 @@
 # Runbook: a trial of the coordinator in production
 
-Scope: trying the working mode `coordinator` ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) with real tasks: prepare, run in stages, judge, stop and take back.
+Scope: trying the working mode `coordinator` ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) with real tasks: prepare, run in stages, judge, stop, take back and repeat.
 In this mode the hub leads the pull requests of a task.
-A trial needs three roles: an orchestrator who runs it, an admin of the organization for the setting of a workgroup, and a person with access to the monitoring.
-A platform admin (`platform:admin`) reads one figure of the whole hub.
+
+Who is needed:
+
+- An orchestrator, who runs the trial and may write in every workgroup of it.
+- An admin of the organization, who switches the setting of a workgroup; no agent of a session may do that.
+- A person with access to the monitoring, for the queries.
+- A platform admin (`platform:admin`), who reads one figure of the whole hub.
+
+Three values are written down for every stage and used by every command and query below:
+
+- `<start>`: the time before the first task of the stage is created, at least one hour after the last start of the hub.
+- `<end>`: at least two minutes after the stage ended (section 2), so that the hub's last file holds everything; at a stop the time just before step 1 of section 9.
+- `<range>`: the time from `<start>` to `<end>`, for example `26h`.
 
 ## 1. Check the preconditions
 
-Each one is checked on the running version; where one fails, no stage starts.
+Preconditions 1 to 7 are checked before every stage and before every repetition, on the running version; where one fails, no stage starts.
+Precondition 8 is made once, before the first stage and before the small task of precondition 5.
 
 1. `curl -fsS https://agent.dfx.swiss/v1/health` names the running `commit`; every check below holds for that commit.
 2. `coordinator-investigation.md` of that commit names no gap under "To close before the mode is switched on".
 3. The repository's trial of the coordinator in a test VM passed at that commit, at its full size and with every disturbance.
 4. The command of section 5 answers `computed` for a finished set of tasks without the mode.
-5. The way back works: one small task gets the mode, opens one pull request, loses the mode again (section 9), and its session leads on.
-6. Every query of sections 6 and 7 returns values for the week before, and its samples are unbroken (section 6.1).
-7. No other trial, no release and no known disturbance of GitHub or the platform runs.
-8. The usual change from one week to the next is known: the comparisons of section 7 were made for two earlier pairs of weeks.
-   Where a value compared there already differs by more than 10 per cent, no stage starts; section 7.4 has its own rule for single routes.
+5. The way back works: one small task gets the mode as in stage 1, opens one pull request, loses the mode again by the steps of section 9, and its session leads on.
+6. Every query of sections 6.1, 6.2 and 7.4 returns values for the week before.
+   The queries of section 6.3 return values for the hours of precondition 5, because the hub counts no pass while no task has the mode.
+   The limits of section 6.1 hold for a period without a start of the hub; where they never hold, nothing can be measured.
+7. No other trial and no known disturbance of GitHub or the platform runs, and the hub is not released or restarted from one hour before `<start>` until `<end>`.
+8. The usual change from one week to the next is known.
+   The three newest whole weeks without hours of a trial (section 7) form two pairs: the newest with the second, the second with the third.
+   The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
+   Where a value of sections 7.1 to 7.3, or the one of all requests together in section 7.4, differs by more than 10 per cent within a pair, no stage starts.
+   The values of the single routes are written down for section 7.4.
 
 ## 2. Stages
 
-A stage ends when every pull request of its tasks is merged or closed, never by a date alone.
-The next stage starts only after every criterion of section 4 held in the one before.
+A stage ends when every task of both groups finished its work or was given up, and every pull request of these tasks is merged or closed, never by a date alone.
+Steps 4 to 6 of section 9 show the pull requests that are still open, also those the hub does not keep.
+The next stage starts only after every criterion of section 4 held in the one before; the last value for that is there only after the second read of section 7.2.
 At the end of every stage, passed or not, the mode is switched off by the steps of section 9.
 
 | Stage | Tasks with the mode | Comparison without the mode | Switched on by |
 |---|---|---|---|
 | 1 | 3 large tasks | 3 of the same kind | the mode, per task |
 | 2 | 10 tasks, at least 4 of them large | 10 of the same kind | the mode, per task |
-| 3 | every task of a workgroup made for it, at least 20 | 20 tasks of another workgroup | the setting of that workgroup |
+| 3 | every task of a workgroup made for it, 20 to 50 | as many tasks of another workgroup | the setting of that workgroup |
 
 - Three tasks show a fault of the way itself without putting much work at risk.
 - Ten tasks at once are the first number at which the jobs of one pass and the limits per device meet.
 - Twenty tasks are one full pass of the enrolment, so the setting itself is tried as well.
+- Fifty tasks are the most one question for the figures takes, and medians of two questions cannot be added up.
 
 Each stage holds every entry at least once, in the group with the mode and in the comparison group:
 
@@ -46,15 +65,19 @@ Each stage holds every entry at least once, in the group with the mode and in th
 - A heavy test run whose rows are due.
 - A task that also changes a repository outside the core list, in stage 2 and 3.
 
-Findings, conflicts and red checks are never made on purpose in production; where a stage saw none by its end, one more task joins it.
+Every task opens at least one pull request in a core repository, because the figures count only those and the setting of stage 3 enrols a task only through one.
+Findings, conflicts and red checks are never made on purpose in production.
+Where a group saw none by the end of the stage, one more pair of tasks joins it, and the stage goes on until that pair ended too.
 Disturbances that would harm others, such as GitHub out of reach or a restart of the hub, belong to the test VM alone.
 
 ## 3. The comparison group
 
 - Its tasks start on the same day and run at the same time, so that load and disturbances hit both groups.
 - In stages 1 and 2 tasks are paired by size and kind before the start, and a coin decides which one of a pair gets the mode.
+- In stages 1 and 2 both groups are in one workgroup, because one question for the figures reads one workgroup.
 - In stage 3 the tasks are paired in the same way, and the coin decides which workgroup each one goes to.
-- Pairs are written down before the start and never changed; a task that is given up stays in the count as such.
+- Pairs are written down before the start and never changed; a pair that joins later is written down before its own start.
+- A task that is given up stays in the count as such.
 - Both groups use the same models and the same review rules.
 
 ## 4. Pass criteria
@@ -69,7 +92,7 @@ There a pair whose task with the mode takes more than twice as long is looked at
 - **No merge without its reviews and checks**: every merged head had each review and check its rule asks for.
 - **Not slower**: the median and the 90th percentile from publishing to the merge are not above those of the comparison group.
 - **No endpoint over its maximum**: no endpoint and no database statement exceeds its own maximum.
-- **Nobody else slower**: for tasks outside the trial, the start of a job and the time to a merge are at most 10 per cent above the same hours of the week before.
+- **Nobody else slower**: for tasks outside the trial, the start of a job and the time to a merge are at most 10 per cent above the same hours of an earlier week (section 7).
 - **No pass over its minute**: no pass of `coordinator.sweep` takes longer than 60 seconds.
 - **The budget of GitHub lasts**: no wait for it lasts longer than 10 minutes, and there are no more waits per task than in the comparison group.
 
@@ -79,41 +102,69 @@ The reasons for three numbers:
 - 60 seconds is the pause between two passes, so a longer pass means that the step falls behind its own rhythm.
 - 10 minutes for a wait for GitHub is the same limit as for every other wait.
 
-A trial passes only when every criterion held in every stage; a stage that was stopped and repeated counts with its last run.
+A trial passes only when every criterion held in every stage; a stage that was repeated counts with its last run.
 A criterion that could not be measured counts as not met.
 
 ## 5. Run a stage and read its figures
 
-Stages 1 and 2, for each task with the mode:
+### 5.1 Start stage 1 or 2
+
+1. `agent-platform wg hub-leads --wg <wg_id>` says that the setting is off; where it is on, the hub would enrol the comparison tasks too, so another workgroup is taken.
+2. Write down `<start>`.
+3. Create the tasks of both groups with `--no-coordinator`, else the default of the organization can give a comparison task the mode:
+
+   ```sh
+   agent-platform task create --wg <wg_id> --text - --no-coordinator < prompt.txt
+   ```
+
+4. Right after its creation, switch the mode on for each task the coin chose:
+
+   ```sh
+   agent-platform task mode on --task <task_id> --mode coordinator
+   ```
+
+5. `agent-platform task show --task <task_id>` for every task of both groups: `modes_line` names `coordinator` for those with the mode and for no other.
+6. A pair that joins later goes through steps 3 to 5.
+
+### 5.2 Start stage 3
+
+1. The workgroup of the trial is new and holds no other task: `agent-platform task list --wg <trial_wg_id>` is empty.
+   Its comparison tasks go to another workgroup, for which `agent-platform wg hub-leads --wg <comparison_wg_id>` says off.
+2. An admin of the organization switches the setting on and reads it:
+
+   ```sh
+   agent-platform wg hub-leads --wg <trial_wg_id> --on
+   agent-platform wg hub-leads --wg <trial_wg_id>
+   ```
+
+3. Write down `<start>`.
+4. Create the tasks in both workgroups with `--no-coordinator`, as in section 5.1; nobody switches the mode on by hand, because here the setting is tried.
+5. The hub enrols a task once it has an open pull request with a change in a core repository; until then the task has no mode.
+   Within 10 minutes after that first push `modes_line` of `agent-platform task show --task <task_id>` names `coordinator (hub, …)`.
+   Where it does not, the setting does not do its work: the stage is stopped (section 9).
+6. No comparison task has the mode, checked in the same way.
+7. A pair that joins later goes through steps 4 to 6.
+
+### 5.3 Read the figures
+
+At least every hour while a stage runs, and at `<end>`, before the mode is switched off:
 
 ```sh
-agent-platform task mode on --task <task_id> --mode coordinator
-agent-platform task show --task <task_id>
-```
-
-Stage 3, by an admin of the organization, for the workgroup made for the trial:
-
-```sh
-agent-platform wg hub-leads --wg <trial_wg_id> --on
-agent-platform wg hub-leads --wg <trial_wg_id>
-```
-
-The figures, at least every hour while a stage runs, and at its end:
-
-```sh
-agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <task_id> ...] --since <time> [--until <time>] --compare [--json]
+agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <task_id> ...] --since <start> [--until <end>] --compare [--json]
 ```
 
 - `--compare` is mandatory here: only with it the answer holds `compare`, each figure with the mode (`mode`) beside the same one without it (`no_mode`).
-- `--task` stands once per task of both groups, at most 50 in one question.
-- `--since` lies before the first pull request of the stage; without `--until` the period ends now, and at most 62 days fit into one question.
-- One question reads one workgroup.
-  In stage 3 the command runs twice with the same `--since` and `--until`, once per workgroup.
+- `--task` stands once per task, at most 50 in one question; in stages 1 and 2 it names the tasks of both groups.
+- While the stage runs, `--until` is left out and the period ends now; the verdict names `--until <end>`.
+  At most 62 days fit into one question.
+- In stage 3 the command runs twice with the same `--since` and `--until`, once per workgroup with that workgroup's tasks.
   Then `compare.<figure>.mode` of the trial's workgroup stands against `compare.<figure>.no_mode` of the other one; the other side of each answer is null.
 - The number of tasks of a group is counted from the answer: the entries of `tasks` whose `mode` is true, and those whose `mode` is false.
-  Both numbers have to be the ones written down before the start.
+  At `<end>` both numbers have to be the ones written down, with every pair that joined.
+  In stage 3 a task counts as one with the mode only after its enrolment, so the number is smaller before that.
+- With every read of the figures the queries of sections 6 and 7.4 and the list of section 9.1 are gone through as well, with the time since `<start>` as `<range>`.
 
-### 5.1 Which value fails which criterion
+### 5.4 Which value fails which criterion
 
 | Criterion | Value that fails it |
 |---|---|
@@ -136,32 +187,32 @@ What the other values mean:
   Two reviews of one head that ran at the same time are a doubled step and fail the criterion.
 - `permitted` fails nothing: the merge lacked only a review that a rule of the repository let follow or did not ask for.
   Each one in `items` is compared with that rule by hand.
-- `items` names each lost, doubled and skipped step and each wait with its pull request and time; `items_left_out` above 0 means asking again for fewer tasks.
+- `items` names each lost, doubled and skipped step and each wait with its pull request and time; `items_left_out` above 0 means asking again for fewer tasks to see the rest.
 - The other figures belong to no criterion and are written down with the result.
 
-### 5.2 A figure without a number
+### 5.5 A figure without a number
 
 Its `count` is null and `not_measured` beside it names the reason, for example `compare.skipped.mode.not_measured`.
 It never counts as 0 and never as passed.
 
 | `not_measured` | What to do |
 |---|---|
-| `cut` | ask again for fewer tasks or a shorter period; if it stays, the criterion is not met |
+| `cut` | ask again in parts with fewer tasks; if it stays, the criterion is not met |
 | `withheld` | a platform admin asks the same question; until then the criterion is not met |
 | `not_stored` in `github_waits`, `skipped` or `permitted` | the hub did not keep it; the criterion is not met |
 | `not_stored` in `hub.sweep_passes`, `hub.requests_over_maximum` | always so: section 6 |
-| `no_pull`, `no_review`, `no_merge` | the stage has not ended, or its tasks made nothing to judge; not met |
+| `no_pull`, `no_review`, `no_merge` | normal while the stage runs; at `<end>` the criterion is not met |
 | `no_mode` in `compare.<figure>.no_mode` | expected for `lost`, `jobs_at_once` and `jobs_told_again` |
 
+- The counts of several parts are added up; a median and a 90th percentile cannot be, so "Not slower" is not met when only parts answer.
 - With `not_stored` in `skipped`, a person looks at the checks of each merge on GitHub and writes down what they found; the figure itself stays unmeasured.
-- `outside` of an entry of `tasks` above 0 means that pull requests older than the period were left out, so the period has to begin earlier.
-- An answer with `state` `computing` or `failed` is no result.
+- `outside` of an entry of `tasks` above 0 means that pull requests older than the period were left out, so `<start>` was written down too late and is corrected.
+- An answer with `state` `computing` or `failed` is no result; the command is run again.
 
 ## 6. The hub itself
 
 The metrics are described in [08-monitoring.md](../spec/08-monitoring.md).
-The queries run in Prometheus or in Grafana's view "Explore", as an instant query at the end of the stage.
-`<range>` is the length of the stage, for example `24h`.
+The queries run in Prometheus or in Grafana's view "Explore", as an instant query with the time `<end>`, while a stage runs with the present.
 No query compares with a limit by itself, because an empty answer would then look the same for a healthy hub and for missing data.
 An empty answer to any query is therefore "not measured", and the criterion is not met.
 
@@ -170,31 +221,36 @@ An empty answer to any query is therefore "not measured", and the criterion is n
 The hub writes its metrics into a file every minute, and `agent_hub_textfile_timestamp_seconds` is the time of that file.
 
 ```text
-count_over_time(max(agent_hub_textfile_timestamp_seconds)[<range>:1m])
-max_over_time((time() - max(agent_hub_textfile_timestamp_seconds))[<range>:1m])
+count_over_time(max(agent_hub_textfile_timestamp_seconds)[<range>:15s])
+max_over_time((time() - max(agent_hub_textfile_timestamp_seconds))[<range>:15s])
+max_over_time(max(agent_hub_starts{window="1h"})[<range>:15s])
 sum(increase(agent_hub_timing_failures_total[<range>]))
 ```
 
-- The first value is at least the number of minutes in `<range>` less one.
-- The second one, the greatest age of the file in seconds, is at most 180.
-- The third one, the failures of the hub's own measurement, is 0.
-- Where one of them does not hold, the values of this section and of section 7.4 are not measured for that period.
-- For a comparison with the week before the three queries are asked for that week as well, at its own end.
+- The first value is at least four times the number of minutes in `<range>`, less one.
+- The second one, the greatest age of the file in seconds, is at most 90.
+- The third one is 0: a start of the hub is a gap, because what the hub measured since its last file is lost with the old process.
+  It counts the starts of the hour before each moment, so a start in the hour before the period makes it 1 as well.
+- The fourth one, the failures of the hub's own measurement, is 0.
+- Where one of them does not hold, the values of this section and of section 7.4 are not measured for that period, and their criteria are not met.
+- An earlier period of section 7.4 or of precondition 8 is checked with the same four queries, at its own end.
 
 ### 6.2 No endpoint over its maximum
 
 ```text
 sort_desc(max by (method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max{kind!="long_poll"}[<range>])))
-sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[<range>])))
 sort_desc(sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_count{kind!="long_poll"}[<range>])) - sum by (method, route, kind) (increase(agent_hub_request_duration_seconds_bucket{kind!="long_poll", le="0.5"}[<range>])))
+sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[<range>])))
 ```
 
-- The first query gives the longest request of each endpoint in seconds, the second one the longest run of each statement of a request; the longest stand first.
-- An endpoint or a statement above 0.5 fails the criterion, except below a higher maximum with a written reason.
-- A higher maximum stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
+- The first query gives the longest request of each endpoint in seconds, the second one the number of its requests over 500 ms, the third one the longest run of each statement of a request.
+- Both queries of the requests decide, each alone: an endpoint fails the criterion when its longest request is above 0.5, or when its number, rounded to a whole one, is above 0.
+- A statement above 0.5 fails the criterion.
+- A higher maximum counts only with a written reason.
+  It stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
   Without these columns, without a value or without a reason 500 ms hold.
-- The third query only explains: how many requests of the endpoint took longer than 500 ms.
-- The first two queries for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
+- An endpoint with a higher maximum is asked for alone in the second query, with the smallest `le` of `1`, `2.5`, `5` and `10` that is not below its maximum; its longest request is compared with the maximum itself.
+- The same queries for the week before show whether an endpoint was over its maximum already; that explains a failure and does not excuse it.
 
 ### 6.3 No pass over its minute
 
@@ -210,8 +266,14 @@ sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<
 
 ## 7. Nobody else slower
 
-Each value of the stage's period is compared with the same hours exactly 7 days earlier.
-It fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
+Each value of the stage is compared with the same hours of an earlier week, `<shift>` before.
+
+- `<shift>` is a number of whole weeks, for example `7d` or `14d`: the smallest one for which the period from `<start - shift>` to `<end - shift>` holds no hour of a trial and ends before `<start>`.
+  A stage longer than 7 days therefore has a `<shift>` of at least 14 days and never overlaps itself.
+- Hours of a trial are those from `<start>` of a stage, passed or not, or from the start of the small task of precondition 5, until the last step of section 9 for it.
+- For section 7.4 the earlier period needs unbroken samples as well (section 6.1); where the week of `<shift>` has a gap, the next earlier one that fulfils both conditions is taken for that section.
+- `<shift>` is written down before the first value is compared and not changed afterwards.
+- A value fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
 
 ### 7.1 The time to a merge, by task
 
@@ -220,28 +282,29 @@ For up to 50 tasks outside the trial per question, in every workgroup the orches
 ```sh
 agent-platform pr list --wg <wg_id> --all
 agent-platform wg coordinator-figures --wg <wg_id> --task <outside_task_id> [--task <outside_task_id> ...] --since <start> --until <end>
-agent-platform wg coordinator-figures --wg <wg_id> --task <task_id_of_that_week> [--task <task_id_of_that_week> ...] --since <start - 7 days> --until <end - 7 days>
+agent-platform wg coordinator-figures --wg <wg_id> --task <task_id_of_that_week> [--task <task_id_of_that_week> ...] --since <start - shift> --until <end - shift>
 ```
 
 - The first command names the pull requests with their tasks; every task outside the trial that worked in the period is asked for, and none is picked by hand.
+  The comparison tasks of the stage belong to the trial and are left out.
 - `all.figures.merge.median` and `all.figures.merge.p90` are compared.
 - Both questions name their `--until`: what happened after it counts in neither, so both periods are cut in the same way.
-- More than 50 tasks need several questions; medians cannot be added up, so each question is compared with one of the same size of the week before, and each has to hold.
+- More than 50 tasks need several questions; medians cannot be added up, so each question is compared with one of the same size of the earlier week, and each has to hold.
 
 ### 7.2 The time to a merge, over all workgroups
 
 From GitHub's public data and an export of the task links (`docs/pr-process-measurement.md`):
 
 ```sh
-python3 scripts/measure_pr_process.py --since <start - 7 days> --until <end - 7 days> --repo DFXswiss/agent --platform platform-export.json --no-runs --cache <new directory> --out week-before.json
+python3 scripts/measure_pr_process.py --since <start - shift> --until <end - shift> --repo DFXswiss/agent --platform platform-export.json --no-runs --cache <new directory> --out earlier-week.json
 python3 scripts/measure_pr_process.py --since <start> --until <end> --repo DFXswiss/agent --platform platform-export.json --no-runs --cache <new directory> --out stage.json
 ```
 
-- The script also counts merges after `--until`, so each period is read at the same delay after its own end, which is 7 days.
-  The first command runs at the end of the stage, the second one 7 days later; each with a new cache directory.
+- The script also counts merges after `--until`, so each period is read at the same delay after its own end, which is `<shift>`.
+  The first command runs at `<end>`, the second one `<shift>` later; each with a new cache directory.
 - A value read at another delay is not compared; this criterion of a stage is judged only after the second read.
-- For precondition 8 the three weeks are read in the same way, each 7 days after its end.
-- The links of the trial's comparison tasks are taken out of the export first, so the group `no_mode` holds only tasks outside the trial.
+- For precondition 8 each of the three weeks is read 7 days after its own end.
+- The links of all tasks of the trial, of both groups, are taken out of the export first, so the group `no_mode` holds only tasks outside the trial.
 - `lead_time` of the group `no_mode` is compared, the median from creation to merge.
 
 ### 7.3 The start of a job
@@ -261,11 +324,10 @@ agent-platform session show --session <session_id>
 
 ### 7.4 The response times
 
-The samples of both periods have to be unbroken (section 6.1).
-All requests together, as the mean duration of the stage's period over the one of the week before:
+All requests together, as the mean duration of the stage's period over the one of the earlier week:
 
 ```text
-(sum(increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>])) / sum(increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>]))) / (sum(increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>] offset 7d)) / sum(increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset 7d)))
+(sum(increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>])) / sum(increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>]))) / (sum(increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>] offset <shift>)) / sum(increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset <shift>)))
 ```
 
 A value above 1.10 fails.
@@ -273,27 +335,29 @@ The same per method and route, with the number of requests in each of the two pe
 
 ```text
 sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>]))
-sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset 7d))
+sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset <shift>))
 sort_desc(
   (sum by (method, route) (increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>])) / sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>])))
   /
-  (sum by (method, route) (increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>] offset 7d)) / sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset 7d)))
+  (sum by (method, route) (increase(agent_hub_request_duration_seconds_sum{kind="plain"}[<range>] offset <shift>)) / sum by (method, route) (increase(agent_hub_request_duration_seconds_count{kind="plain"}[<range>] offset <shift>)))
 )
 ```
 
 - The last query stands on several lines and is one query.
-- A route is compared when it has at least 100 requests in each of the two periods; the others are listed as not compared, and section 6.2 still judges their longest request.
-- A route above 1.10 fails, unless its value was at least as high in one of the two earlier pairs of weeks of precondition 8: then this change is usual for it.
+- A route is compared when it has at least 100 requests in each of the two periods; the others are listed as not compared, and section 6.2 still judges them.
+- A route above 1.10 fails.
+  The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests and unbroken samples in each week of both pairs: then this change is usual for it.
 
 ## 8. Limits of these reads
 
 - Only a person with access to the monitoring can run the queries: the agent tool has no command for them and the platform no operation.
 - The log lines `hub.request` and `coordinator.sweep pass seconds=` hold the same numbers one by one.
   An agent reads them only where the production logs are open to its workgroup and task.
-- This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at the end of the stage, those of the week before included.
-- The hub's figures live in its process: what it measured since the last file is lost when it restarts, and `increase()` misses the first value of a new counter.
-  A long pass right around a start of the hub can be missed.
+- This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
+- `increase()` misses the first value of a new counter, so a request or pass that is the very first of its kind shows only in the queries of the longest request.
 - A long poll holds its answer on purpose and is measured to that answer, so no query here judges it.
+- A statement of a background job belongs to no endpoint and has no maximum of its own here; the coordinator's job is judged by its passes.
+- The figures count only pull requests of the core repositories; those of other repositories are looked at on GitHub, and what was found is written down.
 - No read shows how long a test run or a work VM outside the trial waited for its start.
   The start of a job is therefore judged by the sessions alone.
 - The figures of single tasks reach only the workgroups the orchestrator may read; for all others the time to a merge comes from section 7.2, and the start of a session has no read.
@@ -301,24 +365,39 @@ sort_desc(
 ## 9. Switch off: the end of a stage, a stop and the way back
 
 The steps are the same at the end of every stage, passed or not, and at a stop.
+At the end of a stage the figures of section 5.3 are read first; at a stop the time is written down as `<end>`, and the steps begin at once.
 
-1. Stage 3: `agent-platform wg hub-leads --wg <trial_wg_id> --off`, then the same command without `--off` shows that the setting is off.
-2. Stages 1 and 2: `agent-platform task mode off --task <task_id> --mode coordinator` for every task of the stage.
-3. `agent-platform task show --task <task_id>` for every task of the stage: the line of its modes does not name `coordinator`.
-4. `agent-platform pr list --wg <wg_id>`: write down every open pull request of the stage.
-5. `agent-platform pr list --wg <wg_id> --unknown`: write down every pull request of the stage whose state the hub does not know, with its `link_state_reason`.
+1. Stage 3: an admin of the organization runs `agent-platform wg hub-leads --wg <trial_wg_id> --off`; the same command without `--off` then shows that the setting is off.
+   Where no admin is there at once, step 2 comes first and is repeated after step 1.
+2. In every stage, after step 1: `agent-platform task mode off --task <task_id> --mode coordinator` for every task of the stage, those the hub enrolled included.
+   The setting enrols tasks and is no switch for the mode of a task, so this step is never left out; for a task without the mode it changes nothing.
+   The list of the tasks:
+   - Stages 1 and 2: the tasks written down for both groups, with every pair that joined.
+   - Stage 3: every task of `agent-platform task list --wg <trial_wg_id>`, read after step 1, so that tasks that started during the stage are in it.
+     It names open and closed tasks; a closed one can be opened again, so its mode is switched off too.
+     `truncated` has to be false; the list ends at 50 tasks, the most this workgroup holds.
+   - The comparison tasks of stage 3, which are written down.
+3. At least one minute after step 2, `agent-platform task show --task <task_id>` for every task of that list: its `modes_line` must not name `coordinator`.
+   In stage 3 the list is read again first, and a task that is new in it goes through step 2.
+   Where a task still has the mode, step 2 is repeated for it, and it is looked at again after a minute.
+   The refusal `mode_stays_on` means that an agent of a session asked: a person with write access to the workgroup runs the command themselves.
+   The steps go on with the other tasks, but the way back is complete only when every task of the list is proved to be without the mode.
+4. `agent-platform pr list --wg <wg_id>`, in stage 3 for both workgroups: write down every open pull request of the stage.
+5. `agent-platform pr list --wg <wg_id> --unknown`, for the same workgroups: write down every pull request of the stage whose state the hub does not know, with its `link_state_reason`.
    The hub keeps no state for a repository outside the core list, so step 4 misses these.
 6. Open each pull request of step 5 on GitHub.
    One that is merged or closed is written down as ended; one that is open joins the list of step 4 with the note "not kept by the hub".
-7. Each open pull request that the hub keeps has a session that works on it, or the hub's guard of open pull requests starts one after 10 quiet minutes.
+   At the end of a stage nothing may be left on this list; where something is, the stage has not ended.
+7. At a stop, each open pull request that the hub keeps has a session that works on it, or the hub's guard of open pull requests starts one after 10 quiet minutes.
 8. The guard does not see a pull request the hub does not keep.
    For each of these `agent-platform task show --task <task_id>` shows whether a session works on it.
    Where none does, its task gets an instruction at once: `agent-platform task prompt --task <task_id> --text "Continue <address of the pull request>."`
 9. After 30 minutes look again at every open pull request of the list, those of step 8 on GitHub; one that nobody works on gets an instruction in its task in the same way.
-10. Read the figures of section 5 once more and keep them, at a stop together with its reason.
+10. At a stop, read the figures of section 5.3 with `--until <end>` and keep them together with the reason.
+    With a later end the time after the mode was switched off would count as waits without a reason.
+    A task that had the mode but no step of the hub yet shows `mode` false in this answer; the list of step 2 counts.
 
 No pull request is closed, no branch deleted and no review repeated by these steps.
-A stage that was stopped starts again from its beginning after the repair, with new tasks.
 
 ### 9.1 Stop at once
 
@@ -326,7 +405,27 @@ Whoever sees one of these stops the stage without asking first:
 
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
-- An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4, asked with the time since the start of the stage as `<range>`).
+- An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
 - A pull request that rests for more than 30 minutes without a named reason: an entry `wait` with `seconds` above 1800.
+- A task of stage 3 that the setting does not enrol (section 5.2).
 - A pass of the sweep that takes longer than 60 seconds twice in a row.
-  The query of section 6.3 does not show whether two long passes followed each other, so a rounded value of 2 or more with `10m` as `<range>` counts as two in a row.
+  No query shows whether two long passes followed each other, so two within 10 minutes count as two in a row: the answer below, rounded to a whole number, is 2 or more.
+
+```text
+max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[10m])))[<range>:1m])
+```
+
+## 10. Repeat a stage
+
+A stage that was stopped, or that ended with a criterion not met, starts again from its beginning once its cause is repaired in the running version.
+
+1. The steps of section 9 are done for the old run, and every task of it is proved to be without the mode.
+2. Preconditions 1 to 7 are checked again, because the running commit is a new one.
+   The two pairs of weeks of precondition 8 stay as they were written down.
+3. All tasks and pairs are new, the coin is thrown again, and `<start>` is a new one.
+   The tasks of the old run go on without the mode and count in neither group.
+4. Stages 1 and 2: the workgroup may be the same, because its setting is off and the mode is switched on per task.
+5. Stage 3: the workgroup of the trial is a new one.
+   In the old one the setting would enrol every old task with an open pull request that never had the mode; only a task whose mode was switched off stays without it.
+6. `<shift>` is chosen anew: the hours of the old run are hours of a trial, so a repetition within the next week compares with an earlier one.
+7. The old values are kept beside the new ones, and only those of the last run count.
