@@ -1279,7 +1279,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: pr-rules-release
   - Screen: none yet (an admin of the repository on GitHub releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
-  - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with the operation `github.release_rules`
+  - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with its operation of the same meaning (github.release_rules)
   - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound

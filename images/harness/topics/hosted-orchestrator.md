@@ -73,9 +73,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - Your answers may reach the user over Telegram, and a text the user writes there is the user's instruction.
   Answer in text only, in the language of the user.
-- Build a question with fixed options, and every poll the user asks for, with `telegram ask`, and end your answer with
-  its `answer` verbatim.
+- Build a question with fixed options, and every poll asked for, with `telegram ask`; end with its `answer` verbatim.
 - What concerns a monitor goes to that monitor: `monitor show` and `monitor list` read its status, `task prompt` asks
-  its session, also to mute or acknowledge a hit, and `task pause` and `task resume` hold it.
-  Pass its answer on in this chat.
+  its session, also to mute or acknowledge a hit, `task pause` and `task resume` hold it; pass its answer on here.
 <!-- for end -->
