@@ -53,7 +53,7 @@ SELDOM = timedelta(hours=1)
 FORGOTTEN = timedelta(days=15)
 """How long: GitHub ends an unfinished check run itself after 14 days."""
 ROOM_AFTER = timedelta(seconds=60)
-"""How long a check waits for a device before its check run says why, for each device where they were judged."""
+"""How long a check waits for a device before its check run says why."""
 HEADS = 500
 """The heads one read looks at. A pass goes on until it has seen every one, so heads without a change never hide a later
 one that has one."""
@@ -68,7 +68,7 @@ _DUE = (
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
     " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at,"
-    " COALESCE(p.started_at, c.started_at), p.waits FROM hub.ci_check c"
+    " COALESCE(p.started_at, c.started_at), p.waits - 'devices' FROM hub.ci_check c"
     " LEFT JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE c.head_id = ANY(%s::uuid[]) ORDER BY c.head_id, c.name, c.n DESC"
 )
@@ -123,7 +123,8 @@ class Check:
     asked_at: datetime | None
     started_at: datetime | None = None
     waits: Mapping[str, Any] | None = None
-    """Why it has no device yet (`agent_hub.ciplace.store`, "Why one of them waits")."""
+    """Why it has no device yet (`agent_hub.ciplace.store`, "Why one of them waits"), without the devices: what is
+    written here is public."""
 
     def long(self, now: datetime) -> bool:
         """It waits for a device for so long that its check run says why. One placed after a judgement without room
@@ -160,17 +161,9 @@ def _waits(check: Check, now: datetime) -> str:
 def entries(head: Head, checks: Sequence[Check], now: datetime, *, records: bool) -> list[Entry]:
     """What the head should say now, the aggregate last."""
 
-    def entry(context: str, said: tuple[str, str], of: Sequence[Check] = (), check: Check | None = None) -> Entry:
+    def entry(context: str, said: tuple[str, str], of: Sequence[Check] = (), check: UUID | None = None) -> Entry:
         starts = tuple(one.started_at for one in of if one.started_at is not None)
-        waits = check is not None and check.state == "queued" and not check.held and check.long(now)
-        return Entry(
-            context,
-            said[0],
-            texts.stamped(head.digest, said[1]),
-            starts,
-            texts.devices(check.waits) if check is not None and waits else "",
-            None if check is None else check.id,
-        )
+        return Entry(context, said[0], texts.stamped(head.digest, said[1]), starts, check)
 
     if head.reason == "definition":
         return []  # the head goes on under the new definition
@@ -179,7 +172,7 @@ def entries(head: Head, checks: Sequence[Check], now: datetime, *, records: bool
     ordered = sorted(checks, key=lambda check: check.place)
     if not ordered:
         return []
-    found = [entry(f"agent/{check.name}", _of_check(head, check, now, records), [check], check) for check in ordered]
+    found = [entry(f"agent/{check.name}", _of_check(head, check, now, records), [check], check.id) for check in ordered]
     if head.reason == "superseded" and any(check.state == "cancelled" for check in ordered):
         total = ("error", texts.SUPERSEDED)
     else:
