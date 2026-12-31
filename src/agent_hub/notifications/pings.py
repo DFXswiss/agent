@@ -31,7 +31,8 @@ INACTIVE = ("stopping", "stopped", "failed")
 FINAL = ("stopped", "failed")
 """Session states whose undelivered pings are no longer listed."""
 STATE_LIMIT = 1000
-"""At most this many undelivered pings in one device state (oldest first; the rest follows after delivery)."""
+"""At most this many undelivered pings in one device state (in the order of `undelivered_read`; the rest follows after
+delivery)."""
 
 
 def _scope_clause(level: str) -> str:
@@ -101,17 +102,23 @@ def asker_hints(connection: Connection, ref: str) -> list[tuple[UUID, dict[str, 
 
 def undelivered_read(device_id: UUID) -> Read:
     """The read of `undelivered`. A ping the hub only keeps, since the device told its working session itself (attempt
-    0, `agent_hub.notifications.steps`), is not listed: the device has it already."""
+    0, `agent_hub.notifications.steps`), is not listed: the device has it already.
+
+    The order decides what a full page leaves out: first the wakes the hub still tries (the end of a step a task waits
+    for), then the whiteboard pings, last the wakes it gave up, which stay undelivered and must not crowd out new ones;
+    each group oldest first."""
     return Read(
         "SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at FROM hub.session_ping p"
         " JOIN hub.session s ON s.id = p.session_id WHERE s.device_id = %s AND p.delivered_at IS NULL"
-        " AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%s) ORDER BY p.created_at, p.id LIMIT %s",
+        " AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%s)"
+        " ORDER BY p.gave_up_at IS NOT NULL, p.attempts IS NULL, p.created_at, p.id LIMIT %s",
         (device_id, list(FINAL), STATE_LIMIT),
     )
 
 
 def undelivered(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
-    """The undelivered pings of the sessions on the device that have not ended, oldest first."""
+    """The undelivered pings of the sessions on the device that have not ended, in the order of
+    `undelivered_read`."""
     rows = kept.rows(connection, undelivered_read(device_id))
     return [
         {
