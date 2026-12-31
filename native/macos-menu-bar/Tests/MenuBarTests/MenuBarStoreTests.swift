@@ -76,6 +76,7 @@ private actor Pairing: AgentReading {
     private var unreachable = false
     private var gate: Gate?
     private var answer: Gate?
+    private var held: Gate?
     /// The read that finds the end is on its way.
     private(set) var asked = false
 
@@ -87,8 +88,10 @@ private actor Pairing: AgentReading {
 
     func pairAnew() { agent = "second" }
     func fail(_ failing: Bool) { unreachable = failing }
+    func hold(_ pairing: Gate) { held = pairing }
 
     func fetchPairing() async throws -> String {
+        await held?.wait()
         try await check(.pairing)
         if unreachable { throw ReadError.timeout }
         return agent
@@ -667,6 +670,56 @@ final class MenuBarStoreTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(50))
             XCTAssertFalse(store.unpaired, "\(read)")
             XCTAssertEqual(store.questions.value?.rows.first?.taskId, "second", "\(read)")
+        }
+    }
+
+    /// The first check fails, so the read of the page begins while no agent is known.
+    func testAStoppedReadFromBeforeTheFirstAgentSaysNothingOfIt() async throws {
+        for read in [Pairing.Read.tasks, .people] {
+            let client = Pairing()
+            let defaults = isolatedDefaults()
+            let store = MenuBarStore(defaults: defaults, client: client, locate: { true }, center: CenterSpy())
+            defer { store.stop() }
+            await client.fail(true)
+            await store.refreshAll()
+            XCTAssertTrue(store.offline)
+            let answer = Gate()
+            await client.end(read, answering: answer)
+            if read == .tasks { store.showTasks(TaskQuery()) } else { store.showPeople(.week) }
+            for _ in 0..<400 where await !client.asked { try await Task.sleep(for: .milliseconds(5)) }
+            store.hideTasks()
+            store.hidePeople()
+            await client.fail(false)
+            await client.pairAnew()
+            await store.refreshAll()
+            await answer.release()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertFalse(store.unpaired, "\(read)")
+            XCTAssertEqual(store.summary.value?.free, 40, "\(read)")
+            XCTAssertEqual(store.questions.value?.rows.first?.taskId, "second", "\(read)")
+            XCTAssertNotNil(defaults.data(forKey: Notifier.stateKey), "\(read)")
+        }
+    }
+
+    /// The page waits for the first check and is then read with the agent it named, so what it says of it counts.
+    func testAPageThatWaitedForTheFirstAgentSaysThatItsPairingEnded() async throws {
+        for read in [Pairing.Read.tasks, .people] {
+            let client = Pairing()
+            let store = store(client)
+            defer { store.stop() }
+            let check = Gate(), answer = Gate(), open = Gate()
+            await open.release()
+            await client.hold(check)
+            await client.end(read, holdingCounts: open, answering: answer)
+            store.opened()
+            if read == .tasks { store.showTasks(TaskQuery()) } else { store.showPeople(.week) }
+            await check.release()
+            for _ in 0..<400 where store.questions.value == nil { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertFalse(store.unpaired, "\(read)")
+            await answer.release()
+            for _ in 0..<400 where !store.unpaired { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(store.unpaired, "\(read)")
+            XCTAssertNil(store.summary.value, "\(read)")
         }
     }
 
