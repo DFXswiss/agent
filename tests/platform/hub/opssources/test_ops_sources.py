@@ -1,0 +1,490 @@
+"""U-HUB-opssources (routes, store and job, ADR-4755; 03-api.md section 4.11c): only an operator registers and retires a
+source and only a platform admin reads the list; the token is answered once and only its digest is stored; a report is
+refused alike for a missing, unknown, retired or foreign token; an old or missing result is never green, also between
+two passes of the job; the pages are told of every stored result; one source that fails holds up no other; and no error
+names a source."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.http import timing
+from agent_hub.opssources import jobs, probe, routes, store
+from agent_hub.stream import publish
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.tasks.support import audit_rows
+
+PATH = "/v1/platform/ops-sources"
+REPORTS = "/v1/ops/reports"
+ORIGIN = "https://hub-a.example"
+NO_CONTRACT = {"contract": False}
+Network = Callable[[Callable[[httpx.Request], httpx.Response]], None]
+
+
+def add(user: Actor, name: str = "hub-env-a", kind: str = "hub_env") -> dict[str, Any]:
+    body = {"kind": kind, "name": name, **({"origin": ORIGIN} if kind == "hub_env" else {})}
+    response = user.browser.post(PATH, json=body)
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def send(watch: Watch, token: str | None, body: Any, *, checked: bool = True, scheme: str = "Bearer") -> httpx.Response:
+    headers = {} if token is None else {"Authorization": f"{scheme} {token}"}
+    content = body if isinstance(body, bytes) else json.dumps(body).encode()
+    extensions = {} if checked else NO_CONTRACT
+    response: httpx.Response = watch.hub.anon.post(REPORTS, content=content, headers=headers, extensions=extensions)
+    return response
+
+
+def host(watch: Watch, cpu: float = 0.25, **over: Any) -> dict[str, Any]:
+    sizes = {"mem_used_bytes": 10, "mem_total_bytes": 100, "disk_used_bytes": 10, "disk_total_bytes": 100}
+    return {"kind": "host", "at": format_time(watch.now()), "cpu_ratio": cpu, **sizes, **over}
+
+
+def log_access(watch: Watch, ok: Any = True, **over: Any) -> dict[str, Any]:
+    return {"kind": "log_access", "at": format_time(watch.now()), "ok": ok, **over}
+
+
+def live(watch: Watch, exit_code: int = 0, passed: int = 3, failed: int = 0, **over: Any) -> dict[str, Any]:
+    at = format_time(watch.now())
+    counts = {"exit_code": exit_code, "passed": passed, "failed": failed}
+    return {"kind": "live_tests", "environment": "hub-env-a", "started_at": at, "ended_at": at, **counts, **over}
+
+
+def items(user: Actor) -> dict[str, dict[str, Any]]:
+    """The results of the only source of the list by their kind."""
+    [source] = user.browser.get(PATH).json()["sources"]
+    return {item["kind"]: item for item in source["items"]}
+
+
+def frames(published: publish.MemoryPublisher) -> list[UUID]:
+    """Who was told since the last call; the frame itself names nothing."""
+    found = [item for item in published.items() if item.frame == store.FRAME]
+    published.clear()
+    assert all(item.data == {} and item.audience.kind == "user" for item in found)
+    return [item.audience.id for item in found]
+
+
+def job(watch: Watch) -> bool:
+    return jobs.run(watch.hub.app.state.hub)
+
+
+def healthy(request: httpx.Request) -> httpx.Response:
+    if request.url.path.endswith("/backup"):
+        return httpx.Response(200, json={"status": "ok", "last_success_at": "2026-11-21T03:00:00.000Z"})
+    return httpx.Response(200, json={"ok": True})
+
+
+def test_only_an_operator_registers_and_retires_and_only_an_admin_reads(watch: Watch) -> None:
+    operator, inviter = admin(watch), admin(watch, "inviter")
+    source = add(operator)
+    retire = f"{PATH}/{source['id']}/retire"
+    for user in (watch.admin, inviter):
+        for path, body in ((PATH, {"kind": "live_tests", "name": "live-a"}), (retire, {})):
+            refused = user.browser.post(path, json=body)
+            assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    assert watch.admin.browser.get(PATH).status_code == 403
+    assert inviter.browser.get(PATH).status_code == 200
+    assert watch.hub.anon.get(PATH).status_code == 401
+    assert watch.hub.anon.post(PATH, json={"kind": "live_tests", "name": "live-a"}).status_code == 401
+    assert watch.hub.anon.post(retire, json={}).status_code == 401
+
+
+def test_the_list_of_an_empty_database_is_empty_and_the_job_reads_nothing(
+    watch: Watch, network: Network, published: publish.MemoryPublisher
+) -> None:
+    def never(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("nothing is registered")
+
+    network(never)
+    assert admin(watch).browser.get(PATH).json() == {"sources": [], "truncated": False}
+    assert job(watch) is False
+    assert frames(published) == []
+
+
+def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> None:
+    operator = admin(watch)
+    source = add(operator)
+    token = source.pop("token")
+    assert source == {"id": source["id"], "kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN}
+    [(digest, creator)] = watch.desk.rows("SELECT token_sha256, created_by FROM hub.ops_source")
+    assert (bytes(digest), creator) == (hashlib.sha256(token.encode()).digest(), UUID(operator.id))
+    listed = operator.browser.get(PATH)
+    assert token not in listed.text
+    assert "token" not in listed.text
+    [found] = listed.json()["sources"]
+    assert (found["name"], found["origin"], found["retired_at"]) == ("hub-env-a", ORIGIN, None)
+    assert [item["kind"] for item in found["items"]] == list(store.EXPECTED["hub_env"])
+    assert {(item["state"], item["colour"], item["stale_at"]) for item in found["items"]} == {
+        ("not_reported", "grey", None)
+    }
+    assert audit_rows(watch.desk, "ops_source.create") == [
+        ("user", UUID(operator.id), source["id"], {"kind": "hub_env"})
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kind": "hub_env", "name": "hub-env-a"},
+        {"kind": "live_tests", "name": "live-a", "origin": ORIGIN},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": "http://hub-a.example"},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": "https://hub-a.example:70000"},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": "https://127.0.0.1/x"},
+        {"kind": "hub_env", "name": "Hub A", "origin": ORIGIN},
+        {"kind": "other", "name": "a"},
+        {"kind": "live_tests", "name": "live-a", "token": "x"},
+    ],
+)
+def test_a_source_out_of_form_is_refused_without_naming_it(watch: Watch, body: dict[str, Any]) -> None:
+    refused = admin(watch).browser.post(PATH, json=body, extensions=NO_CONTRACT)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert "hub-a" not in refused.text
+    assert watch.desk.rows("SELECT id FROM hub.ops_source") == []
+
+
+def test_a_name_is_taken_once_and_at_most_the_bound_is_live(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    operator = admin(watch)
+    first = add(operator)
+    again = operator.browser.post(PATH, json={"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN})
+    assert (again.status_code, again.json()["error"]) == (409, "conflict")
+    assert "hub-env-a" not in again.text
+    monkeypatch.setattr(store, "MAX_LIVE", 1)
+    more = operator.browser.post(PATH, json={"kind": "live_tests", "name": "live-a"})
+    assert (more.status_code, more.json()["error"]) == (413, "quota_exceeded")
+    assert operator.browser.post(f"{PATH}/{first['id']}/retire", json={}).status_code == 200
+    add(operator)  # the name of a retired source is free
+
+
+def test_retiring_ends_the_token_and_keeps_the_rows(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    operator = admin(watch)
+    source = add(operator)
+    assert send(watch, source["token"], host(watch)).json() == {"status": "stored"}
+    # the whole address, by which `scripts/measure_response_time.py` finds this test for the endpoint
+    retired = operator.browser.post(f"/v1/platform/ops-sources/{source['id']}/retire", json={})
+    assert retired.json() == {"id": source["id"], "retired": True}
+    assert send(watch, source["token"], host(watch)).status_code == 401
+    for missing in (source["id"], uuid7()):
+        assert operator.browser.post(f"{PATH}/{missing}/retire", json={}).status_code == 404
+    assert operator.browser.post(f"{PATH}/nope/retire", json={}, extensions=NO_CONTRACT).status_code == 404
+    assert audit_rows(watch.desk, "ops_source.retire") == [
+        ("user", UUID(operator.id), source["id"], {"kind": "hub_env"})
+    ]
+    # its last results turn grey like every other, and the live source stands first
+    watch.hub.clock.advance(180)
+    assert job(watch) is True
+    assert {item["colour"] for item in items(operator).values()} == {"grey"}
+    add(operator, "z-env")
+    listed = operator.browser.get(PATH).json()
+    assert [(item["name"], item["retired_at"] is None) for item in listed["sources"]] == [
+        ("z-env", True),
+        ("hub-env-a", False),
+    ]
+    monkeypatch.setattr(store, "MAX_LISTED", 1)
+    cut = operator.browser.get(PATH).json()
+    assert ([item["name"] for item in cut["sources"]], cut["truncated"]) == (["z-env"], True)
+
+
+def test_every_token_that_may_not_store_gets_the_same_refusal(watch: Watch) -> None:
+    operator = admin(watch)
+    env, tests = add(operator), add(operator, "live-a", "live_tests")
+    ended = add(operator, "hub-env-b")
+    operator.browser.post(f"{PATH}/{ended['id']}/retire", json={})
+    refusals = [
+        send(watch, None, host(watch)),
+        send(watch, "A" * 43, host(watch)),
+        send(watch, "A" * 201, host(watch)),
+        send(watch, "", host(watch)),
+        send(watch, env["token"], host(watch), scheme="Basic"),
+        send(watch, ended["token"], host(watch)),
+        send(watch, env["token"], live(watch)),
+        send(watch, tests["token"], host(watch)),
+        send(watch, "A" * 43, b"{}", checked=False),  # an unknown token learns nothing of its body
+    ]
+    told = {(item.status_code, item.json()["error"], item.headers["www-authenticate"]) for item in refusals}
+    assert told == {(401, "unauthorized", "Bearer")}
+    for refused in refusals:
+        assert not any(name in refused.text for name in ("hub-env", "live-a", "hub-a.example", env["id"]))
+        assert "detail" not in refused.json()
+    assert watch.desk.rows("SELECT kind FROM hub.ops_report WHERE measured_at IS NOT NULL") == []
+
+
+def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
+    token = add(admin(watch))["token"]
+    late = format_time(watch.now() + timedelta(minutes=5, seconds=1))
+    wrong: list[Any] = [
+        b"",
+        b"no json",
+        {"kind": "other"},
+        host(watch, name="hub-env-a"),
+        host(watch, cpu=1.5),
+        host(watch, mem_used_bytes=101),
+        host(watch, disk_used_bytes=101),
+        host(watch, disk_total_bytes=0),
+        host(watch, mem_used_bytes="1"),
+        host(watch, at="now"),
+        host(watch, at=late),
+        log_access(watch, ok="yes"),
+        live(watch, started_at=late),
+    ]
+    for body in wrong:
+        refused = send(watch, token, body, checked=False)
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), body
+        assert "hub-env-a" not in refused.text
+    big = send(watch, token, b" " * (routes.MAX_BODY + 1), checked=False)
+    assert big.status_code == 413
+    assert watch.desk.rows("SELECT kind FROM hub.ops_report WHERE measured_at IS NOT NULL") == []
+
+
+@pytest.mark.parametrize(
+    ("cpu", "over", "state", "colour"),
+    [
+        (0.0, {}, "ok", "green"),
+        (0.79, {}, "ok", "green"),
+        (0.791, {}, "high", "yellow"),
+        (0.1, {"mem_used_bytes": 80}, "high", "yellow"),
+        (0.1, {"disk_used_bytes": 90}, "full", "red"),
+        (1, {}, "full", "red"),
+    ],
+)
+def test_the_worst_figure_of_a_host_decides(
+    watch: Watch, cpu: float, over: dict[str, int], state: str, colour: str
+) -> None:
+    operator = admin(watch)
+    assert send(watch, add(operator)["token"], host(watch, cpu, **over)).status_code == 200
+    found = items(operator)["host"]
+    assert (found["state"], found["colour"]) == (state, colour)
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "passed", "failed", "state", "colour"),
+    [
+        (0, 3, 0, "passed", "green"),
+        (0, 0, 0, "not_checked", "grey"),
+        (3, 0, 0, "not_checked", "grey"),
+        (3, 5, 0, "not_checked", "grey"),
+        (0, 3, 1, "failed", "red"),
+        (1, 3, 1, "failed", "red"),
+        (1, 0, 0, "failed", "red"),
+    ],
+)
+def test_the_end_of_the_live_tests(
+    watch: Watch, exit_code: int, passed: int, failed: int, *, state: str, colour: str
+) -> None:
+    operator = admin(watch)
+    token = add(operator, "live-a", "live_tests")["token"]
+    assert send(watch, token, live(watch, exit_code, passed, failed)).status_code == 200
+    found = items(operator)["live_tests"]
+    assert (found["state"], found["colour"]) == (state, colour)
+    assert (found["value"]["passed"], found["value"]["exit_code"]) == (passed, exit_code)
+
+
+def test_an_older_report_never_replaces_a_newer_one(watch: Watch) -> None:
+    operator = admin(watch)
+    token = add(operator)["token"]
+    old = log_access(watch)
+    watch.hub.clock.advance(60)
+    assert send(watch, token, log_access(watch, ok=False)).json() == {"status": "stored"}
+    assert send(watch, token, old).json() == {"status": "superseded"}
+    assert items(operator)["log_access"]["state"] == "failed"
+
+
+def test_an_old_result_turns_grey_and_never_green(
+    watch: Watch, network: Network, published: publish.MemoryPublisher
+) -> None:
+    operator = admin(watch)
+    token = add(operator)["token"]
+    # already old when it arrives: stored grey at once
+    late = format_time(watch.now() - timedelta(minutes=3))
+    assert send(watch, token, host(watch, at=late)).json() == {"status": "stored"}
+    assert (items(operator)["host"]["state"], items(operator)["host"]["colour"]) == ("outdated", "grey")
+    assert send(watch, token, host(watch)).status_code == 200
+    # a clock ahead of the hub's does not lengthen the time a result counts
+    ahead = format_time(watch.now() + timedelta(minutes=5))
+    assert send(watch, token, log_access(watch, at=ahead)).status_code == 200
+    found = items(operator)
+    assert found["host"]["colour"] == found["log_access"]["colour"] == "green"
+    assert found["log_access"]["stale_at"] == format_time(watch.now() + timedelta(minutes=15))
+    network(healthy)
+    assert job(watch) is True
+    assert {item["colour"] for item in items(operator).values()} == {"green"}
+    # the environment and its reporters fall silent, and so does the backup's own red word `stale`
+    network(
+        lambda request: (
+            httpx.Response(503, json={"error": "backup_unhealthy", "detail": {"status": "stale"}})
+            if request.url.path.endswith("/backup")
+            else httpx.Response(200, json={"ok": True})
+        )
+    )
+    watch.hub.clock.advance(60)
+    job(watch)
+    assert (items(operator)["backup"]["state"], items(operator)["backup"]["colour"]) == ("stale", "red")
+    watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s", watch.now())  # no probe renews its rows
+    frames(published)
+    watch.hub.clock.advance(15 * 60)
+    assert job(watch) is True
+    assert {(item["state"], item["colour"]) for item in items(operator).values()} == {("outdated", "grey")}
+    assert frames(published) == [UUID(operator.id)]
+    assert job(watch) is False
+    assert frames(published) == []
+
+
+def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> None:
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    assert send(watch, token, log_access(watch, ok=False)).status_code == 200
+    watch.hub.clock.advance(3 * 60 - 1)
+    assert (items(operator)["host"]["state"], items(operator)["host"]["colour"]) == ("ok", "green")
+    watch.hub.clock.advance(1)  # `stale_at` itself; no pass of the job has run
+    ended = items(operator)["host"]
+    assert (ended["state"], ended["colour"]) == ("outdated", "grey")
+    assert ended["stale_at"] == format_time(watch.now())
+    assert watch.desk.rows("SELECT state, colour FROM hub.ops_report WHERE kind = 'host'") == [("ok", "green")]
+    assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
+
+
+def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
+    watch: Watch,
+    network: Network,
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    operator = admin(watch)
+    sources = []
+    for letter in "abc":
+        sources.append(add(operator, f"hub-env-{letter}"))
+        watch.hub.clock.advance(1)  # the job reads them in the order they were registered
+    unread, unstored, _good = sources
+    for source in sources:
+        assert send(watch, source["token"], host(watch)).status_code == 200
+    watch.hub.clock.advance(3 * 60)
+    published.clear()
+    network(healthy)
+    whole, put = probe.probe, store.put
+
+    async def some(origins: list[str], clock: Any) -> list[list[store.Result] | Exception]:
+        return [RuntimeError(ORIGIN), *(await whole(origins, clock))[1:]]
+
+    def refuse(connection: Any, source: UUID, result: store.Result, now: datetime) -> bool:
+        if str(source) == unstored["id"] and result.kind == "backup":
+            raise ValueError(ORIGIN)
+        return put(connection, source, result, now)
+
+    monkeypatch.setattr(probe, "probe", some)
+    monkeypatch.setattr(store, "put", refuse)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.opssources"):
+        assert job(watch) is True
+    told = [record.getMessage() for record in caplog.records if record.name == "agent_hub.opssources"]
+    assert told == [
+        f"ops.probe source={unread['id']} failed error=RuntimeError",
+        f"ops.probe source={unstored['id']} failed error=ValueError",
+    ]
+    assert ORIGIN not in caplog.text
+    states = {
+        (str(source), kind): state
+        for source, kind, state in watch.desk.rows("SELECT source_id, kind, state FROM hub.ops_report")
+    }
+    assert {states[source["id"], "host"] for source in sources} == {"outdated"}
+    assert [states[source["id"], "hub"] for source in sources] == ["not_reported", "not_reported", "ok"]
+    assert frames(published) == [UUID(operator.id)]
+
+
+def test_the_pages_are_told_of_every_stored_result(
+    watch: Watch, network: Network, published: publish.MemoryPublisher
+) -> None:
+    operator, inviter = admin(watch), admin(watch, "inviter")
+    readers = sorted([UUID(operator.id), UUID(inviter.id)])
+    published.clear()
+    source = add(operator)
+    assert sorted(frames(published)) == readers
+    first = host(watch, 0.2)
+    assert send(watch, source["token"], first).status_code == 200
+    assert sorted(frames(published)) == readers
+    watch.hub.clock.advance(1)
+    assert send(watch, source["token"], host(watch, 0.2)).status_code == 200  # the same again
+    assert sorted(frames(published)) == readers
+    assert send(watch, source["token"], first).json() == {"status": "superseded"}
+    assert frames(published) == []
+    network(healthy)
+    assert job(watch) is True
+    assert sorted(frames(published)) == readers
+    before = items(operator)["hub"]
+    watch.hub.clock.advance(60)
+    assert job(watch) is True  # renewed unchanged: its new times reach the pages by the frame, once for the whole pass
+    assert sorted(frames(published)) == readers
+    renewed = items(operator)["hub"]
+    assert (renewed["state"], renewed["changed_at"]) == (before["state"], before["changed_at"])
+    assert renewed["stale_at"] == format_time(watch.now() + timedelta(minutes=3)) != before["stale_at"]
+    network(lambda request: httpx.Response(502))
+    watch.hub.clock.advance(60)
+    assert job(watch) is True
+    assert sorted(frames(published)) == readers
+    found = items(operator)
+    assert (found["hub"]["state"], found["tunnel"]["state"]) == ("unreachable", "unreachable")
+    assert found["hub"]["changed_at"] == format_time(watch.now())
+    operator.browser.post(f"{PATH}/{source['id']}/retire", json={})
+    assert sorted(frames(published)) == readers
+
+
+def test_a_source_retired_during_the_pass_gets_no_result(watch: Watch, network: Network) -> None:
+    operator = admin(watch)
+    add(operator)
+
+    def retire(request: httpx.Request) -> httpx.Response:
+        watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s", watch.now())
+        return healthy(request)
+
+    network(retire)
+    assert job(watch) is False
+    assert {item["state"] for item in items(operator).values()} == {"not_reported"}
+
+
+def test_a_replaced_result_is_kept_and_a_host_s_only_with_a_new_state(watch: Watch) -> None:
+    token = add(admin(watch))["token"]
+
+    def kept() -> int:
+        return len(watch.desk.rows("SELECT 1 FROM hub.row_history WHERE table_name = 'ops_report'"))
+
+    start = kept()
+    assert send(watch, token, host(watch, 0.2)).status_code == 200
+    first = kept()
+    assert first == start + 1
+    assert send(watch, token, host(watch, 0.3)).status_code == 200
+    assert kept() == first
+    assert send(watch, token, log_access(watch)).status_code == 200
+    assert kept() == first + 1
+
+
+def test_a_report_and_the_list_run_few_statements(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    operator = admin(watch)
+    tokens = [add(operator, f"hub-env-{n}")["token"] for n in range(5)]
+    found = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", found)
+    for token in tokens:
+        assert send(watch, token, host(watch)).status_code == 200
+    assert operator.browser.get(PATH).status_code == 200
+    made = found.snapshot().statements
+    # the token, the row and the readers told
+    reports = sum(
+        entry.count
+        for entry in made
+        if REPORTS in entry.owner and any(table in entry.shape.text for table in ("hub.ops_", "hub.platform_role"))
+    )
+    listed = timing.shape_of(store.LISTED).digest  # its shown text ends before its first table
+    lists = sum(entry.count for entry in made if PATH in entry.owner and entry.shape.digest == listed)
+    assert (reports, lists) == (3 * len(tokens), 1)  # the list whatever its length

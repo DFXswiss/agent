@@ -4,6 +4,7 @@ Status: Proposed (2026-12-17).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) (its guard skips a head the supervision woke or escalated, section 5).
 Amended by the addendum of 2026-12-21 of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md): a Review 2 counts only with the model the approval policy requires for the base (section 1).
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back" (section 2): a task in the mode `coordinator` is decided as a task without the mode for the pull requests the mode handed back to it.
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (section 2): the hub also decides a task whose attention record is `blocked/wake_undelivered`.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no

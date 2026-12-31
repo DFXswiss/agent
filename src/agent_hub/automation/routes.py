@@ -11,12 +11,13 @@ served_routes`), so each path is answered like an unknown one.
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/switch` | `org:admin` (write) | `{enabled, expected_version}` → `{rule}` |
 | `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before, total}` |
-| `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
+| `GET /v1/tasks/{task}/rule-runs?before&limit&sort` | `task:read` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/offers?before&limit` | `task:read` | → `{offers, next_before}` |
 | `POST /v1/tasks/{task}/offers/{offer}/answer` | `task:write` | `{answer: taken \\| dismissed}` → `{offer}` |
 
 The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2), with
 their bounded total on every page (`total`, at most `store.RUNS_TOTAL_MAX` + 1: more than `store.RUNS_TOTAL_MAX`).
+Every list is newest first; the runs on a task with `sort=oldest` the other way round (`agent_hub.events.views`).
 
 The routes of a task are for the people of its workgroup: a support person, who reads a released workgroup without
 being a member, gets `404 not_found` on the two reads and `403 forbidden` on the answer (invariant 16: nothing of work
@@ -36,6 +37,7 @@ from pydantic import Field, StrictInt, field_validator
 from agent_hub.auth.fields import Empty, Strict, not_null
 from agent_hub.automation import catalog, store
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -267,12 +269,21 @@ def _member_task(connection: Any, user: UUID, task_id: UUID) -> Any:
     feature=WORK_MANAGEMENT,
 )
 async def task_runs(
-    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    task: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
-    cursor, count = _cursor(before), _count(limit, store.RUNS_DEFAULT, store.RUNS_MAX)
+    asked, count = views.view(sort), _count(limit, store.RUNS_DEFAULT, store.RUNS_MAX)
+    after, oldest = views.id_after(asked, before, _cursor), asked.sort == views.OLDEST
 
     def work(connection: Any, user: UUID, task_id: UUID) -> dict[str, Any]:
-        return store.task_runs(connection, _member_task(connection, user, task_id), before=cursor, limit=count)
+        found = _member_task(connection, user, task_id)
+        page = store.task_runs(connection, found, before=after, limit=count, oldest=oldest)
+        return {**page, "next_before": asked.id_cursor(page["next_before"])}
 
     return await asyncio.to_thread(_read, context, work, _user(principal), path_id(task))
 

@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub import vm_size
+from agent_hub import signals, vm_size
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import repositories as config
 from agent_hub.measuring import rules, settings, store
@@ -304,5 +304,8 @@ def plan_waiting(context: Any) -> int:
     count = 0
     for run in found:
         with transaction(context.pool) as connection:
-            count += _plan(connection, run, context.clock())
+            left = _plan(connection, run, context.clock())
+        if left:
+            signals.emit(rules.MOVED, run_id=run.id)
+        count += left
     return count

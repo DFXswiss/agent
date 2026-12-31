@@ -459,6 +459,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/fleet/series": "capped:360",
     "/v1/platform/fleet/{device}/series": "capped:360",
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    "/v1/platform/ops-sources": "capped:100",  # ADR-4755: the live sources and the newest retired ones
     # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps; S3a: the mirror's outcomes by name at most 100
     # (`ghmirror.figures.MAX_DELIVERIES`), its other lists closed by the contract's enums
     "/v1/platform/github-mirror": "capped:100",

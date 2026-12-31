@@ -90,7 +90,8 @@
     "task.capture": "ask",
     "pull.note": "ask",
     "pull.note_list": "read",
-    "ci.rerun": "write"
+    "ci.rerun": "write",
+    "github.release_rules": "merge"
   },
   "rights": {
     "browser.input": "run"

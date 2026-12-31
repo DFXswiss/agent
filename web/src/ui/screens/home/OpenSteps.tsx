@@ -3,8 +3,9 @@
 // ADR-3861: the start page lists no step, so it reads the smallest page alone), the link to the full list at the one
 // sub-page of the situations (`/o/:org/situation?show=steps`, `OpenStepsPage`), which brings the hub's next page while
 // scrolling (C4). A row of the list names the action (the title of the task, the link to it with the exact step), its
-// urgency, its organization and since when it waits; closing the task ends the step. On the full list a search and an order by title work on the titles of the
-// loaded steps (sealed: the hub cannot search them), as on the list of a situation.
+// urgency, its organization and since when it waits; closing the task ends the step. On the full list a search works on
+// the titles of the loaded steps (sealed: the hub cannot search them), and an order by title applies to the whole list
+// alone, whose further pages are read for it (`calm/orders.ts`), as on the list of a situation.
 // The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person
 // changes, and after a reconnect; a failed read says so with "Reload" at both places and keeps what the last
 // good one said, so nobody takes a failure for "nothing waits". Scrolling reads the hub's next page alone.
@@ -23,6 +24,7 @@ import { parseTime } from '../../../core/encoding/time';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -172,16 +174,14 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
   const text = useCallback((step: OpenStep) => titleText(info.get(stepKey(step))?.title), [info]);
   const sorts = useMemo(
     (): readonly SortDef<OpenStep>[] => [
-      { id: 'hub', label: t('home.steps.sort.hub'), compare: () => 0 },
-      {
-        id: 'title',
-        label: t('attention.sort.title'),
-        // a step whose title is not readable last, as in the list of a situation
-        compare: (a, b) => Number(text(a) === '') - Number(text(b) === '') || text(a).localeCompare(text(b), locale),
-      },
+      { id: 'hub', label: t('home.steps.sort.hub'), compare: asGiven },
+      // a step whose title is not readable last, as in the list of a situation
+      { id: 'title', label: t('attention.sort.title'), compare: byText(text, locale) },
     ],
     [t, text, locale],
   );
+  const hasMore = found !== null && found.before !== null;
+  useWholeList(sorts, { hasMore, loading, failed: error !== null, loadMore: next });
   const status = statusOf(read);
   return (
     <FullListPage<OpenStep>
@@ -213,7 +213,7 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
       }
       page={STEP}
       maxRows={WINDOW}
-      hasMore={found !== null && found.before !== null}
+      hasMore={hasMore}
       loading={loading}
       onLoadMore={next}
       failed={error !== null}

@@ -912,7 +912,7 @@ def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(
         assert report(checkpoints, item(session, "open", tag=link))[0] == 200
     assert state_of(checkpoints, link) == ("ended", "closed")
 
-    def refresh(connection: Any, *_: Any) -> Any:
+    def refresh(connection: Any, *_: Any, **_named: Any) -> Any:
         connection.execute("SELECT 1 / 0")
 
     with monkeypatch.context() as patched:
