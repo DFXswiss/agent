@@ -333,7 +333,9 @@ runner that does not answer (`LinkTimeout`, log `ci.link_timeout op=<op>`, `agen
 made again on a later tick or poll as when the runner is away, so one runner operation that hangs never stalls the loop
 and the other heads. An audit row the runner does not take (away or no answer in time) is sent again on every tick
 until it takes it (`unsent`, `_send_audits`; `ci.audit ... again=1`): a head whose `accepted` row failed gets it later,
-not never; a row the runner refuses is refused for good.
+not never; a row the runner refuses is refused for good. A pull request whose Review 1 (`_recorded`) or owner
+(`attribute`) got no answer is taken again on every tick until one comes (`missed`, `_ask_missed`), so one slow answer
+never leaves it without checks until a poll happens to meet a fast runner.
 
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
@@ -1822,6 +1824,12 @@ class Controller:
     unfollowed: dict[tuple[str, int], str] = field(default_factory=dict)
     """`(repository key, number)` -> the head the last poll read and did not follow, for a draft whose light checks may
     not start or because GitHub or the runner did not answer: a start of ADR-4463 waits for it (`_start_lacks`)."""
+    missed: dict[tuple[str, int], tuple[Repository, Pull]] = field(default_factory=dict)
+    """`(repository key, number)` -> the pull request whose Review 1 or owner the runner did not answer for (`_pull`),
+    the one asked longest ago first: the ticks ask again (`_ask_missed`) until an answer comes or the repository's next
+    list of open pull requests replaces it."""
+    asking_missed: bool = False
+    """`_ask_missed` runs: its `pull` waits only `answer_s` (`_call`)."""
     told: dict[str, str] = field(default_factory=dict)
     """Start ID -> what the hub was told the start waits for (`_start_blocked`); told once more after a restart."""
     bearers: dict[tuple[str, int], tuple[str, dict[str, str | None]]] = field(default_factory=dict)
@@ -1894,8 +1902,10 @@ class Controller:
         """One call of the runner over the link, answered within `answer_s` (`slow_answer_s` for `SLOW_OPS`), else
         `LinkTimeout`: the controller works on and asks again on a later tick, so one runner operation that hangs never
         stalls the loop. A call the runner does not answer (`LinkDown`, also `LinkTimeout`) is counted by its op
-        (`agent_ci_link_failures_total`)."""
-        wait = self.slow_answer_s if op in SLOW_OPS else self.answer_s
+        (`agent_ci_link_failures_total`). A `pull` of `_ask_missed` waits `answer_s`: it holds a tick, and the runner
+        keeps the answer that comes later for the next question (`ci.beside`)."""
+        slow = op in SLOW_OPS and not (op == "pull" and self.asking_missed)
+        wait = self.slow_answer_s if slow else self.answer_s
         try:
             return await asyncio.wait_for(self.link.call(op, **body), wait)
         except TimeoutError:
@@ -2022,6 +2032,8 @@ class Controller:
                 complete = False
                 continue
             listed.append((repository, pulls))
+            for key in [key for key in self.missed if key[0] == repository.key]:
+                del self.missed[key]  # this poll asks for the heads it listed; an older head never comes back
             self._note_heads(repository, pulls)
             self._revoke_left(repository, pulls)  # first: whatever follows finds no release of a head that left
             await self._close_gone(repository, {pull.number for pull in pulls})
@@ -3962,8 +3974,23 @@ class Controller:
             self.log(f"ci.github_failed call=definition error={error.kind}")
             return False, None
 
+    async def _ask_missed(self) -> None:
+        """Take the pull requests again whose Review 1 or owner the runner did not answer for (`missed`), so a runner
+        that was slow once costs a head seconds and not a poll. The first that gets no answer again ends the tick's
+        round and goes behind the others, so a round waits for the runner once and every pull request has its turn."""
+        self.asking_missed = True
+        try:
+            for key, (repository, pull) in list(self.missed.items()):
+                await self._pull(repository, pull)
+                self._note_unfollowed(repository, pull)
+                if key in self.missed:
+                    return
+        finally:
+            self.asking_missed = False
+
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
+        self.missed.pop(key, None)
         await self._supersede(repository, pull)  # `poll` did it already; a head followed now is the pull's head
         pending = self.pending.get(key)
         if pending is not None and pending[0] != pull.head_sha:
@@ -3989,7 +4016,8 @@ class Controller:
             decision = await attribute(repository.repo, pull.number, self.config, self.pulls)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.attribution_failed number={pull.number} error={type(error).__name__}")
-            return  # asked again on the next poll
+            self.missed[key] = (repository, pull)
+            return  # asked again on the next tick
         if isinstance(decision, Refusal) and self._link_may_come(pull, decision):
             if key not in self.unattributed:
                 self.unattributed.add(key)
@@ -4025,8 +4053,9 @@ class Controller:
         and that exactly this head has a clean Review 1 record (the runner's `review`, no read at GitHub). There the
         record is the start of the light checks, the label is no condition and nobody sets it, and the draft leaves
         draft only once these checks passed. Never a release rule's pull request, which starts without a Review 1. Asked
-        once per poll until the head is followed for it (`Head.recorded`); every other answer, or none, is False, and
-        the next poll asks again."""
+        once per poll until the head is followed for it (`Head.recorded`); every other answer is False, and the next
+        poll asks again. No answer, or one whose read of the hub failed, is False as well, and the next tick asks again
+        (`missed`)."""
         if repository.release(pull.head_ref, pull.base_ref, pull.same_repository):
             return False
         head = self.heads.get((repository.key, pull.number))
@@ -4036,8 +4065,13 @@ class Controller:
             answer = await self._call("review", repo=repository.repo, sha=pull.head_sha, number=pull.number)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={pull.number} error={type(error).__name__}")
+            if not isinstance(error, LinkRefused) or error.code != "unknown_op":  # an older runner never answers it
+                self.missed[(repository.key, pull.number)] = (repository, pull)
             return False
-        return answer.get("records") is True and answer.get("unread") is None and answer.get("first") is True
+        if answer.get("unread") is not None:
+            self.missed[(repository.key, pull.number)] = (repository, pull)
+            return False
+        return answer.get("records") is True and answer.get("first") is True
 
     def _orphaned(self, repository: Repository, pull: Pull, version: str | None) -> bool:
         """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
@@ -4382,13 +4416,15 @@ class Controller:
         that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
         comment, read the running ones, post the statuses. First, though, the cancels and the audit rows the runner has
         not taken yet are sent again (`_send_cancels`, `_send_audits`), and last the ledger is written when it changed
-        (`_save_ledger`)."""
+        (`_save_ledger`). Before that the pull requests the runner did not answer for are taken again (`_ask_missed`),
+        behind the checks, which never wait for it."""
         self.advanced_at = self.clock()
         self._load_ledger()
         await self._send_cancels()
         await self._send_audits()
         try:
             await self._advance()
+            await self._ask_missed()
         finally:
             self._save_ledger()
 
@@ -4537,6 +4573,7 @@ class Controller:
           it orders alone (`Head.passed`), so a Review 1 that comes later counts for the gate and every other check.
         - Every other head asks the runner's `review` first, every time; its answer alone names the rule
           (docs/platform/pull-request-records.md, switch `records_decide`), and no earlier answer or switch is reused.
+          Only a clean record whose answer came too late is given to the next question (`ci.beside`, 30 s at most).
         - `records` true: only the hub's clean Review 1 record counts - no record, a record that no longer counts or an
           answer the hub could not read holds, with the reason logged.
         - `records` false or absent in an answer, and the refusal `unknown_op` of an older runner: the comment rule

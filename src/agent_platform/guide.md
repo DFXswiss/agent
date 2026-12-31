@@ -1280,8 +1280,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
+- The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
+- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota with no continuation due): a new prompt starts the next turn.
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
@@ -1396,6 +1397,7 @@ agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <us
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
+agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> --since <time> --compare   # how the pull requests of named tasks went, with and without the mode coordinator; --task once per task, --until
 ```
 
 `wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
@@ -1403,6 +1405,14 @@ It is a setting of each workgroup, off by default (owner order of 2026-12-28).
 On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
 Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
 Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
+
+`wg coordinator-figures` answers how the pull requests of 1 to 50 tasks of a workgroup went that were created between `--since` and `--until` (default now, at most 62 days apart), for everybody who may read the workgroup.
+`all` holds every figure with its number, median, 90th percentile and maximum in seconds, `tasks` the same per task, `items` each wait without a named reason and each doubled, skipped or lost step, and `hub` the load of the hub.
+What the hub did again on purpose is `repeated`, and a merge without a review its repository's rules do not ask for before the merge is `permitted`: neither is an error.
+The waits of the whole hub for the budget of GitHub are `withheld` from everybody but a platform admin.
+With `--compare`, `compare` puts each figure of the tasks with the working mode `coordinator` beside the one of those without it.
+A figure with `count` null was not measured, and `not_measured` says why; it is never a 0.
+The hub computes the figures in the background and keeps them for five minutes: `state` `computing` after two minutes means the same command with the `until` of that answer shows them later.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
@@ -1585,6 +1595,8 @@ The hub leads it from start to end; no session and no model takes part.
 Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
+Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
+A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
@@ -1649,8 +1661,10 @@ changes a protected path (every file below `.github/`, the guard and its configu
 with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
-`review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -
-checks`), which also says who can merge it when only a person can (`not_admin`, `protected_path`, `release_base` ...).
+`review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` or `ready_unread`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting - checks (next: ...)`), which
+also says what comes next and who does it, or who can merge it when only a person can (`not_admin`, `protected_path`,
+`release_base` ...).
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.

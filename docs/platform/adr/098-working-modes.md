@@ -343,7 +343,7 @@ stays open in [KONZEPT part D](../KONZEPT.md#d-offen) until closed.
   LaunchAgent of the legacy tool is removed from the operator's computer; installs of other developers are theirs to
   remove.
   Every command of the legacy tool is mapped to a mode, a basic function (A19) or "dropped" with a reason in
-  the package report; the repository's own instructions (`AGENTS.md`, `CONTRIBUTING.md`) change in the same stage.
+  the package report; the repository's own instructions (`AGENTS.md`, `CONTRIBUTING.md`) change in the same stage, in a rules pull request of their own (`docs/a38.md`, "Rules documents").
 - **Imports first.**
   Platform packages still import legacy modules: the loopback PostgreSQL helper (runner store and
   VM tooling), the signed request text, the mailbox reader of the subscription login, a store error, the legacy hub's

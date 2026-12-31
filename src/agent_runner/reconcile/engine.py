@@ -14,9 +14,10 @@ trigger starts again from step 1.
 A run has two parts, so a session's start never waits for work that has nothing to do with it (ADR-2928; on 2026-12-26
 a start hint waited for the transfers, provider calls and guest calls of the run before it):
 
-- **the start part** (`starts`): the steps up to the sessions (`START_ORDER`) and the subagents, without the steps of
-  `LATER`, whose work may wait for a VM. It fetches the state, verifies the logs and starts and stops the sessions. Two
-  start parts never overlap (`starting`), so a state asked for earlier never acts on the sessions after a newer one;
+- **the start part** (`starts`): the steps up to the sessions (`START_ORDER`), the subagents and the steps of `PLACED`,
+  without the steps of `LATER`, whose work may wait for a VM. It fetches the state, verifies the logs, starts and stops
+  the sessions and follows the runs and work VMs the hub placed here. Two start parts never overlap (`starting`), so a
+  state asked for earlier never acts on them after a newer one;
 - **the rest** (`later`): every other step in order, on the same `Run`. Two rests never overlap (`lock`). A rest whose
   run is older than one that ended already is left out: the newer one did its work with a newer state.
 
@@ -53,6 +54,11 @@ START_ORDER = 50
 """The order number of the sessions step: the steps up to it belong to the start part (module docstring)."""
 SUBAGENTS = "subagents"
 """The step of the child sessions (order 55), which belongs to the start part as well."""
+PLACED = frozenset({"run_placements", "work_placements"})
+"""The steps that follow what the hub placed on this device (orders 76 and 77), in the start part as well: they only
+begin or end tasks and wait for nothing, and the hub gives a placement up after a lease of about 90 s. On 2026-12-31 the
+rest was busy for minutes with calls to a slow hub, one after the other (the subscriptions of step 70), and devices
+heard of their placements only after the lease had run out."""
 LATER = frozenset({"mac", "workvm"})
 """Steps before the sessions whose work may wait for a VM (a closed task's VMs are stopped and deleted) and that no
 start builds on: they run with the rest."""
@@ -249,7 +255,7 @@ async def _cancel(waiters: set[asyncio.Future[Any]] | set[asyncio.Task[None]]) -
 
 def _starts(step: registry.ReconcileStep) -> bool:
     """Whether the step belongs to the start part of a run (module docstring)."""
-    return step.name == SUBAGENTS or (step.order <= START_ORDER and step.name not in LATER)
+    return step.name == SUBAGENTS or step.name in PLACED or (step.order <= START_ORDER and step.name not in LATER)
 
 
 def engine_for(context: Any) -> Engine | None:

@@ -25,9 +25,11 @@ pull requests other devices' sessions created are attributed too (spec 16 sectio
 reports as events `ci.check` of the owner's session through the device's outbox (`emit`, ADR-691).
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
-a log line and the task ends too. The socket lives while the daemon runs; at shutdown the server closes and the area
-leaves its checks, their VMs and their jobs to the next start, which takes them up before it serves the socket
-(`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM deleted.
+a log line and the task ends too. The socket lives while the daemon runs, in a thread beside the daemon's main loop
+(`ci.beside`), so a busy loop does not keep the controller from its answers about Review 1 and the hub's starts; at
+shutdown the server closes and the area leaves its checks, their VMs and their jobs to the next start, which takes them
+up before it serves the socket (`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM
+deleted.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
-from agent_runner.ci.link import serve
+from agent_runner.ci.beside import answers, serve
 from agent_runner.ci.links import HubPulls
 from agent_runner.ci.placed import Placer, keys_of
 from agent_runner.ci.reports import HubReports
@@ -250,14 +252,14 @@ async def run_ci(context: Any) -> None:
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost
     try:
-        server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
+        server = await serve(found.socket, area.handle, gid=found.gid, failed=failed, own=answers(area, context))
         setattr(context, AREA_ATTRIBUTE, area)
         _line(context, "runner.ci listening")
         try:
             await context.stopping.wait()
         finally:
             setattr(context, AREA_ATTRIBUTE, None)
-            server.close()
+            await server.close()
     finally:
         await area.close()
 

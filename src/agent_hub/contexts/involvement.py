@@ -234,7 +234,7 @@ def register(
     (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing. `pull_id`, GitHub's ID of the
     pull request of a creation or adoption (absent from an older device), is kept with the task link
     (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation by that ID, apart
-    from the gap the addendum of 2026-12-31 to ADR-695 names. `release`: the device's CI controller opened the pull
+    from the gaps the addendum of 2026-12-31 to ADR-695 names. `release`: the device's CI controller opened the pull
     request (module docstring, "A release pull request")."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(

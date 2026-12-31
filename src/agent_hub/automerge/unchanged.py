@@ -61,11 +61,13 @@ WORDS = {True: "clean", False: "conflict"}
 """The reader's word of a conflict (`hub.core_pull.mergeable`) for GitHub's `mergeable`."""
 Key = tuple[UUID, int]
 _RENEW = (
-    "UPDATE hub.core_pull_facts SET built_at = %(proven)s, source_read_at = %(read)s WHERE repo_id = %(repo)s"
+    "UPDATE hub.core_pull_facts SET built_at = %(proven)s, source_read_at = %(read)s,"
+    " proven_at = GREATEST(proven_at, %(mirror)s) WHERE repo_id = %(repo)s"
     " AND number = %(number)s AND head_sha = %(sha)s AND failure IS NULL AND built_at = %(built)s"
 )
 """The kept facts of exactly the remembered build get the time they are proven for, by the key; none when another build
-was kept since."""
+was kept since. `proven_at` is what the ledger proves alone, never the time of the build that a renewal keeps as well:
+until then no lost delivery of a run hides (`hubfacts._proven_at`)."""
 
 
 @dataclass(frozen=True)
@@ -124,10 +126,11 @@ def renew(
 ) -> datetime | None:
     """Keep the facts of `seen` for the reader's state `source_read_at`, with the time they are proven for (module
     docstring), which is the answer; None when they would be `aged_s` old even so, or are no longer that build's."""
-    proven = max(seen.built_at, min(proven_at, now))
+    mirror = min(proven_at, now)
+    proven = max(seen.built_at, mirror)
     if now - proven >= timedelta(seconds=aged_s):
         return None
-    values = {"repo": key[0], "number": key[1], "sha": seen.sha, "built": seen.built_at}
+    values = {"repo": key[0], "number": key[1], "sha": seen.sha, "built": seen.built_at, "mirror": mirror}
     done = connection.execute(_RENEW, {**values, "proven": proven, "read": source_read_at}).rowcount
     return proven if done else None
 

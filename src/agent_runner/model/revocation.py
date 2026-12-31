@@ -33,7 +33,7 @@ continued once its gateway holds a valid credential again (`model.fallback.renew
 
 The notes live in the daemon's memory only (a restarted daemon leaves the session as it is, like before HOT-26).
 Nothing of a request or a token is kept: a note holds times, the stamp (never a secret) and the label. Subagent
-sessions are not noted (their one turn ends with the error).
+sessions are not noted: their turn that ended on a refused login is continued by `model.retry`.
 """
 
 from __future__ import annotations
