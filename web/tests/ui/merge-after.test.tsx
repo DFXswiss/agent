@@ -47,7 +47,11 @@ async function pullCard(options: Options = {}) {
     profile: { orgs: [{ org_id: t.org, role: 'admin', private: false, default_wg: t.wg }] },
   }));
   mount(t, [{ path: '/', element: <PullMergeAfter pull={PULL} found={found} /> }], '/', options.locale);
-  return { t, reads: () => t.client.of(`GET ${path}`), sent: () => t.client.of(`PUT ${path}`).map((call) => call.body) };
+  return {
+    t,
+    reads: () => t.client.of(`GET ${path}`),
+    sent: () => t.client.of(`PUT ${path}`).map((call) => call.body),
+  };
 }
 
 async function taskCard(options: Options = {}) {
