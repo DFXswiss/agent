@@ -302,11 +302,15 @@ def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
 @pytest.mark.parametrize(
     "value", [{"Status": True}, {"x" * 40: True}, {f"k{index}": True for index in range(65)}, {"status": 1}, None]
 )
-def test_the_body_check_refuses_preferences_out_of_form_before_the_route(value: Any) -> None:
+def test_the_body_check_refuses_preferences_out_of_form_before_the_route(
+    value: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The model of the body refuses a key out of form, more keys than `PREFERENCES_MAX`, a value that is no boolean
     and `null` itself, at the field - before the route asks which keys the hub knows."""
     from pydantic import ValidationError  # noqa: PLC0415 - only this test reads the model's errors
 
+    # this test builds no hub, and the last one built in this process may have had the feature off
+    monkeypatch.setitem(preferences._state, "taken", True)
     with pytest.raises(ValidationError) as refused:
         me_routes.Settings.model_validate({**SETTINGS, "work_notifications": value})
     assert [error["loc"] for error in refused.value.errors()] == [("work_notifications",)]
