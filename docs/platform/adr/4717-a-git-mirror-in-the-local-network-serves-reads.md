@@ -173,8 +173,31 @@ a DNS-only record on the host's private address, a forwarded port of the VM, a p
 
 ## Measured cost
 
-The cost of one ticket signature and the checkout with and without the mirror are not measured yet with the code of this change.
-The figures above come from a bare repository without the service, the ticket and the runner's check.
+Measured on 2026-12-31 with the code of this change ([script](../measurements/git-mirror/measure.py)), in a test VM with 2 cores and 4 GiB (Python 3.12.3, git 2.43.0).
+The real service filled itself with two public repositories from GitHub.
+The runner's own code (`archives.plain`) then read one whole commit of each: the fetch, the check of every object and the plain tar.
+Per case one round to warm up and five that count, the cases in turn; median and maximum in seconds.
+
+| Read of one commit | 157 MB pack, 37,224 files, 324 MB | 69 MB pack, 5,704 files, 117 MB |
+| --- | --- | --- |
+| From the mirror | 12.9 (max 13.3) | 2.9 (max 3.3) |
+| From GitHub, as before | 17.8 (max 19.7) | 4.7 (max 5.1) |
+| Mirror refuses the connection, then GitHub | 17.9 (max 20.6) | 4.9 (max 5.5) |
+| Mirror takes the connection and stalls, then GitHub | 33.4 (max 45.8) | 19.8 (max 21.2) |
+| Mirror lacks the commit and fetches it once | 13.2 (max 15.4) | not measured, no such commit |
+
+- A read from the mirror takes 27 % less time for the larger repository and 39 % less for the smaller one.
+  This is far less than the table in the context suggests: that one times a transfer alone, without the service, the ticket and the runner's check.
+- A mirror that is down costs nothing that stands out from the variation of GitHub.
+  One that stalls costs the 15 s to the first byte, once per operation.
+- One ticket signature takes 14 µs in the median and 35 µs at the 99th percentile of 5,000.
+- The service with its git processes used at most 1,384 MiB of memory while it filled itself and 435 MiB while it served, sampled every 0.2 s.
+  At most 346 MiB and 243 MiB were memory of its own; the rest is mapped files, which the system can drop.
+- The two repositories take 1,102 MB and 267 MB on disk.
+  They were filled 106 s and 26 s after the start.
+
+Limits of the measurement: service and reader shared the two cores and the loopback interface, without TLS.
+The share of the local network is therefore missing, and the two compete for the processor as they will not in operation.
 
 ## Operation
 
