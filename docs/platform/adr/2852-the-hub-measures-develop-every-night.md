@@ -171,7 +171,7 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
     A loss counts from its own time, whichever run of the organization the VM belongs to.
     The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
-    The first of these that holds is the reason: the hub did not plan the VMs or could not write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, waiting checks go first on every device while the organization has its guaranteed share (point 12), devices got VMs and did not start them, or the hub placed none.
+    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, waiting checks go first on every device while the organization has its guaranteed share (point 12), devices got VMs and did not start them, or the hub placed none.
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.

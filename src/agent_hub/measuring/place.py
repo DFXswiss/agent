@@ -130,10 +130,7 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
 def _own(org_id: UUID, hosted: Mapping[str, Hosted]) -> list[int]:
     """The cores of each measuring VM the organization has on all devices."""
     return [
-        cores
-        for there in hosted.values()
-        for org, cores in zip(there.orgs, there.cores, strict=True)
-        if org == org_id
+        cores for there in hosted.values() for org, cores in zip(there.orgs, there.cores, strict=True) if org == org_id
     ]
 
 

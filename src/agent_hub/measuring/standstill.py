@@ -134,13 +134,15 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     waits = hosting <= precedence.held(connection, place.FEATURE, now)
     if waits and place.share_used(connection, run.org_id, setting.bounds, now):
         return CHECKS_FIRST
-    if there is not None:  # placed or claimed, and the device has no VM
-        return NOT_STARTED
-    given_back = connection.execute(
-        "SELECT 1 FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL AND refused_at > %s LIMIT 1",
-        (run.id, run.moved_at),
-    ).fetchone()
-    return NOT_PLACED if given_back is None else NOT_STARTED
+    # placed or claimed, and the device has no VM; else a device gave one back
+    not_started = (
+        there is not None
+        or connection.execute(
+            "SELECT 1 FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL AND refused_at > %s LIMIT 1",
+            (run.id, run.moved_at),
+        ).fetchone()
+    )
+    return NOT_STARTED if not_started else NOT_PLACED
 
 
 def _reason(
@@ -213,8 +215,8 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
     frame; how many there were, and whether one was left to a later look. The `job` leaves an end to the event path for
     `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
     before its work ran, a run or chain held for too long, or an event in the moment the begin was written. It is logged
-    as a defect of that path, by the ID of the run alone. An error of one run is logged and holds no other: the job looks
-    at that run again with its next pass."""
+    as a defect of that path, by the ID of the run alone. An error of one run is logged and holds no other: the job
+    looks at that run again with its next pass."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
