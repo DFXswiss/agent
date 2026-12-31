@@ -824,8 +824,9 @@ The pull request is the one the watch names, only while the hub's own records ti
 reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
 working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
 device reports as before. So it does while something of the task still waits or its device is silent
-(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of `hub.merge_review` is written for it: rows with words are a
-device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and a later report still opens an obligation."""
+(`agent_hub.tasks.pending`, KONZEPT E-106): these facts of the hub never close a task that has not ended. No row of
+`hub.merge_review` is written for it: rows with words are a device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and
+a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
 alone: whether the link's time may be the hub's own has nothing to do with its reviews."""
