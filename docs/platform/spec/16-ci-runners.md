@@ -2659,9 +2659,10 @@ A pass starts the runs first and records the nights afterwards, so a record that
 6. **Standstill**: the hub's job `measuring.night` (every 60 s, `agent_hub.measuring.standstill`) also notices a run under way that nothing moved for 2 hours and 15 minutes (ADR-2852 point 20).
    A VM of the run that is there, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well, a loss from its own time.
    A VM is there once its device asked for its source; the claim before it moves nothing, since the device can still refuse the VM.
+   A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
    The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
    That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
-   The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net.
+   The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds as a defect of the event path.
    A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
    Both looks read without a lock and write only when a standstill begins or is over.
 

@@ -5,13 +5,16 @@ A run under way stands still once nothing moved it for `rules.STANDS`. What move
 
 - its start, its plan and the VMs it got to enter its results (`created_at`, `waits_since`);
 - a VM of it that is there, that ended after its start or that the platform lost;
+- the end of its last VM, also of one the hub gave up without a start, once it waits for its pull request (`publishing`):
+  that end moved it on, so the time before it says nothing about the pull request;
 - while it measures or enters, the same of **any** VM of its organization: such a run waits for its turn within the
   bounds (`agent_hub.measuring.place`), however long that takes.
 
 A VM is there once its device asked for its source (`hub.measuring_source` of the job's placement, `asked_at`): the
 device does so only from the VM it obtained. The claim before it (`started_at`) moves nothing, since the device can
-still refuse the VM for lack of room. Neither does a placement a device refused or never started, nor a VM the hub gave
-up without a start. A loss counts from its own time: the job waits again since then (`waits_since`), or it ended.
+still refuse the VM for lack of room. Neither does a placement a device refused or never started, nor, while the run
+still has VMs to wait for, one the hub gave up without a start. A loss counts from its own time: the job waits again
+since then (`waits_since`), or it ended.
 
 The hub writes the standstill once into the row of the run: since when nothing moved it (`stands_since`), when the hub
 noticed (`stands_at`) and why, as far as it knew then (`stands_why`). It empties the three once the run moved again;
@@ -22,7 +25,8 @@ organization's browsers as the frame `pulls` with `measuring` true, and the page
 
 A begin is that time passed, so only the job finds it (`watch`). An end is an event the hub stores itself, so the hub
 judges the runs of the organization after the commit of each such event (`moved`), on the notification worker and never
-in a device's request; without a standstill that is one statement. The job finds an end this look missed.
+in a device's request; without a standstill that is one statement. The job finds an end this look missed, and logs each
+as a defect of the event path (`MISSED_METRIC`, E-105).
 
 A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
 begins or is over a transaction of its own follows, which waits for no lock: a run or an audit chain another transaction
@@ -48,6 +52,8 @@ from agent_hub.scheduler import load
 from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.measuring")
+MISSED_METRIC = "agent_measuring_standstill_missed_total"
+"""One per end of a standstill the job wrote instead of the event path (`watch`)."""
 NO_TASK, NO_DEVICE, CHECKS_FIRST = "no_task", "no_device", "checks_first"
 NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", "not_placed", "vm_silent"
 UNKNOWN = "unknown"
@@ -61,7 +67,8 @@ _MOVED = (
     "SELECT r.id, r.org_id, r.state, r.stands_since,"
     " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN there.at > %(since)s THEN there.at"
     " ELSE greatest(r.created_at,"
-    " (SELECT greatest(max(j.waits_since), max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL))"
+    " (SELECT greatest(max(j.waits_since),"
+    " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL OR r.state = 'publishing'))"
     " FROM hub.measuring_job j WHERE j.run_id = r.id),"
     " CASE WHEN r.state IN ('measuring', 'entering') THEN greatest("
     "(SELECT max(j.waits_since) FROM hub.measuring_job j WHERE j.org_id = r.org_id AND j.lost_started_at > %(lately)s),"
@@ -196,9 +203,11 @@ def _push(org: UUID) -> None:
     publish(Audience("org", org), "pulls", {"org_id": str(org), "measuring": True})
 
 
-def _write(context: Any, runs: Iterable[Run], times: dict[str, Any]) -> tuple[int, bool]:
+def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:
     """Write each standstill of `runs` that begins or is over, in a transaction of its own, and send its notices and its
-    frame; how many there were, and whether one was left to a later look."""
+    frame; how many there were, and whether one was left to a later look. An end the `job` writes is one the event path
+    did not write before it: a hub process that ended before its work ran, a run or chain held for too long, or an event
+    in the moment the begin was written. It is logged as a defect of that path, by the ID of the run alone."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
@@ -214,6 +223,8 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any]) -> tuple[in
             LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
             left = True
             continue
+        if job and over:
+            LOG.warning("metric %s run=%s: the event path did not end the standstill", MISSED_METRIC, run.id)
         _push(run.org_id)
         if told:
             publish_rows(told, context.pool)
@@ -226,7 +237,7 @@ def watch(context: Any) -> int:
     times = _times(context.clock())
     with transaction(context.pool) as connection:
         runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
-    return _write(context, runs, times)[0]
+    return _write(context, runs, times, job=True)[0]
 
 
 def moved(context: Any, *, run: UUID | None = None, job: UUID | None = None) -> None:

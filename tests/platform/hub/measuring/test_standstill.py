@@ -24,6 +24,7 @@ from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
 from agent_hub.stream import publish
 from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.measuring.support import prompted
 from tests.platform.hub.measuring.test_place import (
     OTHER,
     UNIT,
@@ -62,10 +63,8 @@ def frames() -> Iterator[publish.MemoryPublisher]:
 @pytest.fixture
 def prompt(scene: Moves) -> Iterator[None]:
     """The notification worker with the hub's context, as the running hub binds it."""
-    worker.bind(scene.context)
-    yield
-    worker.wait()
-    worker.bind(None)
+    with prompted(scene.context):
+        yield
 
 
 def there(scene: Moves) -> tuple[Actor, dict[str, Any]]:
@@ -457,14 +456,94 @@ def _back(scene: Moves) -> None:
 @pytest.mark.usefixtures("prompt")
 def test_the_stop_of_a_run_that_stands_still_reaches_the_page(scene: Moves, frames: publish.MemoryPublisher) -> None:
     run = run_of(scene, vm(4, UNIT))
+    _back(scene)
+    assert watch(scene) == 1
+    path = f"/v1/orgs/{scene.desk.org}/measuring-runs/{run}/stop"
+    answer = scene.desk.scene.admin.browser.post(path, json={})
+    assert answer.status_code == 200, answer.text
+    worker.wait()
+    assert marked(scene, frames) == 2
+
+
+@pytest.mark.usefixtures("prompt")
+@pytest.mark.parametrize("noticed", [True, False])
+def test_a_run_whose_last_vms_were_given_up_begins_anew_with_its_pull_request(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, noticed: bool
+) -> None:
+    """Of its two VMs that enter the results the second never starts: the job `measuring.place` gives it up and moves
+    the run on. What stood still before is over then, and nothing is said of the pull request before its own time."""
+    monkeypatch.setattr(rules, "MAX_ROWS", 1)  # one entering VM per result
+    bound(scene, total_vms=1)
+    run = run_of(scene, vm(4, UNIT, OTHER))
+    online(scene)
+    for rows in ([line(UNIT), line(OTHER)], []):
+        assert placed(scene) == 1
+        device, job = host(scene)
+        assert start(scene, device, job) is not None
+        assert end(scene, device, job, rows=rows)
+    later(scene, rules.STANDS)
+    if noticed:
+        online(scene)
+        assert watch(scene) == 1
+        assert standing(scene)[run][2] == standstill.NOT_PLACED
+    later(scene, rules.NO_ROOM - rules.STANDS)
+    given_up = scene.now()
+    assert placed(scene) == 0  # it gives the VM up
+    worker.wait()
+    assert list(standing(scene)) == [run] * noticed
+    assert placed(scene) == 0  # and moves the run on
+    worker.wait()
+    assert scene.desk.rows("SELECT state FROM hub.measuring_run WHERE id = %s", run) == [("publishing",)]
+    assert standing(scene) == {}
+    assert watch(scene) == 0
+    later(scene, rules.STANDS)
+    assert watch(scene) == 1
+    assert standing(scene) == {run: (given_up, scene.now(), "not_published")}
+
+
+def warned(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """What the measuring runs logged above the level of information."""
+    kept = [item for item in caplog.records if item.name == standstill.LOG.name]
+    return [item.getMessage() for item in kept if item.levelname != "INFO"]
+
+
+def test_the_job_logs_each_end_the_event_path_missed(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No worker is bound, as after a hub process that ended before its work ran."""
+    caplog.set_level("INFO", logger=standstill.LOG.name)
+    monkeypatch.setattr(measuring_jobs, "start_waiting", lambda _context: 0)
+    runs = {run_of(scene, vm(4, UNIT)), run_of(scene, vm(4, UNIT), name=SECOND)}
+    bound(scene, total_vms=1)
+    later(scene, rules.STANDS)
+    online(scene)
+    measuring_jobs.night(scene.context)
+    assert (set(standing(scene)), warned(caplog)) == (runs, [])  # a begin is no event, so the path missed none
+    assert placed(scene) == 1
+    there(scene)
+    measuring_jobs.night(scene.context)
+    assert standing(scene) == {}
+    metric = "metric agent_measuring_standstill_missed_total"
+    assert sorted(warned(caplog)) == sorted(
+        f"{metric} run={run}: the event path did not end the standstill" for run in runs
+    )
+    measuring_jobs.night(scene.context)
+    assert len(warned(caplog)) == 2
+
+
+@pytest.mark.usefixtures("prompt")
+def test_the_event_path_logs_no_defect(scene: Moves, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger=standstill.LOG.name)
+    run_of(scene, vm(4, UNIT))
     later(scene, rules.STANDS)
     online(scene)
     assert watch(scene) == 1
-    person = UUID(str(scene.desk.scene.writer.id))
-    written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=UUID(scene.desk.org)))
-    signals.emit(rules.MOVED, run_id=run)  # as the route does after its commit
+    assert placed(scene) == 1
+    there(scene)
     worker.wait()
-    assert marked(scene, frames) == 2
+    assert standing(scene) == {}
+    assert watch(scene) == 0
+    assert warned(caplog) == []
 
 
 def test_an_event_without_a_standstill_reads_once_and_writes_nothing(

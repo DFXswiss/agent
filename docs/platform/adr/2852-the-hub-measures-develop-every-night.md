@@ -155,6 +155,7 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
     A VM is there once its device asked for its source (point 19), which it does only from the VM it obtained; `hub.measuring_source` keeps that request.
     The claim before it moves nothing, because the device can still refuse the VM for lack of room; neither does a placement that a device refused or never started, nor a VM given up without a start.
+    Only a run that waits for its pull request also counts from the end of a VM given up without a start: that end moved it on, so an older standstill is over and the time before says nothing about the pull request.
     A loss counts from its own time, whichever run of the organization the VM belongs to.
     The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
@@ -165,6 +166,7 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
+    Each end the job still finds is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.

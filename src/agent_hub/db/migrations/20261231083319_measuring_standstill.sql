@@ -4,8 +4,10 @@
 --
 -- `hub.measuring_run` says when a run under way stands still (`agent_hub.measuring.standstill`): `stands_since` is when
 -- something moved it last, `stands_at` when the hub noticed, `stands_why` why, as far as the hub knew then. The job
--- `measuring.night` empties the three once the run moved again; `hub.row_history` keeps them (rule E-66). A run that
--- ended keeps them beside `ended_at`. No index: the job reads the runs under way alone (`measuring_run_active`).
+-- `measuring.night` fills the three. Once the run moved again the notification worker empties them right after that
+-- event (`agent_hub.measuring.signals`), and the job only where the worker missed it; `hub.row_history` keeps them (rule
+-- E-66). A run that ended keeps them beside `ended_at`. No index: both read the runs under way alone
+-- (`measuring_run_active`).
 -- `hub.notification.kind` takes `measuring.standstill`, told once per standstill to one person; the check is replaced
 -- NOT VALID like every earlier change of the kind list, reading the kinds the check admits in the database it runs on
 -- (as 20261221150000_deploy_attention does).
