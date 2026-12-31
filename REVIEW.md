@@ -718,6 +718,22 @@ Each of these is a defect of a change:
 Not a defect of a change is what [E-58](docs/platform/KONZEPT.md#e-58) already leaves in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 Not a defect of a change either: a place the target branch already has, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) or not, that the change leaves as it is; it stays a defect of the platform.
 
+## Which machines exist is data of the hub
+
+The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md#which-machines-exist-is-data-of-the-hub) holds, and it stands there alone.
+Every review asks: does anything the pull request adds or changes tell a reader which real servers, runners or hosts exist, or open a way to learn it without the matching right?
+The question covers the diff, the commit messages, the branch name, and the title, text and comments of the pull request.
+Each of these is a finding of the class `merge_blocker` with the harm `rule`:
+
+- The change names or describes a real machine or the real fleet in any place the rule lists, also in a fixture, a snapshot or a screenshot.
+- A migration, a seed or another file of the repository brings a real entry into the database.
+- An endpoint, a page, an error message or a client bundle shows entries to someone who is not signed in or lacks the matching right.
+- A check, a script or a test holds a list of real names.
+
+The finding names the place and does not repeat the name, the address or the figure.
+Where it is unclear whether a name is real, the change replaces it by an invented, neutral one.
+Not a defect of a change: older text that it does not touch.
+
 ## No work below the minimum runner version (E-89)
 
 This is a rule of the owner ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): a device whose running runner is below the runner version the hub release expects gets no work from the hub.
