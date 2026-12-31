@@ -361,7 +361,8 @@ final class MenuBarStore: ObservableObject {
     }
 
     private func updateSummary(beside check: Check, of known: String?) async {
-        guard let result = await answer(client.fetchSummary, beside: check, of: known) else { return }
+        let read = { @Sendable [client] in try await client.fetchSummary() }
+        guard let result = await answer(read, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
         // The hub names the days of the chart in this answer.
@@ -369,7 +370,8 @@ final class MenuBarStore: ObservableObject {
     }
 
     private func updateCounts(beside check: Check, of known: String?) async {
-        guard let result = await answer(client.fetchCounts, beside: check, of: known) else { return }
+        let read = { @Sendable [client] in try await client.fetchCounts() }
+        guard let result = await answer(read, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
