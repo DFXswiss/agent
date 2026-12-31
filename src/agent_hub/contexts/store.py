@@ -885,7 +885,7 @@ def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch:
     return pr_link(connection, wg_id, epoch, tag)
 
 
-def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0, task: UUID | None = None) -> str:
+def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0, *, task: UUID | None = None) -> str:
     """The opaque position of a row: its time in microseconds since the Unix epoch, its epoch and its tag; in another
     order than newest first also that order and the `task` whose list it is of, and its stored rank in the order
     `need`."""
@@ -912,7 +912,7 @@ def _place(text: str, sort: str, task: UUID | None) -> Place:
         at, epoch, tag = _EPOCH + timedelta(microseconds=data["at"]), data["epoch"], data["tag"]
         rank = data["rank"] if sort == NEED else 0
         whole = type(epoch) is int and type(tag) is str and type(rank) is int
-        if whole and _cursor(at, epoch, tag, sort, rank, task) == text:
+        if whole and _cursor(at, epoch, tag, sort, rank, task=task) == text:
             found = (at, epoch, tag, rank)
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
         found = None
@@ -1198,9 +1198,10 @@ def list_links(
         rows = _linked(connection, wg_id, choice, task_id, place=place, limit=limit + 1)
     page = rows[:limit]
     last = page[-1] if len(rows) > limit else None
+    after = None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[10], task=task_id)
     answer: dict[str, Any] = {
         "items": _items(connection, wg_id, page, task_id=task_id, by_person=by_person),
-        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, last[10], task_id),
+        "next_cursor": after,
         "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in page))),
     }
     if cursor is not None:

@@ -108,7 +108,7 @@ def _other(context: HubContext, user: UUID, task_id: UUID, person: UUID) -> dict
 
 
 def _list(
-    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, sort: str | None
+    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, *, sort: str | None
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         task = readable_task(connection, user, task_id)
@@ -147,7 +147,7 @@ async def get_watchers(
 ) -> dict[str, Any]:
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort)
+    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort=sort)
 
 
 @router.post("/v1/tasks/{task}/watchers", auth="browser", right="task:write", feature=WORK_MANAGEMENT)

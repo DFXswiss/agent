@@ -24,13 +24,7 @@ export interface QueryLinks extends Links {
 /** The list of `query`, null while the page cannot name it yet (the person is not known, the workgroup is being
  *  unlocked): nothing is read then. With `rows` false only the hub's figures are wanted, so no auto-fix is read. `asks`:
  *  the order is one the hub may not know (`useOrderedLinks`). */
-export function useLinkQuery(
-  org: string,
-  wg: string,
-  query: LinkQuery | null,
-  rows = true,
-  asks = false,
-): QueryLinks {
+export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, rows = true, asks = false): QueryLinks {
   const { app } = useAppEnv();
   const search = query === null ? null : linkSearch(query);
   const key = search === null ? '' : queryKey(wg, search);

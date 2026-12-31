@@ -52,11 +52,12 @@ organization is `404 not_found` like an unknown one.
   record of that page, the time with microseconds (`CURSOR_RE`). `sort=oldest` reads the same range the other way
   round; its `next` is a cursor of that order and of `heads` alone (`agent_hub.events.views`). Three rows by key
   (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers, and the
-  repository's organization) and one range of `pull_record_by_pull`. `heads=earlier` answers only the records of the other heads than the pull request's
-  current one, which the same transaction read. `total` counts the records of every page under the same `heads`, the
-  same on each page up to a new record, at most `RECORDS_TOTAL_MAX` + 1 ("more than `RECORDS_TOTAL_MAX`"): one bounded
-  range of the same index, for the earlier heads the two bounded ranges of `pull_record_head` beside the current head.
-  The page and its total are read from one snapshot, so a record written meanwhile is in both or in neither.
+  repository's organization) and one range of `pull_record_by_pull`. `heads=earlier` answers only the records of the
+  other heads than the pull request's current one, which the same transaction read. `total` counts the records of every
+  page under the same `heads`, the same on each page up to a new record, at most `RECORDS_TOTAL_MAX` + 1 ("more than
+  `RECORDS_TOTAL_MAX`"): one bounded range of the same index, for the earlier heads the two bounded ranges of
+  `pull_record_head` beside the current head. The page and its total are read from one snapshot, so a record written
+  meanwhile is in both or in neither.
 - `findings`: the record (`{record, findings, next, total}`) and its findings, `limit` a page (1 to `MAX_FINDINGS`,
   `MAX_FINDINGS` without it), by position or with `order=class` by class in the order of `FINDING_CLASSES` (merge
   blockers first) and position; `after` is the `next` of the page before, the position of its last finding, and `total`

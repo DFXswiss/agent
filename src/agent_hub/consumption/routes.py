@@ -144,6 +144,7 @@ async def get_market_prices(
     context: Context,
     principal: CurrentPrincipal,
     org: str,
+    *,
     before: str | None = None,
     limit: str | None = None,
     sort: str | None = None,

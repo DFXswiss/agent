@@ -28,14 +28,7 @@ import {
   runState,
   selectCiEntries,
 } from '../../../core/ci/checks';
-import {
-  keepCiEvents,
-  type ListedRun,
-  listedRun,
-  readCiRun,
-  readCiRuns,
-  RUNS_COUNTED,
-} from '../../../core/ci/runs';
+import { keepCiEvents, type ListedRun, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
 import { parseTime } from '../../../core/encoding/time';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { EventEntry } from '../../../core/store/slices/events';

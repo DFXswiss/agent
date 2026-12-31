@@ -8,13 +8,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
 import { watchList } from '../../core/pulls/queries';
-import {
-  type LinkList as LinkListState,
-  linkList,
-  listKey,
-  type PullLink,
-  storedTotal,
-} from '../../core/pulls/state';
+import { type LinkList as LinkListState, linkList, listKey, type PullLink, storedTotal } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';

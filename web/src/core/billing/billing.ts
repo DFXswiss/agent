@@ -279,7 +279,9 @@ export async function loadBillingPage<P extends BillingPart>(
   view?: HubView,
 ): Promise<ListPage<BillingParts[P]>> {
   const list = billingTarget(org, new URLSearchParams({ part }));
-  return readViewed(context.client, list, view, before, (asked) => billingPage(context, org, part, before, limit, asked));
+  return readViewed(context.client, list, view, before, (asked) =>
+    billingPage(context, org, part, before, limit, asked),
+  );
 }
 
 async function billingPage<P extends BillingPart>(

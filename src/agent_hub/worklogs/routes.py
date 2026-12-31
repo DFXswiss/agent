@@ -24,7 +24,8 @@ be sent again.
 
 The list has the cursor of the other lists (`next_before`), which belongs to its order (`agent_hub.events.views`),
 `limit` 1 to 200 (default 50), and names on every page the number of logs over all of them (`total`, at most
-`store.LOGS_TOTAL_MAX` + 1: more than `store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the pipeline.
+`store.LOGS_TOTAL_MAX` + 1: more than `store.LOGS_TOTAL_MAX`). The read log `read.task.worklogs` is written by the
+pipeline.
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
 
 
 def _list(
-    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, sort: str | None
+    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, *, sort: str | None
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         task = readable_task(connection, user, task_id)
@@ -143,7 +144,7 @@ async def get_worklogs(
 ) -> dict[str, Any]:
     count = _count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort)
+    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort=sort)
 
 
 @router.post("/v1/tasks/{task}/worklogs", auth="browser", right="task:write", feature=WORK_MANAGEMENT)

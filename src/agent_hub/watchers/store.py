@@ -160,8 +160,7 @@ def list_watchers(
     listed = f"FROM hub.task_watcher w WHERE w.task_id = %(task)s AND w.ended_at IS NULL AND {_READS}"
     total = cast(tuple[int], connection.execute(f"SELECT count(*) {listed}", values).fetchone())[0]
     rows = connection.execute(
-        f"SELECT w.id, w.user_id, w.since, w.source {listed}{page}"
-        f" ORDER BY w.since {way}, w.id {way} LIMIT %(limit)s",
+        f"SELECT w.id, w.user_id, w.since, w.source {listed}{page} ORDER BY w.since {way}, w.id {way} LIMIT %(limit)s",
         values,
     ).fetchall()
     shown = rows[:limit]
