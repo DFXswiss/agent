@@ -6,9 +6,9 @@
 // (`state=obligation`) and shows each as the other lists do (`PullRow`, with its line "Merged, review pending" or
 // "Merged, fix pending"). In the shared sub-page shell (`FullListPage`): the way back, the heading with the workgroup's
 // name and what the list is behind its (i), the level bar of the workgroups the user reads (the same list of another
-// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4); it reads on while the hub
-// has further pages. The client decides nothing: which links are listed and their state are the hub's (CONTRIBUTING
-// "The frontend shows what the database holds").
+// workgroup), a search over the pull requests (`owner/name#n`, in the fragment, D-796-4), in the
+// hub's order, the newest first; it reads on while the hub has further pages. The client decides nothing: which links are listed and
+// their state are the hub's (CONTRIBUTING "The frontend shows what the database holds").
 import { useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { pullsOnePageOn } from '../../../core/work/features';

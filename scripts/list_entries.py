@@ -359,7 +359,7 @@ class Table(NamedTuple):
     header: list[str]
     rows: Rows
     fixed: dict[str, list[str]]
-    """The columns `Form.fixed` of each row, none for a text without them."""
+    """The columns `Form.fixed` of each row, none for a text without them, empty for a row from before them."""
     odd: dict[str, list[list[str]]]
     """By name the lines with another number of columns or a name that stands twice."""
 
@@ -368,7 +368,7 @@ def _table(form: Form, text: str) -> Table:
     lines = [line for line in csv.reader(io.StringIO(text, newline=""), strict=True) if line] or [list(form.header)]
     width = len(form.header)
     extra = len(form.fixed) if tuple(lines[0]) == (*form.header, *form.fixed) else 0
-    widths = (width + extra,) if extra else (width, width - 1)
+    widths = (width - 1, width, width + extra)
     names = Counter(line[0] for line in lines[1:])
     base: Rows = {}
     fixed: dict[str, list[str]] = {}
@@ -378,7 +378,7 @@ def _table(form: Form, text: str) -> Table:
             odd.setdefault(line[0], []).append(line)
         else:
             base[line[0]] = (*line[1:width], *[""] * (width - len(line)))
-            fixed[line[0]] = line[width:]
+            fixed[line[0]] = line[width:] or [""] * extra
     return Table(lines[0], base, fixed, odd)
 
 

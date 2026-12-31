@@ -197,7 +197,7 @@ The accesses of the first and of the second agent program are treated the same: 
   A new task has no consent of its own yet, so the setting alone decides.
   A task that runs only the first program keeps the same rule: an own access of the second program bars DFX access without the crossing.
   DFX access exists for the first program only.
-- **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
+- **The subscription**: the rule of [KONZEPT E-73](../KONZEPT.md#e-73) decides among the free ones, then the fewest placements, then the smallest ID.
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
   So does one that refuses the model the session would run on it, until that refusal ends: the role model of the task's handling where the program allows it, else the creator's default model where it does, else the program's default.
@@ -528,7 +528,7 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
   The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
   A request that names no combination takes the default of its workgroup when that is a subscription of the first or the second program, else the program of the model it names.
-  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
+  Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): among the free ones the rule of [KONZEPT E-73](../KONZEPT.md#e-73) decides, and while none is free the one released first.
   A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
   While no organization of its owner has a subscription its owner's own accesses decide, and one that found no access and never worked is chosen again (section "Amendment (2026-12-29, pull request #4288)", points 6 and 7).

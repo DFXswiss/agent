@@ -544,6 +544,7 @@ def test_a_refusal_after_an_unclear_write_that_went_through_ends_merged(checkpoi
     reads: list[str | None] = [None]  # before the second write: not yet; no read after its refusal
     writer.answer = "refused"
     writer.merged_at = lambda request: reads.pop(0)  # type: ignore[method-assign]
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert reads == []
     assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
@@ -651,25 +652,48 @@ def test_an_unclear_answer_is_never_written_twice(checkpoints: Checkpoints) -> N
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", "unclear", 1)
     writer.done = "c" * 40  # GitHub merged it after all
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
     assert len(writer.calls) == 1
 
 
+def test_an_unclear_answer_waits_longer_with_every_attempt(checkpoints: Checkpoints) -> None:
+    """GitHub fails for some minutes: the request is written again after 1 and 2 minutes and ends after 4 more, never
+    in the next passes (red before: three passes of 10 seconds used up its attempts). The end names the missing answer,
+    not the head."""
+    hub = checkpoints.outbox.hub
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 97, engine)
+    run(checkpoints, engine, writer)
+    for attempt, minutes in enumerate((1, 2, 4), start=1):
+        assert state(checkpoints, ident)[:3] == ("queued", "unclear", attempt)
+        assert len(writer.calls) == attempt
+        hub.clock.advance(60 * minutes - 1)
+        assert run(checkpoints, engine, writer) == 0
+        hub.clock.advance(2)
+        assert run(checkpoints, engine, writer) == 1
+    assert state(checkpoints, ident)[:3] == ("failed", "unclear", executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == executor.MAX_ATTEMPTS
+
+
 def test_exhausted_attempts_end_failed_only_after_the_merge_was_read(checkpoints: Checkpoints) -> None:
+    hub = checkpoints.outbox.hub
     engine, writer = Engine(), Writer(answer="unclear")
     merged_late = queued(checkpoints, 46, engine)
     for attempt in range(1, executor.MAX_ATTEMPTS + 1):
         run(checkpoints, engine, writer)
         assert state(checkpoints, merged_late)[:3] == ("queued", "unclear", attempt)
+        hub.clock.advance(executor.RECHECK_SECONDS * 2 ** (attempt - 1) + 1)
     writer.done = "c" * 40  # the third unclear write went through: the read finds it
     run(checkpoints, engine, writer)
     assert state(checkpoints, merged_late) == ("merged", None, executor.MAX_ATTEMPTS, "c" * 40)
     writer.done = None
     never = queued(checkpoints, 47, engine)
-    for _ in range(executor.MAX_ATTEMPTS + 1):
+    for attempt in range(executor.MAX_ATTEMPTS + 1):
         run(checkpoints, engine, writer)
-    assert state(checkpoints, never)[:3] == ("failed", "attempts_exhausted", executor.MAX_ATTEMPTS)
+        hub.clock.advance(executor.RECHECK_SECONDS * 2**attempt + 1)
+    assert state(checkpoints, never)[:3] == ("failed", "unclear", executor.MAX_ATTEMPTS)
     assert len(writer.calls) == 2 * executor.MAX_ATTEMPTS
 
 
@@ -1272,14 +1296,17 @@ def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(c
         raise WriterError("http_404")
 
     writer.merged_at = unread  # type: ignore[method-assign]
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, 2)
     assert run(checkpoints, engine, writer) == 0  # not again at once
     for attempts in range(3, executor.MAX_ATTEMPTS + 1):
         hub.clock.advance(executor.RECHECK_SECONDS + 1)
+        assert run(checkpoints, engine, writer) == 0  # each wait is twice the one before
+        hub.clock.advance(executor.RECHECK_SECONDS)
         run(checkpoints, engine, writer)
         assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, attempts)
-    hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    hub.clock.advance(4 * executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("failed", executor.READ_FAILED, executor.MAX_ATTEMPTS)
     assert len(writer.calls) == 1  # never written again blindly

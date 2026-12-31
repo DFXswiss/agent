@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
+Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): a wait is not work, so parts of sections 1 and 2 no longer hold as a rule ([amendment below](#amendment-of-2026-12-31-a-wait-is-not-work-e-106)).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
 - Deviates from DESIGN.md: no
@@ -115,3 +116,37 @@ What the platform does after a refusal (unchanged by this decision):
 
 - The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
 - No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation, the next transition of one of its sessions or a pass of the job of the operations, ten tasks per pass, each logged once.
+
+## Amendment of 2026-12-31: a wait is not work ([E-106](../KONZEPT.md#e-106))
+
+Under rule E-106 two facts make a task work: a running turn of one of its sessions, or a machine that is busy with one of its operations right now.
+The text above stays as the record of what is built; the following sentences no longer hold as a rule.
+
+Of section 1:
+
+- "A task works" while a subagent of it is in a start-up state or `resuming`: such a subagent waits for its start or its resume.
+- "A task works" while an operation of it is `accepted`: such an operation waits to be carried out.
+- "A task works" while an operation of it is `executing`: that holds only while the operation really runs on a machine.
+  One that waits meanwhile, for example for its VM, for GitHub, for checks or for the start of a subagent, is a wait.
+- An `idle` task may carry a stop by the model provider that the runner still continues: while a continuation is due the task waits and is not `idle`.
+
+Of section 2:
+
+- The record `working/model_retry`, also during the 60 seconds in which the hub expects the runner's report, is a wait for the model provider.
+- The record `working/github_wait` is a wait for GitHub.
+- Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
+- After a stop by the model provider that nothing continues, only a person can get the task going again, so `idle` is wrong here as well and the task shows a wait for a person.
+  The ADR of the code pull request settles in its state table how the hub stores this wait.
+
+The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
+
+What stays:
+
+- Nobody is led to believe that a task has ended when the platform is going to resume it.
+  Under E-106 such a task shows its wait, with cause and beginning, instead of `working` or `idle`.
+- For the consumers listed under "Consequences for existing consumers" such a task is still open: it is not booked as done, `task wait` goes on, and the records of a resting task do not appear for it.
+- A stop by the model provider keeps the class of the refusal as its reason and the time of the stop.
+- The hub computes the state in one place and stores it, and all surfaces read what is stored.
+
+The built code still follows the text above until the code pull request with an ADR of its own lands.
+Until then this is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)).
