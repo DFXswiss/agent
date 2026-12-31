@@ -158,6 +158,7 @@ from agent_hub.events.read import stored_json
 from agent_hub.pulls import age
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import LINKS_SIGNAL
 
 Connection = psycopg.Connection[Any]
 STALE_UPLOAD = timedelta(hours=6)
@@ -779,6 +780,8 @@ def link_pr(
     if changes:
         actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
         same.audit(connection, session.wg_id, actor, changes, now=now)
+        if replayed and effects is not None:  # no new link, but fewer rows and other figures: the pass begins
+            effects.signal(LINKS_SIGNAL, task_id=session.task_id)
     return replayed
 
 
@@ -823,6 +826,10 @@ def _link_pr(
             (sealed, session.wg_id, epoch, tag),
         )
         _device_audit(connection, session, device, now=now, action=RESEALED, tag=tag, epoch=epoch)
+        if effects is not None:  # the lists answer the body itself, no stored state of the link
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this area's readers
+
+            linkstates.tell(connection, session.wg_id, effects)
         return True
     recorder.unchanged()
     return True

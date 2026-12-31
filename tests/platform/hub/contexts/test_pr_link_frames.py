@@ -178,7 +178,7 @@ def test_every_change_of_a_member_is_told_after_it_is_stored(
     for what, change in changes:
         assert change() in (200, 201), what
         assert told(published) == one(checkpoints), what
-        if what in ("made", "named", "assigned", "auto-merge"):  # the same request again changes nothing
+        if what != "removed":  # the same request again changes nothing
             assert change() in (200, 201), what
             assert told(published) == [], what
 
@@ -197,6 +197,32 @@ def test_links_marked_same_are_told_once(
         answer = error(checkpoints.scene.writer.browser.post(f"{path(checkpoints)}/same", json=body))
         assert answer == (200, {"changed": changed})
         assert told(published) == one(checkpoints) * changed
+
+
+def test_a_device_that_registers_its_link_again_tells_what_that_changed(
+    checkpoints: Checkpoints, fleet: Fleet, published: publish.MemoryPublisher, woken: list[str]
+) -> None:
+    """A replay that seals the link again or marks it same with the links under older keys; the same one once more
+    says and begins nothing."""
+    ops = Ops(checkpoints.outbox, fleet)
+    assert rotated.link(ops, ops.session()[1], 1)[0] == 200
+    rotated.rotate(ops, 2)
+    task, session = ops.session()
+    assert rotated.link(ops, session, 2) == (200, {"replayed": False})
+    stored_states(checkpoints)
+    woken.clear()
+    told(published)
+    again: dict[str, Any] = {"sealed": rotated.body(task, session, ops.scene.wg, 2)}  # sealed with another nonce
+    for frames in (1, 0):
+        assert rotated.link(ops, session, 2, **again) == (200, {"replayed": True})
+        assert (told(published), woken) == (one(checkpoints) * frames, [])
+    for begun in (1, 0):
+        assert rotated.link(ops, session, 2, **again, aliases=rotated.aliases(1)) == (200, {"replayed": True})
+        assert (told(published), woken) == ([], [linkstates.JOB] * begun)
+        woken.clear()
+    link_pass(checkpoints)
+    assert told(published) == one(checkpoints)
+    assert page(checkpoints, state="open")["counts"]["open"] == 1
 
 
 def test_another_person_of_a_task_begins_the_pass(
@@ -429,7 +455,7 @@ def test_the_jobs_that_write_a_watch_begin_the_pass(
         def read(_context: Any, _app: Any, _scope: Any, causes: Any, news: Any) -> int:
             mark = uuid4()
             desk.execute("UPDATE hub.pr_link_pull SET claim_id = %s", mark)
-            with transaction(context.pool) as connection:
+            with linked.recording(context.pool, causes, news) as connection:
                 reads = [linked.Read(number, state, at)]
                 written.append(
                     linked.store_reads(connection, org, repo, reads, at, mark=mark, causes=causes, news=news)

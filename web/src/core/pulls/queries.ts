@@ -94,9 +94,9 @@ interface Watched {
   readonly lists: Set<Shown>;
   /** Ends the listening to the live channel, null while no list is on the screen. */
   stop: (() => void) | null;
-  /** Whether a read of them runs, and whether something asked for one more meanwhile. */
+  /** Whether a read of them runs, and the store's generation in which something asked for one more, else null. */
   running: boolean;
-  again: boolean;
+  asked: number | null;
 }
 
 const watched = new WeakMap<Store, Map<string, Watched>>();
@@ -104,7 +104,7 @@ const watched = new WeakMap<Store, Map<string, Watched>>();
 function watchedOf(store: Store, wg: string): Watched {
   const all = watched.get(store) ?? new Map<string, Watched>();
   watched.set(store, all);
-  const mine = all.get(wg) ?? { lists: new Set(), stop: null, running: false, again: false };
+  const mine = all.get(wg) ?? { lists: new Set(), stop: null, running: false, asked: null };
   all.set(wg, mine);
   return mine;
 }
@@ -136,17 +136,23 @@ export function watchQuery(store: Store, wg: string, read: () => Promise<void>, 
   };
 }
 
-/** Every list of `wg` on the screen again (module comment). The reads never reject: each keeps its failure in its list. */
+/** Every list of `wg` on the screen again (module comment), without one that left it meanwhile and none after a sign-out.
+ *  The reads never reject: each keeps its failure in its list. */
 export async function rereadShown(store: Store, wg: string): Promise<void> {
   const mine = watched.get(store)?.get(wg);
   if (mine === undefined) return;
-  mine.again = true;
+  mine.asked = store.generation;
   if (mine.running) return;
   mine.running = true;
   try {
-    while (mine.again) {
-      mine.again = false;
-      for (const { read } of [...mine.lists]) await read();
+    // what asked before a sign-out asks for nothing after it
+    while (mine.asked === store.generation) {
+      const generation = mine.asked;
+      mine.asked = null;
+      for (const entry of [...mine.lists]) {
+        if (store.generation !== generation) break;
+        if (mine.lists.has(entry)) await entry.read();
+      }
     }
   } finally {
     mine.running = false;

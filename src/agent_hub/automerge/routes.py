@@ -62,8 +62,9 @@ def _put(context: HubContext, user: UUID, wg: UUID, body: ReleaseRequest) -> dic
     effects = Effects()
     with context.pool.connection() as connection, connection.transaction():
         now = context.clock()
-        answer = store.set_release(connection, user, wg, enabled=body.enabled, identity_id=identity, now=now)
-        linkstates.tell(connection, wg, effects)  # the links and figures `linkstates.renew_auto` stored with it
+        answer = store.set_release(
+            connection, user, wg, enabled=body.enabled, identity_id=identity, now=now, effects=effects
+        )
     effects.flush()
     hubdecide.again(wg=wg)  # after the commit: a link the switch held is decided again at once
     linkstates.wake()  # for the links beyond those the change stored itself (`linkstates.SWITCHED`)

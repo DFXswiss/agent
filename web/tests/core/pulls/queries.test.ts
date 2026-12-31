@@ -13,6 +13,7 @@ import {
   rereadShown,
   watchQuery,
 } from '../../../src/core/pulls/queries';
+import { linkId } from '../../../src/core/pulls/state';
 import { createStore } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
 import { sealedRow } from './rows';
@@ -166,6 +167,80 @@ describe('the lists on the screen', () => {
     watchQuery(store, 'wg', read('later'));
     changed();
     expect(order).toEqual(['later']);
+  });
+
+  it('reads no list that left the screen, and none after a sign-out, while the one before it was read', async () => {
+    const store = createStore();
+    const waiting: (() => void)[] = [];
+    const first = vi.fn(() => new Promise<void>((resolve) => waiting.push(resolve)));
+    const [gone, kept] = [vi.fn(() => Promise.resolve()), vi.fn(() => Promise.resolve())];
+    const counts = () => [first, gone, kept].map((read) => read.mock.calls.length);
+    watchQuery(store, 'wg', first);
+    const leave = watchQuery(store, 'wg', gone);
+    watchQuery(store, 'wg', kept);
+    const reads = rereadShown(store, 'wg');
+    leave();
+    waiting.shift()!();
+    await reads;
+    expect(counts()).toEqual([1, 0, 1]);
+    const last = rereadShown(store, 'wg');
+    // what asks for one more read before the sign-out asks for none after it
+    void rereadShown(store, 'wg');
+    store.reset();
+    waiting.shift()!();
+    await last;
+    expect(counts()).toEqual([2, 0, 1]);
+    // what asks after it, while a read of before still runs, gets its read
+    const before = rereadShown(store, 'wg');
+    store.reset();
+    void rereadShown(store, 'wg');
+    waiting.shift()!();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    waiting.shift()!();
+    await before;
+    expect(counts()).toEqual([4, 0, 2]);
+  });
+
+  it.each([
+    ['of the same check', true, 'reader'],
+    ['of no check', false, 'reader'],
+    ['that clears the check and its reason', false, null],
+  ] as const)('keeps a frame %s over the older answer of a read another link began', async (_what, same, reason) => {
+    const t = await taskWorld();
+    const since = '2026-12-05T08:00:00.000Z';
+    const untold = (value: string) => ({ since, basis: 'read', reason: value });
+    const watch = { state: 'clean', checked_at: since, conflict_since: null, told_at: null, current: true };
+    const [a, b] = await Promise.all(
+      [1, 2].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number } })),
+    );
+    const before = { ...a!, watch, untold: untold('unread') };
+    let answer: unknown = { items: [before, b], next_cursor: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => answer);
+    const search = linkSearch({ limit: 10 });
+    const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+    const held = () => t.store.getState().pulls.links[linkId(t.wg, a!.epoch as number, a!.tag as string)]!;
+    const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
+    await read('first');
+    const leave = watchQuery(t.store, t.wg, () => read('again'));
+    // the other link changed: the read begins, and the hub answers it before it stores what it says of this one
+    let arrive!: (value: unknown) => void;
+    answer = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    applyFrame(t.store, 'pr_links', { org_id: t.org, wg_id: t.wg }, 0);
+    expect(list().status).toBe('loading');
+    const says = { watch: same ? watch : null, untold: reason === null ? null : untold(reason) };
+    applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: a!.epoch, tag: a!.tag, ...says }, 0);
+    const shown = held();
+    expect([shown.watch?.checkedAt, shown.untold?.reason]).toEqual([same ? since : undefined, reason ?? undefined]);
+    arrive({ items: [before], next_cursor: null });
+    await vi.waitFor(() => expect(list().status).toBe('ready'));
+    expect(held()).toEqual(shown);
+    // a read that begins after the frame answers what the hub holds since
+    answer = { items: [before], next_cursor: null };
+    await read('again');
+    expect(held().untold?.reason).toBe('unread');
+    leave();
   });
 
   it('keeps the total of the hub as it answers it, also against the rows, and none where the hub stores none', async () => {

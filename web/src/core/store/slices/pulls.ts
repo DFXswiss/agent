@@ -23,7 +23,7 @@
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
 //   An end (`merged`, `closed`) it brings after the row was loaded is marked `live` until the hub's next row of the link
 //   replaces it. The hub may have answered a read of a list that runs before what the frame says: such a frame is kept
-//   (`arrived`) until no read runs, and the row such a read brings takes it over (`caughtUp`).
+//   (`arrived`) until no read runs, and the row of every read that began before it takes it over (`caughtUp`).
 // - the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md) says that the lists and figures of a workgroup
 //   answer something else than before: `changes` counts them per workgroup, and the lists on the screen are read again
 //   for each (`core/pulls/queries.ts`).
@@ -457,6 +457,8 @@ export interface LinkList {
   /** The hub's stored total of the whole filtered list, only from a read that asked for it; absent where the hub stores
    *  none for the filters (PULLS-LINK-STATES): then no number is shown. */
   readonly total?: number;
+  /** While the list is read: the frames kept (`arrived`) when that read began, which its rows do not take over. */
+  readonly seen?: PullsState['arrived'];
 }
 
 export type PullStatus =
@@ -483,9 +485,9 @@ export interface PullsState {
   readonly changes: Readonly<Record<string, number>>;
 }
 
-/** What a frame `pr_watch` says of a link; a kept state always, since one without names no time to compare. */
+/** What a frame `pr_watch` says of a link; a new object for each frame, which tells it from the one before (`caughtUp`). */
 export interface Arrived {
-  readonly watch: PullWatch;
+  readonly watch: PullWatch | null;
   readonly untold: PullUntold | null;
 }
 
@@ -524,8 +526,8 @@ function watchOf(value: unknown): PullWatch | null | undefined {
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
  * key is `linkId` of `core/pulls/state.ts` (kept out of this module: slices load with the first screen). A frame of
  * another form, or of a link the browser does not hold, changes nothing, except that it is kept for a list that is being
- * read (`arrived`); one without a kept state drops the older one kept there. An end the link did not hold yet is `live`; the
- * same one sent again (with another `untold`) stays what it was, so an end the row was loaded with never becomes one.
+ * read (`arrived`), also one without a kept state. An end the link did not hold yet is `live`; the same one sent again
+ * (with another `untold`) stays what it was, so an end the row was loaded with never becomes one.
  */
 function applyWatch(store: Store, data: unknown): void {
   if (!isRecord(data) || typeof data.wg_id !== 'string' || typeof data.tag !== 'string') return;
@@ -536,9 +538,7 @@ function applyWatch(store: Store, data: unknown): void {
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
   store.update('pulls', (before) => {
     const reading = Object.values(before.lists).some((list) => list.status === 'loading');
-    const { [id]: _older, ...others } = before.arrived;
-    const arrived = watch === null ? others : { ...others, [id]: { watch, untold } };
-    const state = reading ? { ...before, arrived } : before;
+    const state = reading ? { ...before, arrived: { ...before.arrived, [id]: { watch, untold } } } : before;
     const link = state.links[id];
     if (link === undefined) return state;
     const changed = withFrame(link, watch, untold);
@@ -563,13 +563,11 @@ function withFrame(link: PullLink, watch: PullWatch | null, untold: PullUntold |
   };
 }
 
-/** A row the hub answered, with the frame that arrived while it was read (`arrived`) where the frame is the newer of the
- *  two: its check is later than the one the row was answered with. A row of the same check or a later one stands. */
-export function caughtUp(row: PullLink, frame: Arrived | undefined): PullLink {
-  if (frame === undefined) return row;
-  // both times are the hub's, in its one form (UTC with milliseconds), which orders as text
-  if (row.watch !== undefined && row.watch.checkedAt >= frame.watch.checkedAt) return row;
-  return withFrame(row, frame.watch, frame.untold);
+/** A row the hub answered, with the kept state and the `untold` of the newest frame kept for its link (`frame`) where that
+ *  arrived after the read of the row began (`seen`: the frame kept then). The time of the check decides nothing: a
+ *  changed `untold` comes with the same one or with none, and no frame `pr_links` follows it. */
+export function caughtUp(row: PullLink, frame: Arrived | undefined, seen: Arrived | undefined): PullLink {
+  return frame === undefined || frame === seen ? row : withFrame(row, frame.watch, frame.untold);
 }
 
 /**

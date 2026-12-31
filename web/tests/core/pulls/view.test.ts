@@ -755,7 +755,7 @@ describe('slice pulls', () => {
       },
     );
 
-    it('keeps a frame for the lists that are being read, and lets the newer check of the two stand', () => {
+    it('keeps a frame for the lists whose read began before it, whatever the times of the two checks say', () => {
       const store = createStore();
       const [reading, beside] = [listKey(WGID, null), listKey(WGID, 'other')];
       const row = (checkedAt: string): PullLink => ({
@@ -778,13 +778,21 @@ describe('slice pulls', () => {
       answer(reading, LOADED);
       expect(shown(store)).toBe('merged');
       expect(store.getState().pulls.arrived).toEqual({});
-      // a check of the same time or a later one is no older
+      // also one whose row names the same check or a later one
       for (const at of [LATER, LAST]) {
         listLoading(store, reading);
         send(store, 'merged');
         answer(reading, at);
-        expect(shown(store), at).toBe('open');
+        expect(shown(store), at).toBe('merged');
       }
+      // a read that begins after the frame has the newer row, also while the frame is kept for another list
+      listLoading(store, beside);
+      send(store, 'merged');
+      listLoading(store, reading);
+      answer(reading, LOADED);
+      expect(shown(store)).toBe('open');
+      answer(beside, LOADED);
+      expect(shown(store)).toBe('merged');
       // a row without a check takes the frame, and a read that failed ends the keeping
       listLoading(store, reading);
       send(store, 'merged');
@@ -797,17 +805,17 @@ describe('slice pulls', () => {
       expect(store.getState().pulls.arrived).toEqual({});
     });
 
-    it('drops a kept frame once a later one says that the link has no kept state', () => {
+    it('takes the last frame of a link over an older answer, also one that says that it has no kept state', () => {
       const store = createStore();
       const reading = listKey(WGID, null);
       listLoading(store, reading);
       send(store, 'merged');
-      expect(store.getState().pulls.arrived).toHaveProperty([id]);
       applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0);
-      expect(store.getState().pulls.arrived).toEqual({});
       const watch: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
       listPage(store, reading, [{ ...link('a'), ...STORED.open, openedAt: LOADED, watch }], null, true);
       expect(shown(store)).toBe('open');
+      expect(store.getState().pulls.links[id]).not.toHaveProperty('watch');
+      expect(store.getState().pulls.arrived).toEqual({});
     });
 
     it('keeps the code of a failed read beside a live end', () => {

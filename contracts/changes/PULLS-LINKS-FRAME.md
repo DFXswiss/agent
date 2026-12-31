@@ -16,6 +16,7 @@ It is sent after the commit that stored this, so a read that begins with the fra
 - by the job `contexts.link_states`, after each transaction of a pass that changed a list or a figure;
 - by a member's change of a link that is stored in its own transaction: a link made or removed, its person, links marked same, the auto-merge switch and the merge account of the workgroup;
 - by a named pull request and a link's auto-merge setting, once their states are stored and only when these changed a list or a figure;
+- by a device that seals the body of its link again, which the rows carry;
 - by a device's report of outcomes, once their states are stored: each of its links has another outcome, which its row names.
 
 A request that changed nothing sends none, such as a person set who was set already.
@@ -26,7 +27,7 @@ The kept state of the watch and `untold` of a row reach the client in the frame 
 
 These events begin a pass at once, after their own commit:
 
-- a link made or removed, its person, links marked same, a named pull request, a link's auto-merge setting, and the auto-merge switch and merge account of the workgroup;
+- a link made or removed, its person, links marked same (also by a device that registers its link again), a named pull request, a link's auto-merge setting, and the auto-merge switch and merge account of the workgroup;
 - a device's report of an outcome, of a conflict watch, of who took part or of an auto-merge attempt, where it changed something of a link;
 - a task closed or opened again, by whomever, and another responsible person of a task;
 - a person who asks a task to work on a pull request (`POST /v1/workgroups/{wg}/pr-involvement`), once the row is stored: an open task may watch the link of a closed one from then on;
@@ -39,6 +40,7 @@ These events begin a pass at once, after their own commit:
 - the hub's own read of a named pull request that says anything new or whose failure appeared, changed or went away, and the jobs that settle or audit a conflict watch;
 - a decision of the hub after which the auto-merge of a link shows another state or reason.
 
+The hub's own reads of named pull requests begin it after the commit of each repository, before the next one is read.
 A pass works out every link that goes on or owes an obligation.
 
 Every other input of a link's stored row follows at the next pass of the interval of 10 s, whether it is named here or not.

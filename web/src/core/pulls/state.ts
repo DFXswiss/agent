@@ -53,20 +53,20 @@ export function linkList(state: PullsState, key: string): LinkList {
   return state.lists[key] ?? EMPTY;
 }
 
-/** A read of the list begins. With `keep` the code of the read that failed before stays until this one answers. */
+/** A read of the list begins (`seen`: after the frames kept so far). With `keep` the code of the read that failed before
+ *  stays until this one answers. */
 export function listLoading(store: Store, key: string, keep = false): void {
   store.update('pulls', (state) => {
     const list = linkList(state, key);
-    return {
-      ...state,
-      lists: { ...state.lists, [key]: { ...list, status: 'loading', code: keep ? list.code : null } },
-    };
+    const loading = { ...list, status: 'loading' as const, code: keep ? list.code : null, seen: state.arrived };
+    return { ...state, lists: { ...state.lists, [key]: loading } };
   });
 }
 
 export function listFailed(store: Store, key: string, code: string): void {
   store.update('pulls', (state) => {
-    const lists = { ...state.lists, [key]: { ...linkList(state, key), status: 'error' as const, code } };
+    const { seen: _seen, ...list } = linkList(state, key);
+    const lists = { ...state.lists, [key]: { ...list, status: 'error' as const, code } };
     return { ...state, lists, arrived: stillArrived(state, lists) };
   });
 }
@@ -115,8 +115,8 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
- *  supersedes the device answer of its pull request (`supersede`), and one a frame told of while the page was read takes
- *  that over (`caughtUp`). */
+ *  supersedes the device answer of its pull request (`supersede`), and one a frame told of since the read began takes that
+ *  over (`caughtUp`). */
 export function listPage(
   store: Store,
   key: string,
@@ -126,15 +126,15 @@ export function listPage(
   figures: ListFigures = NO_FIGURES,
 ): void {
   store.update('pulls', (state) => {
+    const known = linkList(state, key);
     const links = { ...state.links };
     let status = state.status;
     for (const row of items) {
       const id = idOf(row);
-      const item = caughtUp(row, state.arrived[id]);
+      const item = caughtUp(row, state.arrived[id], known.seen?.[id]);
       status = supersede(status, links[id], item);
       links[id] = item;
     }
-    const known = linkList(state, key);
     const before = first ? [] : known.ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
     const kept = first
