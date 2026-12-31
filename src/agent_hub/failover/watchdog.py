@@ -702,6 +702,20 @@ def _again(
     return True
 
 
+def _weighed(found: Watched, read: tuple[UUID, str, datetime], judgment: Judged, now: datetime) -> Watched | None:
+    """The locked session with what was read of it before the locks (`_evidence`); None when it moved on or its device
+    said something else since: the next pass judges it anew."""
+    if (found.device_id, found.state, found.since) != read:
+        return None
+    said = found.heard or Heard()
+    if found.state != STOPPING and (said.named != judgment.named or said.works(now)):
+        return None
+    # the newest operation as the locked row shows it: one registered since the evidence was read counts too, here
+    # without the delay of the device's reports, which the next pass adds (`judged`)
+    worked = proved_at(found.state, found.since, found.worked, now)
+    return replace(found, since=max(judgment.since, worked), judgment=judgment, began=found.since)
+
+
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """End one stalled session (module docstring); whether it ended. `AuditHeld` when the audit lock stays held longer
     than `brief_audit_lock` waits, `psycopg.errors.LockNotAvailable` for a later lock: the caller rolls back."""
@@ -719,17 +733,10 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
         return False
     task, found = locked
     if evidence is not None:
-        read, judgment = evidence
-        if (found.device_id, found.state, found.since) != read:
-            return False  # it moved on since the evidence was read: the next pass judges it anew
-        said = found.heard or Heard()
-        if found.state != STOPPING and (said.named != judgment.named or said.works(now)):
-            return False  # a heartbeat came since the evidence was read and says something else: the same
-        # the newest operation as the locked row shows it: one registered since the evidence was read counts too,
-        # here without the delay of the device's reports, which the next pass adds (`judged`)
-        worked = proved_at(found.state, found.since, found.worked, now)
-        counted = max(judgment.since, worked)
-        found = replace(found, since=counted, judgment=judgment, began=found.since)
+        weighed = _weighed(found, *evidence, now)
+        if weighed is None:
+            return False
+        found = weighed
     if _again(connection, task, found, now, effects, room_beside=beside, full=full, move=planned):
         return True
     if not _due(connection, task, found, now):
