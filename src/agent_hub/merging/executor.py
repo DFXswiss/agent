@@ -118,8 +118,9 @@
 
 What stays open between the second check and the write (a cancel, a revoke, a freeze or a merge blocker recorded in that
 moment) is not honoured, nor is a push of the base the hub has not heard of when the write is sent, nor one while the
-request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Nothing here runs inside a
-request; every statement is keyed by an index (`20261218170000_merge_requests`).
+request waits in GitHub's merge queue; GitHub's expected head still refuses a moved head. Where the check right before
+the send stops the write, nothing is sent, and a cancel that came meanwhile ends the request (`_settle`). Nothing here
+runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
 from __future__ import annotations
@@ -665,7 +666,15 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
 def _settle(
     connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
 ) -> str:
-    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`)."""
+    """Settle the claimed request a check stopped with `reason`; what it came to (`_conclude`). The request `row` is
+    the one its caller read under the row lock (`_fresh`): a cancel it carries comes first, as in `revalidate`, also
+    where the reason was found before the cancel came - by `_look` before `_out_of_queue`, or by the check right before
+    the send (`_proof`, `_proof_lost`). That claim read GitHub's answer (`_retried` after an attempt, the merge queue's
+    read in `_out_of_queue`) or never wrote, and sent nothing since, so the cancel ends it `cancelled` as the check
+    would have; before, a freeze, an exemption that went or facts that moved put it back to `queued` with its mark, and
+    without a writer and without proof it never ended (follow-up of #4837, point 1)."""
+    if row[CANCEL]:
+        reason = "cancelled"
     if reason == REQUEUED:
         _requeue(connection, row, reason, now, attempt=False)
         return reason
@@ -1341,8 +1350,10 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if reason == release_gate.FACTS_MISSING and cast(datetime, out[CREATED]) > now - timedelta(
-            seconds=_facts_limit(connection, out)
+        if (
+            reason == release_gate.FACTS_MISSING
+            and not out[CANCEL]  # a cancel that came after the look ends it (`_settle`)
+            and cast(datetime, out[CREATED]) > now - timedelta(seconds=_facts_limit(connection, out))
         ):
             reason = policy.FACTS_PENDING
             _wait_queued(connection, out, now, reason)
