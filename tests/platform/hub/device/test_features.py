@@ -58,6 +58,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert {features.REVIEW_ENDED, features.RELEASE_REVIEW, features.PROGRAM_RECORDS} <= set(FULL)
     assert features.PERSON_ACT in FULL  # ADR-3726
     assert features.CHILD_REFUSAL in FULL  # ADR-4487
+    assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.OWN_RECORDS in FULL  # ADR-1882 as amended 2026-12-28

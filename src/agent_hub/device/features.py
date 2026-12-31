@@ -248,6 +248,10 @@ CHILD_REFUSAL = "child.refusal"
 """The runner reads `child_refused` of a registration answer (contracts/changes/CHILD-REFUSED.md): the hub names why it
 refused a `subagent.request` and what is allowed (`agent_hub.operations.child_refusal`) only to such a device, whose
 parser takes the field; an older runner's parser refuses it, so it reads the neutral reason of the code as before."""
+RERUN_HEAVY = "rerun.heavy"
+"""The runner reads the reason `heavy_workflow` of a refused `github.rerun` (contracts/changes/RERUN-HEAVY.md): the hub
+names it (`agent_hub.operations.rerun.answered`) only to such a device; an older runner's parser refuses a reason it
+does not know, so it gets the same refusal without one and reads the general sentence."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -578,6 +582,10 @@ fully configured central executor.
 
 Since `child.refusal` (ADR-4487) every runner announces one more, so the largest valid announcement is 73 tokens and 80
 leaves room for seven. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor.
+
+Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces one more, so the largest valid
+announcement is 74 tokens and 80 leaves room for six. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 

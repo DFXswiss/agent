@@ -213,6 +213,7 @@ FEATURES = (
     "login.program_options",
     "subscriptions.own_words",
     "child.refusal",
+    "rerun.heavy",
     "ci.central_build",
     "ci.placed_check",
     "ci.measuring",
@@ -343,7 +344,8 @@ that record its first name or note only while every device of the owner announce
 a device;
 `child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
 contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
-only to such a device; `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
+only to such a device; `rerun.heavy` - it reads the reason `heavy_workflow` of a refused `github.rerun`
+(`github.rerun_facts`, contracts/changes/RERUN-HEAVY.md), so the hub names it only to such a device; `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
 places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
