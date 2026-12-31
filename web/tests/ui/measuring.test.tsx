@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
@@ -147,6 +148,22 @@ describe('the page of the measuring runs', () => {
     fireEvent.click(within(odd!).getByRole('button', { name: 'Show the code' }));
     expect(odd).toHaveTextContent('odd');
     expect(within(moving!).queryByTestId('measuring.run.stands')).toBeNull();
+  });
+
+  it('reads the runs again at once when the hub says that a standstill began or ended', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };
+    const { t, answer, reads } = await open(runPage([runRow(RUN, { ...under, stands })]));
+    expect(await screen.findByTestId('measuring.run.stands')).toHaveTextContent(
+      'A VM started and has reported nothing since.',
+    );
+    const before = reads.length;
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(before);
+    answer.now = runPage([runRow(RUN, { ...under, stands: null })]);
+    act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+    await waitFor(() => expect(screen.queryByTestId('measuring.run.stands')).toBeNull());
+    expect(reads).toHaveLength(before + 1);
   });
 
   it('shows the five newest runs and leads to every one', async () => {

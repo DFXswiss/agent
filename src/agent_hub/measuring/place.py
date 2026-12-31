@@ -47,7 +47,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub import vm_size
+from agent_hub import signals, vm_size
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.centralbuilds.store import owners, ranked_device, refusal_hold
 from agent_hub.ciplace.store import FEATURE as CI_CHECKS
@@ -301,6 +301,8 @@ def _watch(pool: Any, now: datetime, online_seconds: int) -> set[UUID]:
                 ended = store.lost(connection, item.placement, reason, now, left=True)
         if ended:
             told.add(device)
+            if item.started_at is not None:
+                signals.emit(rules.MOVED, job_id=item.placement.job_id)
     return told
 
 
@@ -326,9 +328,11 @@ def place_waiting(context: Any) -> int:
     _tell(_watch(context.pool, context.clock(), context.config.device_online_seconds))
     with transaction(context.pool) as connection:
         now = context.clock()
-        store.settle(connection, now)
+        settled = store.settle(connection, now)
         store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
         jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
+    for run in settled:
+        signals.emit(rules.MOVED, run_id=run)
     count = 0
     full: set[tuple[Any, ...]] = set()
     until = time.monotonic() + RETRY_SECONDS

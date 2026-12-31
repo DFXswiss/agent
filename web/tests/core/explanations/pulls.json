@@ -54,6 +54,7 @@
     "measuring.stands.reason.not_started": "error",
     "measuring.stands.reason.other": "error",
     "measuring.stands.reason.unknown": "error",
+    "measuring.stands.reason.vm_silent": "error",
     "measuring.start.began": "state",
     "measuring.start.joined": "state",
     "measuring.start.reason.no_task": "error",

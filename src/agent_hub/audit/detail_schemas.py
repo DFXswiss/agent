@@ -1521,6 +1521,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "checks_first",
                         "not_started",
                         "not_placed",
+                        "vm_silent",
                         "unknown",
                     ],
                 }

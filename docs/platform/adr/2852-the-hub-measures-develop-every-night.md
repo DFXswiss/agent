@@ -150,19 +150,25 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish` before it writes a commit: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
-20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`, once a minute at the end of the job `measuring.night`).
-    A run moves with its start, its plan, and every VM of it that starts, is lost or ends after its start.
+20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`).
+    A run moves with its start, its plan, and every VM of it that is there, ends after its start or is lost.
     While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
-    A placement that a device refused or never started moves nothing, and neither does a VM given up without a start.
+    A VM is there once its device asked for its source (point 19), which it does only from the VM it obtained; `hub.measuring_source` keeps that request.
+    The claim before it moves nothing, because the device can still refuse the VM for lack of room; neither does a placement that a device refused or never started, nor a VM given up without a start.
+    A loss counts from its own time, whichever run of the organization the VM belongs to.
     The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
-    The first of these that holds is the reason: the hub did not plan the VMs or could not write the pull request, the task is not named or has no session, no online device hosts measuring VMs, waiting checks go first on every device, devices gave the VMs back, or the hub placed none.
+    The first of these that holds is the reason: the hub did not plan the VMs or could not write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, waiting checks go first on every device, devices got VMs and did not start them, or the hub placed none.
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
-    A look is one statement over the runs under way, without a lock and without a write.
-    Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is left to the next minute.
+    The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
+    The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
+    A device's request only sends that signal: it waits for no judgement and fails with none.
+    A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
+    A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
+    Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 
@@ -247,6 +253,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 ## Alternatives considered
 
 - **A standstill counted per run alone**: with 8 VMs at a time a run waits hours for its turn behind another one, and every such night would be reported.
+- **The claim of a VM as progress**: a device claims a VM before it obtains it, so each refusal for lack of room would end the standstill and begin and tell the same one again.
+- **The judgement inside the transaction of the event**: a device's request would wait for it and could fail with it.
 - **The check inside `measuring.place`**: an error of that job is one of the reasons a run stands still, so it would not be told, and it would look every 5 seconds for something that takes hours.
 - **A job of its own**: `measuring.night` runs every minute already and places nothing, so one more job would only add its own ticks.
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.

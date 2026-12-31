@@ -99,8 +99,9 @@
   "stands.reason.no_task": "The task the VMs belong to is not named, or it has no session.",
   "stands.reason.no_device": "No online device takes VMs of the measuring runs.",
   "stands.reason.checks_first": "On every device, waiting checks of pull requests or test runs go first.",
-  "stands.reason.not_started": "Devices gave the VMs back without starting them.",
+  "stands.reason.not_started": "Devices got VMs from the hub but have not started them.",
   "stands.reason.not_placed": "Devices are online, but the hub placed no VM on them.",
+  "stands.reason.vm_silent": "A VM started and has reported nothing since.",
   "stands.reason.unknown": "The hub could not find out why.",
   "stands.reason.other": "The reason has no sentence on this page."
 }

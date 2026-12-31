@@ -99,8 +99,9 @@
   "stands.reason.no_task": "Die Aufgabe, zu der die VMs gehören, ist nicht genannt, oder sie hat keine Sitzung.",
   "stands.reason.no_device": "Kein Gerät, das online ist, nimmt VMs der Messläufe.",
   "stands.reason.checks_first": "Auf jedem Gerät gehen wartende Prüfungen von Pull Requests oder Testläufe vor.",
-  "stands.reason.not_started": "Geräte haben die VMs zurückgegeben, ohne sie zu starten.",
+  "stands.reason.not_started": "Geräte haben vom Hub VMs bekommen, sie aber nicht gestartet.",
   "stands.reason.not_placed": "Geräte sind online, aber der Hub hat keine VM auf sie gelegt.",
+  "stands.reason.vm_silent": "Eine VM ist gestartet und hat seither nichts gemeldet.",
   "stands.reason.unknown": "Der Hub konnte den Grund nicht feststellen.",
   "stands.reason.other": "Der Grund hat auf dieser Seite keinen Satz."
 }

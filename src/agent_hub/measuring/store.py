@@ -374,8 +374,8 @@ def give_up(connection: Connection, now: datetime) -> int:
     return done.rowcount
 
 
-def settle(connection: Connection, now: datetime) -> int:
-    """Move every run on whose jobs have all ended (`rules.following`); their number. A run another transaction holds is
+def settle(connection: Connection, now: datetime) -> list[UUID]:
+    """Move every run on whose jobs have all ended (`rules.following`); their IDs. A run another transaction holds is
     left to the next pass."""
     runs = connection.execute(
         "SELECT r.id, r.org_id, r.state FROM hub.measuring_run r WHERE r.ended_at IS NULL"
@@ -385,7 +385,7 @@ def settle(connection: Connection, now: datetime) -> int:
     ).fetchall()
     for run_id, org_id, state in runs:
         _advance(connection, (run_id, org_id, state), now)
-    return len(runs)
+    return [run[0] for run in runs]
 
 
 def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:

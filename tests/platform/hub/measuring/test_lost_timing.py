@@ -120,3 +120,6 @@ def test_the_pass_that_looks_for_a_standstill_at_volume(scene: Moves, lost: list
         assert standstill.watch(scene.context) == noticed
         durations.append(time.perf_counter() - started)
     print("ADR-1191 standstill.watch ms:", [round(seconds * 1000, 1) for seconds in durations])
+    started = time.perf_counter()
+    standstill.moved(scene.context, job=lost[0].job_id)  # the look after an event, while the run stands still
+    print("ADR-1191 standstill.moved ms:", round((time.perf_counter() - started) * 1000, 1))

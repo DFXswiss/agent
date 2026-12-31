@@ -12,15 +12,20 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.ciplace import store as ciplace
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import jobs as measuring_jobs
-from agent_hub.measuring import read, rules, standstill, store
+from agent_hub.measuring import signals as measuring_signals
+from agent_hub.measuring import place, read, rules, standstill, store
+from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
 from agent_hub.stream import publish
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.measuring.test_place import (
+    OTHER,
     UNIT,
     bound,
     end,
@@ -36,6 +41,8 @@ from tests.platform.hub.measuring.test_place import (
     vms,
     written,
 )
+from tests.platform.hub.measuring.test_sources import ask
+from tests.platform.hub.orgs.support import Actor
 
 __all__ = ["scene"]
 SECOND = "invented-org/second"
@@ -50,6 +57,32 @@ def frames() -> Iterator[publish.MemoryPublisher]:
     previous = publish.set_publisher(recorder)
     yield recorder
     publish.set_publisher(previous)
+
+
+@pytest.fixture
+def prompt(scene: Moves) -> Iterator[None]:
+    """The notification worker with the hub's context, as the running hub binds it."""
+    worker.bind(scene.context)
+    yield
+    worker.wait()
+    worker.bind(None)
+
+
+def there(scene: Moves) -> tuple[Actor, dict[str, Any]]:
+    """The only placed VM, claimed by its device and there: it asked for its source."""
+    device, job = host(scene)
+    claim = uuid7()
+    assert start(scene, device, job, claim) is not None
+    assert ask(scene, device, job, claim)["state"] == "waiting"
+    return device, job
+
+
+def marked(scene: Moves, frames: publish.MemoryPublisher) -> int:
+    """How many frames told the organization's browsers that a standstill began or ended."""
+    sent = [item for item in frames.items() if item.frame == "pulls"]
+    assert {str(item.audience.id) for item in sent} <= {scene.desk.org}
+    assert all(item.data == {"org_id": scene.desk.org, "measuring": True} for item in sent)
+    return len(sent)
 
 
 def watch(scene: Moves) -> int:
@@ -136,6 +169,7 @@ def test_two_runs_whose_vms_all_wait_since_night_are_told_once(scene: Moves, fra
     task, owner = task_of(scene)
     told = [(owner, scene.desk.org, scene.desk.wg, task, ref) for ref in sorted(map(str, runs))]
     assert notices(scene) == told
+    assert marked(scene, frames) == 2
     sent = [item for item in frames.items() if item.frame == "notification"]
     assert [(item.audience.id, item.data["kind"]) for item in sent] == [(owner, "measuring.standstill")] * 2
     assert {item.data["detail"]["run"] for item in sent} == set(map(str, runs))
@@ -159,8 +193,7 @@ def test_a_long_run_and_one_that_waits_for_its_turn_are_healthy(scene: Moves) ->
     for _turn in range(9):
         online(scene)
         assert placed(scene) == 1
-        device, job = host(scene)
-        assert start(scene, device, job) is not None
+        device, job = there(scene)
         later(scene, TURN)
         assert watch(scene) == 0
         assert end(scene, device, job)
@@ -170,7 +203,7 @@ def test_a_long_run_and_one_that_waits_for_its_turn_are_healthy(scene: Moves) ->
 
 
 def test_a_lost_vm_was_a_turn(scene: Moves) -> None:
-    """Its start moved every run of the organization, its loss the run it belongs to."""
+    """The loss moved every run of the organization, from its own time and not from the start of the VM."""
     bound(scene, total_vms=1)
     run_of(scene, vm(2, UNIT))
     run_of(scene, vm(2, UNIT), name=SECOND)
@@ -181,13 +214,46 @@ def test_a_lost_vm_was_a_turn(scene: Moves) -> None:
     assert start(scene, device, job) is not None
     later(scene, MINUTE)
     assert end(scene, device, job, "lost", reason="vm_lost")
-    later(scene, rules.STANDS - 2 * MINUTE)
+    lost = scene.now()
+    later(scene, rules.STANDS - MINUTE)
     assert watch(scene) == 0
     later(scene, MINUTE)
+    assert watch(scene) == 2
+    assert {since for since, _at, _why in standing(scene).values()} == {lost}
+
+
+def test_a_claim_the_device_refuses_moves_nothing(scene: Moves) -> None:
+    """A device claims a VM before it obtains it: two devices without room are one standstill and one notice."""
+    begun = scene.now()
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
     assert watch(scene) == 1
-    later(scene, MINUTE)
+    for _device in range(2):
+        assert placed(scene) == 1
+        device, job = host(scene)
+        assert start(scene, device, job) is not None
+        assert watch(scene) == 0
+        assert end(scene, device, job, "refused", reason="no_capacity")
+        assert watch(scene) == 0
+    assert standing(scene)[run][0] == begun
+    assert len(notices(scene)) == 1
+    assert [step[1] for step in audited(scene)] == ["measuring_run.standstill"]
+
+
+def test_a_claim_that_is_open_at_every_look_hides_no_standstill(scene: Moves) -> None:
+    begun = scene.now()
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS - 2 * MINUTE)
+    online(scene)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is not None
+    assert watch(scene) == 0
+    later(scene, 2 * MINUTE)
+    online(scene)
     assert watch(scene) == 1
-    assert len(standing(scene)) == 2
+    assert standing(scene) == {run: (begun, scene.now(), standstill.NOT_STARTED)}
 
 
 def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves) -> None:
@@ -199,8 +265,7 @@ def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves)
     first = standing(scene)[run]
     assert placed(scene) == 1
     assert watch(scene) == 0  # a placement alone moves nothing: the device may never start it
-    device, job = host(scene)
-    assert start(scene, device, job) is not None
+    there(scene)
     moved = scene.now()
     assert watch(scene) == 1
     assert (standing(scene), shown(scene)) == ({}, [None])
@@ -213,7 +278,7 @@ def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves)
     later(scene, rules.STANDS)
     online(scene)
     assert watch(scene) == 1
-    assert standing(scene)[run] == (moved, scene.now(), standstill.NOT_PLACED)
+    assert standing(scene)[run] == (moved, scene.now(), standstill.VM_SILENT)
     assert len(notices(scene)) == 2  # one per standstill
     assert [step[1] for step in audited(scene)] == [
         "measuring_run.standstill",
@@ -315,12 +380,148 @@ def test_a_run_that_writes_its_pull_request_waits_for_no_turn(scene: Moves) -> N
     later(scene, rules.STANDS - MINUTE)
     online(scene)
     assert placed(scene) == 1
-    device, job = host(scene)
-    assert start(scene, device, job) is not None
+    there(scene)
     assert watch(scene) == 0
     later(scene, MINUTE)
     assert watch(scene) == 1
     assert standing(scene) == {run: (ended, scene.now(), "not_published")}
+
+
+@pytest.mark.usefixtures("prompt")
+def test_a_vm_that_is_there_ends_the_standstill_without_the_job(scene: Moves, frames: publish.MemoryPublisher) -> None:
+    """And the standstill of every run of the organization, since each waits for the same bounds."""
+    run_of(scene, vm(4, UNIT))
+    run_of(scene, vm(4, UNIT), name=SECOND)
+    bound(scene, total_vms=1)
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 2
+    assert placed(scene) == 1
+    device, job = host(scene)
+    claim = uuid7()
+    assert start(scene, device, job, claim) is not None
+    worker.wait()
+    assert (len(standing(scene)), marked(scene, frames)) == (2, 2)  # the device may still refuse the VM
+    ask(scene, device, job, claim)
+    worker.wait()
+    assert (standing(scene), marked(scene, frames)) == ({}, 4)
+    assert watch(scene) == 0
+    ask(scene, device, job, claim)  # again, until the links are there
+    worker.wait()
+    assert marked(scene, frames) == 4
+
+
+def _reports(outcome: str, **body: Any) -> Callable[[Moves, Actor, dict[str, Any]], object]:
+    return lambda scene, device, job: end(scene, device, job, outcome, **body)
+
+
+def _restarts(scene: Moves, device: Actor, job: dict[str, Any]) -> None:
+    """The runner restarted and claims its placement anew: its VM is lost."""
+    assert start(scene, device, job) is None
+
+
+def _silent(scene: Moves, _device: Actor, _job: dict[str, Any]) -> None:
+    """The device went offline: the job `measuring.place` finds the VM lost."""
+    scene.desk.offline(scene.short)
+    scene.desk.offline(scene.room)
+    later(scene, rules.OFFLINE)
+    place.place_waiting(scene.context)
+
+
+@pytest.mark.usefixtures("prompt")
+@pytest.mark.parametrize("event", [_reports("done"), _reports("lost", reason="vm_lost"), _restarts, _silent])
+def test_the_end_and_the_loss_of_a_vm_end_the_standstill_without_the_job(
+    scene: Moves, event: Callable[[Moves, Actor, dict[str, Any]], object]
+) -> None:
+    run_of(scene, vm(4, UNIT), vm(4, OTHER))
+    bound(scene, total_vms=1)
+    online(scene)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is not None
+    _back(scene)
+    assert watch(scene) == 1
+    event(scene, device, job)
+    worker.wait()
+    assert standing(scene) == {}
+    assert [step[1] for step in audited(scene)][-1] == "measuring_run.standstill_over"
+
+
+def _back(scene: Moves) -> None:
+    """The run began `rules.STANDS` ago, but its open claim did not: no VM may stay silent that long."""
+    ago = scene.now() - rules.STANDS
+    scene.desk.execute("UPDATE hub.measuring_run SET created_at = %s", ago)
+    scene.desk.execute("UPDATE hub.measuring_job SET waits_since = %s", ago)
+
+
+@pytest.mark.usefixtures("prompt")
+def test_the_stop_of_a_run_that_stands_still_reaches_the_page(scene: Moves, frames: publish.MemoryPublisher) -> None:
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    person = UUID(str(scene.desk.scene.writer.id))
+    written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=UUID(scene.desk.org)))
+    signals.emit(rules.MOVED, run_id=run)  # as the route does after its commit
+    worker.wait()
+    assert marked(scene, frames) == 2
+
+
+def test_an_event_without_a_standstill_reads_once_and_writes_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, frames: publish.MemoryPublisher
+) -> None:
+    run = run_of(scene, vm(4, UNIT))
+
+    def none(*_given: Any) -> Any:
+        raise AssertionError("a judgement")
+
+    monkeypatch.setattr(standstill, "_write", none)
+    standstill.moved(scene.context, run=run)
+    standstill.moved(scene.context, job=UUID(uuid7()))  # no job of the hub
+    assert marked(scene, frames) == 0
+
+
+@pytest.mark.usefixtures("prompt")
+def test_a_judgement_that_fails_reaches_no_request(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    assert placed(scene) == 1
+
+    def broken(*_given: Any, **_by: Any) -> None:
+        raise RuntimeError("no judgement")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "moved", broken)
+        there(scene)  # both answers are 200
+        worker.wait()
+    assert len(standing(scene)) == 1
+    assert watch(scene) == 1  # the job is the safety net
+    assert standing(scene) == {}
+
+
+def test_a_judgement_waits_for_no_lock_and_leaves_a_held_chain_to_the_job(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert watch(scene) == 1
+    assert placed(scene) == 1
+    there(scene)
+    monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
+    for held in ("SELECT 1 FROM hub.measuring_run FOR UPDATE", f"SELECT pg_advisory_xact_lock({AUDIT_LOCK})"):
+        with scene.context.pool.connection() as holder, holder.transaction():
+            holder.execute(held)
+            standstill.moved(scene.context, run=run)
+            assert list(standing(scene)) == [run]
+    standstill.moved(scene.context, run=run)
+    assert standing(scene) == {}
+
+
+def test_the_signal_of_a_movement_has_its_subscriber() -> None:
+    assert measuring_signals.on_moved in signals.subscribers()[rules.MOVED]
 
 
 def _no_setting(scene: Moves) -> None:

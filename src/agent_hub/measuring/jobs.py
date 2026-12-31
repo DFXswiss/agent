@@ -28,7 +28,8 @@ PUBLISH_SECONDS = 30.0
 
 def night(context: Any) -> int:
     """The job `measuring.night`; the number of runs it started. It looks for a run that stands still last, and also
-    after a failure of the starts, so neither takes the other away."""
+    after a failure of the starts, so neither takes the other away. The end of a standstill does not wait for it
+    (`agent_hub.measuring.signals`)."""
     try:
         return start_waiting(context)
     finally:

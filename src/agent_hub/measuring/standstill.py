@@ -1,20 +1,28 @@
-"""A measuring run that stands still is noticed (ADR-2852 point 20), once a minute by the job `measuring.night`
-(`agent_hub.measuring.jobs`).
+"""A measuring run that stands still is noticed (ADR-2852 point 20): once a minute by the job `measuring.night`
+(`agent_hub.measuring.jobs`), and its end right after the event that moved the run (`agent_hub.measuring.signals`).
 
 A run under way stands still once nothing moved it for `rules.STANDS`. What moved it, all from the hub's own rows:
 
 - its start, its plan and the VMs it got to enter its results (`created_at`, `waits_since`);
-- a VM of it that a device started, that the platform lost or that ended after its start;
+- a VM of it that is there, that ended after its start or that the platform lost;
 - while it measures or enters, the same of **any** VM of its organization: such a run waits for its turn within the
   bounds (`agent_hub.measuring.place`), however long that takes.
 
-A placement a device refused or never started moves nothing, and neither does a VM the hub gave up without a start.
+A VM is there once its device asked for its source (`hub.measuring_source` of the job's placement, `asked_at`): the
+device does so only from the VM it obtained. The claim before it (`started_at`) moves nothing, since the device can
+still refuse the VM for lack of room. Neither does a placement a device refused or never started, nor a VM the hub gave
+up without a start. A loss counts from its own time: the job waits again since then (`waits_since`), or it ended.
 
 The hub writes the standstill once into the row of the run: since when nothing moved it (`stands_since`), when the hub
 noticed (`stands_at`) and why, as far as it knew then (`stands_why`). It empties the three once the run moved again;
 `hub.row_history` keeps them (E-66) and both steps are in the audit. A run that ends stands still no more: its row keeps
 the three beside `ended_at`, and no reader shows them. The person responsible for the task of the organization's runs is
-told once per standstill (`agent_hub.notifications.rules.standstill_rule`).
+told once per standstill (`agent_hub.notifications.rules.standstill_rule`). Every one of these changes goes to the
+organization's browsers as the frame `pulls` with `measuring` true, and the page of the runs reads them again.
+
+A begin is that time passed, so only the job finds it (`watch`). An end is an event the hub stores itself, so the hub
+judges the runs of the organization after the commit of each such event (`moved`), on the notification worker and never
+in a device's request; without a standstill that is one statement. The job finds an end this look missed.
 
 A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
 begins or is over a transaction of its own follows, which waits for no lock: a run or an audit chain another transaction
@@ -24,6 +32,8 @@ holds is left to the next pass. An error while it looks for the reason costs the
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -35,36 +45,53 @@ from agent_hub.db.pool import transaction
 from agent_hub.measuring import place, precedence, rules, settings, store
 from agent_hub.notifications.rules import Notification, publish_rows, standstill_rule
 from agent_hub.scheduler import load
+from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.measuring")
 NO_TASK, NO_DEVICE, CHECKS_FIRST = "no_task", "no_device", "checks_first"
-NOT_STARTED, NOT_PLACED = "not_started", "not_placed"
+NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", "not_placed", "vm_silent"
 UNKNOWN = "unknown"
 WITHOUT_VMS = {rules.LISTING: "not_planned", rules.PUBLISHING: "not_published"}
 """The reasons of the states in which a run waits for no VM."""
 _LATELY = rules.STANDS + 2 * rules.SILENT
 """How far back a VM may have started whose end still counts: it ends or is lost within `rules.SILENT` of its start."""
+_THERE = "hub.measuring_source v ON v.job_id = j.id AND v.placement = j.attempts"
+"""The proof that the VM of the job `j` is there: its device asked for its source (`measuring.sources.ask`)."""
 _MOVED = (
     "SELECT r.id, r.org_id, r.state, r.stands_since,"
-    " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN begun.at > %(since)s THEN begun.at"
-    " ELSE greatest(r.created_at, begun.at,"
-    " (SELECT greatest(max(j.waits_since), max(j.started_at), max(j.lost_started_at),"
-    " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL)) FROM hub.measuring_job j WHERE j.run_id = r.id),"
+    " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN there.at > %(since)s THEN there.at"
+    " ELSE greatest(r.created_at,"
+    " (SELECT greatest(max(j.waits_since), max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL))"
+    " FROM hub.measuring_job j WHERE j.run_id = r.id),"
     " CASE WHEN r.state IN ('measuring', 'entering') THEN greatest("
-    "(SELECT max(l.lost_started_at) FROM hub.measuring_job l"
-    " WHERE l.org_id = r.org_id AND l.lost_started_at IS NOT NULL),"
-    " (SELECT max(e.ended_at) FROM hub.measuring_job e WHERE e.org_id = r.org_id AND e.started_at > %(lately)s))"
-    " END) END"
+    "(SELECT max(j.waits_since) FROM hub.measuring_job j WHERE j.org_id = r.org_id AND j.lost_started_at > %(lately)s),"
+    f" (SELECT greatest(max(j.ended_at), max(v.asked_at)) FROM hub.measuring_job j LEFT JOIN {_THERE}"
+    " WHERE j.org_id = r.org_id AND j.started_at > %(lately)s)) END) END"
     " FROM hub.measuring_run r, LATERAL (SELECT CASE WHEN r.state IN ('measuring', 'entering') THEN"
-    " (SELECT max(s.started_at) FROM hub.measuring_job s WHERE s.org_id = r.org_id AND s.started_at IS NOT NULL)"
-    " END AS at) begun WHERE r.ended_at IS NULL"
+    f" (SELECT v.asked_at FROM hub.measuring_job j JOIN {_THERE} WHERE j.org_id = r.org_id"
+    " AND j.started_at > %(since)s ORDER BY j.started_at DESC LIMIT 1) END AS at) there WHERE r.ended_at IS NULL"
 )
 """The runs under way, at most one per repository (`measuring_run_active`), and when something moved each last. While a
-VM of the organization started within `rules.STANDS` that is one entry of the index `measuring_job_begun` per run; only
-without one are the VMs of the run and the newest ones of the organization read."""
+VM of the organization that is there started within `rules.STANDS`, that is the newest entry of the index
+`measuring_job_begun` with a source, per run; only without one are the VMs of the run and the newest ones of the
+organization read."""
 _UNDER_WAY = _MOVED + " ORDER BY r.created_at, r.id"
+_STANDING = _MOVED + " AND r.org_id = %(org)s AND r.stands_since IS NOT NULL ORDER BY r.created_at, r.id"
 _HELD = _MOVED + " AND r.id = %(run)s FOR NO KEY UPDATE OF r SKIP LOCKED"
 """One of them, held for the write unless another transaction holds it."""
+_STANDS = (
+    "SELECT r.org_id, r.ended_at IS NOT NULL AND r.stands_since IS NOT NULL, EXISTS (SELECT FROM hub.measuring_run s"
+    " WHERE s.org_id = r.org_id AND s.ended_at IS NULL AND s.stands_since IS NOT NULL)"
+    " FROM hub.measuring_run r WHERE r.id = coalesce(%(run)s::uuid,"
+    " (SELECT j.run_id FROM hub.measuring_job j WHERE j.id = %(job)s::uuid))"
+)
+"""The organization of a run or of a job's run, whether that run ended while it stood still, and whether any run under
+way of the organization stands still."""
+_PLACED = (
+    f"SELECT bool_or(v.job_id IS NOT NULL) FROM hub.measuring_job j LEFT JOIN {_THERE}"
+    " WHERE j.org_id = %s AND j.state = 'placed'"
+)
+"""Whether a placed VM of the organization is there; null without a placed one."""
 
 
 @dataclass(frozen=True)
@@ -82,6 +109,10 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     """Why nothing moved the run, by the first of these the hub's rows show."""
     if run.state in WITHOUT_VMS:
         return WITHOUT_VMS[run.state]
+    placed = connection.execute(_PLACED, (run.org_id,)).fetchone()
+    there = None if placed is None else placed[0]
+    if there:
+        return VM_SILENT
     owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
     if owner is None:
         return NO_TASK
@@ -91,6 +122,8 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
         return NO_DEVICE
     if hosting <= precedence.held(connection, place.FEATURE, now):
         return CHECKS_FIRST
+    if there is not None:  # placed or claimed, and the device has no VM
+        return NOT_STARTED
     given_back = connection.execute(
         "SELECT 1 FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL AND refused_at > %s LIMIT 1",
         (run.id, run.moved_at),
@@ -154,13 +187,19 @@ def _change(connection: store.Connection, run: Run, times: dict[str, Any], onlin
     return told
 
 
-def watch(context: Any) -> int:
-    """One pass (module docstring); how many standstills began or were over."""
-    now: datetime = context.clock()
-    times = {"now": now, "since": now - rules.STANDS, "lately": now - _LATELY}
-    with transaction(context.pool) as connection:
-        runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
-    count = 0
+def _times(now: datetime) -> dict[str, Any]:
+    return {"now": now, "since": now - rules.STANDS, "lately": now - _LATELY}
+
+
+def _push(org: UUID) -> None:
+    """Tell the organization's browsers that a standstill began or ended: the page of the runs reads them again."""
+    publish(Audience("org", org), "pulls", {"org_id": str(org), "measuring": True})
+
+
+def _write(context: Any, runs: Iterable[Run], times: dict[str, Any]) -> tuple[int, bool]:
+    """Write each standstill of `runs` that begins or is over, in a transaction of its own, and send its notices and its
+    frame; how many there were, and whether one was left to a later look."""
+    count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
         over = run.stands_since is not None and run.moved_at > run.stands_since
@@ -170,9 +209,43 @@ def watch(context: Any) -> int:
             with transaction(context.pool) as connection:
                 told = _change(connection, run, times, context.config.device_online_seconds)
         except AuditHeld:
-            LOG.info("measuring: the audit chain is held, the next pass writes the standstill of run %s", run.id)
+            told = None
+        if told is None:
+            LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
+            left = True
             continue
+        _push(run.org_id)
         if told:
             publish_rows(told, context.pool)
-        count += told is not None
-    return count
+        count += 1
+    return count, left
+
+
+def watch(context: Any) -> int:
+    """One pass of the job (module docstring); how many standstills began or were over."""
+    times = _times(context.clock())
+    with transaction(context.pool) as connection:
+        runs = [Run(*row) for row in connection.execute(_UNDER_WAY, times).fetchall()]
+    return _write(context, runs, times)[0]
+
+
+def moved(context: Any, *, run: UUID | None = None, job: UUID | None = None) -> None:
+    """Something moved a run, or the run of a job, or ended it, and is committed: end every standstill of its
+    organization that is over by it. It looks again for at most `place.RETRY_SECONDS` while another transaction holds
+    the run or the audit chain; what is left then the job ends."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(_STANDS, {"run": run, "job": job}).fetchone()
+    if found is None:
+        return
+    org, ended, stands = found
+    if ended:
+        _push(org)
+    until = time.monotonic() + place.RETRY_SECONDS
+    while stands:
+        times = _times(context.clock())
+        with transaction(context.pool) as connection:
+            runs = [Run(*row) for row in connection.execute(_STANDING, {**times, "org": org}).fetchall()]
+        _count, left = _write(context, runs, times)
+        if not left or time.monotonic() + place.PAUSE_SECONDS > until:
+            return
+        time.sleep(place.PAUSE_SECONDS)

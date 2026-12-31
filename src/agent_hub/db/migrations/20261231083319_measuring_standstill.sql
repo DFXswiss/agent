@@ -15,7 +15,8 @@ ALTER TABLE hub.measuring_run
   ADD COLUMN stands_since timestamptz,
   ADD COLUMN stands_at    timestamptz,
   ADD COLUMN stands_why   text CHECK (stands_why IN ('not_planned', 'not_published', 'no_task', 'no_device',
-                                                     'checks_first', 'not_started', 'not_placed', 'unknown')),
+                                                     'checks_first', 'not_started', 'not_placed', 'vm_silent',
+                                                     'unknown')),
   ADD CONSTRAINT measuring_run_stands CHECK (num_nonnulls(stands_since, stands_at, stands_why) IN (0, 3));
 
 DO $kinds$

@@ -46,6 +46,7 @@ const STANDS_REASONS: ReadonlySet<string> = new Set([
   'checks_first',
   'not_started',
   'not_placed',
+  'vm_silent',
   'unknown',
 ]);
 
