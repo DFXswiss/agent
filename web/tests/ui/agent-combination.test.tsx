@@ -540,8 +540,9 @@ describe('the field "Agent" of a new task', () => {
   });
 
   it('sends a DeepSeek model without a combination on "your current access": the hub pins the task to DFX access', async () => {
+    // a list short enough for the plain select: a longer one is searched (`PickerSelect`)
     const { t } = await composer({
-      models: WITH_DEEPSEEK,
+      models: { ...WITH_DEEPSEEK, models: WITH_DEEPSEEK.models.slice(3), withheld: [] },
       workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
       answer: (world, body) => created(world, body, { ...DFX, model_id: FLASH_1214 }),
     });
