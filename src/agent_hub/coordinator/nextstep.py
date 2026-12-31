@@ -460,9 +460,10 @@ def _ordered(kept: Kept, session: Session | None, main: Session | None, now: dat
     """The job of the kept state while it is on its way (module docstring, 4); None without one, or once its session
     began its turn, ended or had `DELIVERY_BOUND` to begin it (`store._running`). A job that waits for the end of the
     turn of the main session `main` (`machine.Order.parked`, ADR-3486) is a wait for that session. A kept job beside a
-    first review job that is held (`Kept.held`) is done."""
+    first review job that is held (`Kept.held`) is done. A job stale facts hide (`machine.State.hidden_since`) is not on
+    its way: the machine waits for the reader and names that reason (`_wait`)."""
     order = kept.order
-    if order is None or kept.held:
+    if order is None or kept.held or (kept.delivered is None and kept.value.get("hidden_since") is not None):
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:

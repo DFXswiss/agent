@@ -768,6 +768,7 @@ class StreamService:
                 connected_at=socket.connected_at,
                 now=self.context.clock(),
                 capacity=capacity,
+                states=socket.states,
             )
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)

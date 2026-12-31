@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[3]
 HEAD = "a" * 40
 TIME = "2026-12-23T18:00:00.000Z"
 PULL = "DFXswiss/agent#42"
+NAMED = ("--head", HEAD, "--check", "unit")
+"""The arguments of a start of one light check (ADR-4552: at least one name)."""
 
 
 def start(**changes: Any) -> dict[str, Any]:
@@ -60,7 +62,7 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
     for features in (None, {}, {cistart.FEATURE: False}, {cistart.FEATURE: "true"}):
         hub.features = features
         for argv in (
-            ("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg),
+            ("pr", "ci-start", PULL, *NAMED, "--wg", wg),
             ("pr", "ci-starts", PULL, "--wg", wg),
         ):
             before = len(hub.requests)
@@ -102,7 +104,12 @@ def test_the_documented_example_runs_with_every_placeholder_filled_in(tool: Tool
     [
         (("--head", "nothex"), "head"),
         (("--head", HEAD, "--check", "Bad Name"), "check"),
+        (("--head", HEAD, *(word for n in range(cistart.CHECKS_MAX + 1) for word in ("--check", f"c{n}"))), "check"),
+        (("--head", HEAD), "check"),  # no name once meant every heavy check, and none runs in the CI (ADR-4552)
+        (("--head", HEAD, "--rerun"), "check"),
+        (("--head", HEAD, "--past-review"), "check"),
     ],
+    ids=["head", "form", "too-many", "no-name", "rerun-no-name", "past-review-no-name"],
 )
 def test_a_bad_head_or_name_is_refused_before_anything_is_sent(
     tool: Tool, hub: HubFake, wg: str, argv: tuple[str, ...], reason: str
@@ -110,6 +117,14 @@ def test_a_bad_head_or_name_is_refused_before_anything_is_sent(
     found = tool.run("pr", "ci-start", PULL, *argv, "--wg", wg)[1]
     assert (found["error"], found["reason"]) == ("invalid_argument", reason)
     assert not [r for r in hub.requests if r.path.endswith("/ci-starts")]
+
+
+def test_every_start_the_list_advises_names_a_check() -> None:
+    """A command a hint prints is one the tool takes. Red before: two hints named `pr ci-start` without `--check`,
+    which ends `invalid_argument` since ADR-4552."""
+    advised = [told for told in cistart.TOLD.values() if "pr ci-start {pull}" in told]
+    assert len(advised) == 3
+    assert [told for told in advised if "--check <check>" not in told.split("pr ci-start {pull}")[1]] == []
 
 
 REFUSALS = [
@@ -128,7 +143,7 @@ def test_every_refusal_of_the_hub_names_its_reason_and_what_to_do(
     """ADR-4463: red on the old state, where `404`, `403` and a refused session came without a step."""
     detail = {} if reason is None else {"detail": {"reason": reason}}
     serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", status, {"error": code, **detail})
-    found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
+    found = tool.run("pr", "ci-start", PULL, *NAMED, "--wg", wg)[1]
     assert found["ok"] is False
     assert (found["error"], found["hub_error"], found["status"], found["reason"]) == (
         "hub_refused",
@@ -186,7 +201,7 @@ def test_a_duplicate_names_the_workgroup_whose_list_shows_the_start(
     ref = _kept_outside(scene, task)
     detail = {"reason": "duplicate", **({"wg_id": other} if named else {})}
     serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 409, {"error": "conflict", "detail": detail})
-    found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", scene.wg) if given else ()))[1]
+    found = tool.run("pr", "ci-start", ref, *NAMED, *(("--wg", scene.wg) if given else ()))[1]
     assert (found["ok"], found["reason"], found.get("wg_id")) == (False, "duplicate", other if named else None)
     assert "pr ci-starts <pull> --wg <wg_id>" in found["next"]
     assert len([r for r in scene.hub.requests if r.path.endswith("/ci-starts")]) == 1
@@ -199,7 +214,7 @@ def test_the_help_of_the_start_names_the_admins_way() -> None:
 
 def test_another_failure_of_the_hub_comes_as_it_is(tool: Tool, hub: HubFake, wg: str) -> None:
     serve(hub, "POST", f"/v1/workgroups/{wg}/ci-starts", 503, {"error": "unavailable"})
-    found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
+    found = tool.run("pr", "ci-start", PULL, *NAMED, "--wg", wg)[1]
     assert (found["ok"], "reason" in found) == (False, False)
 
 
@@ -207,14 +222,15 @@ def test_an_admins_start_past_the_review_rule(tool: Tool, hub: HubFake, wg: str)
     """ADR-4463: the flag is sent only when it is given, never beside `--rerun`, and the answer says what it passed
     over - nothing where the Review 1 was there."""
     path = f"/v1/workgroups/{wg}/ci-starts"
-    base = ("pr", "ci-start", PULL, "--head", HEAD, "--past-review", "--wg", wg)
-    assert tool.run(*base, "--rerun", "--check", "flow")[1]["reason"] == "past_review"
+    base = ("pr", "ci-start", PULL, *NAMED, "--past-review", "--wg", wg)
+    assert tool.run(*base, "--rerun")[1]["reason"] == "past_review"
     for passed in (True, False):
         serve(hub, "POST", path, 200, start(past_review=passed))
         found = tool.run(*base)[1]
         assert ("past the missing Review 1" in found["lines"][0]) is passed
     sent = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
-    assert [body["past_review"] for body in sent] == [True, True]
+    assert [(body["past_review"], body["checks"]) for body in sent] == [(True, ["unit"])] * 2
+    # a stored start without names, from before ADR-4552, still reads as the heavy checks it asked for
     serve(hub, "GET", path, 200, {"starts": [start(past_review=True)], "cut": False})
     assert tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]["lines"] == [f"open: {HEAD[:12]} checks=heavy past_review"]
 
@@ -225,7 +241,7 @@ def test_an_admins_start_past_the_review_rule(tool: Tool, hub: HubFake, wg: str)
         ({"state": "refused", "reason": "other_workgroup"}, "reason=other_workgroup", "--wg <wg_id>"),
         ({"state": "refused", "reason": "not_from_session"}, "reason=not_from_session", "--own-account"),
         ({"state": "refused", "reason": "unknown_check"}, "reason=unknown_check", ".agent/ci.json on the base branch"),
-        ({"state": "refused", "reason": "unknown_check"}, "reason=unknown_check", "for the first time without --rerun"),
+        ({"state": "refused", "reason": "unknown_check"}, "reason=unknown_check", "a heavy check never runs in the CI"),
         ({"state": "refused", "reason": "pull_request_left"}, "reason=pull_request_left", "--past-review"),
         ({"waiting": "head_not_synced"}, " waiting=head_not_synced", "the label ci"),
         ({"waiting": "head_not_synced", "state": "expired"}, " waiting=head_not_synced", "expires"),
@@ -296,7 +312,7 @@ def test_without_wg_the_workgroup_is_that_of_the_pull_requests_task(tool: Tool, 
     stored = start()
     serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 200, stored)
     serve(scene.hub, "GET", f"/v1/workgroups/{scene.wg}/ci-starts", 200, {"starts": [stored], "cut": False})
-    found = tool.run("pr", "ci-start", PULL, "--head", HEAD)[1]
+    found = tool.run("pr", "ci-start", PULL, *NAMED)[1]
     assert (found["ok"], found["wg_id"], found["start"]) == (True, scene.wg, stored)
     assert tool.run("pr", "ci-starts", PULL)[1]["wg_id"] == scene.wg
     asked = [(r.method, r.path) for r in scene.hub.requests if r.path.endswith("/ci-starts")]
@@ -340,17 +356,17 @@ def test_a_pull_request_outside_the_core_repositories_finds_the_workgroup_of_its
     tasked(scene, task)
     ref = _kept_outside(scene, task)
     serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 200, start(repo="dfxswiss/other", number=7))
-    found = tool.run("pr", "ci-start", ref, "--head", HEAD)[1]
+    found = tool.run("pr", "ci-start", ref, *NAMED)[1]
     assert (found["ok"], found["wg_id"]) == (True, scene.wg), found
     _kept_outside(scene, None)  # a hub that keeps no such row
-    assert tool.run("pr", "ci-start", ref, "--head", HEAD)[1]["reason"] == "ci_start_not_kept"
+    assert tool.run("pr", "ci-start", ref, *NAMED)[1]["reason"] == "ci_start_not_kept"
     serve(scene.hub, "GET", f"/v1/orgs/{scene.org}/pulls/dfxswiss/other/7/records", 503, {"error": "unavailable"})
-    assert tool.run("pr", "ci-start", ref, "--head", HEAD)[1]["ok"] is False
+    assert tool.run("pr", "ci-start", ref, *NAMED)[1]["ok"] is False
 
 
 def test_a_task_the_user_may_not_read_is_no_missing_pull_request(tool: Tool, scene: Scene) -> None:
     ref = _kept_outside(scene, uuid7())
-    found = tool.run("pr", "ci-start", ref, "--head", HEAD)[1]
+    found = tool.run("pr", "ci-start", ref, *NAMED)[1]
     assert (found["error"], found["reason"]) == ("hub_refused", "ci_start_no_access")
     assert found["next"] == NEXT_FOR_REASON[("hub_refused", "ci_start_no_access")]
 
@@ -367,7 +383,7 @@ def test_the_workgroup_the_hub_names_is_asked_once_unless_the_user_named_one(
     elsewhere = {"error": "conflict", "detail": {"reason": "other_workgroup", "wg_id": other}}
     serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 409, elsewhere)
     serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 200, start(repo="dfxswiss/other", number=7))
-    found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", scene.wg) if given else ()))[1]
+    found = tool.run("pr", "ci-start", ref, *NAMED, *(("--wg", scene.wg) if given else ()))[1]
     assert (found["ok"], found["wg_id"]) == (not given, other)
     if not given:  # the start stands in the list of the workgroup it went to, not in that of the task's
         shown = f"pr ci-starts {ref} --wg {other}"
@@ -376,7 +392,7 @@ def test_the_workgroup_the_hub_names_is_asked_once_unless_the_user_named_one(
         assert len(tool.run(*shown.split())[1]["starts"]) == 1  # the command as printed
     serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 409, elsewhere)
     before = len(scene.hub.requests)
-    assert tool.run("pr", "ci-start", ref, "--head", HEAD)[1]["reason"] == "other_workgroup"
+    assert tool.run("pr", "ci-start", ref, *NAMED)[1]["reason"] == "other_workgroup"
     assert len([r for r in scene.hub.requests[before:] if r.path.endswith("/ci-starts")]) == 2
 
 
@@ -388,7 +404,7 @@ def test_without_wg_a_pull_request_without_a_kept_row_or_a_task_is_refused(
     tool: Tool, scene: Scene, ref: str, reason: str
 ) -> None:
     scene.keep(row())  # kept, without a task
-    for argv in (("pr", "ci-start", ref, "--head", HEAD), ("pr", "ci-starts", ref)):
+    for argv in (("pr", "ci-start", ref, *NAMED), ("pr", "ci-starts", ref)):
         found = tool.run(*argv)[1]
         assert (found["error"], found["reason"]) == ("hub_refused", reason), argv
         assert found["next"] == NEXT_FOR_REASON[("hub_refused", reason)]

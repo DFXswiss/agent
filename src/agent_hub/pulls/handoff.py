@@ -31,7 +31,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   workflow name the reader wrote stays; a new run (a re-run has a new ID) takes the workflow of its check suite's row
   (`check_run.check_suite.id`) where the hub holds it, so it replaces the earlier run of its name in that workflow, else
   it is stored with workflow `''`. The rollup counts only the newest run of a name (`derive.counted_results`), so an
-  earlier run whose row a re-run could not take counts no more. Then the CI rollup (`agent_hub.pulls.derive`) of every
+  earlier run whose row a re-run could not take counts no more. A run that does not prove who posted it
+  (`agent_hub.dfx_app.display.apart`) gets a row of its own and counts beside the others of its name (`derive.apart`),
+  so it neither takes nor hides another App's result. Then the CI rollup (`agent_hub.pulls.derive`) of every
   pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
   with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
   suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
@@ -240,6 +242,8 @@ class Check:
     completed_at: datetime | None
     updated_at: datetime | None
     suite_id: int | None = None
+    apart: bool = False
+    """A run that does not prove who posted it (`display.apart`): it gets a row of its own (`derive.apart`)."""
 
 
 # --- the payload's fields ----------------------------------------------------------------------------------------
@@ -355,7 +359,8 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
     if event == "check_run":
         started, completed = _time(item.get("started_at")), _time(item.get("completed_at"))
         suite = _int(_obj(item.get("check_suite")).get("id"), GITHUB_ID_MAX)
-        return Check(event, sha, name, status, conclusion, github_id, started, completed, completed or started, suite)
+        times = started, completed, completed or started
+        return Check(event, sha, name, status, conclusion, github_id, *times, suite, display.apart(item))
     return Check(event, sha, name, status, conclusion, github_id, None, None, _time(item.get("updated_at")))
 
 
@@ -565,7 +570,9 @@ def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:
 def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
     """The workflow a new row of `check` is stored with: for a run, the workflow of its check suite's row where the
     hub holds that suite (`check_run.check_suite.id`, a name the reader wrote), so a re-run takes the row of the earlier
-    run of its name in that workflow; else `''`."""
+    run of its name in that workflow; else `''`. A run that stands apart takes no other run's row (`derive.apart`)."""
+    if check.apart:
+        return derive.apart(check.github_id)
     if check.kind != "check_run" or check.suite_id is None:
         return ""
     row = connection.execute(

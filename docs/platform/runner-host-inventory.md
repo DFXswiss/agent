@@ -554,6 +554,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)
     - a stopped VM goes on starting when its session gives up the process it starts for after 30 s, so a VM that takes longer still comes up (`PlacedTarget._running`)
     - no idle stop takes a VM in which a long-lived process of its session lives, and its idle time counts from the end of that process (`WorkVms.placed_processes`)
+    - no idle stop takes a VM while the input or output of a call moves on, because every piece counts as a use (`PlacedTarget._moved`)
     - the end-to-end test of the production runners on the hub over the device sockets: `tests/platform/hub/stream/test_work_call_stream.py`
   - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
     - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`

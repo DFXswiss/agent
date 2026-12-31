@@ -763,9 +763,9 @@ def test_a_repository_another_hub_took_out_while_this_one_locked_its_page_does_n
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two hubs on two connections. The page of this one holds pull requests of two organizations; between its two locks
-    the other hub settles a changed setting of the second one, which no longer names `gone`, a repository with a current
-    count and no row. Red before: this hub's snapshot was of its first lock, so it stored the new pull request of `gone`
-    as counted, with its figures, and PostgreSQL refused nothing: `open-all` answered 500 (Review 2 of #4386)."""
+    the other hub settles the second one, of which `gone`, a repository with a current count and no row, was removed.
+    Red before: this hub's snapshot was of its first lock, so it stored the new pull request of `gone` as counted, with
+    its figures, and PostgreSQL refused nothing: `open-all` answered 500 (Review 2 of #4386)."""
     now = seed.now
     first = "00000000-0000-7000-8000-000000000001"  # its lock comes before the one of the scene's organization
     other = seed.repo("example-org/first", org=first, read_at=now, reconciled_at=now)
@@ -776,6 +776,7 @@ def test_a_repository_another_hub_took_out_while_this_one_locked_its_page_does_n
     assert (read(desk)["total"], read(desk)["uncounted"]) == (1, 0)
     seed.pull(gone, 7)
     put(desk, ["example-org/stays"], counted=False)
+    seed.run("UPDATE hub.core_repo SET unlisted_at = %(at)s WHERE id = %(id)s", {"at": now, "id": gone})
     settled: list[Any] = []
 
     def settle_there(params: Any) -> None:

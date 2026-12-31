@@ -14,7 +14,8 @@ The counts (`ci_counts`) are the rows per result, for example `{"success": 4, "p
 
 Only the newest run of a name counts (`counted_results`): a check run whose name a run with a higher GitHub ID (a
 re-run) also carries, in the same workflow or where either row's workflow is unknown (`''`, a run the webhook hand-off
-stored), is left out. Runs of one name in two named workflows both count. A commit status is one row per context.
+stored), is left out. Runs of one name in two named workflows both count, and so does a run whose App contradicts itself
+(`apart`) beside every other of its name. A commit status is one row per context.
 The hub's own `HUB_STATUSES` are no checks of the head and never count (`counts_as_check`). Neither does a check run of
 the App that only shows something (`agent_hub.dfx_app.display`, ADR-3794), which is no row of `hub.core_check` at all:
 a head with nothing else has the CI `none` and is not `merge_ready`. GitHub counts them, so the reconciliation compares
@@ -56,6 +57,17 @@ HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
 leaves them out and every decision on it stays what it was (`counts_as_check`)."""
 
 
+APART = "app contradicts itself: "
+"""How the `workflow` of a check run begins whose App contradicts itself (`apart`)."""
+
+
+def apart(github_id: int) -> str:
+    """The `workflow` under which the hub keeps and counts a check run that does not prove who posted it
+    (`agent_hub.dfx_app.display.unproven`): one of its own, so the run takes no other run's row and `counted_results`
+    lets it neither replace another run nor be replaced."""
+    return f"{APART}{github_id}"
+
+
 class CheckRow(NamedTuple):
     """The fields of a row of `hub.core_check` the rollup reads."""
 
@@ -72,6 +84,7 @@ def _superseded(row: CheckRow, other: CheckRow) -> bool:
         and row.name == other.name
         and other.github_id > row.github_id
         and (row.workflow == other.workflow or "" in (row.workflow, other.workflow))
+        and not (row.workflow.startswith(APART) or other.workflow.startswith(APART))
     )
 
 

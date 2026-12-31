@@ -1,11 +1,12 @@
 // The filters and the row of "every open pull request" (ADR-1516 sections 10, 12 and 14, the owner's orders of
 // 2026-12-22, 2026-12-26 and 2026-12-29; contracts/changes/PULLS-EVERY-OPEN.md; the feature `pulls_one_page`): the open
-// pull requests GitHub lists of the repositories of the organization's overview setting, also those linked to no task and
-// those of other authors, as the hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`) on their
+// pull requests GitHub lists of the repositories of the organization's overview setting, of its core repositories and of
+// every other repository of a GitHub owner with an active webhook into the hub, also those linked to no task and those
+// of other authors, as the hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`) on their
 // list page (`EveryOpenScreen`).
 //
 // - The filters are the hub's and stand in the address, so a figure of the page "Pull Requests" (`OnePullsPage`), a link
-//   and a reload show the same view: the kind (`kind`), the repository of the setting (`orepo`), the state (`ostate`),
+//   and a reload show the same view: the kind (`kind`), the repository (`orepo`), the state (`ostate`),
 //   who acts next (`onext`), the age (`oage`) and, while no person is chosen, the pull requests without a responsible
 //   task (`otask=none`). While the feature `pulls_age_filter` is on, the page's age filter is the list's `age` (`24h`,
 //   `3d`, `7d`) and the bar shows no age of its own (ADR-1516 section 11): one age filter for the whole page.
@@ -34,7 +35,7 @@ import {
   STATES,
   type WorkKind,
 } from '../../../core/repos/openAll';
-import { loadOverviewSetting, type OverviewSetting } from '../../../core/repos/openCounts';
+import { loadOpenCounts, type OpenCounts } from '../../../core/repos/openCounts';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { CopyButton } from '../../calm/CopyButton';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -132,9 +133,9 @@ export function queryOf(
   };
 }
 
-/** The filters of the list (module comment): the repositories are the entries of the organization's setting; `own` adds
- *  the list's own age, and `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is
- *  chosen (`chosen`), by a kept address. */
+/** The filters of the list (module comment): the repositories are every one the hub counts (`loadOpenCounts` without a
+ *  limit), a searched field above ten; `own` adds the list's own age, and `person` (chosen) leaves "No task" out. The
+ *  former state `REVIEW` is a choice only while it is chosen (`chosen`), by a kept address. */
 export function useEveryFilters(
   org: string,
   person: string | null,
@@ -142,8 +143,8 @@ export function useEveryFilters(
   chosen: string | undefined,
 ): readonly FilterDef[] {
   const { t } = useI18n();
-  const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
-  const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
+  const load = useCallback((tasks: TasksContext) => loadOpenCounts(tasks, org), [org]);
+  const counted = useOrgRead<OpenCounts>(org, 'every repository', load).answer;
   const former = chosen === REVIEW;
   return useMemo((): FilterDef[] => {
     const found: FilterDef[] = [
@@ -171,7 +172,7 @@ export function useEveryFilters(
       {
         key: EVERY_KEYS.repo,
         label: t('pulls.every.filter.repo'),
-        options: (setting?.repos ?? []).map((value) => ({ value, label: value })),
+        options: (counted?.repos ?? []).map((one) => ({ value: one.repo, label: one.repo })),
       },
     ];
     if (own) {
@@ -189,7 +190,7 @@ export function useEveryFilters(
       });
     }
     return found;
-  }, [t, setting, person, own, former]);
+  }, [t, counted, person, own, former]);
 }
 
 /** The head of the columns from `md` (`ui/pulls/columns.tsx`: every list of pull requests has the same). */

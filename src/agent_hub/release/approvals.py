@@ -173,9 +173,16 @@ UNPARSED_BOUND = 16
 """The most stored signatures of one key the database could not read that an approval reads itself
 (`_used_unparsed`); beyond it the key counts as used, so the work of an approval stays bounded and fails closed
 (follow-up of #4452, point 5 of the second analysis)."""
-_OWNED = "SELECT not_after FROM hub.release_request WHERE merge_request_id = %s AND merge_owner AND id <> %s"
-"""Another release request whose order the merge request is, with the end of its text: the unique index
-`release_request_merge`, which holds the owners alone (migration `20261230120000_release_request_refers`)."""
+_HOLDING = (
+    "SELECT true, not_after FROM hub.release_request WHERE merge_request_id = %(merge)s AND merge_owner"
+    " AND id <> %(release)s UNION ALL SELECT false, not_after FROM hub.release_request"
+    " WHERE merge_request_id = %(merge)s AND NOT merge_owner AND id <> %(release)s"
+)
+"""Every other release request ordered with the merge request, whether it owns it, and the end of its text: the owner
+by the unique index `release_request_merge` (migration `20261230120000_release_request_refers`), the texts that refer
+to it by the partial index `release_request_refers` (migration `20261230215000_release_request_one_rollout`). Before,
+only the owner was read, so while a second text that referred to the merge was still valid a third one could order the
+rollout once more (follow-up of #4464)."""
 
 
 def _used_unparsed(connection: Connection, fingerprint: str, used: bytes) -> bool:
@@ -569,18 +576,21 @@ def _order(
             key=f"release-{key}",
             now=scope.now,
         )
-    owner = connection.execute(_OWNED, (merge[0], row[0])).fetchone()
-    if owner is not None and (merge[14] != "merged" or scope.now < owner[0]):
-        # the record of this merge is another release text's order (`requests._end_proven`, `requests._MERGED_AT`)
-        # that can still be carried out: its merge still decides, or its text is valid for the rollout of the merge
+    holding = connection.execute(_HOLDING, {"merge": merge[0], "release": row[0]}).fetchall()
+    owned = any(owner for owner, _not_after in holding)
+    if (owned and merge[14] != "merged") or any(scope.now < not_after for _owner, not_after in holding):
+        # the record of this merge is the order of another release text (`requests._end_proven`,
+        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns it or
+        # refers to it is still valid for the rollout of the merge - one valid approval, one rollout, whatever text asks
         raise HubError("conflict", detail={"reason": "request_ordered"})
-    # a recorded merge whose ordering text expired: this text refers to that one record without owning it, so a valid
-    # text can always roll the merge out, and the merge keeps one record (follow-up of #4452, point 3 of the second
-    # analysis)
+    # a recorded merge whose every ordering text expired: this text refers to that one record without owning it, so a
+    # valid text can always roll the merge out, and the merge keeps one record (follow-up of #4452, point 3 of the
+    # second analysis); the trigger `release_request_one_rollout` refuses the same in the database to a hub that
+    # still reads the owner alone
     done = connection.execute(
         "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, merge_owner = %s, updated_at = %s"
         f" WHERE id = %s RETURNING {_COLUMNS}",
-        (merge[0], owner is None, scope.now, row[0]),
+        (merge[0], not owned, scope.now, row[0]),
     ).fetchone()
     return cast(tuple[Any, ...], done)
 

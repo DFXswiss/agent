@@ -22,7 +22,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, reads
 from agent_hub.coordinator import carry, jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -1742,6 +1742,106 @@ def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Op
     assert again is not None
     assert (again.id != order.id, again.reason, _state(ops, task).rounds) == (True, machine.ROWS_OPEN, 1)
     assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
+
+
+@pytest.mark.parametrize("cause", ["push", "age", "failure"])
+def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
+    """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes
+    meanwhile keep the job no session got yet, and the device gets the same one again with fresh facts."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+
+    def built(failure: str | None = None) -> None:
+        more = {"heavy_rows_v2": "open", "light_alone": {"red": False, "checks": "success"}}
+        _checks(ops, repo, "pending", built=_now(ops), failure=failure, more=more)
+
+    built()
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert machine.rows_job(order)
+    rows = len(audit_rows(ops.desk, "task.mode_driver"))
+    if cause == "push":
+        _set(ops, repo, mergeable_current=False)
+        ops.desk.execute("UPDATE hub.core_pull SET changed_at = clock_timestamp() WHERE repo_id = %s", repo)
+    elif cause == "age":
+        ops.desk.execute(
+            "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo
+        )
+    else:
+        built("github_unreachable")
+    for _ in range(2):
+        _sweep(ops, _now(ops))
+        assert (_state(ops, task).order, _jobs(ops)) == (order, [])
+    built()
+    _sweep(ops, _now(ops))
+    assert _state(ops, task).order == order
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    # one row names why the job waited, however many passes saw it, and none says that the job ended or came anew
+    [row] = audit_rows(ops.desk, "task.mode_driver")[rows:]
+    assert (row[3]["step"], "job" in row[3]) == ("fixing", False)
+    assert row[3]["reason"] in reads.READ_REASONS
+
+
+@pytest.mark.parametrize("newest", [False, True], ids=["the older one", "the newest one"])
+def test_stale_facts_hide_the_job_of_any_pull_request_of_the_task(ops: Ops, newest: bool) -> None:
+    """Review 1 of #4577: the hidden job was tested only on the task's newest pull request. No session is started for
+    one of another pull request either, and the job of the pull request beside it is still listed."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    other = "d" * 40
+    _another(ops, task, repo, NUMBER + 1, other)
+    for number, head in ((NUMBER, HEAD), (NUMBER + 1, other)):
+        _review(ops, repo, 1, "no_defect", comment=None, at=now, head=head, number=number, record=(task, session))
+    _session(ops, session, "idle")
+    _rows_facts(ops, repo, now)
+    _sweep(ops, now)
+    listed = {str(key) for item in _jobs(ops) for key in item["covers"]}
+    before = _driver(ops, task)
+    [older] = before["others"].values()
+    assert listed == {before["order"]["id"], older["order"]["id"]}
+    assert (older["number"], older["order"]["reason"]) == (NUMBER, machine.ROWS_OPEN)
+    ids = {NUMBER + 1: before["order"]["id"], NUMBER: older["order"]["id"]}
+    hides = NUMBER + 1 if newest else NUMBER
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _rows_facts(ops, repo, at, stale=(NUMBER, NUMBER + 1))
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 1  # both are hidden: nothing to start a session for
+    _rows_facts(ops, repo, at, stale=(hides,))
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 2  # the job beside it is
+    after = _driver(ops, task)
+    states = {NUMBER + 1: after, NUMBER: next(iter(after["others"].values()))}
+    assert {number: state["order"]["id"] for number, state in states.items()} == ids
+    assert [number for number, state in states.items() if state.get("hidden_since")] == [hides]
+    assert states[hides]["wait_reason"] in reads.READ_REASONS
+    with transaction(ops.hub.pool) as connection:
+        jobs = [
+            (UUID(task), machine.State.of({k: v for k, v in state.items() if k != "others"}))
+            for state in states.values()
+        ]
+        standing = store.rows_waited(connection, jobs, at, triage=False)
+    assert standing == {UUID(value) for number, value in ids.items() if number != hides}
+
+
+def _rows_facts(ops: Ops, repo: str, at: datetime, *, stale: tuple[int, ...] = ()) -> None:
+    """The facts of every pull request of `repo` built at `at`, one of `stale` an hour before: every light check of its
+    head passed, and its rows are open."""
+    kept = {"checks": "pending", "light_missing": False, "red_checks": False, "heavy_rows_v2": "open"}
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', %s, true,"
+        " %s::timestamptz - CASE WHEN p.number = ANY(%s) THEN interval '1 hour' ELSE interval '0' END,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.repo_id = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET built_at = EXCLUDED.built_at",
+        Jsonb({**kept, "light_alone": {"red": False, "checks": "success"}}),
+        at,
+        list(stale),
+        repo,
+    )
 
 
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:

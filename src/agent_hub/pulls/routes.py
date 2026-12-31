@@ -16,6 +16,7 @@ pull request, the stored decision of ADR-1869 part 1, which only the switches `p
 | `GET /v1/orgs/{org}/pulls/open-list` | `org:member`: read resource `org.pull_open_list` (ADR-1516 section 5) |
 | `GET /v1/orgs/{org}/pulls/open-all` | `org:member`: read resource `org.pull_open_all` (ADR-1516 section 10) |
 | `GET /v1/orgs/{org}/pulls/open-history` | `org:member`: read resource `org.pull_open_history` (`pulls.history`) |
+| `GET /v1/orgs/{org}/pulls/states` | `org:member`: read resource `org.pull_states` (`pulls.states`) |
 | `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
 | `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
 | `GET /v1/orgs/{org}/github/{owner}` | `org:member`: read resource `org.github` (ADR-2895) |
@@ -79,7 +80,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
-from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, shown, sync
+from agent_hub.pulls import every, frames, history, ignores, lists, overview, read, shown, states, sync
 from agent_hub.pulls import owner as owner_page
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.records import store as records_store
@@ -427,7 +428,8 @@ async def get_open_counts(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)
-        return overview.counts(connection, org_id, scope, older, limit=size)
+        admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
+        return overview.counts(connection, org_id, scope, older, limit=size, names=admin)
 
     # one state of the database for every statement: the figures, the rows and the setting are of the same moment
     return await _read(context, principal, org, "open_counts", work, one_state=True)
@@ -555,6 +557,20 @@ async def get_open_history(
         return history.history(connection, org_id, scope=scope, days=window, older=older)
 
     return await _read(context, principal, org, "open_history", work, one_state=True)
+
+
+@router.get("/v1/orgs/{org}/pulls/states", auth="browser", right="org:member", read_resource="org.pull_states")
+async def get_states(
+    context: Context, principal: CurrentPrincipal, org: str, *, after: str | None = None
+) -> dict[str, Any]:
+    start, decides = _id("after", after), context.config.features.enabled(features.RECORDS_DECIDE)
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
+        now = context.clock()
+        return states.states(connection, org_id, user, after=start, records=decides, now=now, names=admin)
+
+    return await _read(context, principal, org, "states", work, one_state=True)
 
 
 def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:

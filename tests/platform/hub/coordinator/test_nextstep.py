@@ -1122,6 +1122,17 @@ def test_a_conflict_auto_fix_repairs_ends_when_the_machine_acts_again() -> None:
     assert (early.wait_reason, early.wait_until) == (machine.AUTO_FIX, cases.NOW + machine.CHECKS_WAIT)
 
 
+def test_a_job_stale_facts_hide_waits_for_the_reader() -> None:
+    """Review 1 of #4577: the row showed an order on its way, then an idle one, while no facts could be read."""
+    waits = {
+        **state("fixing", ago(minutes=30), order=order("fix_checks", ago(minutes=30))),
+        "wait_reason": "read_failed",
+    }
+    until = ago(minutes=5) + machine.CHECKS_WAIT
+    waits |= {"hidden_since": format_time(ago(minutes=5)), "wait_until": format_time(until)}
+    assert shown(derive(Pull(HEAD), waits, None, NOW)) == ("waiting", "read_failed", "hub", *times(None, until))
+
+
 def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, datetime]]:
     """Waits whose end the reason and the step do not tell: the facts, the state before, when a pass sees them, the
     reason it names (none for this wait without the hub's lead), and the end."""
@@ -1149,7 +1160,16 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
     )
     asleep = machine.Order(id=OP, kind="rerun", head=cases.HEAD, at=at, runs=((41, 1),), delivered_at=at, leads=True)
     reran = State(step="rerun", repo=cases.REPO, number=7, head=cases.HEAD, since=at, order=asleep, reran=((41, 1),))
+    open_ = replace(led, review1=cases.clean(1), records=True, ci=machine.ROWS_OPEN, rows_open=True)
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, wait=("read_failed", None, ()))
     return {
+        "job stale facts hide": (
+            stale,
+            cases.step(open_, State()),
+            10 * minute,
+            "read_failed",
+            at + 10 * minute + machine.CHECKS_WAIT,
+        ),
         "author after a conflict": (
             replace(led, writing=True, helping=True),
             repaired,

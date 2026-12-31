@@ -275,10 +275,6 @@ def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> No
         {"reasons": ["vm_lost", "9_lost"]},
         {"reasons": [5]},
         {"reasons": "vm_lost"},
-        {"heavy": None},
-        {"heavy": {"attempts": 0, "reasons": ["runner_restarted"]}},
-        {"heavy": {"attempts": 2, "reasons": []}},
-        {"heavy": {"attempts": 2}},
         {"uncounted": None},
         {"uncounted": []},
         {"uncounted": ["Runner Restarted"]},
@@ -292,13 +288,33 @@ def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) ->
         "backoff_s": [60, 300],
         "reasons": ["vm_lost", "workvm_unavailable"],
     }
-    heavy = {"attempts": 2, "reasons": ["runner_restarted"]}
+    assert schedule_of({**HUB_SCHEDULE, "uncounted": ["runner_restarted"]}) == {
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": ["vm_lost", "workvm_unavailable"],
+        "uncounted": ["runner_restarted"],
+    }
+
+
+@pytest.mark.parametrize(
+    "heavy",
+    [
+        {"attempts": 2, "reasons": ["runner_restarted"]},
+        None,
+        {"attempts": 0, "reasons": ["runner_restarted"]},
+        {"attempts": 2, "reasons": []},
+        {"attempts": 2},
+    ],
+    ids=["well formed", "none", "no attempts", "no reason", "reasons missing"],
+)
+def test_the_heavy_schedule_of_an_older_hub_is_read_past(heavy: object) -> None:
+    """ADR-4552: no heavy check runs in the CI, so what an older hub sends for one is neither handed on nor judged: the
+    schedule of the light checks beside it counts as it came."""
     assert schedule_of({**HUB_SCHEDULE, "uncounted": ["runner_restarted"], "heavy": heavy}) == {
         "attempts": 3,
         "backoff_s": [60, 300],
         "reasons": ["vm_lost", "workvm_unavailable"],
         "uncounted": ["runner_restarted"],
-        "heavy": heavy,
     }
 
 

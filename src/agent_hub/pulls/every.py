@@ -45,6 +45,10 @@ paging in the chosen order). A page is read as the pull requests stand at that m
 place the row `after` has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on
 none, and one that enters or leaves the filter between two pages can be on none; a client keeps one row per pull
 request.
+
+The rows lie in two tables, those of the core repositories and those of the other repositories of the owners with a
+webhook (`shown.SOURCES`). A page takes the first rows of each in the chosen order and then the first of both, so the
+order, the paging and the total are the same as over one table (`_statement`).
 """
 
 from __future__ import annotations
@@ -84,17 +88,23 @@ STATES = (*shown.STATES, shown.REVIEW)
 """The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
 _ORDERS: Mapping[str, tuple[LiteralString, LiteralString]] = {
-    "newest": ("s.created_at DESC, s.pull_id DESC", "(s.created_at, s.pull_id) < (a.created_at, a.pull_id)"),
-    "oldest": ("s.created_at ASC, s.pull_id ASC", "(s.created_at, s.pull_id) > (a.created_at, a.pull_id)"),
-    "changed": ("s.changed_at DESC, s.pull_id DESC", "(s.changed_at, s.pull_id) < (a.changed_at, a.pull_id)"),
+    "newest": ("s.created_at DESC, s.pull_id DESC", "(s.created_at, s.pull_id) < (%(a_created)s, %(after)s)"),
+    "oldest": ("s.created_at ASC, s.pull_id ASC", "(s.created_at, s.pull_id) > (%(a_created)s, %(after)s)"),
+    "changed": ("s.changed_at DESC, s.pull_id DESC", "(s.changed_at, s.pull_id) < (%(a_changed)s, %(after)s)"),
     "state": (
         "s.rank ASC, s.created_at DESC, s.pull_id DESC",
-        "(s.rank > a.rank OR (s.rank = a.rank AND (s.created_at, s.pull_id) < (a.created_at, a.pull_id)))",
+        "(s.rank > %(a_rank)s OR (s.rank = %(a_rank)s AND (s.created_at, s.pull_id) < (%(a_created)s, %(after)s)))",
     ),
 }
-"""Per order the `ORDER BY` of the page and the keyset condition after the row `a` (`after`)."""
+"""Per order the `ORDER BY` of the page and the keyset condition after the place of the row `after` (`KNOWN`)."""
 
-KNOWN: LiteralString = "SELECT 1 FROM hub.core_pull_shown WHERE pull_id = %s AND org_id = %s"
+KNOWN: LiteralString = " UNION ALL ".join(
+    "SELECT s.created_at, s.changed_at, s.rank FROM "
+    + source.shown
+    + " s WHERE s.pull_id = %(after)s AND s.org_id = %(org)s"
+    for source in shown.SOURCES
+)
+"""The place of the row `after` in every order; its ID is in one of the tables."""
 
 
 @dataclass(frozen=True)
@@ -144,7 +154,7 @@ class Filter:
 
 
 def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
-    """The condition on the counted rows of `hub.core_pull_shown` `s` for the filters that are set."""
+    """The condition on the counted rows `s` of either table (`shown.SOURCES`) for the filters that are set."""
     conditions = scope.rows("s")
     if found.kind != shown.ALL:
         conditions += " AND s.release = %(release)s"
@@ -161,24 +171,43 @@ def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
     return " WHERE s.org_id = %(org)s AND s.counted" + conditions
 
 
+_SHOWN: LiteralString = (
+    "s.pull_id, s.repo_id, s.number, s.release, s.created_at, s.changed_at, s.state, s.rank, s.blockers, s.next,"
+    " s.age_hours, s.task_id, s.wg_id, s.person_id, s.wgs, s.work, s.outside, s.merge_hold"
+)
+"""The stored columns of a row, in one order for both tables."""
+
+
 def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
-    """The one statement of a page (module docstring) for the filters that are set."""
+    """The one statement of a page (module docstring) for the filters that are set: the first rows of each table by its
+    own index, each with GitHub's facts, and of these the first ones of the page."""
     order, keyset = _ORDERS[found.sort]
     conditions = _conditions(found, scope)
-    source: LiteralString = "hub.core_pull_shown s"
     if found.after is not None:
-        source += " JOIN hub.core_pull_shown a ON a.pull_id = %(after)s"
         conditions += " AND " + keyset
-    return (
-        "SELECT s.pull_id, s.repo_id, s.number, p.title, p.author, p.base, s.release, s.created_at, p.updated_at,"
-        " s.changed_at, s.state, s.blockers, s.next, s.age_hours, s.task_id, s.wg_id, s.person_id, t.number,"
-        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END, s.merge_hold FROM (SELECT s.* FROM "
-        + source
+    parts: LiteralString = " UNION ALL ".join(
+        "(SELECT s.*, p.title, p.author, p.base, p.updated_at FROM (SELECT "
+        + _SHOWN
+        + " FROM "
+        + source.shown
+        + " s"
         + conditions
         + " ORDER BY "
         + order
-        + " LIMIT %(limit)s) s JOIN hub.core_pull p ON p.id = s.pull_id LEFT JOIN hub.task t ON t.id = s.task_id"
-        " ORDER BY " + order
+        + " LIMIT %(limit)s) s JOIN "
+        + source.pull
+        + " p ON p.id = s.pull_id)"
+        for source in shown.SOURCES
+    )
+    return (
+        "SELECT s.pull_id, s.repo_id, s.number, s.title, s.author, s.base, s.release, s.created_at, s.updated_at,"
+        " s.changed_at, s.state, s.blockers, s.next, s.age_hours, s.task_id, s.wg_id, s.person_id, t.number,"
+        " CASE WHEN s.wgs <@ %(readable)s::uuid[] THEN s.work ELSE s.outside END, s.merge_hold FROM (SELECT s.* FROM ("
+        + parts
+        + ") s ORDER BY "
+        + order
+        + " LIMIT %(limit)s) s LEFT JOIN hub.task t ON t.id = s.task_id ORDER BY "
+        + order
     )
 
 
@@ -240,8 +269,12 @@ def open_all(
     request of the organization, `409 client_outdated` for filters the former words cannot answer."""
     if found.former and (found.present or found.figure() is None):
         raise HubError("client_outdated")
-    if found.after is not None and connection.execute(KNOWN, (found.after, org_id)).fetchone() is None:
-        raise HubError("request_invalid", detail={"pointers": ["/after"]})
+    place: Sequence[Any] = (None, None, None)
+    if found.after is not None:
+        row = connection.execute(KNOWN, {"after": found.after, "org": org_id}).fetchone()
+        if row is None:
+            raise HubError("request_invalid", detail={"pointers": ["/after"]})
+        place = row
     counted = shown.counted(connection, org_id)
     entry = None if found.repo is None else counted.named(found.repo)
     if found.repo is not None and entry is None:
@@ -257,6 +290,7 @@ def open_all(
         "actor": found.actor,
         "hours": None if found.age is None else HOURS[found.age],
         "after": found.after,
+        **dict(zip(("a_created", "a_changed", "a_rank"), place, strict=True)),
         "readable": wgs,
         "limit": size + 1,
         **scope.params(),

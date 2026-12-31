@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["seq", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the last stored delivery whose repository name the job pulls.covered_repos took over, per organization",
+      "(ADR-4518, migration 20261230120622_covered_pulls)"
+    ]
+  }
+}

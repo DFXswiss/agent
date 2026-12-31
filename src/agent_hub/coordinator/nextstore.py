@@ -28,6 +28,12 @@ when they were not; the other organizations' moves on. While that lasts longer t
 has no current count any more, so no kept answer is shown as a present one without an end, and one without a current
 count gets it only from a pass that worked out all of it (`shown.settle`). A pull
 request that is no longer open keeps its last row, no longer counted: no page lists it, and nothing is deleted.
+
+After the core repositories a pass takes the open pull requests of the other repositories of the owners with a webhook
+(`agent_hub.pulls.covered`, `shown.COVERED`), which the page shows and the hub leads nowhere: their next step is
+`not_core` without a question to the machine (`keep_covered`). Nothing but their own facts, their task and the
+time changes such an answer, so it takes only those that changed or were last worked out `shown.AGE_SECONDS` ago
+(`shown.DUE`), at most `COVERED_MAX` of them a pass.
 """
 
 from __future__ import annotations
@@ -36,7 +42,7 @@ import logging
 import time
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -46,6 +52,7 @@ from agent_hub import features
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames, overview, shown
+from agent_hub.pulls.covered import store as covered_store
 
 from . import nextstep
 
@@ -60,7 +67,15 @@ ATTEMPTS = 3
 PAUSE_SECONDS = 0.1
 """Before the next try where another hub holds the lock: longer than one page of it takes, and outside a transaction."""
 OPEN: LiteralString = "SELECT id, org_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
-ORGS: LiteralString = "SELECT org_id FROM hub.core_pull_overview ORDER BY org_id"
+ORGS: LiteralString = (
+    "SELECT o.org_id FROM hub.core_pull_overview o UNION SELECT r.org_id FROM hub.covered_repo r ORDER BY org_id"
+)
+"""The organizations whose page names a repository: by the setting, or by a webhook of an owner, also one that ended,
+since the last figures of its repositories must go with it."""
+COVERED_MAX = 500
+"""The covered pull requests of one pass: with a pass every `INTERVAL_SECONDS`, 6,000 within `shown.AGE_SECONDS`."""
+NOT_CORE = "not_core"
+"""The next step of a pull request of no core repository (`nextstep.STEPS`)."""
 
 
 Kept = tuple[dict[UUID, UUID], set[UUID]]
@@ -90,6 +105,23 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
         for ident, item in facts.items()
     }
     return shown.store(connection, facts, steps, now), set(facts)
+
+
+def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
+    """`keep` for pull requests of the covered repositories: each has the next step `NOT_CORE`, which names nobody and
+    no workgroup, so every caller sees the same."""
+    facts = {row[0]: shown.facts_of(row) for row in covered_store.facts(connection, pulls)}
+    work = nextstep.Next(nextstep.IDLE, NOT_CORE).json(now)
+    steps = {
+        ident: shown.Step(
+            actor=nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None),
+            work=work,
+            outside=work,
+            wgs=(),
+        )
+        for ident, item in facts.items()
+    }
+    return shown.store(connection, facts, steps, now, shown.COVERED), set(facts)
 
 
 def _lost(error: Exception) -> bool:
@@ -124,15 +156,19 @@ def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection
     raise AssertionError  # every attempt returned or raised
 
 
-def _page(context: Any, pulls: Mapping[UUID, UUID]) -> Kept:
-    """One page in a transaction of its own (module docstring): `pulls` are the organization of each of its pull
-    requests, by their ID. What `keep` answers of those that could be worked out."""
+def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Kept:
+    """One page of `source` in a transaction of its own (module docstring): `pulls` are the organization of each of its
+    pull requests, by their ID. What `keep` or `keep_covered` answers of those that could be worked out."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
     idents = list(pulls)
+
+    def work(connection: Connection) -> Kept:
+        if source is shown.COVERED:
+            return keep_covered(connection, idents, context.clock())
+        return keep(connection, idents, context.clock(), records=records)
+
     try:
-        return _written(
-            context, set(pulls.values()), lambda found: keep(found, idents, context.clock(), records=records)
-        )
+        return _written(context, set(pulls.values()), work)
     except shown.Contended:
         return {}, set()  # another hub writes them now: this one's figures count as checked with a later pass
     except Exception as error:
@@ -144,14 +180,14 @@ def _page(context: Any, pulls: Mapping[UUID, UUID]) -> Kept:
         found: dict[UUID, UUID] = {}
         worked: set[UUID] = set()
         for pull, org in pulls.items():
-            one, done = _page(context, {pull: org})
+            one, done = _page(context, {pull: org}, source)
             found, worked = {**found, **one}, worked | done
         return found, worked
 
 
 def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
-    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `worked` are its pull
-    requests the pass worked out."""
+    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
+    requests of its core repositories the pass worked out."""
     try:
         changed = _written(
             context, [org], lambda connection: shown.settle(connection, org, context.clock(), worked=worked)
@@ -172,15 +208,18 @@ def run_job(context: Any) -> int:
     with transaction(context.pool) as connection:
         pulls = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
+        old = context.clock() - timedelta(seconds=shown.AGE_SECONDS)
+        due = connection.execute(shown.DUE, {"old": old, "limit": COVERED_MAX}).fetchall()
     changed: set[UUID] = set()
     worked: defaultdict[UUID, set[UUID]] = defaultdict(set)
-    for start in range(0, len(pulls), PAGE):
-        page = dict(pulls[start : start + PAGE])
-        found, done = _page(context, page)
-        frames.send(found.values())
-        changed |= set(found)
-        for pull in done:
-            worked[page[pull]].add(pull)
+    for source, listed in ((shown.CORE, pulls), (shown.COVERED, due)):
+        for start in range(0, len(listed), PAGE):
+            page = dict(listed[start : start + PAGE])
+            found, done = _page(context, page, source)
+            frames.send(found.values())
+            changed |= set(found)
+            for pull in done if source is shown.CORE else ():
+                worked[page[pull]].add(pull)
     for org in orgs:
         _settle(context, org, worked[org])
     return len(changed)
