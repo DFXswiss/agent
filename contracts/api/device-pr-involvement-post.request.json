@@ -47,6 +47,10 @@
           "type": "null"
         }
       ]
+    },
+    "release": {
+      "description": "True: the CI controller of the device opened the pull request by a release rule (ADR-4675, contracts/changes/PULLS-CREATED-EVERYWHERE.md), so no operation names it. session_id is the one of the repository's fixed task, operation_id an ID the device derives from the session, the repository and the number (the one of an operation 400 at /operation_id), role is created and pull carries head_sha (else 400 at /release, also while GET /v1/device/core-repos no longer answers all_repositories true; the runner asks again later). The hub keeps the state of the pull request and stores no involvement row, no link and no name of the tag for it; one it keeps already is replayed. Absent from an older runner; an older hub refuses the field (400) and the runner asks again later.",
+      "type": "boolean"
     }
   },
   "required": [

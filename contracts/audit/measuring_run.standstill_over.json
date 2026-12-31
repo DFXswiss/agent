@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/measuring_run.standstill_over.json",
+  "title": "audit detail measuring_run.standstill_over",
+  "description": "detail of audit rows with action measuring_run.standstill_over: something moved a measuring run (target) again that stood still (ADR-2852); the end of a run writes no such row. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "$ref": "../common.json#/$defs/empty"
+}

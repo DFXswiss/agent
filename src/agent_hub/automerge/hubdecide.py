@@ -18,9 +18,9 @@ Now the hub also decides a link whose pull request may be finished by its own re
   pull request that is no draft and may be finished by the reader's rows
   (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
   coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
-  built after the reader's newest change, and which comes from an admin or lies where an admin's merge order is open
-  (`BY_ADMIN`), so the pull requests a person merges take no place of the others. This only chooses what to decide: the
-  decision itself is the report's.
+  built after the reader's newest change, and which comes from an admin, lies where an admin's merge order is open or
+  has an admin's release of its rules documents (`BY_ADMIN`), so the pull requests a person merges take no place of the
+  others. This only chooses what to decide: the decision itself is the report's.
 - **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
   key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
   UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
@@ -113,7 +113,7 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import heads, hubfacts, metrics, owners, rulesrelease, selfmerge, store, unlinked
 from agent_hub.coordinator import noted
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
@@ -267,10 +267,11 @@ _ORDERED = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base)"
 )
-BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + ")"
+BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + " OR " + rulesrelease.CORE + ")"
 """The hub may merge the pull request by itself: it comes from an admin or from a person whose pull requests it merges
-at once (`agent_hub.automerge.owners`), or an admin's merge order is open for its repository and base (whether that
-order covers it, the decision says: `orders.COVERING`)."""
+at once (`agent_hub.automerge.owners`), an admin's merge order is open for its repository and base (whether that
+order covers it, the decision says: `orders.COVERING`), or an admin of the repository released its rules documents at
+its head (`agent_hub.automerge.rulesrelease`; one range of the unique key of `hub.rules_release`, asked last)."""
 FINISHED_WINDOW_LIMIT = 100
 """The most keys one call of a statement of the link path walks (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
 `_REVIEWED_ONCE`, their window, `_walk`): the next ones of its partial index after the statement's cursor in the order
@@ -314,7 +315,7 @@ _OK = "f.built_at IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated" + _WI
 task link (`_WITH_TASK`)."""
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, p.built_at, p.ok AND " + BY_ADMIN + " AS mine FROM ("
-    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, ({_OK}) AS ok"
+    f"SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, p.head_sha, r.full_name, ({_OK}) AS ok"
     + _walk("p.state = 'open' AND NOT p.draft AND " + hubfacts.FINISHED)
     + _FINISHED_FACTS
     + ") p ORDER BY p.repo_id, p.number"
@@ -333,8 +334,8 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at,"
-    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
-    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls,"
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND ({_ORDERED} OR {rulesrelease.CORE}))) AS mine FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, p.base, p.head_sha, r.full_name, f.built_at, mr.pulls,"
     f" (mr.org_id IS NOT NULL AND {_OK}) AS ok"
     + _walk(
         "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
@@ -346,7 +347,8 @@ _REVIEWED_ONCE = (
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
 and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
 but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
-is asked as above (`BY_ADMIN`; under a rule for `admins` a merge order does not stand in for it), of its window alone.
+is asked as above (`BY_ADMIN`; under a rule for `admins` neither a merge order nor a release of rules documents stands
+in for it, since Review 2 then follows no merge of a member's pull request), of its window alone.
 Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
 window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
@@ -419,10 +421,10 @@ NO_JIT: LiteralString = (
 """The statements of `_unlinked` run without JIT compilation and with a plan of their own values on every call, local to
 the caller's transaction (one statement, so psycopg may prepare it). Their estimate of a window with a question per pull
 request can pass `jit_above_cost`, and compiling costs more than the read of a window takes (as
-`agent_hub.models.access.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs). And a connection that
-prepared them (psycopg's `prepare_threshold`) built a generic plan on their eleventh call: that one call took up to
-79 ms in the measuring run of #3829, every other one of the same connection 2 to 16 ms (as
-`agent_hub.monitoring.rollup.OWN_PLANS` keeps its own plans)."""
+`agent_hub.monitoring.capacity._no_jit` found for its own). And a connection that prepared them (psycopg's
+`prepare_threshold`) built a generic plan on their eleventh call: that one call took up to 79 ms in the
+measuring run of #3829, every other one of the same connection 2 to 16 ms (as `agent_hub.monitoring.rollup.OWN_PLANS`
+keeps its own plans)."""
 _UNLINKED_FACTS = (
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"

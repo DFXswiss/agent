@@ -335,6 +335,52 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
+def test_the_release_of_rules_documents_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An admin's release (ADR-4767) beside the kept releases of every other pull request and of older heads of the
+    measured one, each time the first of its head, the same one again, and one refused for the missing right."""
+    acts = Acts(checkpoints, role="admin")
+    more = f"""
+INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id, role_read_at, released_at)
+SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE %(first)s + n END,
+  md5(n::text) || repeat('0', 8), %(user)s, %(account)s, %(now)s, %(now)s FROM generate_series(1, %(rows)s) n
+"""
+    _seed(checkpoints, owner, migrated_db, acts.device, more=FACTS + ";" + more)
+    quiet(migrated_db, "hub.core_pull_facts", "hub.rules_release")
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'only') WHERE number = %s",
+        (NUMBER,),
+    )
+    timer = _timer(checkpoints, monkeypatch)
+    # written out: `scripts/measure_response_time.py` finds the test by it
+    address = f"/v1/orgs/{acts.org}/pulls/DFXswiss/services/{NUMBER}/rules-release"
+    heads = itertools.count(1)
+    current: dict[str, Any] = {}
+
+    def moved() -> None:
+        current["head"] = f"{next(heads):040x}"
+        for table in ("core_pull", "core_pull_facts"):
+            owner.execute(f"UPDATE hub.{table} SET head_sha = %s WHERE number = %s", (current["head"], NUMBER))
+
+    def given() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.status_code == 200, sent.text
+
+    def refused() -> None:
+        sent = acts.writer.browser.post(address, json={"head_sha": current["head"]})
+        assert sent.json()["detail"] == {"reason": rights.MISSING}, sent.text
+
+    measured = {
+        "POST rules-release": _measure(timer, given, moved),
+        "POST rules-release (again)": _measure(timer, given),
+    }
+    owner.execute("UPDATE hub.github_right SET role = 'write' WHERE account_id = %s", (ACCOUNT,))
+    measured["POST rules-release (no admin)"] = _measure(timer, refused)
+    _within(measured)
+
+
+@pytest.mark.timing
 def test_the_open_confirmations_of_acts_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

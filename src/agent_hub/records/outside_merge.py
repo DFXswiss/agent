@@ -126,8 +126,9 @@ SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
 AUDIT = "pr.merge_held"
-LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path")
-"""The failing rules that keep the hub from merging the head, and no person (`named`)."""
+LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path", "rules_release")
+"""The failing rules that keep the hub from merging the head, and no person (`named`); the hub knows nobody's right in
+such a repository in advance, so rules documents have no release here (ADR-4767, `agent_hub.automerge.rulesrelease`)."""
 RELEASE_BASES = ("main", "master", "staging")
 """The bases the hub's own merge outside the core list never asks for (`released`): the release bases of
 `merging.is_release` and `master`, the default branch of many repositories outside it, which stays with a person."""
@@ -180,7 +181,7 @@ BUILD_DUE: LiteralString = (
     " OR (p.merge_built_at < %(stale)s AND COALESCE(p.merge_failure, '') <> 'held:opt_out'"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
-    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked')"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked', 'held:rules_release')"
     " OR (COALESCE(p.merge_failure, '') = 'held:person' AND NOT ("
     + owners.NAMED_SINCE
     + " AND "
@@ -197,23 +198,24 @@ BUILD_DUE: LiteralString = (
 build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
 `20261224160514_pull_record_pull_merge_built`), each record by its unique index (`outside.BLOCKERS_1`). A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
-the profile's path or a head asked before), or whose head is asked and not held while its request lives (`LIVE`), is not
-rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
-request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
-person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a link set `off`
-(`held:opt_out`) at once when no link is any more, whatever its age (`requests.OUTSIDE_OFF`), so a take-back waits for
-no timer, one held for a head without a change
-(`held:no_change_yet`) once the hub's read counts one, and one of no
-admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
+the profile's path, a head asked before or rules documents alone), or whose head is asked and not held while its request
+lives (`LIVE`), is not rebuilt for its age, only once the row changed (the review findings of #2558 and #2665).
+One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once that one is no longer open
+(`holds.OUTSIDE`), one held for a person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one
+held for a link set `off` (`held:opt_out`) at once when no link is any more, whatever its age (`requests.OUTSIDE_OFF`),
+so a take-back waits for no timer, one held for a head without a change (`held:no_change_yet`) once the hub's read
+counts one, and one of no admin
+(`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
 (`owners.NAMED_SINCE`): for such a person a protected path no longer waits for one (the owner's decision of 2026-12-28,
 `agent_hub.automerge.owners`). A build held after the naming (a fork, a base outside the list) stays with a person, so
 it is not rebuilt for its age again."""
-HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:asked")
+HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:asked", "held:rules_release")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
-and the read decide, and a head the hub asked for before and never asks for again, `ASKED_BEFORE`)."""
+and the read decide, a head the hub asked for before and never asks for again, `ASKED_BEFORE`, and a head that changes
+rules documents alone, which has no release here, `LEFT_TO_A_PERSON`)."""
 ASKED_BEFORE = "asked"
 """The reason of a build that passes although the hub asked for the merge of its head before and that request ended: the
 hub asks once per head, so a person merges it (`_judge`)."""
