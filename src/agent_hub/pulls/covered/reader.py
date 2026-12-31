@@ -15,7 +15,8 @@ Of a repository without an owner webhook the hub keeps only the pull requests th
 asks for no list and makes those due (`recheck`), in the same lanes, bounds and budget. No event says there that a
 closed one is open again: at its end a pass asks for at most `created.REOPENED_MAX` of those closed within
 `created.REOPENED_WINDOW` (`_read_ended`), each at the pace of the lane `QUIET` and only on an installation with at
-least `FLOOR` points left (`Budget.spare`), so it takes nothing from any other read. A failure of it changes no row.
+least `FLOOR` points left (`Budget.spare`), so it takes nothing from any other read. A failed one moves
+`asked_at` alone, which is written before GitHub is asked.
 
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored

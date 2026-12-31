@@ -409,12 +409,15 @@ def test_closed_ones_are_asked_for_one_a_pass_and_only_for_a_week(scene: Scene) 
         asked.append(len(of(scene, FREE)))
     assert asked == [1, 1, 0]
     assert world.states()[FREE] == "retired"
-    # a failed read changes no row, and is asked again only at the next turn
-    before = world.writer.execute("SELECT id, state, read_at FROM hub.covered_pull ORDER BY id").fetchall()
+    # a failed read moves only the time it was asked, and is asked again only at the next turn
+    rows = "SELECT to_jsonb(p) - 'asked_at', p.asked_at FROM hub.covered_pull p WHERE p.platform ORDER BY p.id"
+    before = world.writer.execute(rows).fetchall()
     broken_reads(scene, 21, 22)
     scene.run(created.REOPENED_SECONDS)
     scene.run(5)
-    assert world.writer.execute("SELECT id, state, read_at FROM hub.covered_pull ORDER BY id").fetchall() == before
+    after = world.writer.execute(rows).fetchall()
+    assert [row[0] for row in after] == [row[0] for row in before]
+    assert all(new[1] > old[1] for new, old in zip(after, before, strict=True))
     assert scene.failure(FREE) == ("retired", None, None)
     scene.reader.app = scene.app(scene.github.transport())
     scene.run(5)

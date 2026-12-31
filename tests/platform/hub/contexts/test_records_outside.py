@@ -154,6 +154,30 @@ def test_a_release_pull_request_is_kept_without_an_operation(ops: Ops, monkeypat
     assert woken == [created_pulls.JOB]
 
 
+def test_a_release_registration_changes_no_row_of_another_task(ops: Ops) -> None:
+    """The review records follow the row's task, so a release only writes a row where there is none, and any operation's
+    registration takes it over, also that of one which ended before the release was registered."""
+    kept = "SELECT to_jsonb(p) FROM hub.pull_record_pull p"
+    task, session = ops.session()
+    assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
+    before = ops.desk.rows(kept)
+    ops.hub.clock.advance(5)
+    _fixed, runner = ops.session()
+    assert released(ops, runner, new_id()) == (200, {"replayed": False})
+    assert ops.desk.rows(kept) == before
+    [(row,)] = before
+    assert (row["task_id"], row["wg_id"], row["head_sha"]) == (task, str(ops.scene.wg), NEWER)
+    pushed = done(ops, session, "github.push")
+    ops.hub.clock.advance(5)
+    fixed, runner = ops.session()
+    other = {"repo": REPO, "number": 545, "head_sha": HEAD}
+    assert released(ops, runner, new_id(), pull=other) == (200, {"replayed": False})
+    assert rows(ops)[1:] == [(REPO.lower(), 545, HEAD, fixed, 0, 0)]
+    late = {**other, "head_sha": NEWER}
+    assert involve(ops, session, pushed, "pushed", pull=late) == (200, {"replayed": False})
+    assert rows(ops)[1:] == [(REPO.lower(), 545, NEWER, task, 0, 0)]
+
+
 def test_a_release_registration_that_does_not_fit_is_refused(ops: Ops) -> None:
     _task, session = ops.session()
 

@@ -80,7 +80,8 @@ REOPENED_WINDOW = timedelta(days=7)
 REOPENED_SECONDS = 1800
 """GitHub is asked at most once in this time for a closed one, the quiet lane of the reader."""
 REOPENED_MAX = 1
-"""The closed ones a pass of the reader asks for at most, about 1,080 points an hour with a pass every 5 seconds."""
+"""The closed ones a pass of the reader asks for at most, a timed and a woken one alike. What bounds the cost of all of
+them is `REOPENED_SECONDS`, two asks an hour for each, and the floor of the budget (`reader.FLOOR`)."""
 
 INVOLVED: LiteralString = (
     "WITH part AS MATERIALIZED (SELECT i.created_at, i.id, i.wg_id, i.epoch, i.tag, i.at, i.session_id"
@@ -430,7 +431,7 @@ def quiet_repositories(connection: Any, org_id: UUID | str, now: datetime) -> li
 
 def reopened(connection: Any, org_id: UUID | str, repos: Collection[UUID], now: datetime) -> list[tuple[UUID, int]]:
     """The closed pull requests of `repos` a pass asks GitHub for, the one asked longest ago first; each counts as asked
-    from now on, whatever GitHub answers."""
+    from now on, whatever GitHub answers: `asked_at` is all a failed ask moves."""
     asked = {**_lately(org_id, now), "repos": list(repos), "limit": REOPENED_MAX}
     found = [(cast(UUID, repo), int(number)) for repo, number in connection.execute(REOPENED, asked).fetchall()]
     for repo, number in found:

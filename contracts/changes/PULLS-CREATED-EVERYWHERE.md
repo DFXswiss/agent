@@ -33,10 +33,10 @@ One request has a new optional field, `release` of `POST /v1/device/pr-involveme
 - It needs the role `created` and `pull` with `head_sha`, else `400 request_invalid` at `/release`.
 - `operation_id` is an ID the device derives from the session, the repository and the number, so a repetition is `replayed`.
   The ID of an operation is `400 request_invalid` at `/operation_id`.
-- The row makes no link and no task link.
+- The row makes no link and no task link, and it changes no pull request another registration keeps already.
 
 ## Clients
 
 - A client from before shows the further rows without a change.
 - A device from before sends no `release`, and nothing changes for it.
-- The hub is released first: a hub from before refuses the field, and the device registers again on each poll.
+- The hub is released first: a hub from before refuses the field, and the device asks again with a growing wait of at most an hour.

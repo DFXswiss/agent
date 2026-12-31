@@ -948,6 +948,11 @@ ANSWER_LOST = frozenset({"server_error", "unreachable", "invalid_response"})
 """Failures of an opening after which the pull request may stand at GitHub (`Controller._releases`)."""
 ReleaseRule = tuple[str, str, str]
 """A release rule of a repository: its key, the head and the base branch."""
+RELEASE_WAIT_S = 5.0
+RELEASE_WAIT_MAX_S = 3600.0
+"""The first and the longest wait before the hub is asked again for a release pull request it did not take
+(`Controller._register_release`), doubled in between, as for every other registration
+(`agent_runner.contexts.checkpoint.retry_delay`)."""
 
 
 @dataclass(frozen=True)
@@ -1723,6 +1728,9 @@ class Controller:
     """Release rule -> the number of the pull request this controller opened for it that the hub does not keep yet
     (`_register_release`); 0 after an opening whose answer was lost, until the next list shows what came of it. Kept in
     the ledger, so a restart registers it as well."""
+    release_waits: dict[tuple[ReleaseRule, int], tuple[int, float]] = field(default_factory=dict)
+    """Per rule and number of such a pull request: how often its registration failed and when (`clock`) it is asked
+    again. In memory only, so a restart asks at once."""
     metrics: Metrics = field(default_factory=Metrics)
     migrations: MigrationGate | None = None
     """Step 5 of the module docstring (None: not checked)."""
@@ -3013,21 +3021,27 @@ class Controller:
     async def _register_release(self, repository: Repository, rule: ReleaseRule, number: int, head: str) -> None:
         """Hand the open release pull request `number` of `rule` to the runner, which registers it at the hub for the
         repository's fixed task (op `release`, ADR-4675), when this controller opened it (`opened`) and it is not
-        registered yet. A runner or a hub that does not take it now is asked again on the next poll; an older runner
-        does not know the operation, so it takes it once it is newer."""
+        registered yet. A runner or a hub that does not take it now is asked again after a growing wait
+        (`release_waits`); an older runner does not know the operation, so it takes it once it is newer."""
         opened = self.opened.get(rule)
         if opened is None:
             return
         if opened not in (0, number):
             del self.opened[rule]  # another one of the same branches, which somebody else opened
             return
+        failed, due = self.release_waits.get((rule, number), (0, 0.0))
+        if failed and self.clock() < due:
+            return
         fixed = {name: getattr(repository, name) for name in ("org_id", "wg_id", "task_id", "session_id")}
         try:
             await self._call("release", owner=fixed, repo=repository.repo, number=number, sha=head)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.release_unregistered number={number} error={getattr(error, 'code', type(error).__name__)}")
+            wait = min(RELEASE_WAIT_MAX_S, RELEASE_WAIT_S * 2 ** min(failed, 20))
+            self.release_waits[rule, number] = (failed + 1, self.clock() + wait)
             return
         del self.opened[rule]
+        self.release_waits.pop((rule, number), None)
         self.log(f"ci.release_registered number={number}")
 
     async def _close_gone(self, repository: Repository, open_numbers: set[int]) -> None:

@@ -16,7 +16,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_doubles.ci.github import CiGitHub, Installation
 from agent_runner.ci.area import Area
 from agent_runner.ci.attribution import RELEASE_BASIS
-from agent_runner.ci.controller import Controller, release_body, release_title
+from agent_runner.ci.controller import (
+    RELEASE_WAIT_MAX_S,
+    RELEASE_WAIT_S,
+    Controller,
+    release_body,
+    release_title,
+)
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import parse
@@ -62,6 +68,7 @@ class Setup:
         self.config = parse(data)
         self.logs: list[str] = []
         self.link = Link()
+        self.now = 100.0
         self.control = self.controller()
 
     def controller(self) -> Controller:
@@ -77,7 +84,7 @@ class Setup:
             return None
 
         app = AppGitHub(self.config, lambda: PEM, transport=httpx.MockTransport(handler), wall=lambda: NOW, sleep=sleep)
-        return Controller(self.config, self.link, app, self.logs.append, clock=lambda: 100.0, wall=lambda: NOW)
+        return Controller(self.config, self.link, app, self.logs.append, clock=lambda: self.now, wall=lambda: NOW)
 
     def poll(self, control: Controller | None = None) -> None:
         asyncio.run((control or self.control).poll())
@@ -158,6 +165,7 @@ def test_a_registration_that_fails_is_repeated_also_after_a_restart(tmp_path: Pa
     setup.double.pull_details[(REPO, 100)] = {"number": 100, "head": {"sha": THREE}}
     setup.link.refusals = [refusal, refusal]
     setup.poll()
+    setup.now += RELEASE_WAIT_S
     setup.poll()
     assert setup.registered() == [REGISTERED] * 2
     again = setup.controller()  # only the ledger says that the pull request is one of this controller
@@ -165,6 +173,28 @@ def test_a_registration_that_fails_is_repeated_also_after_a_restart(tmp_path: Pa
     setup.poll(again)
     assert setup.registered() == [REGISTERED] * 3
     assert again.opened == {}
+
+
+def test_a_registration_the_hub_does_not_take_is_asked_less_and_less(tmp_path: Path) -> None:
+    """As while the hub's switch `pull_records_all_repositories` is off: not on every poll and no line for each."""
+    setup = Setup(tmp_path, rules=(("develop", "staging"),))
+    setup.double.pull_details[(REPO, 100)] = {"number": 100, "head": {"sha": THREE}}
+    setup.link.refusals = [LinkRefused("hub_unavailable") for _ask in range(7)]
+    asked = []
+    for second in range(0, 160, 5):
+        setup.now = 100.0 + second
+        before = len(setup.registered())
+        setup.poll()
+        asked += [second] if len(setup.registered()) > before else []
+    assert asked == [0, 5, 15, 35, 75, 155]
+    assert sum(line.startswith("ci.release_unregistered") for line in setup.logs) == len(asked)
+    [(key, _kept)] = setup.control.release_waits.items()
+    setup.control.release_waits[key] = (40, setup.now)
+    setup.poll()
+    assert setup.control.release_waits[key] == (41, setup.now + RELEASE_WAIT_MAX_S)
+    setup.now += RELEASE_WAIT_MAX_S
+    setup.poll()
+    assert (setup.control.opened, setup.control.release_waits) == ({}, {})
 
 
 def test_an_opening_whose_answer_was_lost_is_registered(tmp_path: Path) -> None:

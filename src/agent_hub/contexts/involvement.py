@@ -33,8 +33,10 @@ the key share of its task's row by then (the foreign key), which no writer of th
 it by a release rule, so no operation created it. The session is the one of the repository's fixed task, `role` is
 `created`, `pull` names it with its head, and `operation_id` is an ID the device derives from the session, the
 repository and the number, so a repetition is `replayed`; one that names an operation is refused (`400` at
-`/operation_id`). The row takes the hub's time. It writes `hub.pull_record_pull` and the name of the tag as above, but
-no link: nobody works on a release pull request, so nothing watches it for conflicts, and no task link.
+`/operation_id`). The row takes the hub's time. It writes the name of the tag as above and a new row of
+`hub.pull_record_pull`, but never changes one another registration wrote (`outside.NOTE_RELEASE`), so review records
+keep their task. It writes no link: nobody works on a release pull request, so nothing watches it for conflicts, and no
+task link.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -412,6 +414,7 @@ def _pull_rows(
             at=at,
             now=now,
             by=UUID(operation_id),
+            release=release,
         )
         return False
     if not release and (head is None or (listed and core)):

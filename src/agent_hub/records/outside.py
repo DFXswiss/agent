@@ -60,7 +60,7 @@ Nothing is written.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
@@ -124,11 +124,18 @@ ALONE: LiteralString = "p.registered_at IS NOT NULL"
 _STAYS_ASIDE: LiteralString = f"{_READ_LATER} AND {ALONE} AND p.head_sha <> EXCLUDED.head_sha"
 """A registration of another head that leaves the head to the session's read that alone names it. One that names the
 kept head, however late it arrives, is the platform's own word for it: the session's read is no longer alone."""
-NOTE: LiteralString = (
+_INSERT: LiteralString = (
     "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_by,"
     " created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s,"
-    " %(at)s, %(by)s, %(now)s, %(now)s)"
-    " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, task_id = EXCLUDED.task_id,"
+    " %(at)s, %(by)s, %(now)s, %(now)s) ON CONFLICT (org_id, repo, number)"
+)
+NOTE_RELEASE: LiteralString = _INSERT + " DO NOTHING RETURNING id"
+"""The row of a release pull request a device's CI controller opened (ADR-4675): only a new one. No task works on it, so
+its registration never takes the task, the workgroup or the head of a row another one wrote."""
+RELEASE_AT = datetime(1970, 1, 1, tzinfo=UTC)
+"""`head_at` of that row: no operation ended, so the registration of every operation is newer, however late it comes."""
+NOTE: LiteralString = (
+    _INSERT + " DO UPDATE SET wg_id = EXCLUDED.wg_id, task_id = EXCLUDED.task_id,"
     f" head_at = CASE WHEN {_STAYS_ASIDE} THEN p.head_at ELSE EXCLUDED.head_at END,"
     f" registered_at = CASE WHEN {_STAYS_ASIDE} THEN EXCLUDED.head_at END,"
     " noted_by = EXCLUDED.noted_by, updated_at = EXCLUDED.updated_at,"
@@ -318,10 +325,11 @@ def note(
     at: datetime,
     now: datetime,
     by: UUID | None = None,
+    release: bool = False,
 ) -> bool:
     """Write the row of the pull request `pull` (`owner/name`, number) at `head` for `task` (`NOTE`); `at` is the hub's
-    time of the end of the operation `by`. True when the row is new or moved, False when a newer registration holds
-    it."""
+    time of the end of the operation `by`. A `release` only writes a new row (`NOTE_RELEASE`). True when the row is new
+    or moved, False when a newer registration, or for a release any other one, holds it."""
     params = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "org": org,
@@ -330,11 +338,11 @@ def note(
         "number": pull[1],
         "head": head,
         "task": task,
-        "at": at,
+        "at": RELEASE_AT if release else at,
         "by": by,
         "now": now,
     }
-    return connection.execute(NOTE, params).fetchone() is not None
+    return connection.execute(NOTE_RELEASE if release else NOTE, params).fetchone() is not None
 
 
 def kept_by_one(

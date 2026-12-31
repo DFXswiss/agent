@@ -37,7 +37,9 @@ The registration carries an opaque tag, and two tables say its repository and nu
 A release pull request is opened by the CI controller of a device and not by an operation.
 The controller hands it to the runner (op `release`), which registers it for the repository's fixed task with the role `created`, its head and the field `release` (`src/agent_runner/contexts/involvement.py`).
 
-- The controller keeps what is not registered yet in its ledger and asks again on each poll, also after a restart.
+- The controller keeps what is not registered yet in its ledger and asks again with a growing wait, from 5 seconds up to an hour; a restart asks at once.
+- The registration writes a row of `hub.pull_record_pull` only where there is none, because review records follow the task of that row.
+  The registration of any operation takes such a row over.
 - It registers only what it opened itself.
   After an opening whose answer was lost, the open one of the same two branches in the next list counts as its own.
 - The registration makes no link and no task link, because no task works on a release pull request.
@@ -93,12 +95,12 @@ One that is open again brings its repository back.
 | --- | --- |
 | a pass | one closed pull request, after every other read |
 | budget | only with at least 2,000 points left on its installation |
-| cost of one | about 3 points an hour, about 504 in the 7 days |
-| cost of all | at most about 1,080 points an hour |
+| cost of one | at most two asks an hour: about 3 points, about 504 in the 7 days |
+| cost of all | that for each closed one of the 7 days, and none below the 2,000 points |
 
 A pull request is mostly opened again within days, and without the 7 days the number of closed ones to ask for would only grow.
 A merged one is never asked for, because GitHub cannot open it again.
-A failed ask changes nothing that is stored.
+A failed ask moves only `asked_at`, which is written before GitHub is asked; everything else stored stays.
 
 ### 4. What cannot be read is shown
 
@@ -147,6 +149,6 @@ No merge, auto-merge, Ready, review record or start of a check reads these rows,
   Neither is one whose repository was renamed after its close, nor one that had ended already when it was registered.
 - A release pull request has no link, so no device reports its end.
   In a repository the hub cannot read it stays shown as open with the step `read_failed`.
-- The hub is released before the runners: an older hub refuses the field `release`, and the controller then registers again on each poll.
+- The hub is released before the runners: an older hub refuses the field `release`, and the controller then asks again at most an hour later.
 - The hub reads no repository with the installation of another organization (section 4).
 - The chart counts such a pull request only while its repository has a current count.
