@@ -1115,9 +1115,7 @@ def test_a_guard_file_that_exists_or_does_not_read_or_judge_holds_the_head(
 @pytest.mark.parametrize(
     ("other", "default", "reason"), [("release/next", BASE, "base_not_allowed"), ("trunk", "trunk", "release_base")]
 )
-def test_without_the_guard_file_only_an_allowed_base_is_merged(
-    ops: Ops, other: str, default: str, reason: str
-) -> None:
+def test_without_the_guard_file_only_an_allowed_base_is_merged(ops: Ops, other: str, default: str, reason: str) -> None:
     """The default branch of a repository without `develop` counts as a release base, whatever its name: it may be
     production."""
     seen = {**READ, "base_ref": other, "default_branch": default}

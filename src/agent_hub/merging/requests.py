@@ -850,7 +850,8 @@ OUTSIDE_OFF = (
     + " JOIN hub.pr_link fl ON fl.wg_id = fn.wg_id AND fl.epoch = fn.epoch AND fl.tag = fn.tag"
     " AND fl.outcome IS DISTINCT FROM 'merged'"
     " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id)"
-    # an unnamed link counts only while the organization does not list the repository: a core pull request has its own rows
+    # an unnamed link counts only while the organization does not list the repository: a core pull request has its own
+    # rows
     " OR (NOT EXISTS (SELECT 1 FROM hub.core_repo fr WHERE fr.org_id = p.org_id AND fr.full_name = p.repo"
     " AND fr.unlisted_at IS NULL) AND ("
     # an unnamed link marked as the same pull request
@@ -874,11 +875,11 @@ and not `merged`: of every session, task and workgroup, under every key epoch. T
 pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
 (`hub.pr_link_pull`, `agent_hub.pulls.linked`). A link without a name may be this pull request's as well - one made
 before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is marked
-same as a named link (`pr_link_root`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`): the
-row's, a named link's, one that created, adopted, pushed or rebased it under a named link (`pr_involvement_pull`) or one
-that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A name
-(`agent-platform pr name`) ends that doubt. Once the organization lists the repository only the named links count here:
-the row is a leftover then, and the core pull request has its own (`off_at`)."""
+same as a named link (`pr_link_root`) or belongs to a task the hub knows worked on the pull request (`pr_link_task`):
+the row's, a named link's, one that created, adopted, pushed or rebased it under a named link (`pr_involvement_pull`) or
+one that gave a record of it (`pull_record_outside_by_pull`). In doubt the hub does not merge, a person still can. A
+name (`agent-platform pr name`) ends that doubt. Once the organization lists the repository only the named links count
+here: the row is a leftover then, and the core pull request has its own (`off_at`)."""
 PULL_OFF = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
     + off_at("p", "r.id", "%(number)s")

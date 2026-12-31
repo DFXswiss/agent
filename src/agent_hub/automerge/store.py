@@ -2357,9 +2357,10 @@ _TAKE_BACK_NAMED = (
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
 """`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list): those
-named as the same pull request (`pr_link_pull_number`) - a link without a name is that of the links marked same with it -
-and the unnamed ones marked same with the link or with one of those (`pr_link_root`). An unnamed link that only shares the task keeps its `off`, since it may be another pull request's
-(`merging.requests.OUTSIDE_OFF`); a person sets that link itself, or names it first."""
+named as the same pull request (`pr_link_pull_number`) - a link without a name is that of the links marked same with
+it - and the unnamed ones marked same with the link or with one of those (`pr_link_root`). An unnamed link that only
+shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets
+that link itself, or names it first."""
 
 
 def _take_back_offs(
