@@ -228,7 +228,7 @@ def wake_kept() -> None:
 
 
 def keep(connection: Any, org_id: UUID, pull: tuple[str, int], head: str, *, now: datetime, home: str | None) -> bool:
-    """Keep the release pull request `pull` (`owner/name`, number) at `head`, which no registration of an operation names
+    """Keep the release pull request `pull` (`owner/name`, number) at `head`, which no operation's registration names
     (module docstring); False when the hub keeps it already, a listed core repository's reader included."""
     return bool(_take(connection, [(org_id, pull[0].lower(), pull[1], now)], now, home, head=head))
 
