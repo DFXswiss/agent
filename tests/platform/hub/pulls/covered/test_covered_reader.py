@@ -153,6 +153,8 @@ def test_the_rows_read_like_those_of_the_core_repositories(scene: Scene) -> None
     (row,) = store.facts(scene.world.writer, [ident])
     found = shown.facts_of(row)
     assert (found.id, str(found.org), found.number, found.task) == (ident, ORG, 11, task)
+    # the hub decides no merge here, so nothing of it holds a clean one
+    assert (found.state, found.hold) == ("ready", None)
     assert (found.repo, found.release, found.blockers, found.finished) == (
         scene.world.repo(NAME).id,
         False,
@@ -165,7 +167,7 @@ def test_the_rows_read_like_those_of_the_core_repositories(scene: Scene) -> None
 
 
 def core_params(ident: UUID) -> dict[str, Any]:
-    return {"ids": [ident], **review_source.params(False)}
+    return {"ids": [ident], **review_source.params(False, FIXED_NOW)}
 
 
 def test_a_pull_request_of_several_pages_is_read_whole(scene: Scene) -> None:
