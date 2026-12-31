@@ -51,11 +51,11 @@ faster than a drain gets through them:
   fires on it.
 
 No start of a session waits here (#4724): the registration of a `subagent.request` decides the access of the child it
-places in its own transaction (`agent_hub.operations.children.create_child`). One open row does change what such a first
-decision finds: a stored own login ends the blocks of the former one only in its own row. So whoever decides a child
-first ends those blocks itself (`occasions.end_stored`); the row stays open for the sessions it names. A row with the trigger
-`child`, which the hub before #4724 left for a child on another device than its parent's, is carried out by
-`agent_hub.sessions.first_start` alone, beside every other row.
+places in its own transaction (`agent_hub.operations.children.create_child`). One open row does change what a child
+finds: a stored own login ends the blocks of the former one in its own row. So whoever decides a child for the first
+time ends those blocks before it looks for a program, a device and an access (`occasions.end_stored`); the row stays
+open for the sessions it names. A row with the trigger `child`, which the hub before #4724 left for a child on another
+device than its parent's, is carried out by `agent_hub.sessions.first_start` alone, beside every other row.
 
 A failure to find the sessions or to decide one of them is logged and stops no other session; the row then stays open
 with one more failed attempt (`attempts`) and the time of its next try (`retry_at`, `RETRY_SECONDS` doubled per
@@ -570,9 +570,7 @@ def _turn(
         part = _PART.get(row.key)
         if part is None or part.pos != row.pos:
             part = _PART[row.key] = Part(row.pos)
-        ended = _judged(
-            context, connection, row, work, wait_ms=wait_ms, part=part, brief=brief, seconds=PIECE_SECONDS
-        )
+        ended = _judged(context, connection, row, work, wait_ms=wait_ms, part=part, brief=brief, seconds=PIECE_SECONDS)
         if ended == DONE:
             del _PART[row.key]
         return ended

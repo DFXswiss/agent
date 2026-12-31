@@ -18,15 +18,17 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db import lockwatch
 from agent_hub.http import timing
 from agent_hub.jobs import turns
-from agent_hub.models import access, pending
+from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
+from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further, _settings
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_first_start_timing import _LIVE
-from tests.platform.hub.models.test_occasions import _placed
+from tests.platform.hub.models.test_occasions import OWN, _mark, _placed
 from tests.platform.hub.models.test_program_limits_timing import clone
 from tests.platform.hub.operations.test_remote_children_timing import _TASK
 
@@ -163,6 +165,34 @@ def test_a_held_lock_stops_no_row_after_it(
     assert open_count(keys) == 0
 
 
+def test_a_row_opened_after_the_list_is_decided_by_a_new_reading_of_the_state(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a drain read of the hub's state holds for the rows that were open before it read it. A row opened again
+    while the drain is at the first one is judged by what is read after that, and so are the rows after it."""
+    _reported(keys, sessions)
+    passes: list[int] = []
+
+    def look(_connection: Any, session: UUID, _now: datetime, verified: Any) -> bool:
+        passes.append(id(verified))
+        if session == sessions[0]:
+            _reported(keys, sessions[1:2])
+        return False
+
+    kept: list[Any] = []
+    real = access.platform_once
+
+    def platform_once(root_key: Any) -> Any:
+        kept.append(real(root_key))
+        return kept[-1]
+
+    monkeypatch.setattr(access, "platform_once", platform_once)
+    monkeypatch.setattr(access, "changes", look)
+    pending.drain(keys.hub)
+    assert passes == [id(kept[0]), *[id(kept[1])] * (SESSIONS - 1)]
+    assert open_count(keys) == 0
+
+
 def test_a_batch_of_reports_leads_to_one_decision_per_session(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -208,8 +238,9 @@ def _crowd(keys: Keys, session: str) -> None:
         )
 
 
-def _stored_again(keys: Keys, record: UUID) -> None:
-    """The owner stored the further subscription `record` again: one open row for all the owner's live sessions."""
+def _stored_again(keys: Keys, record: UUID | None) -> None:
+    """The owner stored the further subscription `record` again, or (None) the own login: one open row for all the
+    owner's live sessions."""
     writer = UUID(keys.bill.scene.writer.id)
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.credential(connection, Effects(), writer, SUBSCRIPTION, keys.hub.clock(), record=record)
@@ -217,19 +248,20 @@ def _stored_again(keys: Keys, record: UUID) -> None:
 
 def _released(keys: Keys) -> list[str]:
     """The sessions that got an order for a stored subscription."""
-    query = "SELECT session_id::text FROM hub.access_decision WHERE trigger = %s ORDER BY session_id"
-    return [str(row[0]) for row in keys.rows(query, access.RELEASE)]
+    query = "SELECT session_id::text FROM hub.access_decision WHERE trigger = ANY(%s) ORDER BY session_id"
+    return [str(row[0]) for row in keys.rows(query, [access.RELEASE, access.STORED])]
 
 
-def test_a_subscription_stored_again_without_effect_takes_no_lock_of_the_audit_chain(keys: Keys) -> None:
+@pytest.mark.parametrize("own", [False, True], ids=["a further subscription", "the own login"])
+def test_a_subscription_stored_again_without_effect_takes_no_lock_of_the_audit_chain(keys: Keys, own: bool) -> None:
     """The real decision for hundreds of sessions, none of which changes: the row is closed while another transaction
-    holds the lock every writer needs."""
+    holds the lock every writer needs. An own login ends the blocks of the former one, but there is none to end."""
     _settings(keys, "subscription")
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, order = _placed(keys)
     assert order.key == record
     _crowd(keys, session)
-    _stored_again(keys, UUID(record))
+    _stored_again(keys, None if own else UUID(record))
     with keys.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         pending.drain(keys.hub)
@@ -237,16 +269,57 @@ def test_a_subscription_stored_again_without_effect_takes_no_lock_of_the_audit_c
     assert _released(keys) == []
 
 
-def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
+def test_an_own_login_that_ends_a_block_takes_the_locks_in_their_order(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A few sessions without an access among hundreds that keep theirs: only they reach the decision under the locks."""
+    """The block ends under the lock of the audit chain and every task row of the owner's live sessions, which is taken
+    first; while another transaction holds that lock the row waits and nothing ended."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    found = sorted(_placed(keys)[0] for _ in range(2))
+    _mark(keys, OWN(writer), "blocked", found[0])
+    blocks = "SELECT count(*) FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL"
+    steps: list[str] = []
+    locked, ended = access.lock_tasks, limits.renewed
+
+    def lock_tasks(connection: Any, sessions: list[UUID]) -> None:
+        steps.extend(["locked", *(str(session) for session in sessions)])
+        locked(connection, sessions)
+
+    def renewed(connection: Any, *args: Any, **options: Any) -> Any:
+        held = connection.execute(
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+            " AND objid = %s",
+            (AUDIT_LOCK,),
+        ).fetchone()
+        steps.append(f"ended under {held[0]} audit lock")
+        return ended(connection, *args, **options)
+
+    _stored_again(keys, None)
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        pending.drain(keys.hub)
+        assert (open_count(keys), keys.rows(blocks)) == (1, [(1,)])
+    monkeypatch.setattr(access, "lock_tasks", lock_tasks)
+    monkeypatch.setattr(limits, "renewed", renewed)
+    pending.drain(keys.hub)
+    assert steps[: len(found) + 2] == ["locked", *found, "ended under 1 audit lock"]
+    assert (open_count(keys), keys.rows(blocks)) == (0, [(0,)])
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["a further subscription", "the own login"])
+def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, own: bool
+) -> None:
+    """A few sessions without an access among hundreds that keep theirs: only they are decided under the locks."""
     _settings(keys, "subscription")
     without = sorted(_placed(keys)[0] for _ in range(3))
     record = _further(keys, keys.bill.scene.writer.id, 20)
     session, order = _placed(keys)
     assert order.key == record
     _crowd(keys, session)
+    if own:
+        _record(keys, keys.bill.scene.writer.id, SUBSCRIPTION)
     under_locks: list[str] = []
     real = access.decide_again
 
@@ -255,7 +328,7 @@ def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
         return real(connection, asked, now, **options)
 
     monkeypatch.setattr(access, "decide_again", decide_again)
-    _stored_again(keys, UUID(record))
+    _stored_again(keys, None if own else UUID(record))
     pending.drain(keys.hub)
     assert open_count(keys) == 0
     assert sorted(under_locks) == _released(keys) == without
@@ -267,15 +340,13 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
     """With pieces of one session: the row behind a stored subscription is decided after its first session, and one
     opened meanwhile before its second. The row's sessions are found once and each is judged once."""
     behind, late = sorted(UUID(_placed(keys)[0]) for _ in range(2))
-    keys.execute(
-        "UPDATE hub.session SET owner_id = %s WHERE id = ANY(%s)", keys.bill.scene.reader.id, [behind, late]
-    )
+    keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = ANY(%s)", keys.bill.scene.reader.id, [behind, late])
     _stored_again(keys, UUID(uuid7()))
     _reported(keys, [behind])
     looked: list[UUID] = []
     looked = _looked(monkeypatch, lambda _session: None if looked else _reported(keys, [late]))
     queued: list[Any] = []
-    monkeypatch.setattr(pending.worker, "queue", lambda *work: queued.append(work))
+    monkeypatch.setattr(worker, "queue", lambda *work: queued.append(work))
     monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
     finds: list[str] = []
     real = pending.asked
@@ -289,7 +360,7 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
         assert pending.drain(keys.hub) == 2
     assert looked == [sessions[0], behind]
     assert " held=0 failed=0 more=1 " in _line(caplog)
-    assert queued == [(pending.after_answer, pending.worker.DECISIONS)]
+    assert queued == [(pending.after_answer, worker.DECISIONS)]
     pending.drain(keys.hub)
     assert looked == [sessions[0], behind, late, sessions[1]]
     while open_count(keys):

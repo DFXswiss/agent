@@ -25,16 +25,17 @@ and send nothing before one is bound - the job's sweep places those sessions at 
 the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
 `wait` drains the queues (tests, shutdown).
 
-There are three such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only `run`,
+There are four such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only `run`,
 the placement of waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"):
 `_STARTING` for the workgroups a request left a session for (`on_workgroup`), `_PLACING` for the signals of devices and
 logs. Every device of the platform signals its capacity again and again, and each of those passes goes through all
 waiting sessions of the device's workgroups, so a start somebody asked for just now does not stand behind them (#4724).
 Two passes may meet at one session, as the job's pass always could: each takes the placement lock first and reads the
-session under its row lock, and whoever comes second finds it placed. `_WRITING` runs the work
-that appends audit rows and waits for the audit lock - the device-failure sweep of `retired`, the attempts of
-`model_retry` and `catch_up` -, so a busy audit lock holds up no placement; what that work leaves waiting it queues on
-one of the other two.
+session under its row lock, and whoever comes second finds it placed. The other two run the work that appends audit rows
+and waits for the audit lock, so a busy audit lock holds up no placement; what that work leaves waiting it queues on one
+of the first two. `_WRITING` creates the attempts after a stored model credential (`model_retry`, `catch_up`),
+`_RETIRING` runs the device-failure sweep of `retired`: it goes through every failed device of the platform, and those
+attempts do not stand behind it (#4724).
 
 Each queue is bounded by what it names, not by how often it is named (Review 2 of #2046 at eb162196, finding 3): the
 emitter adds one entry `(work, restriction, parameters)` to the lane's `pending` under `_lock` - an entry already
@@ -85,9 +86,13 @@ class _Lane:
 _placer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler")
 _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-writes")
 _starter = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-starts")
+_sweeper = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scheduler-retired")
 _PLACING = _Lane(_placer)
 _WRITING = _Lane(_writer)
 _STARTING = _Lane(_starter)
+_RETIRING = _Lane(_sweeper)
+LANES = (_RETIRING, _WRITING, _PLACING, _STARTING)
+"""All of them, those first whose work queues more on the others."""
 
 
 def bind(context: Any) -> None:
@@ -154,7 +159,7 @@ def retired(where: str, params: tuple[Any, ...]) -> None:
 def on_retired(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.retired` (ADR-1006): the device-failure sweep at once (a retired device has failed), then the
     device's workgroups, in this order."""
-    _queue(retired, BY_DEVICE, (ids["device_id"],), lane=_WRITING)
+    _queue(retired, BY_DEVICE, (ids["device_id"],), lane=_RETIRING)
 
 
 def on_log(_name: str, ids: Mapping[str, Any]) -> None:
@@ -223,8 +228,7 @@ def catch_up_later() -> None:
 
 def wait() -> None:
     """Wait until every queued work has run, also what was queued meanwhile, on every thread."""
-    lanes = (_WRITING, _PLACING, _STARTING)
-    while (drain := next((found for lane in lanes if (found := lane.drain.get("drain"))), None)) is not None:
+    while (drain := next((found for lane in LANES if (found := lane.drain.get("drain"))), None)) is not None:
         drain.result()
 
 

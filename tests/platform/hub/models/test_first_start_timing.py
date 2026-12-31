@@ -154,10 +154,12 @@ def test_the_first_start_of_a_child_elsewhere_beside_a_filled_queue(
     assert keys.rows("SELECT count(*) FROM hub.access_pending WHERE trigger = 'child'") == [(0,)]
 
 
-def _stored_again(keys: Keys, parent: str, caplog: pytest.LogCaptureFixture) -> tuple[float, float, float]:
-    """A further subscription of the owner of all live sessions is stored again, which changes none of them, and a
-    report on a session of another person stands behind it: the seconds until the report's row and until the
-    subscription's row were closed, and the hub's ms of a child's registration made between the two."""
+def _stored_again(
+    keys: Keys, parent: str, caplog: pytest.LogCaptureFixture, *, own: bool = False
+) -> tuple[float, float, float]:
+    """A further subscription of the owner of all live sessions is stored again (`own`: the own login), which changes
+    none of them, and a report on a session of another person stands behind it: the seconds until the report's row and
+    until the subscription's row were closed, and the hub's ms of a child's registration made between the two."""
     [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", parent)
     [(record,)] = keys.rows(
         "SELECT c.id::text FROM hub.credential c WHERE c.kind = %s AND NOT c.is_primary AND NOT EXISTS"
@@ -174,7 +176,8 @@ def _stored_again(keys: Keys, parent: str, caplog: pytest.LogCaptureFixture) -> 
 
     effects = Effects()
     with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.credential(connection, effects, UUID(owner), SUBSCRIPTION, keys.hub.clock(), record=UUID(record))
+        named = None if own else UUID(record)
+        pending.credential(connection, effects, UUID(owner), SUBSCRIPTION, keys.hub.clock(), record=named)
         pending.sessions(connection, effects, [UUID(behind)], access.READING, keys.hub.clock())
     with real_decisions(keys.hub):
         begun = time.perf_counter()
@@ -187,17 +190,22 @@ def _stored_again(keys: Keys, parent: str, caplog: pytest.LogCaptureFixture) -> 
 
 @pytest.mark.timing
 @pytest.mark.timeout(3600)
+@pytest.mark.parametrize("own", [False, True], ids=["a further subscription", "the own login"])
 @pytest.mark.parametrize("busy", [False, True], ids=["alone", "behind other writers"])
-def test_a_subscription_stored_again_delays_a_row_behind_it_by_one_piece(
-    keys: Keys, parent: str, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, busy: bool
+def test_a_subscription_stored_again_delays_a_row_behind_it_by_one_piece(  # noqa: PLR0917 - fixtures and the case
+    keys: Keys, parent: str, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, busy: bool, own: bool
 ) -> None:
     caplog.set_level(logging.INFO, logger=timing.LOGGER)
     with _convoy(migrated_db) if busy else contextlib.nullcontext():
-        delay, whole, registered = _stored_again(keys, parent, caplog)
-    print(f"\nstored again, busy={busy}: row behind {delay:.2f} s, whole row {whole:.2f} s, child {registered} ms")
+        delay, whole, registered = _stored_again(keys, parent, caplog, own=own)
+    print(
+        f"\nstored again, busy={busy} own={own}: row behind {delay:.2f} s, whole row {whole:.2f} s,"
+        f" child {registered} ms"
+    )
     assert delay <= pending.PIECE_SECONDS + ONE_SECONDS
     assert registered <= MAXIMUM_MS
-    assert keys.rows("SELECT count(*) FROM hub.access_decision WHERE trigger = %s", access.RELEASE) == [(0,)]
+    stored = [access.RELEASE, access.STORED]
+    assert keys.rows("SELECT count(*) FROM hub.access_decision WHERE trigger = ANY(%s)", stored) == [(0,)]
 
 
 @contextlib.contextmanager

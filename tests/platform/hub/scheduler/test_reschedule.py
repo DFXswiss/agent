@@ -308,6 +308,35 @@ def test_a_start_somebody_asked_for_does_not_wait_behind_the_signals_of_the_devi
         scheduler_signals.wait()
 
 
+def test_the_attempts_after_a_model_credential_do_not_wait_behind_the_sweep_of_a_retired_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#4724: the sweep of a retired device goes on; the attempts a stored credential left are created anyway."""
+    begun, release, created = threading.Event(), threading.Event(), list[tuple[Any, ...]]()
+
+    def retired(_where: str, _params: tuple[Any, ...]) -> None:
+        begun.set()
+        assert release.wait(30)
+
+    def model_retry(_where: str, params: tuple[Any, ...]) -> None:
+        created.append(params)
+
+    monkeypatch.setitem(scheduler_signals._context, "hub", object())
+    monkeypatch.setattr(scheduler_signals, "retired", retired)
+    monkeypatch.setattr(scheduler_signals, "model_retry", model_retry)
+    device, owner = UUID(int=1), UUID(int=2)
+    try:
+        scheduler_signals.on_retired("device.retired", {"device_id": device})
+        assert begun.wait(30)
+        scheduler_signals.on_model_retry("sessions.model_retry", {"owner_id": owner})
+        while (drain := scheduler_signals._WRITING.drain.get("drain")) is not None:
+            drain.result(30)
+        assert created == [(owner,)]
+    finally:
+        release.set()
+        scheduler_signals.wait()
+
+
 def test_registrations_are_discovered() -> None:
     subscribers = dict(discover(SIGNAL_SUBSCRIBERS))["scheduler"]
     assert set(subscribers) == {
