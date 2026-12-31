@@ -2110,6 +2110,8 @@ because of the device, task 01a29cae; `not_eligible` does not count, it also nam
 verify); each session counts once, so a session that asks
 again after failed work VM starts counts once - is no candidate while a device that passed the points before has fewer
 than three; when every such device has that many, all stay eligible.
+A placed test run and a placed work VM do not leave such a device out: it comes after every other one and takes the VM
+when no other device has the room for it (`core.failing_last`, ADR-4588).
 Nothing is stored for it:
 the count of the candidates is read from the session and operation rows (partial indexes, migration
 `20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
@@ -2712,7 +2714,9 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   The 5 min of an undelivered prompt run out 60 min later as well when a heartbeat named the waiting session `working` after the prompt came (`device_presence.worked_at`): its turn took the prompt and ended again before the reports of it arrived.
   A session the newest frame does not name is not ended either while a frame named it `working` within 45 s, nor one of a device that connected within that time and sent no heartbeat yet (`HEARD_SECONDS`).
   The watchdog waits at most 80 ms for the audit lock and leaves the rest to its next pass.
-  **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
+  **A start that only waits for room (ADR-4588):** when a session is still `requested` after 2 min and its device has no room for its VM now, it is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, also without another device with room.
+  Its attempt goes to a device with room or waits in the queue; this holds also for a main session without a prompt.
+  A session in `vm_assigning` ends `stalled`, since its device took it up instead of refusing it.
   A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).
   A subagent that never worked gets its next attempt after `stalled` in any state of the start chain, as after a refusal for capacity (`agent_hub.sessions.child_retry`), and leaves the device out while another one has room.

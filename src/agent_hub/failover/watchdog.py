@@ -28,13 +28,15 @@ every hub process) ends a session that stays longer:
   session ends `failed`/`stalled` and its attempt starts at once (`recovery.planned` with `placing`: never the end of
   the task, however often).
 - **A start that only waits for room** (2026-12-30: starts sat on full devices and ended `stalled` although nothing had
-  failed, which counted against the device and against the row of start failures): the device of such a session has no
-  room for its VM now, by the placement's own judgment (`_full`, read before any lock). The hub then ends the start as
-  the device's own refusal would, `failed`/`capacity_exhausted`, and the attempt of a refusal follows
-  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`): it goes to a device with room or waits in the queue
-  of the scheduler, bound to no device. One still `requested` goes back after `PLACE_SECONDS` also while no other device
-  has room: its device did not take it up. One in `vm_assigning` keeps the times above, since the room its device lacks
-  may be what its own VM is taking.
+  failed, which counted against the device and against the row of start failures): the session is still `requested`
+  after `PLACE_SECONDS`, so its device did not take it up, and the device has no room for its VM now, by the placement's
+  own judgment (`_full`, read before any lock). The hub then ends the start as the device's own refusal would,
+  `failed`/`capacity_exhausted`, also while no other device has room, and the attempt of a refusal follows
+  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`; for a main session without a prompt, which such an
+  attempt needs, `agent_hub.sessions.recovery` with the same reason): it goes to a device with room or waits in the
+  queue of the scheduler, bound to no device. One in `vm_assigning` is judged as any start that gets no VM: its device
+  took it up and would have refused it for want of room, so what hangs there is the device, and the room it lacks may be
+  what the session's own VM takes.
 - **A subagent whose start does not end** - in any state of the start chain, before it ever worked - ends
   `failed`/`stalled` too, and `agent_hub.sessions.child_retry` creates its next attempt with the request it was
   created for, as after a refusal. Every attempt leaves the device out while another one is eligible
@@ -629,12 +631,13 @@ WAITS_SQL = f"SELECT s.device_id, s.state, {SINCE_SQL}, s.wg_id, s.join_vm_id FR
 
 
 def _full(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> UUID | None:
-    """The device of a session that got no VM there within `PLACE_SECONDS` because the device has no room for it now
-    (module docstring, "A start that only waits for room"); None otherwise, also for a session that joins a running VM,
-    which needs no room, and for an older runner, which may still start what the hub ended. The session itself reserves
-    nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as `_elsewhere`."""
+    """The device that did not take a session up within `PLACE_SECONDS` and has no room for it now (module docstring,
+    "A start that only waits for room"); None otherwise, also for a session in `vm_assigning`, for one that joins a
+    running VM, which needs no room, and for an older runner, which may still start what the hub ended. The session
+    itself reserves nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as
+    `_elsewhere`."""
     row = connection.execute(WAITS_SQL, (session_id,)).fetchone()
-    if row is None or row[0] is None or not unplaced(row[1], row[2], now) or row[4] is not None:
+    if row is None or row[0] is None or row[1] != REQUESTED or not unplaced(row[1], row[2], now) or row[4] is not None:
         return None
     device = cast(UUID, row[0])
     if not announced(connection, device, START_CONFIRMED):
@@ -662,9 +665,8 @@ def _again(
     that only waits for room" and "A subagent whose start does not end"); False when it is not that long, or when no
     attempt would follow: then `handle` ends it as any other. `room_beside`: the device another one has room beside
     (`_elsewhere`); `full`: the device that has no room for it (`_full`)."""
-    waits = full == found.device_id and found.state in PLACE_SECONDS
-    leaves = room_beside == found.device_id or (waits and found.state == REQUESTED)
-    early = leaves and unplaced(found.state, found.since, now)
+    waits = full == found.device_id and found.state == REQUESTED
+    early = (waits or room_beside == found.device_id) and unplaced(found.state, found.since, now)
     late = overdue(found.state, found.since, now)
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.depth > 0 and (early or late) and found.state != STOPPING:
@@ -675,14 +677,16 @@ def _again(
         record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         child_retry.start(connection, task, attempt, now, effects)
     elif found.depth == 0 and (early or late) and found.state in PLACE_SECONDS:
-        # a session without a prompt to carry over (started for a terminal) gets no attempt of a refusal
+        reason = retry.REASON if waits else STALLED
         refused = retry.planned(connection, task, found.id, now) if waits else None
         plan = None
         if refused is None:
+            # also a session that waits for room without a prompt to carry over (started for a terminal), which gets no
+            # attempt of a refusal: its end and its attempt name the room all the same
             plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
             if plan is None:
                 return False
-        reason = STALLED if refused is None else retry.REASON
+            plan = replace(plan, cause=reason)
         record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         if refused is not None:
             retry.start(connection, task, refused, effects)

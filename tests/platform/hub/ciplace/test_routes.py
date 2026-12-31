@@ -329,6 +329,37 @@ def test_a_ticket_the_hub_does_not_know_is_closed_for_its_request(scene: Moves) 
         assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
 
 
+@pytest.mark.parametrize("state", ["requested", "running"])
+def test_a_request_that_arrives_during_its_withdrawal_keeps_its_one_row(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """The withdrawal found no row, and the request is stored before the withdrawal stores its own: the withdrawal
+    settles the request's row as it stands - ended while nothing claimed it, untouched once a device did."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    owned = store._owned
+    came: list[str] = []
+
+    def arrives(*args: Any) -> Any:
+        monkeypatch.setattr(store, "_owned", owned)  # the request itself is judged as always
+        if state == "running":
+            came.append(placed(scene, session)["id"])
+            assert report(scene, scene.room, came[0], "running").json()["claimed"] is True
+        else:
+            came.append(place(scene, session).json()["id"])
+        return owned(*args)
+
+    monkeypatch.setattr(store, "_owned", arrives)
+    body = {"ticket": f"{1:032x}", "session_id": session, "cpus": 2, "reason": "stopped"}
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        answer, _told = store.withdraw(connection, UUID(scene.short.id), body, scene.now())
+    assert [answer["id"]] == came
+    assert answer["state"] == ("running" if state == "running" else "ended")
+    assert poll(scene, came[0])["state"] == answer["state"]
+    assert [order["cancel"] for order in orders(scene, scene.room)] == ([None] if state == "running" else [])
+    assert scene.desk.rows("SELECT count(*) FROM hub.ci_placement") == [(1,)]
+
+
 def test_a_ticket_is_settled_only_for_its_source_and_session(scene: Moves) -> None:
     session = linked(scene)
     _task, unlinked = scene.task(state="working")

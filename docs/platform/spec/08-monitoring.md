@@ -232,7 +232,7 @@ Five alerts of §5 count them per device, each a VM lifecycle alert counted at t
 - `agent-runner-workvm-steps-failing` (failed work VM steps, `sum by (server)`);
 - `agent-runner-workvm-unresponsive` (running work VMs that do not answer, `max by (server)`);
 - `agent-runner-vm-broken` (VMs set aside, `agent_runner_device_vms_broken` by `server`);
-- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8).
+- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new sessions, moves and children and asks it last for a placed test run or work VM (`03-api.md` §4.6.2 point 8).
 
 The last is also a placement signal of the scheduler.
 None of the five is a host value, a capacity reason, a device state, or a notice or attention of a device view; the device in their labels names only the place where the VMs failed.
@@ -991,7 +991,7 @@ The rules:
   - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, while another thread holds the provider's lock - a verification or a token mint during its GitHub requests, or briefly any other use of the provider, such as a kept token's lookup -, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
-  - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
+  - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new session while another device can, and a placed test run or work VM only when no other device has the room (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
 - Rule: `agent-hub-device-prompts-late` (warning)
   - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
