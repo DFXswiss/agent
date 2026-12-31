@@ -31,6 +31,8 @@ A request without the new parameter gets exactly the answer of before.
   The cursor of the order without `sort` keeps its form of before.
 - `total` and every other field of an answer are those of the list: an order changes no number.
 - The checks within a run of the platform's own CI stay newest first in both orders.
+- The hub cannot name the run that followed the same head again, because the head is sealed.
+  With the oldest run first the web client therefore reads the newest event of the next 80 runs behind each page.
 - The merged pull requests of a workgroup (`state=obligation`) had both orders already (LISTS-LINKED-PULLS); the web client now offers them also while `pulls_one_page` is off.
 
 ## Who sees which field
@@ -52,7 +54,10 @@ A request without the new parameter gets exactly the answer of before.
 ## Hub
 
 - `agent_hub.events.views` gives the names of the orders and the marks of the cursors; `View.id_cursor` is the cursor of a list that stands by the IDs of its rows.
-- No migration: every index of these lists holds the whole order and is read forwards or backwards.
+- No migration: the lists use the indexes they had, read forwards or backwards.
+  Those of the watchers, the work logs, the rule runs, the checks, the records and the credit entries hold the whole order.
+  The index of the limits holds the access key and the time but not the ID, and the one of the market prices stands per resource, so the statement sorts the rows of one time.
+  No index holds the order of the links within a task: the statement sorts them.
 - The days of the billing are at most 30 grouped rows, which the statement holds anyway.
 
 ## Fixtures

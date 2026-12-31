@@ -5,7 +5,9 @@
 //
 // - `readCiRuns`: one page of runs, each with every one of its events: the hub sends the newest `RUN_EVENTS`, the older
 //   ones of a run follow from the events route, because a run is known only with the states of all its checks. The list
-//   page of the runs asks with its view, so the hub may put the oldest run first (`core/lists/view.ts`).
+//   page of the runs asks with its view, so the hub may put the oldest run first (`core/lists/view.ts`). Then the run
+//   that followed the same head again (`replaced_by`) may stand on a page not read yet, so the last row of the page
+//   carries the newest event of each run behind it (`later`), read from its cursor on, at most `NEWER_PAGES` pages.
 // - `readCiRun`: one run by its ID with every one of its events, and the newest event of the runs that began after it:
 //   one of them may have followed the same head again (`replaced_by`). It reads their pages until it meets the run, at
 //   most `NEWER_PAGES`.
@@ -47,7 +49,12 @@ export interface ListedRun {
   readonly entries: readonly EventEntry[];
   /** Every event of the run was read; false: it has more than are read at most. */
   readonly whole: boolean;
+  /** The runs behind the page this row ends, each with its newest event (module comment); empty for every other row. */
+  readonly later: readonly LaterRun[];
 }
+
+/** A run that began after those of a page, with its newest event. */
+export type LaterRun = Pick<ListedRun, 'run' | 'entries'>;
 
 /** The events of one run, with whether they are all of them (`ListedRun.whole`). */
 export type ReadRun = Pick<ListedRun, 'entries' | 'whole'>;
@@ -152,15 +159,48 @@ export async function readCiRuns(
   const page = await readViewed(context.client, `/v1/tasks/${task}/ci-runs`, view, before, (asked) =>
     askRuns(context, task, before, RUNS_PAGE, RUN_EVENTS, asked),
   );
-  const rows = await Promise.all(
-    page.runs.map(async ({ run, events, events_next_before: older }): Promise<ListedRun> => {
-      const newest = await take(context, org, wg, events, generation);
-      const rest = await readOlder(context, org, wg, task, run, older, generation);
-      return { run, entries: [...newest, ...rest.entries], whole: rest.whole };
-    }),
-  );
   const { next: nextBefore, total, viewed } = page;
-  return { rows, nextBefore, truncated: false, total, ...(viewed !== undefined && { viewed }) };
+  // the oldest first, as the hub took the order: what replaced a run of this page may stand behind it
+  const oldest = view?.sort === 'oldest' && viewed !== false ? view : null;
+  const [rows, later] = await Promise.all([
+    Promise.all(
+      page.runs.map(async ({ run, events, events_next_before: older }): Promise<ListedRun> => {
+        const newest = await take(context, org, wg, events, generation);
+        const rest = await readOlder(context, org, wg, task, run, older, generation);
+        return { run, entries: [...newest, ...rest.entries], whole: rest.whole, later: [] };
+      }),
+    ),
+    oldest === null ? [] : readLater(context, org, wg, task, nextBefore, oldest, generation),
+  ]);
+  const last = rows.at(-1);
+  return {
+    rows: last === undefined ? rows : [...rows.slice(0, -1), { ...last, later }],
+    nextBefore,
+    truncated: false,
+    total,
+    ...(viewed !== undefined && { viewed }),
+  };
+}
+
+/** The runs of `task` behind the cursor `from` of a page with the oldest first, the newest event of each. */
+async function readLater(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  task: string,
+  from: string | null,
+  view: HubView,
+  generation: number,
+): Promise<readonly LaterRun[]> {
+  const found: LaterRun[] = [];
+  let before = from;
+  for (let page = 0; page < NEWER_PAGES && before !== null; page += 1) {
+    const read: HubRuns = await askRuns(context, task, before, NEWER_RUNS, 1, view);
+    for (const { run, events } of read.runs)
+      found.push({ run, entries: await take(context, org, wg, events, generation) });
+    before = read.next;
+  }
+  return found;
 }
 
 /** The events of the runs of `task` that began after `run`, the newest one of each (module comment). */

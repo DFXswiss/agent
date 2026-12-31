@@ -96,10 +96,11 @@ function hubRun(t: TaskWorld, run: string, entries: readonly EventEntry[], limit
   };
 }
 
-/** The hub's page of the runs whose events the store holds: newest first by ID, each with its events. */
-function hubRuns(t: TaskWorld, target: string) {
+const inStore = (t: TaskWorld): readonly EventEntry[] => [...(t.store.getState().events[t.wg]?.entries.values() ?? [])];
+
+/** The hub's page of the runs of `entries`, those the store holds: newest first by ID, each with its events. */
+function hubRuns(t: TaskWorld, target: string, entries = inStore(t)) {
   const query = new URL(target, 'https://hub.example').searchParams;
-  const entries = [...(t.store.getState().events[t.wg]?.entries.values() ?? [])];
   const all = [...new Set(entries.map(refOf))].sort().reverse();
   const oldest = query.get('sort') === 'oldest';
   // oldest first the hub gives a cursor of its own, never a bare ID
@@ -351,6 +352,35 @@ describe('task tab CI', () => {
     fireEvent.click(screen.getByTestId('ci.run.newest'));
     await waitFor(() => expect(router.state.location.search).toBe(`?tab=ci&run=${NEXT}`));
     expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+  });
+
+  it('says with the oldest run first that a run was replaced by one on a page not read yet', async () => {
+    const { t } = await logWorld();
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    const head = (n: number) => ({ number: n + 1, sha: n.toString(16).padStart(40, '0') });
+    // the oldest run was given up while it ran; the twelfth, on the second page, follows the same head again
+    const all = Array.from({ length: 12 }, (_, n) =>
+      entry(t, body({ ...head(n % 11), state: n === 0 ? 'running' : 'passed' }), run(n)),
+    );
+    // the store holds none of them, as after the live channel named only newer events
+    t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
+      for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
+    });
+    show(t, '/ci', (target) => hubRuns(t, target, all));
+    await screen.findAllByTestId('ci.run');
+    fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
+    const shown = () => screen.getAllByTestId('ci.run').map((node) => node.dataset.run);
+    await waitFor(() => expect(shown()).toEqual(Array.from({ length: 10 }, (_, n) => run(n))));
+    const [given, next] = screen.getAllByTestId('ci.run');
+    expect(within(given!).getByTestId('ci.run.replaced')).toBeVisible();
+    expect(within(given!).getByTestId('ci.run.newest').getAttribute('href')).toContain(`run=${run(11)}`);
+    expect(within(next!).queryByTestId('ci.run.replaced')).toBeNull();
+    // the runs behind the page are no news: the page is read once, with one read behind it
+    const reads = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').searchParams);
+    expect(reads.filter((found) => found.get('sort') === 'oldest').map((found) => found.get('limit'))).toEqual([
+      '10',
+      '20',
+    ]);
   });
 
   it('opened at the address of an older run, it also reads the newest runs of the task and says it was replaced', async () => {

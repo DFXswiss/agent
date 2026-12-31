@@ -220,8 +220,9 @@ function useLimits(id: string, { view, took }: AskedView): LimitsState {
     loadLimits(app.tasks, id, next, view).then(
       (page) => {
         if (currentRead.current !== read) return;
+        const further = took(page).limits;
         // a further page is asked for only once a page of this read is there
-        setFound((before) => ({ read, limits: [...before!.limits, ...took(page).limits], next: page.nextCursor }));
+        setFound((before) => ({ read, limits: [...before!.limits, ...further], next: page.nextCursor }));
         setError(null);
         setLoadingRead(null);
       },

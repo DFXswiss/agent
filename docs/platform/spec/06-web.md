@@ -8016,7 +8016,9 @@ A **list page** is a sub-page whose single purpose is one list.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
     So it does for the unassigned entries, the VMs of a device, the sessions of a VM, the VMs and organizations of a device of the platform and the audit of an organization.
     It does so as well for the credit entries, the days and the market prices of the billing, the limits of a subscription, the earlier records of a pull request, the merged pull requests of a workgroup, and of a task the linked pull requests, the runs of the platform's own checks, the watchers, the work logs and the runs of the rules.
-    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
+    In the lists the hub also searches the browser compares, searches and counts nothing, and a typed text is asked for once it rests for 300 ms.
+    In the lists the hub only orders the browser does not sort for that order; a search, a filter or an order by a name stays the browser's own.
+    In both the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
     A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
     Under a search or a filter no full list states a number of its entries, neither of the hits nor "x of y", whoever searches it: not on the page, not in a notice, and not to a screen reader (`aria-setsize` is -1 and the spoken range names no total).
     A filter that stands outside the shell, such as the age of the pull requests, counts as one (`narrowedBy` of `FullListPage`).

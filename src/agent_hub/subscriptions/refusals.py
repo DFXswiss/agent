@@ -63,8 +63,9 @@ _WALK = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id, l.access_key"
     " FROM (SELECT x.* FROM unnest(%(keys)s::text[]) AS k(key) CROSS JOIN LATERAL (SELECT * FROM hub.access_limit a"
-    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL OR a.at {side} %(at)s"
-    " OR (a.at = %(at)s AND a.id {side} %(id)s)) ORDER BY a.at {way}, a.id {way} LIMIT %(limit)s) x"
+    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL"
+    " OR (a.at, a.id) {side} (%(at)s::timestamptz, %(id)s::uuid))"
+    " ORDER BY a.at {way}, a.id {way} LIMIT %(limit)s) x"
     " ORDER BY x.at {way}, x.id {way} LIMIT %(limit)s) l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
     " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
@@ -73,8 +74,8 @@ _WALK = (
     " LEFT JOIN hub.session s ON s.id = l.session_id"
     " ORDER BY l.at {way}, l.id {way}"
 )
-_LIMITS = _WALK.format(side="<", way="DESC")
-_OLDEST_LIMITS = _WALK.format(side=">", way="ASC")
+_NEWEST_SQL = _WALK.format(side="<", way="DESC")
+_OLDEST_SQL = _WALK.format(side=">", way="ASC")
 """The limits of a record's access keys, newest or oldest first, after the cursor `(at, id)` (none: from the first): at
 most one page of each key by its index, then the page of them all. `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
@@ -220,7 +221,7 @@ def answer(
         "id": None if cursor is None else cursor.id,
         "limit": limit + 1,
     }
-    rows = connection.execute(_OLDEST_LIMITS if asked.sort == views.OLDEST else _LIMITS, values).fetchall()
+    rows = connection.execute(_OLDEST_SQL if asked.sort == views.OLDEST else _NEWEST_SQL, values).fetchall()
     page = rows[:limit]
     seen: dict[UUID, bool] = {}
     items = []

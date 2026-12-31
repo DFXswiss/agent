@@ -5,12 +5,12 @@
 // client knows and applies to the whole list alone, read in pages of 200 as the list is scrolled, each as the row of
 // the task page with its sealed note and, where allowed, "Correct" and "Void". The notes are read for the rows the
 // windowed list renders, as they come into view (`useNotes`: the newest page of notes once, an older note by its log's
-// ID), so an older log never reads "no note" while one is stored. The search covers the person, the duration and the note of every loaded log: every note the store holds counts, and while a search is on
-// the missing notes of the loaded logs are read as well; how many are still being read, or could not be read, is said
-// above the list, so the search never claims notes it has not read. A void or a correction is applied in place
-// (`useLogPages`): the pages read stay and the changed row keeps the focus. A failed read of a further page is said
-// above the list with "Read again"; a failed first read is said instead of the list. The route belongs to work
-// management (`WORK_ROUTE`).
+// ID), so an older log never reads "no note" while one is stored. The search covers the person, the duration and the
+// note of every loaded log: every note the store holds counts, and while a search is on the missing notes of the loaded
+// logs are read as well; how many are still being read, or could not be read, is said above the list, so the search
+// never claims notes it has not read. A void or a correction is applied in place (`useLogPages`): the pages read stay
+// and the changed row keeps the focus. A failed read of a further page is said above the list with "Read again"; a
+// failed first read is said instead of the list. The route belongs to work management (`WORK_ROUTE`).
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { SEARCH_KEY } from '../../../../core/calm/query';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
