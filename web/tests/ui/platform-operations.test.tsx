@@ -1,0 +1,366 @@
+// U-WEB-ui-platform-operations (screens, ADR-4753): the operations page and its list page only for platform admins, every
+// colour with its word and every state in words, the hub's numbers per colour, the empty state, old data grey and never
+// green while the page stays open, a new read on the live frame, on a reconnect and shortly before the first end, never on
+// a hidden page, and failures beside what the page still shows.
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { formatTime } from '../../src/core/encoding/time';
+import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { pairKey } from '../../src/core/log/state';
+import { applyFrame } from '../../src/core/net/frames';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setPlatform } from '../../src/core/store/slices/orgs';
+import { nav } from '../../src/ui/screens/platform-operations/nav';
+import { PlatformOperationsAllScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsAllScreen';
+import { PlatformOperationsScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsScreen';
+import { routes } from '../../src/ui/screens/platform-operations/routes';
+import { AHEAD_MS, RETRY_MS } from '../../src/ui/screens/platform-operations/useOperations';
+import { orgWorld, type OrgWorld } from '../core/org/world';
+import { mount } from './org-world';
+
+const PAGE = '/platform/operations';
+const ALL = '/platform/operations/all';
+const ROUTE = 'GET /v1/platform/operations';
+const NOW = Date.parse('2026-12-31T10:00:00.000Z');
+const at = [
+  { path: PAGE, element: <PlatformOperationsScreen /> },
+  { path: ALL, element: <PlatformOperationsAllScreen /> },
+];
+
+/** A world whose user holds the platform role `operator` (or none), then the page's clock. */
+async function world(granted = true): Promise<OrgWorld> {
+  const w = await orgWorld();
+  const current = w.store.getState().orgs.platform!;
+  const roles = granted ? new Map([[pairKey(w.me.id, 'operator'), 1]]) : new Map<string, number>();
+  setPlatform(w.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
+  vi.useFakeTimers({ now: NOW });
+  return w;
+}
+
+type Fields = Record<string, unknown>;
+
+/** An item measured now, valid for a minute. */
+const item = (key: string, colour: string, fields: Fields = {}): Fields => ({
+  key,
+  kind: 'device',
+  ref: key,
+  name: `device-${key}`,
+  state: 'online',
+  colour,
+  value: {},
+  measured_at: formatTime(Date.now()),
+  stale_at: formatTime(Date.now() + 60_000),
+  changed_at: formatTime(Date.now()),
+  ...fields,
+});
+
+const answer = (items: readonly Fields[], fields: Fields = {}): Fields => {
+  const count = (colour: string) => items.filter((one) => one.colour === colour).length;
+  return {
+    as_of: formatTime(Date.now()),
+    summary: {
+      total: items.length,
+      ...Object.fromEntries(['red', 'yellow', 'green', 'grey'].map((colour) => [colour, count(colour)])),
+      measured_at: formatTime(Date.now()),
+      stale_at: formatTime(Date.now() + 60_000),
+    },
+    items,
+    truncated: false,
+    ...fields,
+  };
+};
+
+const pass = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const reads = (w: OrgWorld) => w.client.of(ROUTE).map((call) => call.target);
+const rows = () => screen.queryAllByTestId('platform-operations.item');
+const colours = () => rows().map((row) => row.dataset.colour);
+const figure = (colour: string) => screen.getByTestId(`platform-operations.overview.figure.${colour}`);
+const text = (row: HTMLElement, part: string) =>
+  within(row).queryByTestId(`platform-operations.item.${part}`)?.textContent ?? null;
+
+async function open(w: OrgWorld, path = PAGE, locale: 'en' | 'de' = 'en') {
+  const mounted = mount(w, at, path, {}, locale);
+  await pass();
+  return mounted;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe('the operations page', () => {
+  it('is registered with both of its addresses, in the navigation of platform admins alone', async () => {
+    expect(routes.map((route) => route.path)).toEqual([PAGE, ALL]);
+    const admin = await world();
+    expect(nav).toHaveLength(1);
+    expect(nav[0]!.hidden!(admin.store.getState())).toBe(false);
+    vi.useRealTimers();
+    const nobody = await world(false);
+    expect(nav[0]!.hidden!(nobody.store.getState())).toBe(true);
+  });
+
+  it.each([PAGE, ALL])('shows nothing of an item without the right and asks for nothing: %s', async (path) => {
+    const w = await world(false);
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    await open(w, path);
+    expect(screen.getByTestId('platform-operations.forbidden')).toBeVisible();
+    await pass(300_000);
+    expect(reads(w)).toEqual([]);
+    expect(document.body.textContent).not.toContain('device-');
+  });
+
+  it('drops what it showed when the hub takes the right away', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    await open(w);
+    expect(document.body.textContent).toContain('device-a');
+    w.client.on(ROUTE, () => {
+      throw new HubError('forbidden', 403);
+    });
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(screen.getByTestId('platform-operations.failed')).toHaveAttribute('data-code', 'forbidden');
+    expect(document.body.textContent).not.toContain('device-');
+  });
+
+  it.each([PAGE, ALL])('says that nothing is there while the hub holds no item: %s', async (path) => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([], { summary: null }));
+    mount(w, at, path);
+    expect(screen.getByTestId('platform-operations.loading')).toBeVisible();
+    await pass();
+    expect(screen.getByTestId('platform-operations.empty')).toHaveTextContent('Nothing is in operation yet.');
+    expect(rows()).toHaveLength(0);
+    await pass(300_000);
+    expect(reads(w)).toHaveLength(1); // nothing ends, so nothing is asked again: the frame tells
+  });
+
+  it('shows every colour with its word, the state in words and the hub’s numbers', async () => {
+    const w = await world();
+    const items = [
+      item('a', 'red', { state: 'offline', value: { last_seen_at: formatTime(NOW - 3_600_000), reasons: [] } }),
+      item('b', 'yellow', { state: 'restricted', name: 'device-a', value: { number: 2 } }),
+      item('c', 'grey', { state: 'unknown', name: null, measured_at: null, stale_at: null }),
+      item('d', 'green'),
+    ];
+    w.client.on(ROUTE, () => answer(items));
+    await open(w);
+    expect(reads(w)).toEqual(['/v1/platform/operations?order=state&limit=10']);
+    expect(rows().map((row) => [row.dataset.colour, text(row, 'colour'), text(row, 'state')])).toEqual([
+      ['red', 'Bad', 'Offline'],
+      ['yellow', 'Limited', 'Restricted'],
+      ['grey', 'No current data', 'Not known'],
+      ['green', 'Good', 'Online'],
+    ]);
+    const tones = rows().map((row) => within(row).getByTestId('platform-operations.item.colour').dataset.tone);
+    expect(tones).toEqual(['bad', 'warn', 'neutral', 'good']);
+    for (const colour of ['red', 'yellow', 'green', 'grey']) expect(figure(colour)).toHaveTextContent(/1$/);
+    const links = rows().map((row) => within(row).getByTestId('platform-operations.item.link'));
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      ['device-a', '/platform/fleet/a'],
+      ['device-a · no. 2', '/platform/fleet/b'],
+      ['Device without a readable name', '/platform/fleet/c'],
+      ['device-d', '/platform/fleet/d'],
+    ]);
+    expect(text(rows()[0]!, 'last')).toContain('last seen');
+    expect(text(rows()[0]!, 'kind')).toBe('Device');
+    expect(text(rows()[2]!, 'age')).toBe('never');
+    expect(text(rows()[3]!, 'age')).not.toBe('never');
+    expect(screen.queryByTestId('platform-operations.overview.show-all')).toBeNull();
+    fireEvent.click(screen.getByTestId('platform-operations.info'));
+    expect(document.body.textContent).toContain('Old data is never green.');
+  });
+
+  it('names each kind of the hub’s own environment and puts its figures into words', async () => {
+    const w = await world();
+    const own = (kind: string, state: string, value: Fields) =>
+      item(kind, 'green', { kind, ref: null, name: null, state, value });
+    w.client.on(ROUTE, () =>
+      answer([
+        own('hub', 'ok', { version: '1.2.3', commit: 'c0ffee' }),
+        own('volume', 'warning', { used_percent: 85 }),
+        own('backup', 'stale', { last_success_at: formatTime(NOW - 86_400_000) }),
+        own('subscriptions', 'waiting', { waiting: 2 }),
+        own('log_access', 'failed', { waiting: 0, last_seen_at: 'odd' }),
+        item('x', 'green', { kind: 'probe', name: 'env-a', state: 'odd' }),
+        item('y', 'green', { ref: null }),
+      ]),
+    );
+    await open(w);
+    // only a device the hub names by its id leads to a page
+    expect(screen.queryAllByTestId('platform-operations.item.link')).toEqual([]);
+    expect(rows().map((row) => text(row, 'name'))).toEqual([
+      'Hub',
+      'Data volume',
+      'Backup',
+      'AI subscriptions',
+      'Log access',
+      'env-a',
+      'device-y',
+    ]);
+    const said = rows().map((row) => row.textContent);
+    expect(said[0]).toContain('version 1.2.3');
+    expect(said[1]).toMatch(/Getting tight.*85.*used/);
+    expect(said[2]).toMatch(/Overdue.*last good one/);
+    expect(said[3]).toMatch(/Waiting.*2 need a login or a check/);
+    expect(said[4]).toContain('Failed');
+    expect(said[4]).not.toContain('need a login');
+    // a further writer's kind and state read as neutral words, never as a code
+    expect(said[5]).toMatch(/Other entry.*Another state/);
+    expect(document.body.textContent).not.toMatch(/probe|odd|c0ffee|log_access/);
+  });
+
+  it('is never green past the end of a measurement, whatever its reads bring', async () => {
+    const w = await world();
+    const first = answer([item('a', 'green'), item('b', 'red', { stale_at: formatTime(NOW + 600_000) })]);
+    w.client.on(ROUTE, () => first);
+    await open(w);
+    w.client.on(ROUTE, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await pass(59_999);
+    expect(colours()).toEqual(['green', 'red']);
+    expect(figure('green')).toHaveTextContent('1');
+    await pass(1);
+    expect(colours()).toEqual(['grey', 'red']);
+    expect(rows().map((row) => text(row, 'state'))).toEqual(['Last known: Online', 'Online']);
+    expect(rows().map((row) => text(row, 'colour'))).toEqual(['No current data', 'Bad']);
+    // the numbers of the hub ended with it: a dash, never a number the page counts
+    expect(figure('green')).toHaveTextContent('–');
+    expect(screen.getByTestId('platform-operations.failed')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('reads again shortly before the first end, and after a failure or an answer that is no newer', async () => {
+    const w = await world();
+    const first = answer([item('a', 'green')]);
+    w.client.on(ROUTE, () => ({ ...first, as_of: formatTime(Date.now()) }));
+    await open(w);
+    await pass(60_000 - AHEAD_MS - 1);
+    expect(reads(w)).toHaveLength(1);
+    await pass(1);
+    expect(reads(w)).toHaveLength(2); // the hub had nothing newer
+    await pass(RETRY_MS);
+    expect(reads(w)).toHaveLength(3);
+    expect(colours()).toEqual(['grey']);
+    await pass(300_000);
+    expect(reads(w)).toHaveLength(3); // all of it has ended: the frame tells when it is back
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(colours()).toEqual(['green']);
+    w.client.on(ROUTE, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(reads(w)).toHaveLength(5);
+    w.client.on(ROUTE, () => answer([item('a', 'yellow')]));
+    await pass(RETRY_MS);
+    expect(reads(w)).toHaveLength(6);
+    expect(colours()).toEqual(['yellow']);
+    expect(screen.queryByTestId('platform-operations.failed')).toBeNull();
+  });
+
+  it('asks for nothing on a hidden page but turns grey there, and reads when it is shown again', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    await open(w);
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await pass(120_000);
+    expect(reads(w)).toHaveLength(1);
+    expect(colours()).toEqual(['grey']);
+    state.mockReturnValue('visible');
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await pass();
+    expect(reads(w)).toHaveLength(2);
+    expect(colours()).toEqual(['green']);
+  });
+
+  it('reads on the frame and on a reconnect, and an answer that was overtaken is dropped', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    await open(w);
+    let late: (body: Fields) => void = () => undefined;
+    w.client.on(ROUTE, () => new Promise((resolve) => (late = resolve)));
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    w.client.on(ROUTE, () => answer([item('a', 'red', { state: 'offline' })]));
+    act(() => w.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await pass();
+    expect(reads(w)).toHaveLength(3);
+    expect(colours()).toEqual(['red']);
+    late(answer([item('a', 'green')]));
+    await pass();
+    expect(colours()).toEqual(['red']);
+  });
+
+  it('says why it could not read and reads again on request', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => ({ items: null }));
+    await open(w);
+    expect(screen.getByTestId('platform-operations.failed')).toHaveAttribute('data-code', 'unavailable');
+    w.client.on(ROUTE, () => answer([item('a', 'green')]));
+    fireEvent.click(screen.getByTestId('platform-operations.reload'));
+    await pass();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('leads to every item with the number of the hub', async () => {
+    const w = await world();
+    const ten = Array.from({ length: 10 }, (_, n) => item(`d${n}`, 'green'));
+    const whole = answer(ten);
+    w.client.on(ROUTE, () => ({ ...whole, truncated: true, summary: { ...(whole.summary as Fields), total: 23 } }));
+    await open(w);
+    expect(rows()).toHaveLength(10);
+    const link = screen.getByTestId('platform-operations.overview.show-all');
+    expect(link).toHaveAttribute('href', ALL);
+    expect(link).toHaveAttribute('data-total', '23');
+  });
+});
+
+describe('the list of every item', () => {
+  it('stands by kind, or with the worst first, both as the hub orders them', async () => {
+    const w = await world();
+    const [good, bad] = [item('a', 'green'), item('b', 'red', { state: 'offline' })];
+    w.client.on(ROUTE, (_body, target) => answer(String(target).includes('order=kind') ? [good, bad] : [bad, good]));
+    await open(w, ALL);
+    expect(colours()).toEqual(['green', 'red']);
+    expect(screen.getByTestId('platform-operations.all.count')).toHaveAttribute('data-count', '2');
+    expect(screen.queryByTestId('platform-operations.truncated')).toBeNull();
+    fireEvent.change(screen.getByTestId('platform-operations.all.sort'), { target: { value: 'state' } });
+    await pass();
+    expect(colours()).toEqual(['red', 'green']);
+    expect(reads(w)).toEqual([
+      '/v1/platform/operations?order=kind&limit=500',
+      '/v1/platform/operations?order=state&limit=500',
+    ]);
+    expect(screen.getByTestId('platform-operations.all.back')).toHaveAttribute('href', PAGE);
+  });
+
+  it('says that the hub cut it, and keeps what it shows beside a failed read', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'green')], { truncated: true, summary: null }));
+    await open(w, ALL);
+    expect(screen.getByTestId('platform-operations.truncated')).toHaveTextContent('only the first 500 entries');
+    expect(screen.queryByTestId('platform-operations.all.count')).toBeNull();
+    w.client.on(ROUTE, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect(screen.getByTestId('platform-operations.failed')).toBeVisible();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('speaks German', async () => {
+    const w = await world();
+    w.client.on(ROUTE, () => answer([item('a', 'yellow', { state: 'paused' })]));
+    await open(w, ALL, 'de');
+    expect(text(rows()[0]!, 'colour')).toBe('Eingeschränkt');
+    expect(text(rows()[0]!, 'state')).toBe('Pausiert');
+    expect(screen.getByTestId('platform-operations.all.title')).toHaveTextContent('Alles im Betrieb');
+  });
+});

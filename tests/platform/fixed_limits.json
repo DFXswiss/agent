@@ -1429,6 +1429,12 @@
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
   },
+  "src/agent_hub/ops/collect.py": {
+   "NAME_MAX": "size"
+  },
+  "src/agent_hub/ops/store.py": {
+   "LISTED_MAX": "page"
+  },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
    "SCAN_MAX": "page"
@@ -5614,6 +5620,12 @@
   },
   "contracts/api/platform-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/platform-operations.request.json": {
+   "/properties/limit/maximum": "page"
+  },
+  "contracts/api/platform-operations.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/platform-ui-health.response.json": {
    "/properties/rows/items/properties/max_bucket/maximum": "integer",

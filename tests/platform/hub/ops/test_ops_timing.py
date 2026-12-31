@@ -1,0 +1,72 @@
+"""E-87 / ADR-1191 for the operations page (ADR-4753) at a volume far above any real one: `DEVICES` runner devices.
+
+`GET /v1/platform/operations` is asked `RUNS` times in each order with the full page of `LISTED_MAX` items; every single
+request is timed by the hub and printed. A pass of `ops.collect`, which runs outside every request, is measured as the
+work `ops.collect` of the response times (`measured-work.csv`): the slowest statement of the job, because the bound
+holds for each statement and the pass takes a few more with more devices. No time fails this test (docs/a38.md); the
+list of the response times judges both."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from agent_hub.http import limits, timing
+from agent_hub.ops import jobs, store
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
+from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.quiet import quiet
+
+PATH = "/v1/platform/operations"
+WORK = "ops.collect"
+DEVICES = 1000
+RUNS = 30
+COPIES = """
+WITH made AS (
+  INSERT INTO hub.principal (id, kind, created_at)
+  SELECT (substr(md5(n::text), 1, 12) || '7' || substr(md5(n::text), 14, 3) || '8' || substr(md5(n::text), 18))::uuid,
+    'device', %(now)s FROM generate_series(1, %(count)s) n RETURNING id
+), copied AS (
+  INSERT INTO hub.device SELECT (jsonb_populate_record(NULL::hub.device, to_jsonb(d) || jsonb_build_object(
+    'id', m.id, 'name_hint', 'device-' || left(m.id::text, 8)))).*
+  FROM hub.device d CROSS JOIN made m WHERE d.id = %(device)s RETURNING id
+)
+INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)
+SELECT id, 'test', %(now)s, %(now)s FROM copied
+"""
+
+
+@pytest.mark.timing
+def test_the_page_and_the_collection_at_volume(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limit of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    with migrated_db.admin() as connection:
+        connection.execute(COPIES, {"now": watch.now(), "count": DEVICES, "device": watch.own.id})
+    quiet(migrated_db, "hub.device", "hub.device_presence")
+    context = watch.hub.app.state.hub
+    reader = admin(watch).browser
+    fresh = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", fresh)
+    passes = []
+    for _run in range(5):
+        begun = time.perf_counter()
+        with timing.attributed(WORK):
+            assert jobs.collect_items(context) > DEVICES
+        passes.append(time.perf_counter() - begun)
+    statements = [found for found in fresh.snapshot().statements if WORK in found.owner]
+    assert statements
+    print(f"{WORK}: {len(statements)} statements, the longest pass {max(passes) * 1000:.1f} ms")
+    measured(WORK, max(found.largest for found in statements), "the slowest statement of the passes")
+    for order in store.ORDERS:
+        for _run in range(RUNS):
+            found = reader.get(PATH, params={"order": order}).json()
+            assert (len(found["items"]), found["truncated"]) == (store.LISTED_MAX, True)
+            assert found["summary"]["total"] > DEVICES
+    (route,) = [found for found in fresh.snapshot().routes if found.route == PATH]
+    assert route.count == RUNS * len(store.ORDERS)
+    print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.2f} ms, {route.over} over the bound")

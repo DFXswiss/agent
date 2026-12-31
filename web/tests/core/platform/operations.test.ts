@@ -1,0 +1,147 @@
+// U-WEB-platform (operations page, ADR-4753): the target of `GET /v1/platform/operations`, the hub's items with their
+// times on this browser's clock whatever that says, a colour that ends at `stale_at` and never holds without an end, the
+// moment the first of them ends, a neutral word for a kind or a state the page does not know, and a malformed answer as
+// `unavailable`.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../../src/core/net/signedFetch';
+import {
+  COLOURS,
+  colourAt,
+  isOld,
+  kindWord,
+  loadOperations,
+  nextEnd,
+  parseOperations,
+  stateWord,
+} from '../../../src/core/platform/operations';
+import type { RequestsContext } from '../../../src/core/requests/client';
+
+/** The browser's clock when it asks: two hours behind the hub's. */
+const ASKED = Date.parse('2026-12-31T08:00:00.000Z');
+const ITEM = {
+  key: 'device:a',
+  kind: 'device',
+  ref: 'a',
+  name: 'device-a',
+  state: 'online',
+  colour: 'green',
+  value: { reasons: [] },
+  measured_at: '2026-12-31T09:59:50.000Z',
+  stale_at: '2026-12-31T10:00:50.000Z',
+  changed_at: '2026-12-31T09:00:00.000Z',
+};
+const MISSING = {
+  ...ITEM,
+  key: 'backup',
+  kind: 'backup',
+  ref: null,
+  name: null,
+  state: 'not_measured',
+  colour: 'grey',
+  measured_at: null,
+  stale_at: null,
+};
+const SUMMARY = {
+  total: 2,
+  green: 1,
+  yellow: 0,
+  red: 0,
+  grey: 1,
+  measured_at: '2026-12-31T09:59:50.000Z',
+  stale_at: '2026-12-31T10:00:40.000Z',
+};
+const ANSWER = { as_of: '2026-12-31T10:00:00.000Z', summary: SUMMARY, items: [ITEM, MISSING], truncated: false };
+
+describe('the items of the operations page', () => {
+  beforeEach(() => vi.useFakeTimers({ now: ASKED }));
+  afterEach(() => vi.useRealTimers());
+
+  it('asks the hub for the order and the limit', async () => {
+    const request = vi.fn(async () => ANSWER);
+    const context = { client: { request } } as unknown as Pick<RequestsContext, 'client'>;
+    expect(await loadOperations(context, 'kind', 500)).toEqual(parseOperations(ANSWER, ASKED));
+    expect(request).toHaveBeenCalledWith('GET', '/v1/platform/operations?order=kind&limit=500');
+  });
+
+  it('counts every time from the moment it was asked for, by the clock of the hub', () => {
+    const found = parseOperations(ANSWER, ASKED);
+    expect(found).toEqual({
+      summary: { total: 2, green: 1, yellow: 0, red: 0, grey: 1, staleAt: ASKED + 40_000 },
+      items: [
+        {
+          key: 'device:a',
+          kind: 'device',
+          ref: 'a',
+          name: 'device-a',
+          state: 'online',
+          colour: 'green',
+          value: { reasons: [] },
+          measuredAt: ASKED - 10_000,
+          staleAt: ASKED + 50_000,
+        },
+        expect.objectContaining({ key: 'backup', ref: null, name: null, measuredAt: null, staleAt: null }),
+      ],
+      truncated: false,
+    });
+    expect(parseOperations({ ...ANSWER, summary: null, items: [], truncated: true }, ASKED)).toEqual({
+      summary: null,
+      items: [],
+      truncated: true,
+    });
+  });
+
+  it('ends every colour at its time, and gives none to an item without an end', () => {
+    for (const colour of COLOURS) {
+      const [item] = parseOperations({ ...ANSWER, items: [{ ...ITEM, colour }] }, ASKED).items;
+      expect(colourAt(item!, ASKED + 49_999)).toBe(colour);
+      expect(isOld(item!, ASKED + 49_999)).toBe(false);
+      expect(colourAt(item!, ASKED + 50_000)).toBe('grey');
+      expect(isOld(item!, ASKED + 50_000)).toBe(true);
+      const [endless] = parseOperations({ ...ANSWER, items: [{ ...ITEM, colour, stale_at: null }] }, ASKED).items;
+      expect(colourAt(endless!, ASKED)).toBe('grey');
+      expect(isOld(endless!, ASKED)).toBe(false);
+    }
+  });
+
+  it('names when the first of what is shown in a colour ends', () => {
+    const found = parseOperations(ANSWER, ASKED);
+    expect(nextEnd(found, ASKED)).toBe(ASKED + 40_000);
+    expect(nextEnd(found, ASKED + 40_000)).toBe(ASKED + 50_000);
+    expect(nextEnd(found, ASKED + 50_000)).toBeNull();
+    const grey = parseOperations({ ...ANSWER, summary: null, items: [{ ...ITEM, colour: 'grey' }, MISSING] }, ASKED);
+    expect(nextEnd(grey, ASKED)).toBeNull();
+  });
+
+  it('has a neutral word for what it does not know', () => {
+    expect([kindWord('volume'), kindWord('probe')]).toEqual(['volume', 'other']);
+    expect([stateWord('critical'), stateWord('odd')]).toEqual(['critical', 'other']);
+  });
+
+  it.each([
+    ['nothing', null],
+    ['no items', { ...ANSWER, items: {} }],
+    ['no word on a cut', { ...ANSWER, truncated: 'no' }],
+    ['no clock', { ...ANSWER, as_of: null }],
+    ['an odd clock', { ...ANSWER, as_of: 'now' }],
+    ['an odd summary', { ...ANSWER, summary: 5 }],
+    ...['total', 'red', 'yellow', 'green', 'grey'].map((name) => [
+      `no number ${name}`,
+      { ...ANSWER, summary: { ...SUMMARY, [name]: -1 } },
+    ]),
+    ['a summary without an end', { ...ANSWER, summary: { ...SUMMARY, stale_at: null } }],
+    ['an item that is none', { ...ANSWER, items: ['a'] }],
+    ...Object.entries({
+      key: '',
+      kind: null,
+      ref: 3,
+      name: '',
+      state: null,
+      colour: 'blue',
+      value: null,
+      measured_at: 'x',
+      stale_at: 7,
+    }).map(([name, value]) => [`an odd ${name}`, { ...ANSWER, items: [{ ...ITEM, [name]: value }] }]),
+  ])('takes no answer with %s', (_name, body) => {
+    expect(() => parseOperations(body, ASKED)).toThrow(HubError);
+  });
+});

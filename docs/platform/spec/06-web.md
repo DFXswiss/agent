@@ -725,7 +725,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the state of every item in operation: the number per colour and the worst ones (§7.7, ADR-4753)
   - Right: platform:admin
 - Route: `/platform/operations/all`
-  - Screen: its full list: every item, by kind or the worst first, with search (§7.7, ADR-4753)
+  - Screen: its full list: every item, by kind or the worst first (§7.7, ADR-4753)
   - Right: platform:admin
 - Route: `/security`
   - Screen: security page (§10.5)
@@ -5221,7 +5221,8 @@ The page shows at a glance what works and what does not: one row per item the hu
 - **Figures**: how many items are red, yellow, green and grey, as the hub counted them (`summary`).
   They show a dash while the hub holds no current count, and the page never counts itself.
 - **The ten worst items** follow, red first, and "Show all {n}" leads to the full list `/platform/operations/all` (`FullListPage`, list `platform-operations`).
-  The full list stands by kind, or with the worst first (`?sort=`), and has a search.
+  The full list stands by kind, or with the worst first (`?sort=`); both orders are the hub's.
+  The hub answers at most 500 items, and beyond them the page says that the list is cut.
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
   A kind or a state the client does not know gets a neutral word, never the raw code.
@@ -5231,7 +5232,7 @@ The page shows at a glance what works and what does not: one row per item the hu
   A renewed measurement of the same state sends no frame, so a shown page reads once more five seconds before the first `stale_at` it holds; a hidden one does not.
 - **One place** (E-61): a device's name leads to its own page `/platform/fleet/:device`, where the reasons of its state stand.
 - **Empty and refused**: without a row the page says that there is no item yet.
-  Without the right it shows the notice about the missing right and drops what it read before.
+  Anyone but a platform admin gets the neutral "not available" page (§12.6) and the client asks for nothing; a refusal of the hub drops what the page read before.
 
 ## 8. Integrations and settings
 
