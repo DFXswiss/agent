@@ -1,5 +1,5 @@
-"""The registered operations sources on the operations page (ADR-4753 decision 9, 08-monitoring.md section 8.2): one item
-per live source of `hub.ops_source`, for the job `ops.sources`.
+"""The registered operations sources on the operations page (ADR-4753 decision 9, 08-monitoring.md section 8.2): one
+item per live source of `hub.ops_source`, for the job `ops.sources`.
 
 The results and their colours are those `agent_hub.opssources` stored (ADR-4755); here nothing is measured and no colour
 is found. One result decides the line of a source: the worst one, in the order of the page (red, yellow, grey, green),

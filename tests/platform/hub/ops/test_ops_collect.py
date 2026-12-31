@@ -53,7 +53,8 @@ def test_every_state_of_a_source_has_a_colour() -> None:
 def result(kind: str, colour: str, state: str = "ok", *, seconds: float = 180, ahead: float = 0) -> dict[str, Any]:
     """A result as the list of the operations sources answers it, stored now by a clock `ahead` of the hub's."""
     end, at = FIXED_NOW + timedelta(seconds=seconds), FIXED_NOW + timedelta(seconds=ahead)
-    return {"kind": kind, "state": state, "colour": colour, "measured_at": format_time(at), "stale_at": format_time(end)}
+    times = {"measured_at": format_time(at), "stale_at": format_time(end)}
+    return {"kind": kind, "state": state, "colour": colour, **times}
 
 
 def of_source(*results: dict[str, Any], kind: str = "hub_env") -> Item:

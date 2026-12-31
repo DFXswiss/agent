@@ -18,5 +18,6 @@ SOURCES_JOB = "ops.sources"
 """The wakeable job that stores the items of the registered operations sources: woken by every stored result."""
 SPACING_SECONDS = 0.4
 """The least time between the beginnings of two passes of either job, and of the count of the waiting subscriptions
-before the collection (`agent_hub.jobs.Job.spacing_seconds`): a change that takes both still reaches the page in under a second, and
-many devices that report at once start at most 2.5 passes a second, never one each."""
+before the collection (`agent_hub.jobs.Job.spacing_seconds`): a change that takes the count and the
+collection still reaches the page in under a second, and many devices that report at once start at most 2.5 passes a
+second, never one each."""

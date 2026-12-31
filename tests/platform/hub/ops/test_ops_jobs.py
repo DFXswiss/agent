@@ -3,7 +3,8 @@ wakes the collection, so a change the hub learns of reaches an open page at once
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
 the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
 items of the registered operations sources with what wakes their own job. That a release closes or opens a device wakes
-the collection as well is tested with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
+the collection as well is tested with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the
+bus."""
 
 from __future__ import annotations
 
@@ -232,7 +233,9 @@ def test_an_old_report_is_grey_and_said_once(
     woken.clear()
     watch.hub.clock.advance(26 * 3600 - 30)
     jobs.store_sources(context)
-    assert woken == [(SOURCES_JOB, pytest.approx(30 + jobs.EXPIRY_MARGIN_SECONDS))]  # due when it ends
+    ((name, after),) = woken  # the next pass is due when the result ends
+    assert name == SOURCES_JOB
+    assert after == pytest.approx(30 + jobs.EXPIRY_MARGIN_SECONDS)
     watch.hub.clock.advance(30)
     assert colours(watch.hub) == {key: GREY}  # also before any pass
     told(published)

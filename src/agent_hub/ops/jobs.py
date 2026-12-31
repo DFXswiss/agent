@@ -13,7 +13,7 @@
 - `ops.sources` (every `SOURCES_SECONDS`, and at once when it is woken): stores the items of the registered operations
   sources (`agent_hub.ops.sources`) from their stored results. What stores such a result, registers a source or retires
   one wakes it after the commit (`agent_hub.opssources.store.announce`), and a pass is due at the moment the first item
-  ends. It asks no source itself. A job of its own, so a report reads no device again and neither job holds up the other.
+  ends. It asks no source itself. A job of its own, so a report reads no device again and neither holds up the other.
 - `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
   job of its own, so a slow log store never holds up the collection. The query runs before the transaction. The log
   store cannot announce that it no longer answers, so its state is as old as the last query. The row holds only the

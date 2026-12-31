@@ -99,7 +99,8 @@ def test_the_sources_at_their_bound(watch: Watch, monkeypatch: pytest.MonkeyPatc
         watch.hub.clock.advance(60)
         now = watch.now()
         watch.desk.execute(
-            "UPDATE hub.ops_report SET state = 'ok', colour = 'green', measured_at = %s, received_at = %s, stale_at = %s",
+            "UPDATE hub.ops_report SET state = 'ok', colour = 'green', measured_at = %s, received_at = %s,"
+            " stale_at = %s",
             now,
             now,
             now + timedelta(minutes=3),
