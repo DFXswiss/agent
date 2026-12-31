@@ -16,7 +16,7 @@ from __future__ import annotations
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol, cast
 
-from websockets.asyncio.client import connect as _connect
+from websockets.asyncio.client import connect as _ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 LAST, MORE, CREDIT = b"\x00", b"\x01", b"\x02"
@@ -41,11 +41,18 @@ class Connector(Protocol):
     def __call__(self, url: str, ticket: str) -> AbstractAsyncContextManager[Wire]: ...
 
 
+class _Connect(_ws_connect):
+    """`websockets` connect that treats every redirect as a failed handshake: it would hand the ticket on."""
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        return exc
+
+
 def connect(url: str, ticket: str) -> AbstractAsyncContextManager[Wire]:
     """The connection of one end; leaving it closes it after everything that was sent."""
     return cast(
         AbstractAsyncContextManager[Wire],
-        _connect(
+        _Connect(
             url,
             additional_headers={"Authorization": f"Bearer {ticket}"},
             compression=None,

@@ -701,8 +701,12 @@ class StreamService:
 
     async def _relayed(self, socket: DeviceSocket, frame: Any) -> bool:
         """Handle a `run.*` frame of a stream that goes through the relay process (`agent_hub.relay.paths`); False for
-        one that belongs to the device sockets, whose handling is unchanged."""
-        calls = self.context.config.features.enabled(WORK_VM_ANYWHERE)
+        one that belongs to the device sockets, whose handling is unchanged. With the switch `work_vm_anywhere` off the
+        renewal of a stream of calls is refused like any end, and its report is still taken."""
+        kind = frame.get("type") if isinstance(frame, Mapping) else None
+        if kind not in ("run.open", "run.renew", "run.ended"):
+            return False
+        calls = kind != "run.open" or self.context.config.features.enabled(WORK_VM_ANYWHERE)
         kind, placement, phase, role = runstream.parse(frame, calls=calls)
         if kind == "run.ended":
             detail = relay_paths.ended(frame)
@@ -746,17 +750,26 @@ class StreamService:
         target gets no hint, since it holds its end already."""
         peer = None
         if self.relay is not None:
-            peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False)
+            peer = await self._admitted_peer(socket.device_id, placement, phase, role, opening=False, renewing=True)
         if self.relay is None or peer is None:
             runstream.CHANNELS.refuse(socket, placement, phase, role, "not_found")
             return
-        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role)[0])
+        socket.offer_data(self.relay.frame(socket.device_id, placement, phase, role, opening=False)[0])
+
+    def _end_relayed(self, device: UUID) -> None:
+        """End the relayed streams of a device that was decertified: the other end is told and leaves the relay."""
+        if self.relay is None:
+            return
+        for peer, placement, phase, role in self.relay.peers(device):
+            other = self.devices.get(peer)
+            if other is not None:
+                runstream.CHANNELS.refuse(other, placement, phase, role, "not_found")
 
     async def _admit_run_end(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
         return await self._admitted_peer(device, placement, phase, role) is not None
 
     async def _admitted_peer(
-        self, device: UUID, placement: UUID, phase: str, role: str, *, opening: bool = True
+        self, device: UUID, placement: UUID, phase: str, role: str, *, opening: bool = True, renewing: bool = False
     ) -> UUID | None:
         """The device of the other end when an end may join a placed run's stream, else None
         (`agent_hub.runplace.stream.admitted`), checked in a worker thread with the statements of a short call; never
@@ -775,6 +788,7 @@ class StreamService:
                 phase=phase,
                 role=role,
                 now=self.context.clock(),
+                renewing=renewing,
             )
         except HubError:
             return None
@@ -859,6 +873,8 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
+            if socket.decertified:
+                self._end_relayed(socket.device_id)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):

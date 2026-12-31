@@ -7,6 +7,8 @@ import asyncio
 import json
 import threading
 from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -16,9 +18,12 @@ from websockets.sync.client import connect as ws_connect
 
 from agent_hub.device.features import RUN_RELAY
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
+from agent_hub.errors import HubError
+from agent_hub.features import WORK_VM_ANYWHERE
 from agent_hub.relay import server
 from agent_hub.relay.paths import Paths
-from agent_hub.runplace import stream
+from agent_hub.runplace import store, stream
+from agent_hub.stream.publish import hint
 from agent_runner.sync.ws import FEATURES_HEADER, VERSION_HEADER
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.orgs.support import Actor
@@ -160,6 +165,60 @@ def test_a_renewal_is_admitted_again_and_needs_nothing_the_hub_remembers(
     _send(socket, "run.renew", placement, "source")
     assert _next(socket)["reason"] == "not_found"
     assert audit == []
+
+
+@pytest.mark.parametrize("revoked", ["source", "target"])
+def test_a_revoked_device_loses_its_stream_because_the_other_end_is_told(
+    live: LiveHub, scene: Moves, relay: server.Relay, revoked: str
+) -> None:
+    placement, target = _placement(scene, same_device=False)
+    devices = {"source": scene.short, "target": target}
+    sockets = {role: _device(live, scene, device) for role, device in devices.items()}
+    for role, socket in sockets.items():
+        _send(socket, "run.open", placement, role)
+        assert _next(socket)["type"] == "run.relay"
+    hint(_key(scene, devices[revoked]).principal.principal_id, "decertified")
+    told = _next(sockets[stream.PEER[revoked]])
+    assert (told["type"], told["role"], told["reason"]) == ("run.closed", stream.PEER[revoked], "not_found")
+
+
+def test_a_device_whose_socket_only_ends_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
+    placement, target = _placement(scene, same_device=False)
+    sockets = {"source": _device(live, scene, scene.short), "target": _device(live, scene, target)}
+    for role, socket in sockets.items():
+        _send(socket, "run.open", placement, role)
+        assert _next(socket)["type"] == "run.relay"
+    sockets["source"].close()
+    with pytest.raises(TimeoutError):
+        _next(sockets["target"], 0.5)
+
+
+def test_with_the_switch_off_a_renewal_of_calls_is_refused_and_the_socket_stays(
+    live: LiveHub, scene: Moves, relay: server.Relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    placement, _ = _placement(scene, same_device=False)
+    socket = _device(live, scene, scene.short)
+    features = live.service.context.config.features
+    enabled = type(features).enabled
+    monkeypatch.setattr(type(features), "enabled", lambda self, name: name != WORK_VM_ANYWHERE and enabled(self, name))
+    for _ in range(2):
+        socket.send(json.dumps({"type": "run.renew", "placement": placement, "phase": "calls", "role": "source"}))
+        assert _next(socket)["reason"] == "not_found"
+
+
+def test_a_result_that_goes_on_is_renewed_an_hour_longer_than_one_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    device, placement = UUID(int=1), UUID(int=2)
+    attempt = SimpleNamespace(id=placement, source=device, target=UUID(int=3), state="ended", expires_at=now)
+    monkeypatch.setattr(store, "of_target_or_source", lambda *_: attempt)
+    ended = now - store.RESULT_KEEP - timedelta(minutes=5)
+    monkeypatch.setattr(store, "ended_within", lambda _, __, at: ended > at - store.RESULT_KEEP)
+    with pytest.raises(HubError):
+        stream.admitted(None, device, placement, phase="result", role="source", now=now)
+    assert stream.admitted(None, device, placement, phase="result", role="source", now=now, renewing=True) is attempt
+    late = now + timedelta(seconds=stream.STREAM_SECONDS)
+    with pytest.raises(HubError):
+        stream.admitted(None, device, placement, phase="result", role="source", now=late, renewing=True)
 
 
 def test_a_device_gets_no_ticket_for_a_role_it_does_not_hold(live: LiveHub, scene: Moves, relay: server.Relay) -> None:

@@ -76,8 +76,8 @@ class Pair:
 
     started: float
     ends: dict[str, ServerConnection] = field(default_factory=dict)
-    until: dict[str, float] = field(default_factory=dict)
-    """Until when the ticket of each role lets the stream run (wall clock)."""
+    tickets: dict[str, Ticket] = field(default_factory=dict)
+    """The newest ticket of each role; the stream runs until the first of them runs out."""
     paired: asyncio.Event = field(default_factory=asyncio.Event)
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     renewed: asyncio.Event = field(default_factory=asyncio.Event)
@@ -128,8 +128,13 @@ class Relay:
         pair = self.pairs.get(key)
         if pair is None:
             pair = self.pairs[key] = Pair(self.clock())
+        elif ticket.role in pair.ends:
+            # the device came back before its lost connection was noticed: its stream ends, the end waits for its peer
+            pair.end(f"{ticket.role}_left")
+            self._report(ticket, pair)
+            pair = self.pairs[key] = Pair(self.clock())
         pair.ends[ticket.role] = connection
-        pair.until[ticket.role] = ticket.runs_until
+        pair.tickets[ticket.role] = ticket
         self.devices[ticket.device] = self.devices.get(ticket.device, 0) + 1
         try:
             await self._serve(connection, ticket, pair)
@@ -145,8 +150,9 @@ class Relay:
 
     def _refusal(self, ticket: Ticket) -> str | None:
         pair = self.pairs.get((ticket.placement, ticket.phase))
-        if pair is not None and ticket.role in pair.ends:
-            return "role_taken"
+        held = None if pair is None else pair.tickets.get(ticket.role)
+        if held is not None and not (ticket.same_end(held) and ticket.opens_until > held.opens_until):
+            return "role_taken"  # only a newer ticket of the same device takes its end over, never a copied one
         if self.devices.get(ticket.device, 0) >= ENDS_PER_DEVICE or sum(self.devices.values()) >= ENDS:
             return "busy"
         return None
@@ -216,12 +222,13 @@ class Relay:
             LOG.warning("relay.renewal_refused reason=%s", error)
             pair.end("expired")
             return
-        pair.until[ticket.role] = max(pair.until[ticket.role], fresh.runs_until)
+        if fresh.runs_until > pair.tickets[ticket.role].runs_until:
+            pair.tickets[ticket.role] = fresh
         pair.renewed.set()
 
     async def _expire(self, pair: Pair) -> None:
         """End the pair when the ticket of one of its ends has run out."""
-        while (left := min(pair.until.values()) - self.clock()) > 0:
+        while (left := min(item.runs_until for item in pair.tickets.values()) - self.clock()) > 0:
             pair.renewed.clear()
             with suppress(TimeoutError):
                 await asyncio.wait_for(pair.renewed.wait(), left)

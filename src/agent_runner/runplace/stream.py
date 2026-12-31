@@ -34,8 +34,8 @@ still sends on it breaks at once and never follows the `run.open` of the next en
 **Through the relay.** When both devices announced `run.relay`, the hub answers a `run.open` not with a pairing but with
 `run.relay {url, ticket}`: the end opens its own connection to the relay process of the hub
 (`agent_runner.runplace.relay`), and its pairing, fragments and credit pass there, under the same rules. The device
-socket carries nothing of it but the renewal: a stream of calls asks with `run.renew` for a fresh ticket every
-`RENEW_SECONDS`, and the source tells the hub how the stream ended (`run.ended`). So such a stream goes on while the
+socket carries nothing of it but the renewal: each end asks with `run.renew` for a fresh ticket every `RENEW_SECONDS`,
+and the source tells the hub how the stream ended (`run.ended`; once the device socket is back, when it is away). So such a stream goes on while the
 device socket is away for less than its ticket lasts. A relay that cannot be reached breaks the end like any other
 failure, and the caller begins again; there is no silent second way.
 """
@@ -70,12 +70,16 @@ arrived or a receiver that stopped reading never leaves a sender waiting without
 PAIR_SECONDS = 60.0
 """How long an end waits for its pairing (the hub's own bound is the same, `agent_hub.runplace.stream.PAIR_SECONDS`)."""
 
-RENEW_SECONDS = 1200.0
-"""How long after a ticket a relayed stream of calls asks for the next one, a third of what the hub lets it run
-(`agent_hub.relay.ticket.RUN_SECONDS`)."""
-RENEW_AGAIN_SECONDS = 60.0
+RENEW_SECONDS = 60.0
+"""How long after a ticket a relayed end asks for the next one, a fifth of what the hub lets it run
+(`agent_hub.relay.ticket.RUN_SECONDS`): the rest is how long the hub may be away."""
+RENEW_AGAIN_SECONDS = 10.0
 """How long after an ask that brought no ticket (the device socket was away) it asks again."""
-CALLS = "calls"
+UNSENT = 64
+"""The most reports of ended streams that wait for the device socket; beyond, the oldest is dropped."""
+END_REASONS = frozenset({"source_left", "target_left", "expired", "flow"})
+"""How a relayed stream may have ended for its source (the hub's `agent_hub.relay.paths.END_REASONS`); a break of the
+source's own connection counts as `source_left`."""
 
 PAIRED_REASONS = frozenset({"source_left", "target_left", "flow", "expired"})
 """The reasons of a `run.closed` that ends a paired transfer (`agent_hub.runplace.stream`): one that reaches an end of
@@ -198,13 +202,12 @@ class End:
         try:
             async with self.channel.relay(url, ticket) as wire:
                 self.wire = wire
-                renewing = asyncio.ensure_future(self._renew(wire)) if self.phase == CALLS else None
+                renewing = asyncio.ensure_future(self._renew(wire))
                 try:
                     while True:
                         self._message(await wire.recv())
                 finally:
-                    if renewing is not None:
-                        renewing.cancel()
+                    renewing.cancel()
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -246,7 +249,7 @@ class End:
 
     async def leave(self) -> None:
         """Close the connection to the relay after everything that was sent, and tell the hub as the source how the
-        stream ended. A failure to tell breaks nothing: the hub's choice for the phase runs out by itself."""
+        stream ended, now or when the device socket is back."""
         if self.relaying is None:
             return
         self.relaying.cancel()
@@ -254,10 +257,9 @@ class End:
         self.wire = None
         if self.role != "source" or not self.began:
             return
-        reason = self.broken if self.broken in ("target_left", "expired") else "source_left"
+        reason = self.broken if self.broken in END_REASONS else "source_left"
         seconds = int(time.monotonic() - self.began)
-        with suppress(StreamBroken):
-            await self.channel.emit(self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
+        await self.channel.report(self._frame("run.ended", reason=reason, seconds=seconds, bytes=self.bytes))
 
     def fail(self, reason: str) -> None:
         if self.broken is None:
@@ -315,10 +317,16 @@ class Channel:
         self._send: Callable[[str], Awaitable[None]] | None = None
         self.ends: dict[tuple[str, str, str], End] = {}
         self._posted: set[asyncio.Task[None]] = set()
+        self._unsent: deque[dict[str, Any]] = deque(maxlen=UNSENT)
+        """The reports of ended streams the hub has not got yet."""
 
     def attach(self, send: Callable[[str], Awaitable[None]]) -> None:
-        """A device socket is open: frames go out on it."""
+        """A device socket is open: frames go out on it, first the reports that waited for it."""
         self._send = send
+        waiting = list(self._unsent)
+        self._unsent.clear()
+        for frame in waiting:
+            self._post(self.report(frame))
 
     def detach(self) -> None:
         """The device socket ended: every end on it breaks (the caller begins its phase again); one that is paired over
@@ -342,6 +350,13 @@ class Channel:
             await send(json.dumps(frame, separators=(",", ":")))
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
+
+    async def report(self, frame: dict[str, Any]) -> None:
+        """Tell the hub how a relayed stream ended; without a device socket the report waits for the next one."""
+        try:
+            await self.emit(frame)
+        except StreamBroken:
+            self._unsent.append(frame)
 
     def post(self, end: End, frame: Mapping[str, Any]) -> None:
         """Send a small frame of `end` (a credit) without waiting for it; a failure breaks nothing here (the socket's

@@ -860,7 +860,8 @@
           "enum": [
             "source_left",
             "target_left",
-            "expired"
+            "expired",
+            "flow"
           ]
         },
         "seconds": {

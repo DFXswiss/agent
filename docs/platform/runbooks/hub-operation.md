@@ -500,6 +500,7 @@ None of them is a secret; a missing or malformed one ends the start with exit co
 - `GET /health` answers `{"status","ends","pairs"}`; the log has `relay.started`, one `relay.closed` with reason, seconds and bytes for each stream, `relay.refused` and `relay.renewal_refused`.
 - Release: leave the relay running while the hub is released, so that its streams go on; give it a new image only when `src/agent_hub/relay/` changed or the image needs a security fix.
 - A restart ends the open streams, and the devices open them again.
+- The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
 - Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
 
 ## 3. Database and start

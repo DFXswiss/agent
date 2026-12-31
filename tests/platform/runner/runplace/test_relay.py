@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from websockets.exceptions import InvalidStatus
 
 from agent_core.signing import HubSigner
 from agent_hub.relay import server
@@ -61,7 +62,8 @@ class Hub:
         if self.refuse:
             self.channels[role].deliver({**frame, "type": "run.closed", "reason": "not_found"})
             return
-        answer, _ = self.paths.frame(DEVICES[role], UUID(frame["placement"]), frame["phase"], role)
+        opening = frame["type"] == "run.open"
+        answer, _ = self.paths.frame(DEVICES[role], UUID(frame["placement"]), frame["phase"], role, opening=opening)
         self.channels[role].deliver(json.loads(answer))
 
     def kinds(self) -> list[tuple[str, str]]:
@@ -187,19 +189,55 @@ def test_an_end_that_is_not_paired_breaks_with_the_device_socket() -> None:
     run(body)
 
 
-def test_a_stream_of_calls_gets_fresh_tickets_and_a_run_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_report_of_an_ended_stream_waits_for_the_device_socket() -> None:
+    async def body(hub: Hub) -> None:
+        async with hub.pair() as (source, _):
+            hub.channels["source"].detach()
+            await source.send(b"123")
+        assert "run.ended" not in [kind for kind, _ in hub.kinds()]
+        hub.attach("source")
+        async with hub.pair():
+            pass
+        kinds = [kind for kind, role in hub.kinds() if role == "source"]
+        assert kinds == ["run.open", "run.ended", "run.open", "run.ended"]
+
+    run(body)
+
+
+def test_a_relay_that_redirects_gets_no_second_request_with_the_ticket() -> None:
+    asked: list[str] = []
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        asked.append((await reader.readuntil(b"\r\n\r\n")).decode())
+        port = writer.get_extra_info("sockname")[1]
+        writer.write(
+            f"HTTP/1.1 302 Found\r\nLocation: ws://127.0.0.1:{port}/else\r\nContent-Length: 0\r\n\r\n".encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    async def body() -> None:
+        listening = await asyncio.start_server(answer, "127.0.0.1", 0)
+        url = f"ws://127.0.0.1:{listening.sockets[0].getsockname()[1]}/v1/relay"
+        with pytest.raises(InvalidStatus):
+            async with relay.connect(url, "ticket"):
+                pass
+        listening.close()
+
+    asyncio.run(asyncio.wait_for(body(), 30))
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("phase", ["workspace", "result", "calls"])
+def test_every_stream_gets_fresh_tickets(phase: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stream, "RENEW_SECONDS", 0.1)
 
     async def body(hub: Hub) -> None:
-        async with hub.pair("calls") as (source, target):
+        async with hub.pair(phase) as (source, target):
             while hub.relay.renewals < 2:
                 await asyncio.sleep(0.01)
             await source.send(b"on")
             assert await target.recv() == b"on"
-        hub.frames.clear()
-        async with hub.pair("workspace"):
-            await asyncio.sleep(0.4)
-        assert "run.renew" not in [kind for kind, _ in hub.kinds()]
 
     run(body)
 

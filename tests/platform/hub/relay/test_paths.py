@@ -32,10 +32,53 @@ def made() -> tuple[paths.Paths, Clock]:
 
 
 def test_an_end_goes_through_the_relay_only_when_the_other_device_knows_it() -> None:
-    way, _ = made()
+    way, clock = made()
     assert way.relayed(PLACEMENT, "calls", peer=True)
     assert not way.relayed(PLACEMENT, "calls", peer=False)
     assert not way.relayed(PLACEMENT, "calls", peer=None)
+    clock.now += paths.DIRECT_SECONDS
+    assert way.relayed(PLACEMENT, "calls", peer=True)
+
+
+def test_an_end_sent_to_the_device_sockets_keeps_its_peer_there_until_it_joined_them() -> None:
+    way, _ = made()
+    assert not way.relayed(PLACEMENT, "calls", peer=None)
+    assert not way.relayed(PLACEMENT, "calls", peer=True)
+    assert way.relayed(PLACEMENT, "workspace", peer=True)
+
+
+def _open(way: paths.Paths, role: str) -> bool:
+    return way.frame(SOURCE if role == "source" else TARGET, PLACEMENT, "calls", role)[1]
+
+
+@pytest.mark.parametrize("first", ["source", "target"])
+def test_a_stream_that_opens_again_is_told_as_a_new_one_and_the_late_end_of_the_first_too(first: str) -> None:
+    way, _ = made()
+    second = "target" if first == "source" else "source"
+    assert [_open(way, "source"), _open(way, "target")] == [False, True]
+    assert not _open(way, first)
+    assert way.ended(SOURCE, PLACEMENT, "calls")  # the report of the first stream came late
+    assert not way.ended(SOURCE, PLACEMENT, "calls")
+    assert _open(way, second)
+    assert way.ended(SOURCE, PLACEMENT, "calls")
+
+
+def test_a_renewal_opens_nothing_and_is_all_a_restarted_hub_needs_for_the_end() -> None:
+    way, _ = made()
+    assert not way.frame(SOURCE, PLACEMENT, "calls", "source", opening=False)[1]
+    assert not way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
+    assert way.ended(SOURCE, PLACEMENT, "calls")
+
+
+def test_the_streams_of_a_device_name_the_other_end() -> None:
+    way, _ = made()
+    _open(way, "source")
+    assert way.peers(SOURCE) == []
+    _open(way, "target")
+    way.frame(TARGET, PLACEMENT, "result", "target")
+    way.frame(TARGET, PLACEMENT, "result", "source")  # one device at both ends has nobody to tell
+    assert way.peers(SOURCE) == [(TARGET, PLACEMENT, "calls", "target")]
+    assert way.peers(TARGET) == [(SOURCE, PLACEMENT, "calls", "source")]
 
 
 def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> None:
@@ -43,9 +86,12 @@ def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> No
     way.frame(SOURCE, PLACEMENT, "calls", "source")
     assert way.relayed(PLACEMENT, "calls", peer=None)
     assert not way.relayed(PLACEMENT, "workspace", peer=None)
-    clock.now += ticket.RUN_SECONDS
+    clock.now += paths.CHOICE_SECONDS
     assert not way.relayed(PLACEMENT, "calls", peer=None)
+    clock.now += paths.DIRECT_SECONDS
     way.frame(SOURCE, PLACEMENT, "calls", "source")
+    assert not way.ended(SOURCE, PLACEMENT, "calls")  # one end alone is no stream
+    way.frame(TARGET, PLACEMENT, "calls", "target")
     assert not way.ended(TARGET, PLACEMENT, "calls")  # only the source of the stream says so
     assert way.ended(SOURCE, PLACEMENT, "calls")
     assert not way.ended(SOURCE, PLACEMENT, "calls")
@@ -74,7 +120,7 @@ def test_the_frame_holds_the_ticket_of_exactly_this_end_and_the_pair_is_told_onc
     }
     again = way.frame(SOURCE, PLACEMENT, "calls", "source")[1]
     second = way.frame(TARGET, PLACEMENT, "calls", "target")[1]
-    renewed = way.frame(TARGET, PLACEMENT, "calls", "target")[1]
+    renewed = way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
     assert (joined, again, second, renewed) == (False, False, True, False)
 
 
@@ -86,7 +132,7 @@ def test_the_end_of_a_stream_becomes_its_audit_detail() -> None:
 
 
 @pytest.mark.parametrize(
-    "changed", [{"reason": "flow"}, {"seconds": -1}, {"seconds": True}, {"bytes": "4"}, {"bytes": 2**53}]
+    "changed", [{"reason": "stalled"}, {"seconds": -1}, {"seconds": True}, {"bytes": "4"}, {"bytes": 2**53}]
 )
 def test_an_end_of_another_form_is_refused(changed: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="ended"):

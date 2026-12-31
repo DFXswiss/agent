@@ -196,6 +196,53 @@ def test_a_second_end_of_a_role_is_refused_and_the_first_one_stays() -> None:
     run(body)
 
 
+@pytest.mark.parametrize("paired", [True, False])
+def test_a_device_that_comes_back_takes_its_lost_end_over(paired: bool, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    clock = Clock()
+
+    async def body() -> None:
+        async with scene(clock) as here:
+            lost = await here.end("source")
+            target = await here.end("target") if paired else None
+            clock.ahead += 2.0
+            back = await here.end("source")
+            assert await closed(lost) == (server.ENDED, "source_left")
+            if target is not None:
+                assert await closed(target) == (server.ENDED, "source_left")
+            again = await here.end("target")
+            assert await back.recv() == await again.recv() == server.PAIRED
+            await back.send(b"on")
+            assert await again.recv() == b"on"
+            assert caplog.text.count("relay.closed") == 1
+
+    run(body)
+
+
+def test_a_copied_ticket_and_another_device_take_no_end_over() -> None:
+    clock = Clock()
+
+    async def body() -> None:
+        async with scene(clock) as here:
+            copied = {"Authorization": f"Bearer {here.ticket('source')}"}
+            source, target = await here.open(copied), await here.end("target")
+            assert await closed(await here.open(copied)) == (server.ENDED, "role_taken")
+            clock.ahead += 2.0
+            other = ticket.issue(
+                SIGNER.sign,
+                relay=ORIGIN,
+                device=OTHER,
+                placement=PLACEMENT,
+                phase="workspace",
+                role="source",
+                now=clock(),
+            )
+            assert await closed(await here.open({"Authorization": f"Bearer {other}"})) == (server.ENDED, "role_taken")
+            assert await source.recv() == await target.recv() == server.PAIRED
+
+    run(body)
+
+
 def test_an_end_waits_for_its_peer_only_so_long(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "PAIR_SECONDS", 0.2)
 
@@ -251,6 +298,11 @@ def test_a_stream_ends_with_its_ticket_and_a_fresh_one_lets_it_run_on() -> None:
     async def body() -> None:
         async with scene(clock) as here:
             source, target = await here.pair("calls")
+            older = here.ticket("source", phase="calls")
+            clock.ahead = ticket.OPEN_SECONDS
+            await source.send(here.ticket("source", phase="calls"))
+            await source.send(older)  # an older one that still opens shortens nothing
+            await target.send(here.ticket("target", phase="calls"))
             clock.ahead = ticket.RUN_SECONDS - 1.0
             await source.send(here.ticket("source", phase="calls"))
             await target.send(here.ticket("target", phase="calls"))
