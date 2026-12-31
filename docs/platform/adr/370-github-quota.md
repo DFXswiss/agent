@@ -361,6 +361,8 @@ Decided:
    So nothing here depends on a behaviour GitHub does not document.
 8. **The token** goes as HTTP Basic credential to the configured web host only, without a redirect; it is in no message and no log line and reaches no VM.
 
+Whole commits are read from the Git mirror of the local network first where the hub gives a ticket, and from GitHub as described here otherwise ([ADR-4717](4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+
 ### Counted requests per operation
 
 The figures are asserted by `tests/platform/runner/github/test_git_bounds.py`, each operation in a daemon that keeps nothing yet; "before" is the way over REST with the same work.

@@ -125,6 +125,8 @@ FACTS: dict[str, Fact] = {
     "pull_page": Fact(OPTIONAL, "PR-2279"),
     # ADR-2032 S9: without it the hub's mirror answers the operation nothing and the device reads GitHub as before
     "mirror_target": Fact(OPTIONAL, "ADR-2032"),
+    # ADR-4717: without it the hub answers no ticket for the Git mirror and the device reads GitHub as before
+    "git_mirror": Fact(OPTIONAL, "ADR-4717"),
     # ADR-3800: a runner without it refuses every run but those of the task's own pull requests itself
     "rerun_target": Fact(OPTIONAL, "ADR-3800"),
     # ADR-4487: without it the program of a Review 1 is the one of the session of the task that pushed last

@@ -18,6 +18,7 @@ EXPECTED = {
             "agent_guest",
             "agent_doubles",
             "agent_platform",
+            "agent_gitmirror",
             "scripts/probes/probelib",
             "scripts/release",
             "deploy/monitoring/agent_monitoring",

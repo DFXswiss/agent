@@ -138,6 +138,11 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Repo / path: `agent`: `src/agent_doubles/` (stdlib only)
   - Runs on: test machines
   - Responsibility: Model double (Anthropic Messages API), GitHub double (REST + device flow + Git Data API), mail double (SMTP in, IMAP out), login-CLI double.
+- ID: GMR
+  - Component: Git mirror ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md))
+  - Repo / path: `agent`: `src/agent_gitmirror/` (standard library, `cryptography` and the `git` program)
+  - Runs on: a VM of its own in the local network of the runner devices
+  - Responsibility: Serves whole commits of the covered repositories by their SHA to the platform's runner devices, which verify every object; follows GitHub, which stays the only source.
 - ID: E2E
   - Component: End-to-end suite
   - Repo / path: `agent-core`: `e2e/platform/`
@@ -330,6 +335,7 @@ src/agent_guest/               in-VM agent, stdlib only (bootkey.py: pinned cryp
   server.py (127.0.0.1:7700: /mcp /hooks /model) control.py (unix socket API) journal.py policy.py
   mcp.py gateway.py sessions.py sandbox/ (landlock.py, unit.py) recorder.py transcript.py
 src/agent_doubles/             model/, github/, mail/, login_cli/ (stdlib only)
+src/agent_gitmirror/           the Git mirror of the local network, a service in a VM of its own (ADR-4717)
 images/                        golden.yaml, provision scripts, managed-settings template, harness text, nftables
 deploy/monitoring/             dashboards, alert rules, launchd plist template for the textfile writer
 contracts/                     copy of agent-core/contracts (checked by hash, see 07-testing.md)

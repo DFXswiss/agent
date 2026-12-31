@@ -1,0 +1,10 @@
+{
+  "summary": "github.checkout, github.bundle and github.merge_base name where the whole commits were read (source) and why the Git mirror did not give one (mirror_fallback) (ADR-4717).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/commit_source",
+    "contracts/ops/objects.json#/$defs/mirror_fallback",
+    "contracts/ops/objects.json#/$defs/result_github_bundle",
+    "contracts/ops/objects.json#/$defs/result_github_checkout",
+    "contracts/ops/objects.json#/$defs/result_github_merge_base"
+  ]
+}

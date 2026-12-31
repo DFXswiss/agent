@@ -31,6 +31,9 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   and `edited` that is handed to the pull reader is also noted for the job `pulls.page_link` (PR-2319,
   `agent_hub.pulls.page_link.PENDING`), in memory, without a statement, guarded (`_note`): the job puts the address of
   the pull request's page first in its text when it is not.
+- after its commit every relayed delivery, whatever its event and hook, is named to the Git mirror's signal in one call
+  (`agent_hub.gitmirror.signal.note`, ADR-4717): it signals a covered repository whose refs changed from a thread of its
+  own; in memory, without a statement, and nothing of it reaches the step.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -62,6 +65,7 @@ from agent_hub import github_echo
 from agent_hub.automerge import standing
 from agent_hub.db.pool import transaction
 from agent_hub.features import GITHUB_WRITE_ECHO, PULL_PAGE_LINK
+from agent_hub.gitmirror import signal
 from agent_hub.pulls import handoff, page_link
 from agent_hub.pulls.covered import delivery as covered
 from agent_hub.records import contained
@@ -99,6 +103,8 @@ class Step:
     reads: list[handoff.Read] = field(default_factory=list)
     arrival: github_echo.Arrival | None = None
     received_at: datetime | None = None
+    told: tuple[str, str | None, str | None] = ("", None, None)
+    """The delivery's event, action and repository, for the signal to the Git mirror."""
 
 
 def _arrival(stored: store.Stored, payload: dict[str, Any]) -> github_echo.Arrival | None:
@@ -220,7 +226,7 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads, arrival, stored.received_at)
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, (stored.event, stored.action, stored.repo))
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -255,6 +261,7 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             break
         relayed += 1
         handoff.enqueue(step.reads)
+        signal.note(context, *step.told)
         _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
         unhinted += step.fed
         if unhinted >= HINT_EVERY:

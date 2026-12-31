@@ -34,8 +34,9 @@ without prerequisites is a complete repository: `git clone x.bundle` makes a wor
 `entries(pack, fmt, limit=)` reads the objects of a pack one by one: every object is unpacked within `limit` bytes over
 all of them, a delta (against an earlier object of the same pack, by offset or by ID) is applied, and each object is
 given under the ID its content has, so a content GitHub sent under another name is never taken for the wanted one. The
-number of objects (`OBJECTS_MAX`) and the width of every number (`NUMBER_BITS`) are bounded as well. The objects a later
-delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. A pack in a file is read where it lies
+number of objects (`OBJECTS_MAX`), the size of one (`OBJECT_BYTES`) and the width of every number (`NUMBER_BITS`) are
+bounded as well. The objects a later delta may need are kept up to `kept` bytes (`BASES_BYTES`); an older one is
+unpacked again. A pack in a file is read where it lies
 (`mapped`), never whole. `blobs` is the same for a small pack of blobs (`objects.fetch`, which names single blobs as its
 wants).
 """
@@ -294,6 +295,8 @@ AGAIN = 4
 """How many times the limit of a pack's objects may be unpacked again for deltas whose base was no longer kept."""
 OBJECTS_MAX = 2_000_000
 """The most objects of a pack that are read (`entries`): empty ones cost no byte of its limit, but memory each."""
+OBJECT_BYTES = 1024 * 1024 * 1024
+"""The largest single object of a pack: it is made in memory, however high the limit over all objects is."""
 NUMBER_BITS = 63
 """The widest number in a pack, as `git` reads it: a size or a distance beyond it is none, and each further byte would
 make the number longer."""
@@ -354,7 +357,7 @@ class _Pack:
     def take(self, size: int) -> None:
         """Count `size` unpacked bytes against the limit, before they are made."""
         self.left -= size
-        if self.left < 0:
+        if self.left < 0 or size > OBJECT_BYTES:
             raise WireInvalid("the objects of the pack are too large")
 
     def inflate(self, size: int) -> bytes:
@@ -423,9 +426,10 @@ def _delta(base: bytes, delta: bytes, pack: _Pack) -> bytes:
 
 
 class _Bases:
-    """The unpacked objects of a pack by position (`entries`), the least recently used dropped beyond `BASES_BYTES`."""
+    """The unpacked objects of a pack by position (`entries`), the least recently used dropped beyond `most` bytes."""
 
-    def __init__(self, again: _Pack, trailer: int) -> None:
+    def __init__(self, again: _Pack, trailer: int, most: int) -> None:
+        self.most = most
         self.kept: OrderedDict[int, tuple[int, bytes]] = OrderedDict()
         self.places: dict[str, int] = {}
         self.size = 0
@@ -435,7 +439,7 @@ class _Bases:
     def keep(self, start: int, kind: int, data: bytes) -> None:
         self.kept[start] = (kind, data)
         self.size += len(data)
-        while self.size > BASES_BYTES and len(self.kept) > 1:
+        while self.size > self.most and len(self.kept) > 1:
             self.size -= len(self.kept.popitem(last=False)[1][1])
 
     def base(self, reader: _Pack, start: int, kind: int) -> int | None:
@@ -474,13 +478,15 @@ class _Bases:
         return kind, data
 
 
-def entries(pack: memoryview, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator[tuple[str, str, bytes]]:
+def entries(
+    pack: memoryview, fmt: str = gitobj.SHA1, *, limit: int, kept: int | None = None
+) -> Iterator[tuple[str, str, bytes]]:
     """`(sha, kind, content)` of every object of a pack `PackCheck` accepted, in its order (module docstring);
-    `WireInvalid` for a malformed one."""
+    `WireInvalid` for a malformed one. `kept`: how many bytes stay unpacked for later deltas (`BASES_BYTES`)."""
     trailer = PACK_TRAILERS[fmt]
     end = len(pack) - trailer
     reader = _Pack(pack, limit, end)
-    found = _Bases(_Pack(pack, AGAIN * limit, end), trailer)
+    found = _Bases(_Pack(pack, AGAIN * limit, end), trailer, BASES_BYTES if kept is None else kept)
     count = int.from_bytes(bytes(pack[8:12]), "big")
     if count > OBJECTS_MAX:
         raise WireInvalid("the pack has too many objects")

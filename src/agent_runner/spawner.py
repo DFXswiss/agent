@@ -51,10 +51,10 @@ is not the runner's to see or signal and is not counted.
 
 Starts of the running daemon that stay on `subprocess` (none is hot; each needs what `posix_spawn` cannot give, or is
 started by a library): `vm/tasks.py` `start_build` (`start_new_session`), `login/pty.py` (`cwd`, `start_new_session`,
-the pty as controlling terminal), `contexts/offload.py` (the workers of `multiprocessing`, `pass_fds`), the cluster's
-creation, start and stop (`store/cluster.py` `initdb`; `agent_cli.pg` `start_cluster` with its status check, and
-`stop_cluster`) and the Playwright driver of the login automation
-(`login/sandbox.py`, started by the library through asyncio with `close_fds=True`).
+the pty as controlling terminal), `contexts/offload.py` and `github/gitwhole.py` (the workers of `multiprocessing`,
+`pass_fds`), the cluster's creation, start and stop (`store/cluster.py` `initdb`; `agent_cli.pg` `start_cluster` with
+its status check, and `stop_cluster`) and the Playwright driver of the login automation (`login/sandbox.py`, started by
+the library through asyncio with `close_fds=True`).
 """
 
 from __future__ import annotations

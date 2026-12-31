@@ -73,6 +73,7 @@ PACKAGES = {
     "agent_guest": "tests/platform/guest",
     "agent_doubles": "tests/platform/doubles",
     "agent_platform": "tests/platform/tool",
+    "agent_gitmirror": "tests/platform/gitmirror",
 }
 CONTRACT_TESTS = (
     "tests/platform/contracts",
@@ -160,6 +161,7 @@ PLATFORM_SOURCES = (
     "src/agent_guest/",
     "src/agent_doubles/",
     "src/agent_platform/",
+    "src/agent_gitmirror/",
 )
 """The platform packages below `src/`."""
 COVERED = (*PLATFORM_SOURCES, "scripts/probes/probelib/", "deploy/monitoring/agent_monitoring/")

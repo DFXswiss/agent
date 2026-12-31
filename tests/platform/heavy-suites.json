@@ -639,7 +639,8 @@
       "name": "hub/github",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/github/"
+        "tests/platform/hub/github/",
+        "tests/platform/hub/gitmirror/"
       ]
     },
     {
@@ -1356,6 +1357,13 @@
       ]
     },
     {
+      "name": "repository/git mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/gitmirror/"
+      ]
+    },
+    {
       "name": "repository/harness evals",
       "kind": "platform",
       "paths": [
@@ -1482,6 +1490,8 @@
         "tests/platform/runner/github/test_fork*",
         "tests/platform/runner/github/test_gitobj*",
         "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_gitmirror*",
+        "tests/platform/runner/github/test_gitwhole*",
         "tests/platform/runner/github/test_push*",
         "tests/platform/runner/github/test_signing*",
         "tests/platform/runner/github/test_sha256*",
@@ -2519,6 +2529,9 @@
     ],
     "src/agent_doubles/": [
       "tests/platform/doubles/"
+    ],
+    "src/agent_gitmirror/": [
+      "tests/platform/gitmirror/"
     ],
     "src/agent_guest/": [
       "tests/platform/guest/"

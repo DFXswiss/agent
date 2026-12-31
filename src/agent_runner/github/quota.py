@@ -818,7 +818,8 @@ def unavailable() -> None:
 
 @dataclass
 class Meter:
-    """Requests by type of work, endpoint and outcome, and the counted requests per session (module docstring)."""
+    """Requests by type of work, endpoint and outcome, and the counted requests per session (module docstring); beside
+    them the reads from the Git mirror under a label of their own (`github.gitmirror.LABEL`, ADR-4717)."""
 
     calls: dict[tuple[str, str, str], int] = field(default_factory=dict)
     sessions: OrderedDict[str, int] = field(default_factory=OrderedDict)

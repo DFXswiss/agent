@@ -71,6 +71,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_git_mirror_signals_total` | counter | `outcome` (`sent`, `failed`; `agent_hub.gitmirror.signal`) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
 
@@ -499,6 +500,7 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.gitmirror import signal  # noqa: PLC0415 - the signals to the Git mirror of ADR-4717, as above
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
@@ -534,6 +536,7 @@ def write(
                 *etag_figures.lines(github_app.kept_by_client()),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
+                *signal.SENDER.lines(),
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),

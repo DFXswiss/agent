@@ -81,6 +81,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
             "dir": "repos/octo-org/hello",
             "files": 4,
             "bytes": len(b"hello\nworld\n") + len(b"x = 1\n") + len(b"echo run\n") + len(BINARY),
+            "source": "github",
         }
         assert SCHEMAS.errors("ops/github.checkout.result.json", op.result) == []
         assert r.journal() == [

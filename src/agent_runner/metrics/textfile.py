@@ -70,7 +70,9 @@ GitHub's quota (HOT-52, `github.quota`, once the daemon made a GitHub request):
 `agent_runner_github_requests_total{type,endpoint,outcome}` (`type`: the operation type, `keeper`, `outcomes`,
 `auto_merge` or `other` (`auto_merge_attempt` no more since RG-04: a device carries out no attempt); `endpoint`:
 method and path with names, numbers and SHAs replaced; `outcome`:
-`counted`, `not_modified`, `cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`),
+`counted`, `not_modified`, `cached`, since ADR-798 `fresh` and `coalesced`, since ADR-809 `batched`; the reads from the
+Git mirror of ADR-4717, no requests to GitHub, stand under the endpoint `POST git-upload-pack mirror` with the outcomes
+of `github.gitmirror`),
 `agent_runner_github_session_requests_total{session}` (counted requests) and, per `account` (`account:<GitHub account
 ID>`) and `resource` (`core`, `graphql`, ...), `agent_runner_github_rate_limit`, `agent_runner_github_rate_remaining`
 and `agent_runner_github_rate_reset_timestamp_seconds`; since ADR-798 A1

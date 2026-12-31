@@ -138,6 +138,8 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
 - **Archives** (`archives.plain`): none is kept since 2026-12-26 (rule E-96); each read of a commit fetches its files with one Git fetch, else its tarball (note 24).
 - **Never cached, always counted**: `download`.
 - **Never admitted and never counted on a budget**: `upload_pack` (meter label `POST git-upload-pack`), `receive_pack_refs`, `receive_pack` (`POST git-receive-pack`) and `web_form`.
+- **No request to GitHub**: a read of whole commits from the Git mirror of the local network (ADR-4717) stands in the same meter under `POST git-upload-pack mirror` with its outcome.
+  A hit replaces the fetch of R-082 or of `archives.plain`; after a failure that fetch follows.
 - **Scheduler** (`Budget.hold`): writes always go.
   Reads wait below 15 % of the limit (or the hub's floor), background work below 40 %.
   Below 50 % a session over its fair share waits while the budget is behind its window.

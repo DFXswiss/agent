@@ -1,5 +1,5 @@
-# Coverage of the platform packages (docs/platform/spec/07-testing.md section 3): hub, runner, guest, doubles and the
-# agent tool together, one gate of 100 % lines and branches (INF-06). The legacy configuration [tool.coverage] in
+# Coverage of the platform packages (docs/platform/spec/07-testing.md section 3): hub, runner, guest, doubles, the
+# agent tool and the Git mirror together, one gate of 100 % lines and branches (INF-06). The legacy configuration [tool.coverage] in
 # pyproject.toml (source agent_cli) is separate and unchanged.
 [run]
 source =
@@ -8,6 +8,7 @@ source =
     agent_guest
     agent_doubles
     agent_platform
+    agent_gitmirror
     scripts/probes/probelib
     scripts/release
     deploy/monitoring/agent_monitoring

@@ -55,6 +55,7 @@ PLATFORM_PREFIXES = (
     "src/agent_guest/",
     "src/agent_doubles/",
     "src/agent_platform/",
+    "src/agent_gitmirror/",
     "tests/platform/",
     "docs/platform/",
     "contracts/",

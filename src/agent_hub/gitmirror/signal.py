@@ -1,0 +1,131 @@
+"""The signal that a covered repository changed at GitHub (ADR-4717): `POST <origin>/v1/sync` of the Git mirror.
+
+The job `webhooks.relay` calls `note` once per relayed delivery. A delivery that changes refs of a covered repository
+(`changes`) puts the repository into a small set in memory; one daemon thread, started at the first such delivery in
+whichever process runs the job, takes the set and sends one signal per repository with a ticket of its own
+(`agent_hub.gitmirror.ticket.sync`). Repeated deliveries of a repository that waits already are one signal.
+
+The job never waits for the mirror and no failure reaches it. A signal is never repeated: the mirror compares every
+repository with GitHub on its own schedule, and a commit it lacks it fetches when it is asked for, so a lost signal
+costs one slower read. No table, no statement, no code of a repository: the signal names the repository alone.
+
+`agent_hub_git_mirror_signals_total` (`Sender.lines`, `agent_hub.storage.textfile`) counts the signals of this process
+since its start by `outcome`: `sent` (the mirror took it, `202`) or `failed`. A failure is logged with its reason, at
+most one line per `LOG_EVERY_S`.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any
+
+import httpx
+
+from agent_hub.config import HubConfig
+from agent_hub.gitmirror import ticket
+
+LOG = logging.getLogger("agent_hub.gitmirror")
+TIMEOUT = httpx.Timeout(connect=2.0, write=1.0, read=2.0, pool=1.0)
+"""Two seconds to connect and five in all."""
+LOG_EVERY_S = 60.0
+NAME = "agent_hub_git_mirror_signals_total"
+REF_EVENTS = frozenset({"push", "create", "delete"})
+PULL_ACTIONS = frozenset({"opened", "reopened", "synchronize"})
+"""The actions of a `pull_request` delivery with which its head ref appears or moves, also from a fork, whose `push`
+the repository's own hook never sees."""
+
+
+def changes(event: str, action: str | None) -> bool:
+    """Whether a delivery of `event` changes refs the mirror keeps."""
+    return event in REF_EVENTS or (event == "pull_request" and action in PULL_ACTIONS)
+
+
+class Sender:
+    """The waiting repositories, the one thread that signals them and its counts (module docstring)."""
+
+    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
+        self._transport = transport
+        self._waiting: dict[str, HubConfig] = {}
+        self._changed = threading.Condition()
+        self._thread: threading.Thread | None = None
+        self._counts = {"sent": 0, "failed": 0}
+        self._logged: float | None = None
+
+    def add(self, config: HubConfig, repo: str) -> None:
+        """Let the thread signal `repo` of the mirror `config` names; starts it at the first call."""
+        with self._changed:
+            self._waiting[repo] = config
+            if self._thread is None:
+                thread = threading.Thread(target=self._run, name="agent-hub-git-mirror-signal", daemon=True)
+                thread.start()  # it waits for the lock; one that does not start is tried again with the next delivery
+                self._thread = thread
+            self._changed.notify()
+
+    def _run(self) -> None:
+        # a connection per signal: the mirror may have closed one that was kept, and nothing here repeats a request
+        limits = httpx.Limits(max_keepalive_connections=0)
+        with httpx.Client(
+            timeout=TIMEOUT, limits=limits, follow_redirects=False, trust_env=False, transport=self._transport
+        ) as client:
+            while True:
+                self._send(client, *self._next())
+
+    def _next(self) -> tuple[HubConfig, str]:
+        with self._changed:
+            while not self._waiting:
+                self._changed.wait()
+            repo = next(iter(self._waiting))
+            return self._waiting.pop(repo), repo
+
+    def _send(self, client: httpx.Client, config: HubConfig, repo: str) -> None:
+        """One signal; whatever goes wrong is counted, never raised: the thread stays for the next one."""
+        try:
+            assert config.git_mirror is not None  # `note` adds no repository without one
+            signed = ticket.sync(config.signer(), repo, now=time.time())
+            answer = client.post(
+                f"{config.git_mirror.origin}/v1/sync",
+                json={"repo": repo},
+                headers={"Authorization": f"Bearer {signed}"},
+            )
+            reason = None if answer.status_code == httpx.codes.ACCEPTED else f"http_{answer.status_code}"
+        except Exception as error:
+            reason = type(error).__name__
+        self._count(reason)
+
+    def _count(self, reason: str | None) -> None:
+        with self._changed:
+            self._counts["sent" if reason is None else "failed"] += 1
+            failed, now = self._counts["failed"], time.monotonic()
+            if reason is None or (self._logged is not None and now - self._logged < LOG_EVERY_S):
+                return
+            self._logged = now
+        LOG.warning("gitmirror.signal failed (%s), %d failed since the start", reason, failed)
+
+    def lines(self) -> list[str]:
+        """The counter in the Prometheus text format, both outcomes from zero on."""
+        with self._changed:
+            counts = dict(self._counts)
+        return [
+            f"# HELP {NAME} Signals to the Git mirror that a covered repository changed, by outcome.",
+            f"# TYPE {NAME} counter",
+            *(f'{NAME}{{outcome="{outcome}"}} {count}' for outcome, count in counts.items()),
+        ]
+
+
+SENDER = Sender()
+"""The sender of the process that runs the job `webhooks.relay`."""
+
+
+def note(context: Any, event: str, action: str | None, repo: str | None) -> None:
+    """Signal `repo` (lower case) when the delivery changes its refs and the mirror covers it; nothing without a mirror.
+    Never raises into the job."""
+    try:
+        config = context.config
+        if repo is None or config.git_mirror is None or repo not in config.git_mirror.repos:
+            return
+        if changes(event, action):
+            SENDER.add(config, repo)
+    except Exception as error:
+        LOG.warning("gitmirror.signal note failed (%s)", type(error).__name__)

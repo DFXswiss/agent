@@ -2931,6 +2931,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Ich empfehle Ja, nur für diese beiden Listen (#2784).“
   - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
   - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
+- **See also (2026-12-31):** the Git mirror in the local network is a service outside the hub, its database and its backups; the hub signs its tickets and signals changes, and still stores no code ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-68"></a>
 
@@ -4553,6 +4554,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
 - **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+  What an operation reads from the Git mirror of the local network leaves the device with the operation, as what it reads from GitHub does ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
 
 <a id="e-97"></a>
 

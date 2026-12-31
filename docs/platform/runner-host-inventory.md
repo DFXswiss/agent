@@ -230,7 +230,7 @@ Found with `grep -rnE 'sudo|SUDO|chown|install.*-o|pgrep|pkill|getpw|getgr|getgr
 ## Process starts on the host
 
 - Most helpers of the running runner start through `spawner.py` (`posix_spawn`, never `fork`).
-- The starts that stay on `subprocess` and `fork` (the docstring of `spawner.py`, lines 36 to 41): `vm/tasks.py` `start_build`, `login/pty.py`, `contexts/offload.py` (the workers of `multiprocessing`), the cluster's `initdb`, start and stop (`store/cluster.py`, `agent_cli.pg`) and the Playwright driver (`login/sandbox.py`).
+- The starts that stay on `subprocess` and `fork` (the docstring of `spawner.py`, lines 36 to 41): `vm/tasks.py` `start_build`, `login/pty.py`, `contexts/offload.py` and `github/gitwhole.py` (the workers of `multiprocessing`), the cluster's `initdb`, start and stop (`store/cluster.py`, `agent_cli.pg`) and the Playwright driver (`login/sandbox.py`).
 - Count at 5c5a013: 46 lines in 28 modules, with `grep -rEn 'subprocess\.(run|Popen|check_output|check_call|call)\(|create_subprocess_exec\(|spawner\.(run|spawn|popen|start)[a-z_]*\(' --include=*.py src/agent_runner` (`grep -rEl` for the modules).
 - The modules, first part: `admission.py`, `central/external.py`, `dfxdebug/hardware_key.py`, `doctor/checks.py`, `hardware.py`, `host.py`, `install/root.py`, `install/system.py`, `login/container.py`, `login/profile.py`, `login/pty.py`, `mac/box.py`, `mac/cli.py`, `mac/restore.py`.
 - The modules, second part: `metrics/probes.py`, `profiling/host.py`, `selfcheck/check.py`, `spawner.py`, `store/cluster.py`, `terminal/requests.py`, `vm/golden.py`, `vm/lima.py`, `vm/tasks.py`, `workvm/browser_live.py`, `workvm/cli.py`, `workvm/service.py`, `workvm/shell.py`, `workvm/volume.py`.

@@ -487,6 +487,44 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+<a id="git-mirror"></a>
+
+### 2.6 The Git mirror of the local network
+
+The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+Two settings of the hub's service environment, read at the start of the hub:
+
+- `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
+  `http://` is refused while the hub's own public address is `https`.
+  Without it no ticket is given, no signal is sent and every device reads from GitHub.
+- `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
+  The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
+
+The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
+Tickets already given end within 300 seconds.
+
+How to read whether it works:
+
+- **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
+- **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
+  A lost signal delays a repository only until the mirror's next comparison with GitHub.
+- **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
+  `ms` includes the verification.
+- **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.
+- **The durations** of the three operations before and after the setting, by the size of the repository.
+  A bundle of a very large history gains nothing, because its verification takes most of a minute.
+
+| `mirror_fallback` | What to look at |
+| --- | --- |
+| `unreachable` | the mirror's VM, its forwarded port, the packet filter, the name's address |
+| `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
+| `refused` | the public key at the mirror, the clocks of hub and mirror |
+| `miss` | whether the mirror covers the repository, and its access to GitHub |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started |
+| `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
