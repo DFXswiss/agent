@@ -54,18 +54,28 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
-  - a review of a head whose review of the same run before was not clean;
-  - as many further review sessions of a head as its review jobs came again on purpose.
+  - a job `fix_checks` or `write_back` for another cause than the one before;
+  - a review of a head whose review of the same run before was not clean or did not count;
+  - as many further review sessions of a head as its review jobs came again on purpose;
+  - a start of checks the hub recorded as its recovery or as the start after a reopening, or ordered by itself after a reopening; one record explains one start.
+  A job ordered again 15 minutes after its delivery counts here also while the review it ordered still runs: read its `items` when a review took that long.
+  Rows of the coordinator written before the cause was kept name none, so a second `fix_checks` or `write_back` of such a head can count as `doubled` although it had another cause.
 - `skipped`: merges whose head lacked a clean Review 1, a clean Review 2 or its checks when it was merged.
   Only reviews and carry-overs until the merge count, and the head's own review counts before one carried over to it.
   Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
+  A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.
+  Where the hub keeps no longer how a check stood then, the merge is not judged: `skipped` and `permitted` are `not_stored` and `left_out` says how many merges that are.
+  A merge that lacked a review without a rule's permission counts as skipped whatever its checks were.
+  A clean Review 2 of another model than the hub counts lacks too, when the hub's own record at the merge showed no clean Review 2 of the head.
+  Without that record, or without a known model, the rule of that time is not known and the review counts; the model of a Review 1 is not judged.
   A release has rules of its own and is left out.
 - `permitted`: merges that lacked only what a rule allows, which is no error:
   - Review 2, where the setting of the repository let it follow the merge at that time; a Review 2 with defects before the merge is never permitted;
-  - both reviews of a pull request a measuring run wrote.
+  - both reviews, where a measuring run wrote exactly the merged commit; a review of it with defects is never permitted.
   No rule permits a merge without checks.
   The hub keeps that setting since 2026-12-27: an earlier merge without a Review 2 counts as skipped.
+  A setting for the pull requests of admins alone (`pulls` is `admins`) is judged by today's roles: who became or ceased to be an admin after the merge is judged by the role of now.
 - `lost`: jobs nothing followed within 2 hours while their pull request stayed open at that head: neither a delivery nor another step or job.
   A reason the coordinator names follows a job only after its delivery, so a job nobody took is lost whatever the hub names for it.
 - `jobs_at_once`: `count` is the number of jobs, `max` how many ran at the same time; a job runs until the next step or job of its pull request.
@@ -73,6 +83,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `sessions_replaced`: main sessions created in the period after the first one of their task.
 - `prompts`: `count` is the number of turns the main sessions began, and of jobs handed into a running turn; `median`, `p90` and `max` are per pull request, over the tasks.
 - `github_waits`: waits of the tasks' sessions for the budget of GitHub; `max` is the longest.
+  The hub keeps these waits since its first hour of the budget: a period that begins earlier has `not_stored`, as has the figure of the whole hub below.
 
 `jobs_told_again` and `prompts` count everything of a task in the period, so they include its pull requests created before it (`outside`).
 
@@ -95,5 +106,5 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `no_merge`: no pull request was merged in the period.
 - `no_mode`: no task has the mode, and only its rows tell the figure.
 - `cut`: a read the figure needs reached its bound, so its number could be too small; `left_out` says how many pull requests were cut.
-- `not_stored`: the hub does not keep the value.
+- `not_stored`: the hub does not keep the value, or not for the whole period, or not how it stood at a merge.
 - `withheld`: the reader lacks the right to see it.

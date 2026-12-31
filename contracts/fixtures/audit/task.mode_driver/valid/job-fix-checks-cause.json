@@ -1,0 +1,7 @@
+{
+  "mode": "coordinator",
+  "step": "fixing",
+  "job": "fix_checks",
+  "head": "bf04fbf71423aa2f7e565378fb923f2db2876de1",
+  "cause": "light_findings_refused_0123456789ab"
+}

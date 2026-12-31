@@ -15,6 +15,9 @@ The contract change is additive (ADR-027 section 3) and behind no feature switch
 ## Audit
 
 - No new action: the write log's row `request.write` names the request, and `hub.coordinator_figures` keeps who asked, for what, and the answer.
+- `task.mode_driver` (`audit/task.mode_driver.json`) gets the optional field `cause`: what a job `fix_checks` or `write_back` is for, so a second one for another cause is told from a doubled one.
+  A `write_back` names the kind of its write; a `fix_checks` names `light` or `rows_open`, then `findings`, `notice` and `refused` with a digest of the refused rows, joined by `_`.
+  It never holds the name of a check or a text; older rows have none.
 
 ## Hub
 

@@ -7,10 +7,11 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.coordinator import figures, store
+from agent_hub.coordinator import figures, machine, store
 from agent_hub.coordinator.figures import Change, Check, Outside, Pull, Review, Start, Step, Task
 from agent_hub.pulls.derive import APART
 
@@ -218,6 +219,15 @@ GIVEN = Step(at(61), "review_1", delivery=True)
         ((Step(at(62), "checks"), Step(at(65), "review_1", "review_1", SECOND)), "repeated"),  # nobody had taken it
         ((GIVEN, Step(at(62), "checks"), Step(at(65), "review_1", "review_1", SECOND)), "doubled"),
         ((AGAIN,), "doubled"),  # it still waited for its delivery
+        # the delivery is the one of the job that replaced it: nobody had taken the first
+        (
+            (
+                Step(at(62), "fixing", "fix_checks", SECOND),
+                Step(at(63), "fixing", delivery=True),
+                Step(at(65), "review_1", "review_1", SECOND),
+            ),
+            "repeated",
+        ),
     ],
 )
 def test_a_job_ordered_again_on_purpose_is_no_double(between: tuple[Step, ...], kind: str) -> None:
@@ -228,8 +238,87 @@ def test_a_job_ordered_again_on_purpose_is_no_double(between: tuple[Step, ...], 
     assert (item["kind"], item["what"], item["head"], item["count"]) == (kind, "job_review_1", SECOND, 2)
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "kind"),
+    [
+        ("light", "light_findings", "repeated"),
+        ("light", "light", "doubled"),
+        (None, "light", "doubled"),  # an older row names no cause
+    ],
+)
+def test_a_job_for_another_cause_is_no_double(before: str | None, after: str, kind: str) -> None:
+    fixes = (
+        Step(at(66), "fixing", "fix_checks", SECOND, cause=before),
+        Step(at(68), "fixing", "fix_checks", SECOND, cause=after),
+    )
+    [item] = _compute(_led(steps=(*STEPS[:4], GIVEN, *fixes, *STEPS[4:])))["items"]
+    assert (item["kind"], item["what"], item["count"]) == (kind, "job_fix_checks", 2)
+
+
+def test_the_cause_of_a_job_is_what_it_is_for() -> None:
+    def cause(kind: str, **facts: Any) -> str | None:
+        return store._cause(machine.Order(UUID(int=1), kind, SECOND, at(0), **facts))
+
+    assert cause(machine.REVIEW_1) is None
+    assert cause(machine.WRITE_BACK, reason=machine.LABEL_CI) == machine.LABEL_CI
+    assert cause(machine.FIX_CHECKS) == "light"
+    assert cause(machine.FIX_CHECKS, reason=machine.ROWS_OPEN) == "rows_open"
+    assert cause(machine.FIX_CHECKS, findings=True) == cause(machine.FIX_CHECKS, comment_id=7) == "light_findings"
+    assert cause(machine.FIX_CHECKS, notice=True) == "light_notice"
+    one, two = ("suite-one", "no reason"), ("suite-two", "no reason")
+    refused = cause(machine.FIX_CHECKS, refused=(one, two))
+    assert refused is not None
+    assert refused.startswith("light_refused_")
+    assert "suite" not in refused
+    assert refused == cause(machine.FIX_CHECKS, refused=(two, one))
+    assert refused != cause(machine.FIX_CHECKS, refused=(one,))
+    longest = cause(machine.FIX_CHECKS, reason=machine.ROWS_OPEN, findings=True, notice=True, refused=(one,))
+    assert longest is not None
+    assert len(longest) <= 64  # the contract's bound
+
+
 def test_the_reason_of_a_started_session_is_the_stores() -> None:
     assert figures.SESSION_ENDED == store.SESSION_ENDED
+
+
+STARTED = Start(at(81), SECOND, "ci.yml")
+
+
+@pytest.mark.parametrize(
+    ("changes", "repeated", "doubled"),
+    [
+        ({"restarts": ((SECOND, at(90.5)),)}, 1, 0),  # the hub's record is a moment later than GitHub's second
+        ({"restarts": ((SECOND, at(80)),)}, 0, 1),  # it was the start before
+        ({"restarts": ((SECOND, at(95)),)}, 0, 1),
+        ({"restarts": ((FIRST, at(89)),)}, 0, 1),  # of another head
+        ({"starts": (STARTED, Start(at(90), SECOND, "ci.yml"), Start(at(91), SECOND, "ci.yml"))}, 0, 1),
+        # one record explains one start
+        (
+            {
+                "starts": (STARTED, Start(at(90), SECOND, "ci.yml"), Start(at(90.2), SECOND, "ci.yml")),
+                "restarts": ((SECOND, at(90.5)),),
+            },
+            1,
+            1,
+        ),
+    ],
+)
+def test_a_further_start_the_hub_recorded_is_no_double(changes: dict[str, Any], repeated: int, doubled: int) -> None:
+    known = {"starts": (STARTED, Start(at(90), SECOND, "ci.yml")), **changes}
+    shown = _all(_led(_led_pull(**known)))
+    assert (shown["repeated"]["count"], shown["doubled"]["count"]) == (repeated, doubled)
+
+
+@pytest.mark.parametrize(
+    ("hub", "opened", "kind"), [(True, 85, "repeated"), (False, 85, "doubled"), (True, 80, "doubled")]
+)
+def test_the_hubs_order_after_a_reopening_is_no_double(hub: bool, opened: float, kind: str) -> None:
+    pull = _led_pull(
+        starts=tuple(Start(at(minute), SECOND, "one", ordered=True, hub=hub) for minute in (81, 90)),
+        changes=(*_led_pull().changes[:2], Change(at(opened), "reopened"), _led_pull().changes[2]),
+    )
+    [item] = _compute(_led(pull))["items"]
+    assert (item["kind"], item["what"]) == (kind, "start_one")
 
 
 def test_a_review_again_after_one_with_defects_and_its_session_are_on_purpose() -> None:
@@ -325,6 +414,9 @@ def test_a_merge_without_a_review_or_a_check_is_found(changes: dict[str, Any], m
         assert skipped["count"] == len(missing)
 
 
+UNCOUNTED = Review(at(100), 2, SECOND, "no_defect", counts=False)
+
+
 def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", number: int = 1) -> Check:
     return Check(SECOND, name, conclusion, at(81), None if conclusion is None else at(95), workflow, number)
 
@@ -366,6 +458,11 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
         ),
         ({"measured": True, "reviews": ()}, "permitted", ["review_1", "review_2"]),
         ({"measured": True, "reviews": (), "checks": ()}, "skipped", ["checks"]),
+        # no rule permits a merge over a review that found defects
+        ({"measured": True, "reviews": (Review(at(80), 1, SECOND, "defects"),)}, "skipped", ["review_1"]),
+        # a clean Review 2 of a model the hub did not count is none
+        ({"reviews": (*_led_pull().reviews[:2], UNCOUNTED)}, "skipped", ["review_2"]),
+        ({"later": True, "reviews": (*_led_pull().reviews[:2], UNCOUNTED)}, "permitted", ["review_2"]),
     ],
 )
 def test_a_merge_the_rules_permit_is_named_apart(changes: dict[str, Any], kind: str, missing: list[str]) -> None:
@@ -374,6 +471,33 @@ def test_a_merge_the_rules_permit_is_named_apart(changes: dict[str, Any], kind: 
     assert (item["kind"], item["missing"], item["head"]) == (kind, missing, SECOND)
     counts = {name: found["all"]["figures"][name]["count"] for name in ("skipped", "permitted")}
     assert counts == {"skipped": 0, "permitted": 0, kind: 1}
+
+
+def test_a_review_after_one_that_did_not_count_is_on_purpose() -> None:
+    reviews = (*_led_pull().reviews[:2], UNCOUNTED, Review(at(105), 2, SECOND, "no_defect"))
+    [item] = _compute(_led(_led_pull(reviews=reviews)))["items"]
+    assert (item["kind"], item["what"]) == ("repeated", "review_2")
+
+
+def test_a_merge_whose_checks_are_not_kept_is_not_judged() -> None:
+    """Neither skipped nor permitted can be counted then; a merge that lacked a review as well is skipped anyway."""
+    found = _compute(_led(_led_pull(unknown=True)), _alone())
+    for name in ("skipped", "permitted"):
+        assert found["mode"]["figures"][name] == _none("not_stored", 1)
+        assert found["all"]["figures"][name] == _none("not_stored", 1)
+    assert found["no_mode"]["figures"]["skipped"]["count"] == 1
+    assert [item["pull"] for item in found["items"] if item["kind"] == "skipped"] == ["invented-org/invented-core#42"]
+    found = _compute(_led(_led_pull(unknown=True, reviews=_led_pull().reviews[:2])))
+    assert found["all"]["figures"]["skipped"]["count"] == 1
+    assert [item["missing"] for item in found["items"] if item["kind"] == "skipped"] == [["review_2"]]
+
+
+def test_waits_the_hub_did_not_keep_yet_are_not_measured() -> None:
+    found = _compute(_led(waits=((2, 30),)), _alone())
+    assert found["all"]["figures"]["github_waits"] == _some(2, max=30)
+    found = _compute(_led(waits=((2, 30),), waits_kept=False), _alone())
+    assert found["all"]["figures"]["github_waits"] == _none("not_stored")
+    assert found["no_mode"]["figures"]["github_waits"] == _some(0)
 
 
 def test_a_head_that_only_takes_the_base_in_is_no_fix() -> None:

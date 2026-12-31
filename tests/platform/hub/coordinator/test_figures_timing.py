@@ -150,7 +150,7 @@ def test_the_largest_question_stays_within_its_bounds(
     assert (shown["all"]["tasks"], shown["all"]["pulls"]) == (TASKS, TASKS * PULLS)
     assert shown["items_left_out"] > 0  # the answer the route shows is as long as one can be
 
-    # a platform admin's answer runs one statement more, over the hours of the whole period
+    # a platform admin's answer runs two statements more: over the hours of the whole period, and for the first one kept
     asker = ops.scene.reader
     ops.desk.execute("INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", asker.id)
     body = {"tasks": tasks, "since": format_time(since), "until": format_time(until)}

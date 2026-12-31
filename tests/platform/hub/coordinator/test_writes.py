@@ -297,9 +297,10 @@ def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(o
     assert texts.WRITE_BACK_LABEL.split("(", 1)[0] in prompt
     assert '["ci"] with github.update_pull_request' in prompt
     assert state.writes[0].back is True
-    # the new job is audited with its kind (Review 1 of #1950: the audit's enum takes `write_back`)
+    # the new job is audited with its kind (Review 1 of #1950: the audit's enum takes `write_back`) and its cause
     rows = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
-    assert {"mode": "coordinator", "step": "review_2", "job": machine.WRITE_BACK, "head": HEAD} in rows
+    given_back = {"job": machine.WRITE_BACK, "head": HEAD, "cause": machine.LABEL_CI}
+    assert {"mode": "coordinator", "step": "review_2", **given_back} in rows
     assert _post(ops, str(state.order.id), session).status_code == 200
     assert _sweep(ops, now + timedelta(minutes=2)) == 0  # given back once
 

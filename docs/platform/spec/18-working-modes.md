@@ -103,6 +103,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   It names `job` and `head` on the row of every new job, also when the step stays the same, and writes one row with
   `reason` `undelivered` (with `job`, `head`) for a job that stays unconfirmed and one with `reason` `session_ended`
   each time it started a main session for a job (ADR-1417, addendum of 2026-12-21).
+  The row of a job `fix_checks` or `write_back` also names its `cause`, a code without any name or text, so the figures tell a second job for another cause from a doubled one (ADR-1417, "The figures of named tasks").
   A job that stays unconfirmed is told to the device again after 15, 45 and 105 minutes and then every 120, without a
   further row; after one hour a resting session that did not take it ends `stopped` (`stalled`) and the task's next one
   starts (ADR-3370).
