@@ -66,8 +66,8 @@ def test_a_stream_that_opens_again_is_told_as_a_new_one_and_the_late_end_of_the_
 
 def test_a_renewal_opens_nothing_and_is_all_a_restarted_hub_needs_for_the_end() -> None:
     way, _ = made()
-    assert not way.frame(SOURCE, PLACEMENT, "calls", "source", opening=False)[1]
-    assert not way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
+    assert not way.frame(SOURCE, PLACEMENT, "calls", "source", renewing=TARGET)[1]
+    assert not way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)[1]
     assert way.ended(SOURCE, PLACEMENT, "calls")
 
 
@@ -80,6 +80,15 @@ def test_the_streams_of_a_device_name_the_other_end() -> None:
     way.frame(TARGET, PLACEMENT, "result", "source")  # one device at both ends has nobody to tell
     assert way.peers(SOURCE) == [(TARGET, PLACEMENT, "calls", "target")]
     assert way.peers(TARGET) == [(SOURCE, PLACEMENT, "calls", "source")]
+
+
+@pytest.mark.parametrize("role", ["source", "target"])
+def test_after_a_restart_the_first_renewal_names_both_ends(role: str) -> None:
+    way, _ = made()
+    device, peer = (SOURCE, TARGET) if role == "source" else (TARGET, SOURCE)
+    way.frame(device, PLACEMENT, "calls", role, renewing=peer)
+    assert way.peers(peer) == [(device, PLACEMENT, "calls", role)]
+    assert way.peers(device) == [(peer, PLACEMENT, "calls", "target" if role == "source" else "source")]
 
 
 def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> None:
@@ -121,7 +130,7 @@ def test_the_frame_holds_the_ticket_of_exactly_this_end_and_the_pair_is_told_onc
     }
     again = way.frame(SOURCE, PLACEMENT, "calls", "source")[1]
     second = way.frame(TARGET, PLACEMENT, "calls", "target")[1]
-    renewed = way.frame(TARGET, PLACEMENT, "calls", "target", opening=False)[1]
+    renewed = way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)[1]
     assert (joined, again, second, renewed) == (False, False, True, False)
 
 
