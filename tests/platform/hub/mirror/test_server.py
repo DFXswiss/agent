@@ -325,7 +325,9 @@ def test_a_crash_a_release_and_a_restart_of_either_process_lose_no_delivery(
             assert not duty.mirror_present(writer)
             last = store_some(writer, 2001, 20)
             assert client.get("/v1/health").status_code == 200
-            assert until(lambda: position(writer) == last) < 5  # the hub took the jobs
+            took = until(lambda: position(writer) == last)  # the hub took the jobs
+            print(f"report=takeover_by_the_hub seconds={took:.2f}")
+            assert took < 5
         last = store_some(writer, 3001, 20)  # the hub is down
         time.sleep(1.0)
         assert position(writer) < last

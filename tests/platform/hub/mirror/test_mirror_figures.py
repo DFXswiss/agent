@@ -27,10 +27,17 @@ def test_a_repository_the_reader_reads_shows_its_age_and_no_other_does(writer: p
     entries = [CoreRepo(f"DFXswiss/{name}", None, ("main",)) for name in names]
     with writer.transaction():
         sync.write_list(writer, ORG, entries, {}, NOW - timedelta(seconds=500))
-    writer.execute("UPDATE hub.core_repo SET reader = 'ok', reconciled_at = %s", (NOW - timedelta(seconds=90),))
+    writer.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reconciled_at = %s",
+        (NOW - timedelta(seconds=90),),
+    )
     writer.execute("UPDATE hub.core_repo SET reconciled_at = NULL WHERE full_name = 'dfxswiss/new'")
     writer.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE full_name = 'dfxswiss/refused'")
-    writer.execute("UPDATE hub.core_repo SET reader = 'throttled' WHERE full_name = 'dfxswiss/held'")
+    writer.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s"
+        " WHERE full_name = 'dfxswiss/held'",
+        (NOW + timedelta(seconds=600),),
+    )
     writer.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE full_name = 'dfxswiss/gone'", (NOW,))
     found = figures.measure(writer, NOW)
     assert found.reconciled == (("dfxswiss/new", 500.0), (READ, 90.0))

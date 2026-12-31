@@ -545,6 +545,7 @@ It is no second hub process: it answers no request of the Agent API and sends no
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
   In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process and the keys 1 to 5 by the process that runs each job.
+- Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
 - A second mirror process is a standby: it takes over the moment the first one ends.
   During a release, start the new one before the old one stops.
 

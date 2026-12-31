@@ -45,7 +45,7 @@ def test_a_filled_job_runner_and_pool_of_the_hub_hold_up_no_lane(hub_config: Hub
     runs = Runs()
     free = threading.Event()
     waiting: list[int] = []
-    late: list[int] = []
+    others: list[int] = []
 
     def wait(context: Any) -> None:
         with context.pool.connection():
@@ -62,15 +62,16 @@ def test_a_filled_job_runner_and_pool_of_the_hub_hold_up_no_lane(hub_config: Hub
 
     threads = JobRunner([], None).workers
     blocked = [Job(f"test.waits_{index}", 3600, wait) for index in range(threads)]
-    other = Job("test.other", 0.05, lambda _context: late.append(1), initial_delay_seconds=1.0)
+    other = Job("test.other", 0.05, lambda _context: others.append(1))
     app = create_app(hub_config, clock=clock, jobs=[*blocked, other, *map(reads, LANE_JOBS)])
     try:
         with TestClient(app, base_url=hub_config.public.origin) as client:
             until(lambda: len(waiting) == threads)
-            seen = len(runs.seen)
+            # the runner is full from here on: its other job ran until the last thread was taken, and no longer
+            seen, ran = len(runs.seen), len(others)
             until(lambda: len(runs.seen) > seen + 200)
             assert runs.of("lane") == ALL
-            assert late == []
+            assert len(others) == ran
             assert client.get("/v1/health").status_code == 200
             assert reader._APART == [True]
             free.set()
