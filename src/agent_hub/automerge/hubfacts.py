@@ -4052,6 +4052,15 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
 
 
+def _opened_again(at: datetime, started: datetime | None, state: str) -> datetime:
+    """The time of the row of a run GitHub opened again: just after the end the row holds (`at`, where its `state` says
+    it ended) and after the start. A row that holds no end keeps its time once that lies after the start, so a build
+    that finds nothing new writes nothing."""
+    if state == "completed":
+        return max(at, started or at) + TICK
+    return at if started is None else max(at, started + TICK)
+
+
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
     the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
@@ -4062,11 +4071,12 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     (`handoff.uncover`), unless GitHub lists a proven one of the name. A run with a row of its own that is not listed
     keeps it, since GitHub lists the latest run of a name alone; where it had not ended, the mirror says whether it has
     (`end_apart`). GitHub's list says nothing of a run whose row was written after this build began (`now`), whichever
-    row that is, since it may be older than the row; a newer run takes the row of an older one all the same.
+    row that is, since it may be older than the row; a newer run takes the row of an older one all the same. An older
+    run never takes the row of a newer one that failed: the list may name it where the newer one had stood apart.
 
     The list names no time. A run it names unfinished that had ended before - by its row or by the mirror - was opened
-    again, so its row's time lies just after that end (`sync.TICK`) and only a later end counts, also for a build whose
-    list leaves the run out."""
+    again, so its row's time lies just after that end and its start (`_opened_again`) and only a later end counts, also
+    for a build whose list leaves the run out."""
     from agent_hub.pulls import handoff  # noqa: PLC0415 - the hand-off imports auto-merge
 
     sha, runs, statuses = merged
@@ -4076,22 +4086,24 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     # the list says all about the runs it names
     end_apart(connection, pull.repo_id, sha, now, besides=listed.keys())
     held = connection.execute(
-        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at FROM hub.core_check"
+        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at, started_at FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
         (now, pull.repo_id, sha),
     ).fetchall()
-    fresh = {ident for _, _, _, ident, newer, _, _ in held if newer}
+    fresh = {ident for _, _, _, ident, newer, *_ in held if newer}
     judged = listed.keys() - fresh
     unfinished = {run["id"] for run in runs if run.get("id") in judged and run["status"] != "completed"}
     ends = ended_runs(connection, pull.repo_id, sha, unfinished, now)
     times = {ident: end.again for ident, end in ends.items() if end.again is not None}
+    known = frozenset(times)
     gone: list[UUID] = []
     left: dict[int, set[tuple[str, str]]] = {}
-    for row_id, workflow, name, ident, _, state, at in held:
+    for row_id, workflow, name, ident, _, state, at, started in held:
         if ident not in judged:
             continue
         if at is not None:
-            kept = at + TICK if ident in unfinished and state == "completed" else at
+            again = ident in unfinished and (state == "completed" or ident in known)
+            kept = _opened_again(at, started, state) if again else at
             times[ident] = max(kept, times.get(ident, kept))
         apart = workflow.startswith(derive.APART)
         if apart is not (ident in doubted) or name != listed[ident]:
@@ -4124,9 +4136,11 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
             " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
             " AND (k.status, k.conclusion, k.github_id, k.updated_at) IS DISTINCT FROM"
-            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))",
+            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))"
+            " AND (k.kind <> 'check_run' OR k.github_id <= EXCLUDED.github_id OR k.conclusion IS NULL"
+            " OR k.conclusion <> ALL(%s))",
             (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident,
-             times.get(ident) if kind == "check_run" else None, now),
+             times.get(ident) if kind == "check_run" else None, now, list(derive.FAILURE)),
         )  # fmt: skip
     proven = {name for kind, workflow, name in rows if kind == "check_run" and not workflow}
     repo = handoff.Repo(pull.repo_id, org_id, None, frozenset())

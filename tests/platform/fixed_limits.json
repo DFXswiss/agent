@@ -901,6 +901,9 @@
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
   },
+  "src/agent_hub/deliveryledger/signing.py": {
+   "MAX_RUNS": "answer"
+  },
   "src/agent_hub/deliveryledger/store.py": {
    "MAX_GAPS": "page",
    "MAX_HOOKS": "answer"
@@ -2136,11 +2139,11 @@
    "MAX_HEADER_VALUE": "size",
    "MAX_NUMBER": "integer"
   },
+  "src/agent_hub/webhooks/intake.py": {
+   "MAX_BODY": "size"
+  },
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
-  },
-  "src/agent_hub/webhooks/routes.py": {
-   "MAX_BODY": "size"
   },
   "src/agent_hub/webhooks/sizes.py": {
    "MAX_EVENTS": "answer"
@@ -3701,7 +3704,7 @@
   },
   "src/agent_hub/records/outside_write.py": {
    "f'refused:revert_{refused.code}'[:64]": "size",
-   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
+   "f'{hold}:{code}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"

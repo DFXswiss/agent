@@ -823,6 +823,7 @@ gh_hook_health: webhooks | hook:code kind:code created_at:time updated_at:time l
   listed_at:time error:code error_at:time budget_unknown:flag import_reason:code import_at:time import_since:time
   import_until:time import_before:time open_failed:number open_signature:number open_unstored:number accepted_at:time
   ask_hold_until:time ask_holds:number address_state:code address_at:time armed_through:time unlisted_until:time
+  signing:json
 gh_label: webhooks | id:number repository_id:number name:clear color:code deleted:flag fact_digest:bytes seq:number
   written_at:time source:code owner:code
 gh_owner_map: webhooks | id:uuid owner:code org_id:uuid requested_by:uuid requested_at:time confirmed_by:uuid
@@ -1068,7 +1069,8 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
   head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
-  head_observed:code head_observed_at:time
+  head_observed:code head_observed_at:time hold:code hold_at:time hold_by:code merge_by:code refused_by:code
+  hold_moved_at:time
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code
