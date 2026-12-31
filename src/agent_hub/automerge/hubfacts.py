@@ -1965,15 +1965,16 @@ async def _jobs_alone(
 ) -> frozenset[int]:
     """Those of `suites` each of whose `check_runs` is proven to be a job of one of its workflow `runs` (`_jobs_of`): a
     workflow can write a check run with its token, and GitHub adds it to any suite of GitHub Actions on the commit
-    (ADR-2111). An answer that does not prove it is not kept and notes `UNFIT`, so each later build asks once more."""
+    (ADR-2111). An answer that does not prove it is not kept and notes `UNFIT`, so each later build asks once more. The
+    lists may name a run twice, so each attempt is asked once by its address: a failed read is kept nowhere."""
     found: set[int] = set()
     for suite in suites:
-        own = [run for run in runs if run["suite"] == suite]
-        jobs = set[int]().union(*[await _jobs_of(read, repo, run) for run in own])
+        own = {_jobs_path(repo, run): run for run in runs if run["suite"] == suite}
+        jobs = set[int]().union(*[await _jobs_of(read, repo, run) for run in own.values()])
         if {run["id"] for run in check_runs if run["suite"] == suite} <= jobs:
             found.add(suite)
             continue
-        for path in filter(None, (_jobs_path(repo, run) for run in own)):
+        for path in filter(None, own):
             _unfit(read, path, _query({"per_page": PAGE}))
     return frozenset(found)
 

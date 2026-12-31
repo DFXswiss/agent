@@ -217,6 +217,8 @@ def test_a_finished_head_is_not_held_by_the_deleted_cancellers(app: Rules, paths
     # one listing and one comparison for all of them, at the commit the base points to, read again at the end
     judged = [(tip_at(), None), (listing_at(), {"ref": TIP}), (compare_at(), None)]
     assert read.of_base() == [*judged, (tip_at(), None)]
+    # and the jobs of each run once, which prove its check run, though the lists of the head and of the merge commit
+    # both name the run here
     assert of_jobs(read) == [(jobs_at(1100 + at), {"per_page": 100}) for at, _ in enumerate(paths)]
 
 
@@ -913,13 +915,21 @@ def test_a_check_run_not_proven_to_be_a_job_of_the_run_stays_a_check(app: Rules,
         facts, faults = one_pass(read, kept)
         assert facts["checks"] == "failure"
         assert hubfacts.UNFIT in faults
-        assert of_jobs(read) == [(path, {"per_page": 100})] * number
+        assert of_jobs(read) == [(path, {"per_page": 100})] * number  # one for each build, also where it fails
     read.answers[path] = whole
     for _ in range(2):
         facts, faults = one_pass(read, kept)
         assert facts["checks"] == "success"
         assert hubfacts.UNFIT not in faults
-    assert len(of_jobs(read)) == 3
+    assert len(of_jobs(read)) == 3  # one more for the answer that proves the job, none for the build after it
+
+
+def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -> None:
+    """Red before: one request for each time a list named the run."""
+    read, run = head(), workflow(GONE, 9)
+    read.answers[jobs_at(2000)] = {"jobs": []}
+    assert left_out(read, run, run, {**run, "id": 2000}) == frozenset({9})
+    assert of_jobs(read) == [(jobs_at(1009), {"per_page": 100}), (jobs_at(2000), {"per_page": 100})]
 
 
 @pytest.mark.parametrize("change", [{"id": 0}, {"id": None}, {"run_attempt": 0}, {"run_attempt": None}])
