@@ -756,7 +756,7 @@ def _start(
     ops: Ops, repo: str, kind: str, at: datetime, *, claimed: bool = True, head: str = HEAD, **detail: str
 ) -> None:
     """A start of the light checks, or the question about a lost one, as the flow records it."""
-    key = (uuid7().hex * 2)[:64]
+    key = UUID(str(uuid7())).hex * 2
     ops.desk.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, 'live', %s, %s)",
@@ -764,7 +764,8 @@ def _start(
     )
     if claimed:
         ops.desk.execute(
-            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'claimed', %s)",
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'claimed', %s)",
             *(str(uuid7()), ops.desk.org, key, at),
         )
 

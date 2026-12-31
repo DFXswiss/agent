@@ -52,9 +52,9 @@ review columns (`start.StartAssessor`, on kept facts of any age without fresh on
 checks, `live.RECHECK`; the second start after a time limit and the recovery `plan.NO_RUN` only on fresh facts,
 `_deciding`, since the kept ones cannot say what ended a run or which workflow has none), the claim committed before the
 call, the call outside every transaction and its outcome in a second transaction - so each intent is carried out at most
-once, also when `prflow.live` runs as well. The write (`Dispatcher.write`) refuses a repository outside the organization's scope (`refused:not_found`, `Scope.permission`, as
-the coordination executor does) and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the
-repository on the head branch with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the
+once, also when `prflow.live` runs as well. The write (`Dispatcher.write`) refuses a repository outside the
+organization's scope (`refused:not_found`, `Scope.permission`, as the coordination executor does) and otherwise
+sends the dispatches of `live.GitHubWriter` - each light workflow of the repository on the head branch with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the
 provider's role `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata`
 and `contents` read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or
 variable. A recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry` - but

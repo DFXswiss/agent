@@ -1291,13 +1291,19 @@ def _facts_of(
         # ADR-3419: a status of the controller alone is no start, it may wait or have stopped
         or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
     ):
-        found = replace(found, light_absent=True)
-        if found.wait[0] == machine.LIGHT_MISSING:
-            from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
-
-            lost, tried = live.starts_of(connection, repo_id, number, head)
-            found = replace(found, light_lost=lost, light_tried=tried)
+        found = _unstarted(connection, found, repo_id)
     return _held(connection, task_id, found, pull, kept), device
+
+
+def _unstarted(connection: Connection, found: machine.Facts, repo_id: Any) -> machine.Facts:
+    """The facts `found` of a head that lacks light checks the hub owes, with what the hub's own stored starts say about
+    them (`prflow.live.starts_of`), read only while the pull request waits for exactly that."""
+    if found.wait[0] != machine.LIGHT_MISSING:
+        return replace(found, light_absent=True)
+    from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    lost, tried = live.starts_of(connection, repo_id, found.number, found.head)
+    return replace(found, light_absent=True, light_lost=lost, light_tried=tried)
 
 
 def _held(

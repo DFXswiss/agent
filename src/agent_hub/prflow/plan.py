@@ -53,8 +53,8 @@ them:
   (`coordinator.machine`).
   A repository whose retries are a person's (`light.manual_retry`) gets that one recovery only while the records decide,
   with the detail `NO_RUN`, and only once facts read `runs.KNOWN_AFTER` after the start show a light workflow without a
-  run: nothing ran, so it is no retry, and it starts the workflows without a run alone (`live._ran`). A run that ended with
-  `startup_failure` ran no job and counts as none (`automerge.rules.checks.not_run`).
+  run: nothing ran, so it is no retry, and it starts the workflows without a run alone (`live._ran`). A run that ended
+  with `startup_failure` ran no job and counts as none (`automerge.rules.checks.not_run`).
   While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
   (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with

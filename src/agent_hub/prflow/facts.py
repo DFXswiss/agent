@@ -152,8 +152,8 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job, or a proven
     failure of its runner or of GitHub (`RUNNER`), ended every one of them (the kept fact `DETAILS`); empty when another
-    check run or status of the head is red as well, or when the build names none. The verdicts on A38, the hub's own statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and
-    the helper jobs are no checks here either."""
+    check run or status of the head is red as well, or when the build names none. The verdicts on A38, the hub's own
+    statuses, the rows of the heavy runs (`checks.HEAVY_ROWS`) and the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()

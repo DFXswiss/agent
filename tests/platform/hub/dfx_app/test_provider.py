@@ -566,7 +566,9 @@ def test_a_401_drops_the_token_of_its_key_only(made: DfxAppProvider, github: Git
     assert [call.path for call in github.requests()].count("/repos/DFXswiss/agent") == 2
 
 
-def test_a_write_github_answers_with_401_goes_once_more_with_a_new_token(github: GitHub, key: rsa.RSAPrivateKey) -> None:
+def test_a_write_github_answers_with_401_goes_once_more_with_a_new_token(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
     """GitHub carried out nothing of it, so the start of a workflow is not spent. Red before: `unauthorized` at once."""
     path, sent = "/repos/DFXswiss/agent/actions/workflows/ci.yml/dispatches", []
 
