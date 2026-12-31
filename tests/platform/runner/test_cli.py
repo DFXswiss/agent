@@ -356,6 +356,8 @@ def populate(home: Path) -> None:
         (home / name).mkdir(parents=True, mode=0o700)
     (home / "vm" / "vm-0000000a.token").write_text("t", encoding="utf-8")
     (home / "swiss.dfx.agent-runner.plist").write_text("p", encoding="utf-8")
+    (home / "image-build.lock").touch()
+    (home / "image-build.gate").touch()
 
 
 def test_uninstall_keep_identity(

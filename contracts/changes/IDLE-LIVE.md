@@ -23,6 +23,7 @@ A runner restarted itself for every changed leaf of `decisions`, so it restarted
 ## Compatibility
 
 - An older runner with this hub gets the stored idle times and restarts only when a decision changed.
+  One that holds the shorter times when the hub is released restarts once more, for the stored ones.
 - This runner with an older hub gets the shorter times as before and takes them without a restart.
 - The runner version rises by the raise file `runner_raises/PR-4624.json`, kind `rule`; `MINIMUM` stays.
 - The largest announcement is 74 tokens, within the bound of 80 (`agent_hub.device.features.MAX_FEATURES`).
