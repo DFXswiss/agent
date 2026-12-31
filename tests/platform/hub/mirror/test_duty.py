@@ -166,7 +166,7 @@ def test_a_mirror_process_that_is_ready_no_longer_gives_the_jobs_back_to_the_hub
             ready.clear()
             until(lambda: hub.held == ALL - {name})
             until(lambda: runs.of(HUB) == ALL - {name})
-            until(lambda: (mirror.present, mirror.held) == (False, {name}))
+            until(lambda: not mirror.present and mirror.held == {name})
             assert not duty.mirror_present(writer)
             free.set()
             until(lambda: hub.held == ALL)
