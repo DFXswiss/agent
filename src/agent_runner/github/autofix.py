@@ -47,7 +47,7 @@ from agent_runner.github import events, fix_instruction
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.rules import branch_valid
 from agent_runner.orchestrator import gate
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
@@ -246,6 +246,7 @@ async def deliver(deliverer: Any, order: Order) -> tuple[str, str | None] | None
         session = await records.get(conn, order.session_id)
         cur = await conn.execute(PROMPT, (order.rehand_after_s, order.prompt_id, order.session_id))
         row = await cur.fetchone()
+        refused = await queue.continuation_due(conn, order.session_id)
     if session is None or session.task_id != order.task_id or session.depth != 0:
         _line(env, f"order_elsewhere order_id={order.id}")
         return None
@@ -260,8 +261,9 @@ async def deliver(deliverer: Any, order: Order) -> tuple[str, str | None] | None
         return LOST, None
     if handed and not (session.state in ACTIVE and due):
         return HANDED, None  # held by the guest for the session's next step
-    if session.state not in HELD | ACTIVE or credit.deferred(env, session):
-        return (HANDED, None) if handed else None  # a start before the agent came up, or a pause: it waits
+    if session.state not in HELD | ACTIVE or refused or credit.deferred(env, session):
+        # a start before the agent came up, a pause, or a refused turn the platform still continues: it waits
+        return (HANDED, None) if handed else None
     code = await _hand(deliverer, order, first_time=not reached)
     if code is not None:
         kept.refused[order.id] = code

@@ -50,7 +50,7 @@ from agent_runner.guestlink.errors import GuestError
 from agent_runner.modes import drivers
 from agent_runner.pings.note import ASK, OPERATION, SUBAGENT
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import speaker
+from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits, wake_vm
 from agent_runner.sessions import records
@@ -178,6 +178,8 @@ async def _due(deliverer: Any, session_id: str, ping_id: str, kind: str, ref: st
         )
         if await cursor.fetchone() is None or await _held(conn, ping_id, kind, ref):
             return False
+        if await queue.continuation_due(conn, session_id):
+            return False  # the provider refused the last turn: its continuation goes first (`model.retry`)
         session = await records.get(conn, session_id)
     assert session is not None  # joined by the candidates in the same transaction
     if credit.deferred(env, session):

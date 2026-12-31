@@ -169,6 +169,8 @@ MODEL_STOPS = (
 `agent_hub.sessions.derive.MODEL_STOP_REASONS`, a test holds the two together)."""
 MODEL_ACCESS_STOP = "model_access_unavailable"
 """`state_reason` of a `failed` task whose session got no model access at its start (`provider_stop`)."""
+GITHUB_WAIT = "github_wait"
+"""The attention reason of a task whose operation waits for the GitHub quota and is checked again by itself."""
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
 ANSWER_GRACE_S = 300
@@ -527,11 +529,12 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     record = answer.get("attention")
     retry, continues = None, False
     if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
-        # the hub's record of a stopped task is in the category `working` exactly while something goes on by itself:
-        # the continuation of the turn (`model_retry`, with its time) or a wait that comes before it in the hub's
-        # rules, such as a GitHub quota wait of an operation, under which the continuation is still due
-        continues = record.get("category") == "working"
-        if record_field(row, record, "reason") == MODEL_RETRY:
+        # by the reason, never by the category: a wait is no work (KONZEPT E-106), so the record of a stopped task
+        # says `blocked` while the continuation of the turn is due (`model_retry`, with its time). The other wait that
+        # ends by itself comes before it in the hub's rules: the GitHub quota wait of an operation
+        waits = record_field(row, record, "reason")
+        continues = waits == GITHUB_WAIT
+        if waits == MODEL_RETRY:
             until = record.get("wait_until")
             retry = until if isinstance(until, str) else None
             continues = retry is not None

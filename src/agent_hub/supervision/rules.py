@@ -75,7 +75,8 @@ QUIET = frozenset(
         ("blocked", "pulls_unfinished"),
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
-        ("blocked", "model_refused"),
+        ("needs_decision", "model_refused"),
+        ("blocked", "model_refused"),  # stored before ADR-4686
     }
 )
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""

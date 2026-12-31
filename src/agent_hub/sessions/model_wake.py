@@ -17,7 +17,7 @@ person wrote. The hub continues such a session itself, by the same schedule.
   `LOGIN_GRACE` after the stop at the earliest, the time the runner tries the renewed login itself. Never before the
   known end of a limit of the session's access.
 - **How often**: until the chain lasted `refusals.BOUNDS` of its class. Then the stop is `exhausted`: the task keeps its
-  reason, its attention record is `blocked/model_refused`, and the audit names the end.
+  reason, its attention record is `needs_decision/model_refused`, and the audit names the end.
 - **How**: a row `planned` of `hub.model_wake` once per stop (its unique index), listed to the session's device as a
   notice from `due_at` on (`agent_hub.notices.model_wake`), so a restart of the hub or the runner loses nothing. The
   session's `retry_wait_until` names the time, so the task shows that it goes on by itself.
@@ -25,7 +25,9 @@ person wrote. The hub continues such a session itself, by the same schedule.
 Every step is audited `session.model_wake`. `run` is the job (`agent_hub.models.jobs`): time passes without an event;
 while no task stands still and none is due it is two reads of partial indexes and no write. `on_access` is the event
 path of a renewed login: after every change of an access the notification worker decided, it looks at the tasks that
-wait for a login; `logins` is its safety net, a job of its own every `LOGIN_JOB_SECONDS`. Each stop is decided in a
+wait for a login; `logins` is its safety net, a job of its own every `LOGIN_JOB_SECONDS`. A subagent whose login was
+refused is continued by its runner alone; `on_refused` tells the person who can renew it, also when its task never stood
+still for it. Each stop is decided in a
 transaction of its own under its task's lock.
 """
 
@@ -62,9 +64,7 @@ REASONS = tuple(sorted(MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"]}))
 """The reasons of an idle task the hub continues; every one but the want of credit."""
 TIMED = tuple(reason for reason in REASONS if reason != LOGIN)
 """The reasons time alone ends, which `run` reads; a refused login ends with an event (`on_access`, `logins`)."""
-BOUNDS = {MODEL_STOPS[error]: bound for error, bound in refusals.BOUNDS.items()} | {
-    LOGIN: refusals.BOUNDS["rate_limit"]
-}
+BOUNDS = {MODEL_STOPS[error]: bound for error, bound in refusals.BOUNDS.items()}
 JOB_SECONDS = 15.0
 LOGIN_JOB_SECONDS = 300.0
 GRACE = timedelta(seconds=30)
@@ -305,6 +305,17 @@ def _tell(context: Any, task_id: UUID, now: datetime) -> None:
         LOG.exception("model_wake tell task_id=%s failed", task_id)
 
 
+def tell_child(context: Any, session_id: UUID) -> None:
+    """Tell the person who can renew the login the provider refused a subagent (`refused_login.tell`: once per login);
+    nothing for a main session, whose task the attention record and `logins` cover."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        child = connection.execute("SELECT depth > 0 FROM hub.session WHERE id = %s", (session_id,)).fetchone()
+        stop = refused_login.Stop(session_id, now)
+        told = refused_login.tell(connection, stop, now, waited=False) if child is not None and child[0] else None
+    publish_rows(told or [], context.pool)
+
+
 def _page(context: Any, reasons: Sequence[str], after: UUID, now: datetime) -> tuple[UUID, list[str]]:
     """One page of the tasks that stand still after the task `after`: the last task read (`_FIRST` after the last page)
     and the steps written."""
@@ -365,3 +376,9 @@ def after_access(context: Any) -> None:
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
     """`access.pending` (`agent_hub.models.signals`): after the worker decided the open rows (`pending.on_pending`)."""
     worker.queue(after_access)
+
+
+def on_refused(_name: str, ids: Mapping[str, Any]) -> None:
+    """`session.login_refused` (`agent_hub.sessions.transitions`): the turn of a session ended with a refused login."""
+    session = UUID(str(ids["session_id"]))
+    worker.queue(lambda context: tell_child(context, session))

@@ -41,8 +41,8 @@ the open kinds).
 refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
 reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
 until that session works again. The task's `state_at` is the time of the stop. While the runner continues the turn
-by itself the attention record names the time (`working/model_retry`); once it gave up the record is
-`blocked/model_refused` (`agent_hub.attention.derive`).
+by itself the attention record names the time (`blocked/model_retry`); once it gave up the record is
+`needs_decision/model_refused` (`agent_hub.attention.derive`).
 """
 
 from __future__ import annotations

@@ -217,7 +217,7 @@ def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation)
     assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(older,)]
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), older)
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), older)
 
 
 def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:
@@ -226,15 +226,15 @@ def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situatio
     situation.step(session, "idle", "model_overloaded")
     stopped = situation.hub.clock()
     context = situation.hub.app.state.hub
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     assert attention_jobs.recheck(context) == 0  # the report of the continuation is still expected
     # the time passes without a report and without another write of the task: the job alone names the stop
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     assert attention_jobs.recheck(context) == 1
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
-    assert _word(situation, task) == "failed"
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
+    assert _word(situation, task) == "question"
     assert attention_jobs.recheck(context) == 0
 
 
@@ -248,17 +248,17 @@ def test_a_continuation_reported_after_the_stop_replaces_the_expected_time(situa
     due = stopped + timedelta(minutes=3)
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
     assert situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(due,)]
     # past the expected time the turn still counts as continued, until the reported time passes too
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     situation.hub.clock.advance(180)
     assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
 
 
 def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation: Situation) -> None:
@@ -273,7 +273,7 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     # the runner reports its continuation in a later item: until that report is due the turn counts as continued
     waiting = situation.record(task)
     assert waiting is not None
-    assert (waiting.kind, _word(situation, task)) == (("working", "model_retry"), "paused")
+    assert (waiting.kind, _word(situation, task)) == (("blocked", "model_retry"), "paused")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (stopped + STOP_REPORT_WAIT,)
     ]
@@ -285,14 +285,14 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     assert _state(situation, task) == ("idle", "model_rate_limit")
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.ref_kind, record.ref_id) == (("blocked", "model_refused"), "session", session)
+    assert (record.kind, record.ref_kind, record.ref_id) == (("needs_decision", "model_refused"), "session", session)
     assert record.since == stopped  # the record names the time of the stop, not the time the wait for a report ended
-    assert _word(situation, task) == "failed"
+    assert _word(situation, task) == "question"
     situation.step(session, "resuming", "platform_wake")
     assert _state(situation, task) == ("starting", None)
     situation.step(session, "idle")
     assert _state(situation, task) == ("idle", "model_rate_limit")
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(stopped,)]
     # the next turn ends it, and a turn that ends normally leaves a plain idle task
     situation.step(session, "working")
@@ -314,6 +314,6 @@ def test_a_stop_of_a_subagent_is_the_reason_of_its_idle_task(situation: Situatio
     # a billing refusal is never continued: the record names the stop at once
     situation.step(child, "idle", "model_billing_error")
     assert _state(situation, task) == ("idle", "model_billing_error")
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     situation.step(child, "stopped")  # an ended session holds no stop
     assert _state(situation, task) == ("idle", None)

@@ -101,7 +101,7 @@ def test_the_hub_continues_a_refused_session_once(situation: Situation, publishe
     assert timedelta(seconds=600) <= due - stopped < timedelta(seconds=1200)
     assert due - stopped == refusals.wait(UUID(session), stopped, model_wake.RUNNER_FIRST)
     # the task shows that it goes on by itself, and until when
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (due + model_wake.SHOWN,)
     ]
@@ -170,7 +170,7 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     assert _wakes(situation, session) == [("exhausted", reason, 2, None)]
     situation.hub.clock.advance(60)
     attention_jobs.recheck(situation.hub.app.state.hub)
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     assert situation.desk.rows("SELECT state_reason FROM hub.task WHERE id = %s", task) == [(reason,)]
     assert audit_rows(situation.desk, model_wake.AUDIT)[-1][3]["step"] == "exhausted"
     assert _notices(situation) == []
@@ -300,7 +300,7 @@ def test_the_want_of_credit_waits_for_a_person(situation: Situation) -> None:
     task, _session = _refused(situation, "model_billing_error")
     situation.hub.clock.advance(3600)
     assert _run(situation) == {}
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
 
 
 def test_many_sessions_refused_at_once_start_apart() -> None:
@@ -378,10 +378,10 @@ def test_a_login_without_a_subscription_is_one_notice_per_workgroup(situation: S
     del bound
     tasks = [_refused(situation, LOGIN)[0] for _n in range(3)]
     notification_signals.wait()
-    assert [situation.kind(task) for task in tasks] == [("blocked", "model_refused")] * 3
+    assert [situation.kind(task) for task in tasks] == [("needs_decision", "model_refused")] * 3
     assert situation.desk.rows(
         "SELECT recipient_id::text, ref FROM hub.notification WHERE kind = %s", rules.TASK_ATTENTION
-    ) == [(situation.scene.writer.id, "blocked:model_refused:wg")]
+    ) == [(situation.scene.writer.id, "needs_decision:model_refused:wg")]
 
 
 NAMED = {"01a2c6fb": 5, "01a2c7b0-6ea7": 6, "01a2c234": 1, "01a2c87d": 13}

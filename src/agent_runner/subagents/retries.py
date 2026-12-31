@@ -30,7 +30,9 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
   take it). A hub without the field (an older one) decides nothing: the end counts at once;
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
-  older guest gets its answer as before (it would refuse the fields).
+  older guest gets its answer as before (it would refuse the fields);
+- `refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
+  `idle` with the `cause` of its wait (ADR-4686).
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.sessions.records import LocalSession
+from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.subagents import guest_features
 
 FEATURE = "subagent.retry"
@@ -77,6 +79,17 @@ CAUSE_UNDECIDED = (
 CAUSE_FAILED = "The subagent failed ({code}{detail})."
 CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
 CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
+RESTING = frozenset({"idle", "suspended"})
+"""The states of a live child between two turns."""
+LOGIN = "authentication_failed"
+CAUSE_REFUSED = (
+    "The model provider refused the subagent's last request ({code}), so it waits since {since}; the platform continues"
+    " its turn at about {due}. Its instructions stay in the queue."
+)
+CAUSE_LOGIN = (
+    "The model provider refused the subagent's sign-in ({code}), so it waits since {since} until a person signs in"
+    " again; the platform then continues its turn by itself. Its instructions stay in the queue."
+)
 WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
 
 
@@ -205,6 +218,25 @@ async def explained(
         return out
     out["reason"] = reason_of(code, detail)
     out["cause"] = cause_of(code, detail, waiting=waiting, single=single, undecided=undecided)
+    return out
+
+
+async def refused(conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession) -> dict[str, Any]:
+    """`answer` about a live child between two turns: when the model provider refused its last one and the platform
+    still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it
+    waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done."""
+    cursor = await conn.execute(
+        "SELECT stop_error, failed_at, due_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL",
+        (child.id,),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return dict(answer)
+    out = {**answer, "state": "idle"}
+    if await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
+        template = CAUSE_LOGIN if row[0] == LOGIN else CAUSE_REFUSED
+        since, due = (time_text(at.timestamp()) for at in (row[1], row[2]))
+        out["cause"] = template.format(code=row[0], since=since, due=due)
     return out
 
 

@@ -10,7 +10,7 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
+record is `working/github_wait` or `blocked/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
 2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
 passes; `store.read_inputs_all` takes such a time as none).
 A changed record is
@@ -75,8 +75,11 @@ _RECHECK = (
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+    " OR category = 'blocked' AND reason = 'model_refused'"
     " ORDER BY 1"
 )
+"""The records time alone moves (module docstring), and those stored as `blocked/model_refused` before that stop became
+a wait for a person (ADR-4686)."""
 
 
 _PULLED = (

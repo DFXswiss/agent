@@ -777,12 +777,14 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 
 async def _ready(deliverer: Any, session_id: str) -> bool:
     """The session may take a notice now (`_hand`): live on this device in `ACTIVE` or `HELD`, no pause holding it, no
-    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended - `_waits`
-    then holds the notice back until the resumed agent is ready and the session `idle` (`prompts.wake.wake_aside`)."""
+    continuation of a turn the model provider refused still due (`queue.continuation_due`), no prompt of a person
+    waiting for it (`_waits`: that one comes first), and resumed when it was suspended - `_waits` then holds the notice
+    back until the resumed agent is ready and the session `idle` (`prompts.wake.wake_aside`)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
-    if session is None or credit.deferred(env, session) or await _waits(deliverer, session_id):
+        refused = await queue.continuation_due(conn, session_id)
+    if session is None or refused or credit.deferred(env, session) or await _waits(deliverer, session_id):
         return False
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
     return session.state != "suspended" or await wake_aside(deliverer, session)

@@ -19,8 +19,12 @@ idle until a person wrote again, although the instruction was not done.
     subscription): the task waits for capacity instead of stopping for good. An access the hub counts as used up is
     waited for by the model pause until the end its order names (`model.fallback`);
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
-  * `prompt_accepted` of any other prompt than this row's continuation removes the row: a person wrote (or a
-    platform continuation of its own took the turn on), so this one does not continue it.
+  * `prompt_accepted` of any other prompt than this row's continuation: a person wrote, or the end of a credit or
+    model pause took the turn on (`ANEW`), so the row is removed and a later refusal counts from the start. Any other
+    prompt of the platform (a ping, a notice, a wake) hands the row over (`handed_over`) and keeps its count, so a
+    refusal of that turn waits on at the place it had reached instead of starting with the shortest wait again. Those
+    prompts are not handed to a session whose continuation is due in the first place (`queue.continuation_due`): it
+    would be refused like the turn before, so the continuation goes first and they follow it.
   The task list shows the wait through the hub's own decision: once it counts the access as used up, its order waits
   and it writes `wait_until` itself (ADR-818 section 6). This row is no such wait - a person's prompt is delivered at
   once -, but since 2026-12-11 (FIX-02, owner: a session sat idle after a `429` until someone prompted it, because
@@ -58,6 +62,15 @@ idle until a person wrote again, although the instruction was not done.
   `handed_over`, so the turn is not continued twice); a credit pause records an idle session as not interrupted and
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
   row due for the next run, also while the session it resumed is still `resuming`.
+- **A refused sign-in of a subagent** (`LOGIN`, ADR-4686). A main session goes on by `model.revocation` and by the
+  hub's wake. A subagent had neither: its instruction ended with the refusal, the next waiting one was handed over and
+  refused as well, and after the last one the child failed with `agent_exited`. Where the hub's schedule names
+  attempts for the class, its turn stays the instruction's turn like after a rate limit (`continues`), so the
+  instructions behind it stay in the queue until the sign-in works again. `align` starts the turn right after the
+  gateway of the session got another credential (`_login`, the rule of `revocation.renewed`), spread over the sessions
+  that waited for the same sign-in; without one it is tried again at the longest wait of the schedule, which costs one
+  refused request. The hub gets no time for it (`_report`): it is a wait for the person who can sign in, whom the hub
+  tells (`agent_hub.models.refused_login`), not one that ends by itself.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
   session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
   that moves; once the order waits no more it is due at its own backoff time again.
@@ -68,8 +81,10 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeGuard
+from uuid import UUID
 
 from psycopg import AsyncConnection
 
@@ -78,7 +93,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.model import access, limits, policy
+from agent_runner.model import access, limits, policy, revocation
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
@@ -88,6 +103,8 @@ from agent_runner.subagents import instructions, remote
 
 RETRYABLE = frozenset({"rate_limit", "overloaded", "server_error"})
 RATE_LIMIT = "rate_limit"
+LOGIN = "authentication_failed"
+"""The `stop_error` of a turn whose sign-in the provider refused."""
 BACKOFF_S = (10.0, 180.0, 600.0)
 MAX_ATTEMPTS = len(BACKOFF_S)
 LIMIT_WAIT_S = 8 * 86400.0
@@ -99,8 +116,15 @@ CONTINUATION = (
     " early. Continue the interrupted work where you stopped."
 )
 LINE = speaker.check(speaker.PLATFORM_RETRY)
+LOGIN_CONTINUATION = (
+    "The model provider refused the sign-in of the last request, so your last turn ended early. Continue the"
+    " interrupted work where you stopped."
+)
+LOGIN_LINE = speaker.check(speaker.PLATFORM_MODEL_CONTINUATION)
 CAUSE = "retry"
 """The cause of its `runner.platform_prompt` row (HOT-28)."""
+ANEW = frozenset({"credit", "model"})
+"""The causes of the platform's prompts that follow the end of a pause: what refused the turn before is over."""
 WAITING = frozenset({"idle", "suspended"})
 REPORT_API = 4
 """`model_fallback.api` of a hub that takes the cause `model_retry` of the item `session_wait`."""
@@ -108,6 +132,8 @@ REPORT_CAUSE = "model_retry"
 PROVIDER_WAITS = "model_provider_waits"
 """The attribute of the session environment (`SessionEnv`, one per daemon) with the provider's earliest time per
 session and the order it came under (`note`)."""
+LOGIN_WAITS = "model_login_waits"
+"""The attribute of the session environment with the refused sign-in each subagent waits on (`_LoginWait`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -119,6 +145,15 @@ def prompt_id(session_id: str, failed_at: datetime) -> str:
 def retryable(error: object) -> TypeGuard[str]:
     """`error` (a `stop_error` of the guest) is one the platform continues after."""
     return isinstance(error, str) and error in RETRYABLE
+
+
+def continues(env: Any, session: LocalSession, error: object) -> TypeGuard[str]:
+    """The turn of `session` that ended with `error` is continued by this module: a retryable error, and for a subagent
+    a refused sign-in where the hub's schedule names attempts for it (module docstring)."""
+    if retryable(error):
+        return True
+    given = policy.continuations(env.desired) if error == LOGIN and session.depth > 0 else None
+    return given is not None and given.attempts.get(LOGIN, 0) > 0
 
 
 def backoff(error: str, attempts: int) -> float | None:
@@ -146,7 +181,8 @@ def _wait(env: Any, session_id: str, error: str, attempts: int, failed_at: datet
         return None if delay is None else (delay, 0.0)
     if attempts >= given.attempts.get(error, 0):
         return None
-    after, spread = given.waits[min(attempts, len(given.waits) - 1)]
+    # no wait helps a refused sign-in, so it is asked blindly only as seldom as the schedule allows (`_login_due`)
+    after, spread = given.waits[-1 if error == LOGIN else min(attempts, len(given.waits) - 1)]
     return after, round(spread * _fraction(session_id, failed_at), 3)
 
 
@@ -154,21 +190,16 @@ def _line(env: Any, text: str) -> None:
     env.log(f"runner.model {text}")
 
 
-async def _row(conn: AsyncConnection[Any], session_id: str) -> tuple[int, datetime, datetime | None] | None:
+async def _row(conn: AsyncConnection[Any], session_id: str) -> tuple[int, datetime, datetime | None, str] | None:
     cursor = await conn.execute(
-        "SELECT attempts, failed_at, continued_at FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
+        "SELECT attempts, failed_at, continued_at, stop_error FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
-    return None if found is None else (int(found[0]), found[1], found[2])
+    return None if found is None else (int(found[0]), found[1], found[2], str(found[3]))
 
 
-async def waiting(conn: AsyncConnection[Any], session_id: str) -> bool:
-    """The session's last turn ended on a retryable model error and its continuation is still due."""
-    cursor = await conn.execute(
-        "SELECT 1 FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL", (session_id,)
-    )
-    return await cursor.fetchone() is not None
+waiting = queue.continuation_due
 
 
 async def is_continuation(conn: AsyncConnection[Any], session_id: str, prompt: object) -> bool:
@@ -208,6 +239,57 @@ def _provider_waits(env: Any) -> dict[str, tuple[float, int | None]]:
     return found
 
 
+@dataclass
+class _LoginWait:
+    """The refused sign-in a subagent waits on, in this daemon's memory."""
+
+    refused: revocation.Refusal
+    renewed_at: datetime | None = None
+    """When its gateway was first seen with another credential (`_login`)."""
+
+
+def _stamp(env: Any, session_id: str) -> object:
+    """The provisioning the session's gateway holds now, None without one."""
+    return None if env.context is None else access.provisions(env.context).stamps.get(session_id)
+
+
+def _login_waits(env: Any) -> dict[str, _LoginWait]:
+    found = getattr(env, LOGIN_WAITS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(env, LOGIN_WAITS, found)
+    return found
+
+
+def _login(env: Any, session_id: str, failed_at: datetime) -> datetime | None:
+    """When the gateway of a session whose sign-in was refused at `failed_at` got another credential
+    (`revocation.renewed`); None while it still holds the refused one. A restarted daemon no longer knows which one was
+    refused, so the first credential it provisions counts once."""
+    known = _login_waits(env)
+    wait = known.get(session_id)
+    if wait is None or wait.refused.paused_at != failed_at:
+        wait = known[session_id] = _LoginWait(revocation.Refusal(env.clock(), None, LOGIN, failed_at))
+    if wait.renewed_at is None and env.context is not None:
+        if revocation.renewed(env.context, session_id, wait.refused, _stamp(env, session_id)):
+            wait.renewed_at = datetime.fromtimestamp(env.wall(), UTC)
+            _line(env, f"retry_login_renewed session_id={session_id}")
+    return wait.renewed_at
+
+
+def _login_due(env: Any, session_id: str, failed_at: datetime, wait: tuple[float, float], until: float | None) -> Any:
+    """When a turn a refused sign-in ended is continued: the first wait of the schedule after the gateway got another
+    credential, else its longest one after the refusal; not before the end `until` the order names."""
+    due = failed_at + timedelta(seconds=wait[0] + wait[1])
+    given, renewed_at = policy.continuations(env.desired), _login(env, session_id, failed_at)
+    apart = timedelta(0)
+    if given is not None:
+        after, spread = given.waits[0]
+        apart = timedelta(seconds=round(spread * _fraction(session_id, failed_at), 3))
+        if renewed_at is not None:
+            due = min(due, max(renewed_at, failed_at) + timedelta(seconds=after) + apart)
+    return due if until is None else max(due, datetime.fromtimestamp(until, UTC) + apart)
+
+
 async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: datetime | None) -> None:
     """Tell the hub when the platform continues the session's turn (`due`; None: no continuation is due any more), as
     the item `session_wait` with the cause `model_retry`, towards a hub that takes it (`REPORT_API`): the task then
@@ -225,8 +307,9 @@ async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: da
 
 
 async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
-    """Another continuation of the platform took the turn on (`model.fallback`): the row is no longer due, so the turn
-    is never continued twice; that prompt's acceptance removes it (`observe`), a new refusal makes it due again."""
+    """Another prompt of the platform took the turn on (`model.fallback`, `observe`): the row is no longer due, so the
+    turn is never continued twice; a normal end of that turn or the acceptance of a continuation after a pause removes
+    the row (`observe`), a new refusal makes it due again."""
     cursor = await conn.execute(
         "UPDATE runner.turn_retry SET continued_at = %s WHERE session_id = %s AND continued_at IS NULL"
         " RETURNING session_id",
@@ -256,6 +339,11 @@ async def align(
     wait = _wait(env, session_id, found[0], int(found[1]), found[2])
     if wait is None:
         return  # the schedule changed since the row was recorded: its continuation stays due at the recorded time
+    if found[0] == LOGIN:
+        due = _login_due(env, session_id, found[2], wait, until)
+        if due != found[4]:
+            await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
+        return
     delay, spread = wait
     not_before = found[3]
     if not_before is not None and _released(found[5], seq, until):
@@ -291,6 +379,7 @@ def _due(failed_at: datetime, delay: float, not_before: datetime | None) -> date
 
 
 async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
+    _login_waits(env).pop(session_id, None)
     cursor = await conn.execute(
         "DELETE FROM runner.turn_retry WHERE session_id = %s RETURNING continued_at", (session_id,)
     )
@@ -306,20 +395,40 @@ def _worked(env: Any, continued_at: datetime | None, now: datetime) -> bool:
     return given is not None and continued_at is not None and (now - continued_at).total_seconds() >= given.worked
 
 
+async def _platform_cause(conn: AsyncConnection[Any], session_id: str, prompt: object) -> str | None:
+    """The cause of a prompt the platform wrote for the session (`runner.platform_prompt`), None for a person's."""
+    try:
+        known = UUID(prompt) if isinstance(prompt, str) else None
+    except ValueError:
+        known = None
+    if known is None:
+        return None
+    cursor = await conn.execute(
+        "SELECT cause FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s", (known, session_id)
+    )
+    found = await cursor.fetchone()
+    return None if found is None else str(found[0])
+
+
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
     """The `session.state` observer (module docstring)."""
     env = journal.env
     state = body.get("state")
     if state == "prompt_accepted":
         found = await _row(conn, session.id)
-        if found is not None and body.get("prompt_id") != prompt_id(session.id, found[1]):
+        if found is None or body.get("prompt_id") == prompt_id(session.id, found[1]):
+            return
+        cause = await _platform_cause(conn, session.id, body.get("prompt_id"))
+        if cause is None or cause in ANEW:
             await _drop(env, conn, session.id)
+        else:
+            await handed_over(env, conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
         return
     if state != "idle":
         return
     provider = _provider_waits(env).pop(session.id, None)  # the turn ended: its provider's time ends with it
     error = body.get("stop_error")
-    if not retryable(error):
+    if not continues(env, session, error):
         await _drop(env, conn, session.id)
         return
     found = await _row(conn, session.id)
@@ -335,6 +444,10 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         return
     not_before = None if provider is None else datetime.fromtimestamp(provider[0], UTC)
     observed_seq = None if provider is None else provider[1]
+    if error == LOGIN:
+        not_before = observed_seq = None  # a time the provider names for its limits says nothing about the sign-in
+        refused = revocation.Refusal(env.clock(), _stamp(env, session.id), LOGIN, now)
+        _login_waits(env)[session.id] = _LoginWait(refused)
     due = _due(now, wait[0], not_before) + timedelta(seconds=wait[1])
     await conn.execute(
         "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before,"
@@ -344,7 +457,8 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL",
         (session.id, error, now, attempts, due, not_before, observed_seq),
     )
-    await _report(env, conn, session.id, due)
+    if error != LOGIN:
+        await _report(env, conn, session.id, due)
     _line(
         env,
         f"retry_scheduled session_id={session.id} stop_error={error} attempt={attempts + 1}"
@@ -419,9 +533,9 @@ async def run_once(deliverer: Any) -> None:
             await _continue(deliverer, session_id)
 
 
-async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None:
-    """The row's attempts and failure time when its session takes the continuation now (module docstring); None when
-    the row was dropped or stays due."""
+async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime, str] | None:
+    """The row's attempts, failure time and error when its session takes the continuation now (module docstring); None
+    when the row was dropped or stays due."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
@@ -444,7 +558,7 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
         session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE, waits_for_room=True) != RESUMED
     ):
         return None
-    return found[0], found[1]
+    return found[0], found[1], found[3]
 
 
 async def _continue(deliverer: Any, session_id: str) -> None:
@@ -457,14 +571,15 @@ async def _continue(deliverer: Any, session_id: str) -> None:
     row = None if current is None else await vm_running(env, current)
     if row is None:
         return
-    attempts, failed_at = found
+    attempts, failed_at, error = found
+    text, line = (LOGIN_CONTINUATION, LOGIN_LINE) if error == LOGIN else (CONTINUATION, LINE)
     continued = prompt_id(session_id, failed_at)
     async with env.transaction() as conn:
         actor = await acting.continue_turn(env.context, conn, session_id=session_id, prompt_id=continued, cause=CAUSE)
     try:
         async with await env.client(row) as guest:
             await speaker.register(
-                env, guest, vm_id=row.id, session_id=session_id, prompt_id=continued, text=CONTINUATION, line=LINE
+                env, guest, vm_id=row.id, session_id=session_id, prompt_id=continued, text=text, line=line
             )
     except (GuestError, RunnerError) as exc:
         _line(env, f"retry_failed session_id={session_id} code={exc.code}")

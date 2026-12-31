@@ -39,7 +39,7 @@ def test_a_stop_nothing_continues_settles_the_wait_at_once_with_its_reason(
     finished turn. The wait ends at once - a refused turn has no final message to wait for - and names the stop."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     code, waited = tool.run("task", "wait", "--task", task)
@@ -51,7 +51,7 @@ def test_a_stop_nothing_continues_settles_the_wait_at_once_with_its_reason(
         0,
     )
     assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
-    assert (waited["agent_state"], waited["agent_reason"]) == ("failed", "model_refused")
+    assert (waited["agent_state"], waited["agent_reason"]) == ("question", "model_refused")
     shown = tool.run("task", "show", "--task", task)[1]
     assert shown["stop"] == waited["stop"]
 
@@ -66,7 +66,7 @@ def test_a_stop_of_a_subagent_still_waits_for_the_final_message_of_the_main_turn
     write("session.hook", ACCEPTED)  # the main session's last turn began, and its final message has not arrived
     stopped(hub, task)
     hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]] * 8)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -91,7 +91,7 @@ def test_a_stop_of_the_main_turn_settles_at_once_also_after_a_resume_without_a_t
         {"seq": seq, "state": state, "reason": reason, "at": STOPPED_AT, "received_at": STOPPED_AT}
         for seq, (state, reason) in enumerate(steps, start=1)
     ]
-    record(hub, task, "blocked", "model_refused")
+    record(hub, task, "needs_decision", "model_refused")
     queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
@@ -121,7 +121,7 @@ def test_a_continuation_that_is_due_holds_the_wait(
     the stop with the time of the continuation when its time runs out first."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "working", "model_retry", wait_until=RETRY_AT)
+    record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     queue(hub, task, [[]] * 8)
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]

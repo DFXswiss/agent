@@ -47,7 +47,7 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`agent_hub.github_budgets.defects`). With `cause: model_retry` (FIX-02
   amendment 2026-12-11) it is the time the platform continues by itself the turn a model error ended
   (`agent_runner.model.retry`; null: none is due any more): `session.retry_wait_until` / `retry_wait_at` the same way;
-  the task shows `working/model_retry` with that time while a live session of it waits. A session that ended
+  the idle task shows `blocked/model_retry` with that time while a live session of it waits. A session that ended
   (`stopped`, `failed`) keeps the continuation the hub had at its end (`LIVE_ONLY`): the runner reports null when it
   drops the continuation of a failed session, and the hub's task state reads the stored time of a failed main session
   (`agent_hub.sessions.recovery.rests`, addendum of 2026-12-14 to ADR-076).

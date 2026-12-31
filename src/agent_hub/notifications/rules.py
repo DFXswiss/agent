@@ -28,10 +28,11 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   as well. Causes that concern the whole workgroup
   (`WG_WIDE`: no computer, computer unreachable, all busy) notify an owner once per workgroup and reason while an
   earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A task that stands still because the provider
-  refused a login (`blocked/model_refused` with the task's reason `model_authentication_failed`) notifies the person who
-  can renew that login once, however many tasks wait for it (`subscription.attention`, `agent_hub.models.refused_login`,
-  ADR-4686); without a subscription record the owner is told once per workgroup. A `blocked` record of a failed task is
-  covered by `task.failed` and notifies nothing; `created_at` = the hub time of the rule.
+  refused a login (`needs_decision/model_refused` with the task's reason `model_authentication_failed`) notifies the
+  person who can renew that login once, however many tasks wait for it (`subscription.attention`,
+  `agent_hub.models.refused_login`, ADR-4686); without a subscription record the owner is told once per workgroup. A
+  `blocked` record of a failed task is covered by `task.failed` and notifies nothing; `created_at` = the hub time of the
+  rule.
 - `operator.request` (`request_rule`, ADR-079 section 4, rule E-05): when a task's attention record enters an occasion
   of `credit_empty` (reason `credit_exhausted`) or of `device_missing` with the task waiting
   `platform_access_required`, every user with the platform role `operator` is asked: an account-level row (no org,

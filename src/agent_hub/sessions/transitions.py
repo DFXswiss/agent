@@ -85,6 +85,7 @@ from agent_hub.sessions.derive import (
     FAILED,
     FINAL,
     IDLE,
+    MODEL_STOPS,
     REFUSED,
     SAME,
     STATES,
@@ -140,6 +141,10 @@ MODEL_QUOTA = "model_quota_exhausted"
 RESTED_SIGNAL = "session.rested"
 """The signal (`agent_hub.signals`, after the commit) that the turn of a session of the task `task_id` ended, or the
 session did; once per task of a call (`record_all`)."""
+LOGIN_REFUSED_SIGNAL = "session.login_refused"
+"""The signal that the model provider refused the sign-in of the session `session_id`, whose turn ended with it
+(ADR-4686; `agent_hub.sessions.model_wake.on_refused`)."""
+LOGIN_REFUSED = MODEL_STOPS["authentication_failed"]
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
 Details = dict[str, str | None]
 """What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
@@ -398,6 +403,9 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
     """Signal each task once of whose sessions a turn or the session itself ended (`RESTED_SIGNAL`)."""
     for task_id in dict.fromkeys(each.task.id for each in steps if each.state in (IDLE, SUSPENDED, *FINAL)):
         effects.signal(RESTED_SIGNAL, task_id=task_id)
+    for each in steps:
+        if each.state == IDLE and each.reason == LOGIN_REFUSED:
+            effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:

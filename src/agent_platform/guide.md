@@ -1281,9 +1281,12 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
-- The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
-- It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
+- `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota, and a new prompt starts the next turn.
+- A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
+- The platform continues a turn ended by a rate limit, an overload or a server error after about 10 seconds, 3 minutes, 10 minutes and then every 15 minutes, each time spread over as long again (the first over a minute), so stopped sessions do not start together.
+- It keeps trying for eight days after a rate limit and for one day after the two others; then the task waits for a person.
+- After a refused sign-in it waits for a person: whoever can renew the sign-in is told once, and the refused sessions, subagents with their waiting instructions included, go on by themselves after it.
+- It never continues a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 
@@ -3621,6 +3624,9 @@ The pause by urgency, `blocked/urgency_hold` below, is the one wait while a subs
 `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`blocked/model_retry` (agent state `paused`): the model provider refused the last request, and the platform continues the turn by itself at `wait_until`; no agent works on it meanwhile.
+`needs_decision/model_refused`: the provider refused it and the platform does not go on, so the task waits for a person, after a refused sign-in for the one who can sign in again.
 
 `blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
 While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.

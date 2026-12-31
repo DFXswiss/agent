@@ -437,7 +437,8 @@ SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
-        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
+        " model_refused",  # ADR-4581; ADR-4686: it waits for a person (before: blocked)
     ),
     "blocked": (
         "since_desc",
@@ -450,9 +451,9 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " model_retry",  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
+    "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted

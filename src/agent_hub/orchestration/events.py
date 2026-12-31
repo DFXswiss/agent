@@ -25,7 +25,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS
-from agent_hub.attention.derive import WORKING, agent_state
+from agent_hub.attention.derive import MODEL_RETRY, WORKING, agent_state
 
 Connection = psycopg.Connection[Any]
 IDLE, QUESTION, FAILED, STOPPED = "idle", "question", "failed", "stopped"
@@ -50,8 +50,11 @@ then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
-    """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon."""
-    return None if category == WORKING else _OF_STATE.get(agent_state(category, reason))
+    """The event a new occasion of a record is, None for none. A pause inside `working` and the wait for the next try
+    after a refusal of the model provider end by themselves soon."""
+    if category == WORKING or (category, reason) == MODEL_RETRY:
+        return None
+    return _OF_STATE.get(agent_state(category, reason))
 
 
 def led_by_other(task: str, user: str) -> str:

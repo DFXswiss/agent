@@ -1,12 +1,12 @@
 """The one schedule of the continuations after a refusal of the model provider (ADR-4686).
 
-A turn the provider refused (a rate limit, an overload, a server error) is continued by the platform. The hub decides
-when and how often: `WAITS` names per attempt the seconds after the refusal and the seconds the sessions are spread
-over, the last one repeated; `BOUNDS` how long the platform goes on per error class; `WORKED` how long a continued turn
-must have run to start the count anew; `ANSWER` and `REFUSED` how the sessions on one access share one answer after a
-rate limit instead of asking one by one. The device state carries it to the runner (`body`, `model_fallback.retry`),
-which continues the turns of its sessions by it (`agent_runner.model.retry`), and the hub continues by it what no runner
-continues (`agent_hub.sessions.model_wake`).
+A turn the provider refused (a rate limit, an overload, a server error; a refused sign-in of a subagent) is continued
+by the platform. The hub decides when and how often: `WAITS` names per attempt the seconds after the refusal and the
+seconds the sessions are spread over, the last one repeated; `BOUNDS` how long the platform goes on per error class;
+`WORKED` how long a continued turn must have run to start the count anew; `ANSWER` and `REFUSED` how the sessions on one
+access share one answer after a rate limit instead of asking one by one. The device state carries it to the runner
+(`body`, `model_fallback.retry`), which continues the turns of its sessions by it (`agent_runner.model.retry`), and the
+hub continues by it what no runner continues (`agent_hub.sessions.model_wake`).
 """
 
 from __future__ import annotations
@@ -23,9 +23,16 @@ WAITS = ((10, 60), (180, 180), (600, 600), (900, 900))
 """Per attempt `(after, spread)` in seconds: a refusal that passes at once costs seconds, one that lasts is asked again
 every 15 to 30 minutes. The spread is as long as the wait from the second attempt on, so the sessions one refusal
 stopped at the same moment never start again together."""
-BOUNDS = {"rate_limit": LONGEST_WAIT, "overloaded": timedelta(days=1), "server_error": timedelta(days=1)}
+BOUNDS = {
+    "rate_limit": LONGEST_WAIT,
+    "overloaded": timedelta(days=1),
+    "server_error": timedelta(days=1),
+    "authentication_failed": LONGEST_WAIT,
+}
 """How long the platform goes on per error class: the longest limit of a subscription; a day of an overload or a server
-error, after which a person has to look at it."""
+error, after which a person has to look at it; as long as for a limit for a refused sign-in, so a subagent and its
+waiting instructions outlast the days until the person who was told signs in again. The runner starts such a turn once
+its gateway holds another credential and asks blindly only at the longest wait (`agent_runner.model.retry`)."""
 WORKED = timedelta(seconds=900)
 """A continued turn that ran this long had the provider's answers again: the next refusal is a new one."""
 

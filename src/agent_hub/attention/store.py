@@ -23,15 +23,16 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
-   `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
-   step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   agent (HOT-53, "Finished today"), and of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581) or `blocked/model_retry` (ADR-4686). A new row starts with `seq` 1 and `since` = the task's last state
+   change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived
+   again and a step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits
+   for (rule 1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
-   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+   subscribes) - not for `blocked/model_retry`, which passes without a person, and not for a row created late for an
+   older task (`since` before `now`), which describes a known state.
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one;
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
@@ -557,13 +558,14 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     """The record to store (module docstring, step 3)."""
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
+    stopped = (derived.category, derived.reason) in (MODEL_REFUSED, MODEL_RETRY)
     if new:
         seq, since = 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and (current.category, current.reason) != MODEL_REFUSED:
+    elif stopped and (derived.category, derived.reason) != (current.category, current.reason):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation ended or the task came back to it after a pause
+        # continuation began or ended or the task came back to it after a pause
         seq, since = current.seq + 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
+    elif stopped and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
     elif derived.category != current.category:
@@ -598,8 +600,8 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
     entered it or its ref changed, and the need of an agent on an open step when that starts."""
-    if stored.category not in OCCASIONS:
-        return []
+    if stored.category not in OCCASIONS or (stored.category, stored.reason) == MODEL_RETRY:
+        return []  # a continuation that is due asks nobody and comes with every refusal
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
     started = [] if stored.need is None or stored.need == current.need else [stored.need]

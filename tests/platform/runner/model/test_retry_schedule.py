@@ -28,7 +28,7 @@ RETRY: dict[str, Any] = {
         {"after_s": 600, "spread_s": 600},
         {"after_s": 900, "spread_s": 900},
     ],
-    "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67},
+    "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
     "worked_s": 900,
     "pace": {"answer_s": 60, "refused_s": 300},
 }

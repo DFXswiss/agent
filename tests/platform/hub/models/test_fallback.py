@@ -365,13 +365,13 @@ def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(
     assert _attention(keys, task)[:2] == ("done", "idle")
     until = keys.bill.meter.time(37)
     assert _retry_wait(keys, session, until, keys.bill.meter.time(-1)) == ("ok", None)
-    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert _attention(keys, task) == ("blocked", "model_retry", None, None, parse_time(until))
     assert keys.rows(
         "SELECT wait_until, github_wait_until, retry_wait_until FROM hub.session WHERE id = %s", session
     ) == [(None, None, parse_time(until))]
     # an older report changes nothing
     assert _retry_wait(keys, session, None, keys.bill.meter.time(-30)) == ("ok", None)
-    assert _attention(keys, task)[:2] == ("working", "model_retry")
+    assert _attention(keys, task)[:2] == ("blocked", "model_retry")
     # handed over: the session is idle and nothing is due any more
     assert _retry_wait(keys, session, None, keys.bill.meter.time()) == ("ok", None)
     assert _attention(keys, task)[:2] == ("done", "idle")
@@ -393,16 +393,16 @@ def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_ti
     _transition(keys, session, "idle", "model_rate_limit")
     assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("idle", "model_rate_limit")]
     expected = _attention(keys, task)
-    assert expected[:2] == ("working", "model_retry")
+    assert expected[:2] == ("blocked", "model_retry")
     until = keys.bill.meter.time(180)
     assert _retry_wait(keys, session, until, keys.bill.meter.time()) == ("ok", None)
-    assert _attention(keys, task) == ("working", "model_retry", None, None, parse_time(until))
+    assert _attention(keys, task) == ("blocked", "model_retry", None, None, parse_time(until))
     assert parse_time(until) != expected[4]
     # the runner gave up: nothing is due any more; once the expected time has passed too, the record names the stop
     assert _retry_wait(keys, session, None, keys.bill.meter.time(1)) == ("ok", None)
     keys.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     assert attention_jobs.recheck(keys.hub.app.state.hub) == 1
-    assert _attention(keys, task)[:4] == ("blocked", "model_refused", "session", session)
+    assert _attention(keys, task)[:4] == ("needs_decision", "model_refused", "session", session)
 
 
 def test_a_failed_session_keeps_the_continuation_it_owed(keys: Keys) -> None:

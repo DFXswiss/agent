@@ -1336,12 +1336,18 @@
                     "server_error": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "authentication_failed": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "a refused sign-in of a subagent, whose turn waits for the next credential of its gateway; a main session is woken by the hub"
                     }
                   },
                   "required": [
                     "rate_limit",
                     "overloaded",
-                    "server_error"
+                    "server_error",
+                    "authentication_failed"
                   ],
                   "additionalProperties": false
                 },
