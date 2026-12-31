@@ -38,7 +38,7 @@ Each of these is such a finding:
 - The change adds a wait that cannot be told from other states, or whose cause or beginning is missing.
 - The change lets a waiting task look done or `idle`, or makes code act as if it were.
 - The change fills a gap in the platform's knowledge with "working": an unreachable or silent device has to lead to a state that says "unknown".
-- The change adds a state to a session or to an operation and leaves open whether it means work or a wait.
+- The change adds a state to a session or to an operation and leaves open which of the five meanings it has: work, a wait, rest after an ended turn, an end, or unknown.
 - The change computes the state a second time, in a client or for a single surface, or makes two surfaces disagree.
 
 Not a defect: "working" for a task of which only one part really runs, as long as the user still sees which other parts wait, why and from what time on.

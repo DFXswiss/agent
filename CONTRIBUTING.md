@@ -81,7 +81,9 @@ The points above say what has to hold; the built state does not meet them everyw
 
 - The hub derives the state in one place, stores it ([KONZEPT E-101](docs/platform/KONZEPT.md#e-101)) and pushes each change of it ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105)).
   Clients and surfaces read this stored state and compute none themselves.
-- For sessions and operations, each state means either work or a wait; whoever adds one decides that in the same change and names the cause of a wait.
+- For sessions and operations, each state has exactly one meaning out of five: work, a wait, rest after an ended turn, an end, or unknown.
+  Work and wait divide only what is still pending and known; a state in which the platform cannot tell is unknown (point 4), and a resting or ended state is neither.
+  Whoever adds a state decides its meaning in the same change and names the cause of a wait.
 - The states `accepted` and `executing` of an operation prove nothing by themselves.
   As long as no machine is busy with it, for example because its VM or its subagent has not started, the operation is a wait.
 - One part in real work is enough for a task to be shown as working.

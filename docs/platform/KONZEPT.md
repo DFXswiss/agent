@@ -4887,7 +4887,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
   Where the built state differs stands under [Offene Abweichungen](#d-offen).
-  A later pull request brings the code; its ADR sorts the states of sessions and operations completely into work and waits.
+  A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
 
 <a id="regel-pull-request-records"></a>
 
@@ -5257,7 +5257,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-106](#e-106) Waits shown as work
   - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
-    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`.
+    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
     Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
     The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
     The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
