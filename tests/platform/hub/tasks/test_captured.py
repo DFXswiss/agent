@@ -322,7 +322,8 @@ def test_the_list_filters_by_the_fields(desk: Desk) -> None:
     topic = _topic(desk)
     first = _capture(desk, urgency="high", assignee_id=desk.scene.reader.id, topic_id=topic).json()["task"]["task_id"]
     second = _capture(desk).json()["task"]["task_id"]
-    third, _ = desk.started()
+    third, main = desk.started()
+    desk.transition(main, "working")
     base = f"/v1/workgroups/{desk.wg}/tasks?order=activity"
 
     def listed(query: str) -> list[str]:

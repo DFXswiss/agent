@@ -15,6 +15,7 @@ import pytest
 from agent_hub.attention import read
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW, overview_of, situation_of
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.http import limits
 from tests.platform.hub.attention import test_list_timing
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_list_timing import volume
@@ -165,9 +166,13 @@ def test_filters_mine_and_since(situation: Situation) -> None:
     assert (summary["needs_decision"], summary["needs_decision_mine"]) == (2, 1)
 
 
-def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(situation: Situation) -> None:
+def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every category, overview and situation, each alone, with `mine`, with `since` and with both: the pages of two
     records hold each record the filters leave once and in the list's order, also those of the same instant."""
+    for kind in limits.PER_MINUTE:  # the test reads the lists, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     scene, wg = situation.scene, situation.desk.wg
     reader, writer = scene.reader.id, scene.writer.id
     now = situation.hub.clock()
@@ -246,10 +251,10 @@ def _vacuumed(database: HubDatabase, *tables: str) -> None:
 
 @pytest.fixture
 def many(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Situation:
-    """The volume of the timing test in small numbers: 12,000 tasks of the organization and as many of another one, so
-    the reader sees more tasks of every category than a total counts (1,200 each `working`, `blocked`, `pending` and
-    `unknown`)."""
-    small = {"TASKS": 12_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (3, 9, 12, 18, 27, 11_994)}
+    """The volume of the timing test in small numbers: 15,000 tasks of the organization and as many of another one, so
+    the reader sees more tasks of every category than a total counts (1,500 each `working`, `blocked`, `pending` and
+    `unknown`; of the `unknown` ones 1,167 lie in a workgroup the reader reads, the fewest)."""
+    small = {"TASKS": 15_000, "WORKGROUPS": 45, "READABLE": 40, "LINKS": 20, "LINKED": (3, 9, 12, 18, 27, 14_994)}
     for name, value in small.items():
         monkeypatch.setattr(test_list_timing, name, value)
     monkeypatch.setattr(test_list_timing, "quiet", _vacuumed)
@@ -285,7 +290,7 @@ def test_a_page_of_many_tasks_reads_the_tasks_of_the_page_alone(many: Situation)
         second = _page(many, reader, **asked, before=first["next_before"])
         assert (len(second["items"]), "total" in second) == (100, False), name
         assert len({item["task"]["task_id"] for item in (*first["items"], *second["items"])}) == 200, name
-    for name, own in (("done", 4), ("needs_decision", 0)):  # every 3,000th task is the admin's, all of them closed
+    for name, own in (("done", 5), ("needs_decision", 0)):  # every 3,000th task is the admin's, all of them closed
         few = _page(many, many.scene.admin, category=name, mine="1", limit="100")
         assert (len(few["items"]), few["next_before"], few["total"]) == (own, None, own), name
     short = _page(many, reader, **{**test_list_timing.SHORT, "since": since, "limit": "100"})

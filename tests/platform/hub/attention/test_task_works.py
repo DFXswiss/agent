@@ -34,6 +34,12 @@ def _waits(situation: Situation, task: str) -> list[tuple[str, str]]:
     return [(wait["cause"], wait["since"]) for wait in found]
 
 
+def _requested(situation: Situation, operation: str) -> str:
+    """When the operation was requested, as its row says it: the beginning of its wait."""
+    ((created,),) = situation.desk.rows("SELECT created_at FROM hub.operation WHERE id = %s", operation)
+    return format_time(created)
+
+
 def _word(situation: Situation, task: str) -> str:
     kind = situation.kind(task)
     assert kind is not None
@@ -95,7 +101,7 @@ def test_a_test_works_from_the_moment_its_runner_reports_that_the_command_runs(s
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "test.run")
-    requested = format_time(situation.hub.clock())
+    requested = _requested(situation, operation)
     situation.ops.step(operation, "executing", test_vm="waiting")
     situation.step(session, "idle")
     assert _state(situation, task) == ("pending", "test_vm")
@@ -122,7 +128,7 @@ def test_a_test_whose_runner_reports_nothing_is_unknown_and_no_other_operation_n
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "test.run")
-    requested = format_time(situation.hub.clock())
+    requested = _requested(situation, operation)
     situation.ops.step(operation, "executing")
     situation.step(session, "idle")
     assert _state(situation, task) == ("unknown", "test_unreported")

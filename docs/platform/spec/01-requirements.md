@@ -1920,7 +1920,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-106](../KONZEPT.md#e-106)
   - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
   - Status: teils
-  - Where: built but for a test of a runner of an older version, which is shown as unknown until every runner has the new one ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+  - Where: built but for a test of a runner of an older version, shown as unknown ([KONZEPT part D](../KONZEPT.md#d-offen)); [ADR-4759](../adr/4759-a-wait-has-a-state-of-its-own.md): `agent_hub.sessions.work`, `agent_hub.sessions.derive`, `agent_hub.attention.derive`; `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work")
 - ID: E-108
   - Ref: [E-108](../KONZEPT.md#e-108)
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes nothing else, and each such pull request needs an admin's release of exactly its head; there is no general release.

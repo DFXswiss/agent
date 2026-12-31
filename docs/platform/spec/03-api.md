@@ -1504,7 +1504,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Each `task_row` carries the task's `attention` record as in the rows of `GET /v1/workgroups/{wg}/tasks` (the same serializer, one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads).
     Each task carries its `state_group` on the page (`waiting` for merge and waiting, `running` for working, `pending`, `unknown`, `noagent`, `finished` for done; null without a record or state).
     `group` is the same for a client of an older release, which knows exactly four groups: there `noagent` also stands for `pending` and `unknown` (ADR-4759, contracts/changes/TASK-WAITS.md).
-    `creators` (`[{creator, tasks, groups, state_groups}]`, `state_groups` with the six groups of `state_group`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group); null in a cut read (a page that does not hold the whole list, or `sessions_cut`).
+    `creators` (`[{creator, tasks, groups, state_groups}]`, `state_groups` with the six groups of `state_group`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group).
+    `creators` is null in a cut read (a page that does not hold the whole list, or `sessions_cut`).
     An older hub leaves `attention`, `group`, `state_group`, `state_groups`, `creators`, `next_before` and `total` out.
     Structure only, no content; read log `read.org.session_starts`
 - Endpoint: `GET /v1/tasks/{task}/sessions?parent&before&limit` **(new, #2892)**

@@ -179,7 +179,7 @@ def test_a_held_audit_lock_neither_holds_the_recheck_nor_loses_its_work(
         situation.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE wg_id = %s", wg)
         assert brief(lambda: jobs.recheck(context)) == 1
         assert [str(task) for task in jobs.RECORDS.left()] == [waiting]
-        assert situation.kind(waiting) == ("working", "queued")
+        assert situation.kind(waiting) == ("pending", "queued")
         assert attention_frames(published) == []
     jobs.recheck(context)
     assert situation.kind(waiting) == ("needs_decision", "device_missing")
