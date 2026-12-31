@@ -1020,8 +1020,11 @@ packages that add them.
 - Code: `repo_read_only`
   - Where: operation
   - Class: `third_party`
-  - Why it is needed: the connected GitHub account may only read the repository (roles read, triage) and no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; the platform never reaches past the rights of the account (HOT-33; with a usable fork the write goes through it by itself)
-  - Handling: the step the platform starts (E-05): the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks
+  - Why it is needed: the GitHub account may only read the repository (roles read, triage), and one of two things holds; the platform never reaches past the rights of an account (HOT-33).
+    Either the account was chosen for the task while another account of the task writes the repository itself: the platform does not replace a chosen account and makes no fork, for which no light check starts.
+    Or no fork can be used: the repository does not allow forks, GitHub refused one, or the connection may not write the fork; with a usable fork and no writing account the write goes through the fork by itself.
+  - Handling: the step the platform starts (E-05): in the first case the answer names the writing account, and the session repeats the operation with it as `github_identity`.
+    In the second the answer names the account, its rights and the step: an owner of the repository gives write access or allows forks
   - Started by: person at GitHub
 - Code: `request_invalid`
   - Where: request

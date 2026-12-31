@@ -466,7 +466,8 @@ agent-platform task prompt --task <task_id> --text "…"           # a further p
 # names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
 # no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
 # record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
-# on after five minutes; it also names a session that has been resuming for more than ten minutes (session_resume_stuck)
+# on after five minutes at the earliest, later while the reports of the session's device are late; it also names a
+# session that has been resuming for more than ten minutes (session_resume_stuck)
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -1269,7 +1270,10 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `idle`, `failed` or `closed`.
 - `working` holds as long as any session of the task works, a subagent of it starts or resumes, or an operation of it runs whose end wakes it (a test run, a review, a wait for checks).
 - `idle` without a `state_reason` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
-- `idle` with a stop by the model provider as `state_reason` is the one exception: read `stop.continues` to know whether the platform continues the turn by itself.
+- `idle` with a stop by the model provider as `state_reason` is one exception: read `stop.continues` to know whether the platform continues the turn by itself.
+- `idle` with `agent_reason` `wake_pending` is the other one: a step the task waited for has ended and the platform is waking its agent, usually within seconds (`agent_state` `paused`, ADR-4685).
+- `agent_reason` `wake_unknown` says the same while the device of the agent is not reachable: whether the agent works is unknown.
+- `agent_reason` `wake_undelivered` says that the platform gave that wake up: a new prompt starts the next turn.
 - For 60 seconds after a rate limit, an overload or a server error the platform expects the report of a continuation, so `stop.continues` is true with that time as `stop.retry_at` until the report or the time decides.
 - A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.
 - `task.state_reason` names why a `scheduling` task waits, why a `failed` task failed, and on an `idle` task the stop by the model provider.
@@ -1287,6 +1291,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
+- It also goes on while the platform is waking the agent for the end of a step (`wake_pending`, `wake_unknown`).
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
@@ -2851,6 +2856,9 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
+agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest

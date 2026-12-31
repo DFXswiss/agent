@@ -463,6 +463,11 @@ export function PullRow({
           {t('pulls.fixed', { commit: fixed.commit.slice(0, 7) })}
         </p>
       )}
+      {link.fork === true && (
+        <p className="text-sm text-gray-700" data-testid="pulls.fork-checks">
+          {t('pulls.fork-checks')}
+        </p>
+      )}
       {display.kind === 'found' && display.conflict === 'conflict' && display.fork && (
         <p className="text-sm text-gray-700" data-testid="pulls.fork">
           {t('pulls.fork')}

@@ -56,6 +56,7 @@ from agent_platform import (
     modelcreds,
     modes,
     monitors,
+    opssources,
     optimize,
     orgskills,
     orguniquename,
@@ -115,6 +116,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     wgsettings.register,
     inbox.register,
     security.register,
+    opssources.register,  # after `security`: `platform source` joins the group `platform`
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
     release_rollout.register,
     creds.register,

@@ -210,6 +210,10 @@ def test_every_call_holds_the_bound_at_volume(desk: Desk) -> None:
             lambda _i: reader.get(f"/v1/tasks/{tasks[0]}/rule-runs", params={"limit": "200"}),
             200,
         ),
+        "GET task rule-runs, the oldest first": (
+            lambda _i: reader.get(f"/v1/tasks/{tasks[0]}/rule-runs", params={"limit": "200", "sort": "oldest"}),
+            200,
+        ),
         "GET task offers": (lambda _i: reader.get(f"/v1/tasks/{tasks[0]}/offers", params={"limit": "200"}), 200),
         # a real save each time: the urgency of its action alternates, so every request writes a version
         "PUT rule": (

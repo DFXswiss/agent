@@ -1,0 +1,8 @@
+{
+  "summary": "github.create_branch and github.create_pull_request say in fork_notice what the platform does not run for a branch in a fork and what helps (HOT-33 addendum of 2026-12-31).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/fork_notice",
+    "contracts/ops/objects.json#/$defs/result_github_create_branch",
+    "contracts/ops/objects.json#/$defs/result_github_create_pull_request"
+  ]
+}

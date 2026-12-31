@@ -126,6 +126,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
   Since #4601 the open pull requests into a branch the hub does not list are marked and read likewise, and so are those into a listed branch the reconciliation finds at another head than the kept one.
+  Since #4721 an answer on the merge state the base moved under is not written as current but read again ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), third amendment).
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 
@@ -294,6 +295,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 - The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`, the hash of the organization and the prefix together modulo 256), which the triggers and `tasks.lock_claims` take alike: a transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never one per task, and two prefixes of one bucket only wait for each other.
 - A backup restore, alone on the database, takes no prefix lock, as it takes no task lock.
 - The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
+  Since 2026-12-31 it locks the organization's rows of `core_repo` before them ([ADR-3826](3826-the-hub-judges-the-database-change-notice.md), third amendment).
 - The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
 - For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
 - `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.

@@ -45,7 +45,7 @@ def _committed(ops: Ops, session: str, at: datetime, kind: str = "github.commit"
 
 def _own_text(ordered: datetime) -> str:
     """What a review job ordered at `ordered` says of a review the session started itself."""
-    since = (ordered - DELIVERY_BOUND).astimezone(UTC)
+    since = (ordered - texts.REVIEW_HANGS).astimezone(UTC)
     return texts.OWN_REVIEW.format(since=since.strftime("%Y-%m-%d %H:%M:%S"))
 
 
@@ -132,12 +132,20 @@ def test_a_review_the_session_started_itself_is_the_heads_only_one(ops: Ops) -> 
 
 
 def test_a_review_that_reads_nothing_holds_the_heads_for_fifteen_minutes_only(ops: Ops) -> None:
+    """A review may work from a bundle and never read its pull request on the record. The job that comes then is
+    answered by it while it works, at any age below `texts.REVIEW_HANGS`. Red on the old state: the text named the last
+    15 minutes, so the session stopped a review that worked and started it again."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     _helper(ops, session, now - MINUTE)
     _sweep(ops, now)
     _sweep(ops, now + DELIVERY_BOUND)
     assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: "review_1"}
+    ordered = now + DELIVERY_BOUND
+    jobs = _jobs(ops)
+    assert jobs
+    assert all(_own_text(ordered) in job["text"] for job in jobs)
+    assert ordered - texts.REVIEW_HANGS < now - MINUTE
 
 
 def test_a_review_started_while_the_hub_orders_one_takes_the_place_of_the_job(
@@ -194,8 +202,10 @@ def test_a_review_that_hangs_ends_with_the_hubs_own_job() -> None:
     assert order_of(cases.step(hangs, ordered, machine.REVIEW_WAIT + 2 * MINUTE)).id == order_of(ordered).id
     job = order_of(ordered)  # its text ends the review that hangs, which began before the time it names
     assert _own_text(job.at) in texts.text(job, cases.REPO, 7)
-    assert "stop that one with subagent.stop and do step 1" in texts.OWN_REVIEW
-    assert job.at - DELIVERY_BOUND > cases.NOW
+    assert "Replace only one that failed, stalled or began earlier: stop that one" in texts.OWN_REVIEW
+    assert job.at - texts.REVIEW_HANGS > cases.NOW
+    # also a review the session started only after the bound of its own way, or for a job of the hub before
+    assert timedelta(0) < DELIVERY_BOUND < machine.REVIEW_WAIT - texts.REVIEW_HANGS
     # only a review job gives way, and only while the hub leads
     conflict = cases.step(led(mergeable="conflict"), machine.State())
     beside = cases.step(replace(hangs, mergeable="conflict"), conflict, MINUTE)
@@ -205,18 +215,35 @@ def test_a_review_that_hangs_ends_with_the_hubs_own_job() -> None:
 
 
 def test_a_review_older_than_the_result_of_review_1_is_no_review_2() -> None:
-    """The subagent of the head's own Review 1 may run on after its result: it neither holds nor withdraws Review 2."""
+    """The subagent of the head's own Review 1 may run on after its result: it neither holds nor withdraws Review 2,
+    also when it read its pull request, which fills both times."""
     first = led(review1=cases.clean(1), ci="success", helpers_read=True)
     ordered = cases.step(first, machine.State())
     assert order_of(ordered).kind == "review_2"
     for older in (cases.NOW - MINUTE, cases.NOW):
-        still = replace(first, own_review_since=older)
+        still = replace(first, helper_busy_since=older, reviewing_since=older, own_review_since=older)
         assert order_of(cases.step(still, machine.State())).kind == "review_2"
         assert order_of(cases.step(still, ordered, MINUTE)).id == order_of(ordered).id
-    second = replace(first, own_review_since=cases.NOW + timedelta(seconds=1))
+    newer = cases.NOW + timedelta(seconds=1)
+    second = replace(first, helper_busy_since=newer, reviewing_since=newer, own_review_since=newer)
     assert cases.step(second, machine.State(), MINUTE).order is None
     beside = cases.step(second, ordered, MINUTE)
     assert (beside.order, beside.wait_reason, beside.held_run) == (None, "review_running", 2)
+
+
+def test_a_review_1_that_runs_on_after_its_result_holds_no_review_2() -> None:
+    """The result of a Review 1 that read its pull request and the green checks arrive between two passes while its
+    subagent still runs. Red on the old state: Review 2 waited until `REVIEW_WAIT` after the step began."""
+    began = cases.NOW + MINUTE
+    runs = led(helpers_read=True, helper_busy_since=began, reviewing_since=began, own_review_since=began)
+    held = cases.step(runs, machine.State(), MINUTE)
+    assert (held.order, held.wait_reason, held.held_run) == (None, "review_running", 1)
+    done = replace(runs, review1=cases.clean(1, cases.NOW + 9 * MINUTE), ci="success")
+    assert order_of(cases.step(done, held, 10 * MINUTE)).kind == "review_2"
+    later = cases.NOW + timedelta(minutes=9, seconds=30)
+    for running in (replace(done, reviewing_since=later), replace(done, own_review_since=later)):
+        second = cases.step(running, held, 10 * MINUTE)
+        assert (second.order, second.wait_reason, second.held_run) == (None, "review_running", 2)
 
 
 def test_a_withdrawn_second_start_still_counts_the_first_one() -> None:
