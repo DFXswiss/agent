@@ -49,7 +49,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, URGENCY_QUOT
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.subscriptions import hours, summary, usagedays
-from agent_hub.subscriptions.shared import ORG_PROGRAM_FAMILIES, admin_orgs_by, released_in, walk_kinds
+from agent_hub.subscriptions.shared import KINDS, admin_orgs_by, released_in, walk_kinds
 from agent_hub.urgency import rule, store
 
 Connection = psycopg.Connection[Any]
@@ -67,9 +67,6 @@ STALE = rule.STALE
 """How old a row may be that is answered."""
 PAUSE_SECONDS = 0.05
 """The pause after each person: the job runs in the hub's process beside its requests."""
-PROGRAM_KINDS = {family: (kind,) for kind, family in ORG_PROGRAM_FAMILIES.items()}
-"""The kinds of the subscriptions a further program's figure counts, by its variant; every other variant is one of the
-first program (`walk_kinds`)."""
 
 DUE = (
     "SELECT m.principal_id FROM (SELECT DISTINCT principal_id FROM hub.org_member"
@@ -189,12 +186,12 @@ def _elsewhere(connection: Connection, figures: Sequence[Sequence[Any]], shared:
     (`agent_hub.models.access.figure_org`, ADR-1907)."""
     asked = {(org, str(variant)) for org, variant, _free in figures if variant != rule.FABLE}
     private = admin_orgs_by(connection, sorted({str(org) for org, _variant in asked}), on=shared.admin)
-    found = set()
-    for org, variant in asked:
-        kinds = PROGRAM_KINDS.get(variant, walk_kinds())
-        if str(org) in private and not released_in(connection, [str(org)], shared.platform, kinds=kinds):
-            found.add((org, variant))
-    return found
+    own = {
+        (UUID(org), release.family() or rule.GENERAL)
+        for org in private
+        for release in released_in(connection, [org], shared.platform, kinds=KINDS)
+    }
+    return {(org, variant) for org, variant in asked if str(org) in private} - own
 
 
 def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Shared) -> Urgency:
