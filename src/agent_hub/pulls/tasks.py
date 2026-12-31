@@ -150,10 +150,13 @@ def link_operation(
     role: str,
     at: datetime,
     pull: tuple[str, int],
+    pull_id: int | None = None,
 ) -> bool:
     """Write the row of a new device's involvement row of the core organization (`check_pull`; module docstring,
     source 1), under the operation's ID like that row (so at most one per operation); True when it wrote it, False for
-    a pull request of no listed core repository."""
+    a pull request of no listed core repository. `pull_id`, GitHub's ID of the pull request a creation or adoption
+    named (`CREATION_ROLES`; null from an older device), is kept with the row, so whose pull request it is reads it
+    against the present pull request of the number (`agent_hub.automerge.admins.creation_counts`)."""
     repo, number = pull
     found = connection.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated",
@@ -161,12 +164,18 @@ def link_operation(
     ).fetchone()
     if found is None:
         return False
+    kept = pull_id if role in CREATION_ROLES else None
     connection.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'operation', %s)",
-        (operation_id, org_id, found[0], number, task_id, session_id, operation_id, role, at),
+        " at, pull_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'operation', %s, %s)",
+        (operation_id, org_id, found[0], number, task_id, session_id, operation_id, role, at, kept),
     )
     return True
+
+
+CREATION_ROLES = frozenset({"created", "adopted"})
+"""The roles whose row names the pull request it created or took over by GitHub's ID (`pull_id`, `link_operation`;
+whose pull request it is reads it, `agent_hub.automerge.admins.creation_counts`)."""
 
 
 def title_task(connection: Connection, org_id: UUID | str, title: str) -> UUID | None:

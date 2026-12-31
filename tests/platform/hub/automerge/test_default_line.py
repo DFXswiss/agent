@@ -895,6 +895,39 @@ def test_finding_2_a_gap_counts_by_the_hubs_clock_never_by_github_s(checkpoints:
     assert hub.proves(), "one read did not give the proof back"
 
 
+def test_a_break_voids_the_answers_of_a_reader_whose_clock_runs_ahead(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4558 (case `new hub-10` of the generated orders): a break voided the answers kept before at the
+    hub's time it kept the read, while an answer counts from its read's start by the reader's clock. With that clock
+    60 seconds ahead, an answer kept 20 seconds before the repository was created again outlived the break and proved
+    the old base again once a read confirmed the new chain, with no window open. Now the void is at least the start
+    of the break and of the newest kept read before it. Red on develop: the old base proved after the new chain."""
+    ahead = timedelta(seconds=60)
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.at(10)
+    hub.read(hub.now() + ahead, state(A))
+    assert hub.proves()
+    hub.at(30)  # the repository created again: another GitHub ID, a commit that does not contain A
+    hub.read(hub.now() + ahead, state(C, github_id=GITHUB_ID + 1000))
+    assert not hub.proves()
+    hub.at(30 + heads.WINDOW_S + 61)
+    hub.read(hub.now() + ahead, state(C, github_id=GITHUB_ID + 1000))
+    assert not hub.proves(), "an answer kept before the break proved the old base again after the new chain"
+
+
+def test_the_first_turn_asks_the_base_of_the_push_named_first(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4558, point (2) of Review 2: the first turn of a read (`heads._OPEN`, lane `pushed`) ordered bases
+    never asked by their SHA, so a base named later with a lower SHA went first, every time. Now it orders them by the
+    time they were named, as the second turn does. Red on develop: A, named later, came before B."""
+    hub = scene(checkpoints)
+    hub.at(10)
+    hub.wanted_now(B)  # named first, the higher SHA
+    hub.at(20)
+    hub.wanted_now(A)
+    asked = [commit for commit in hub.wanted().asked if commit in (A, B)]
+    assert asked[:1] == [B], f"the first turn did not ask the base named first: {asked}"
+
+
 def test_point_2_a_gap_counts_for_its_own_repository_and_one_without_an_id_for_every_one(
     checkpoints: Checkpoints,
 ) -> None:
@@ -1562,9 +1595,10 @@ def test_r4_the_hubs_decision_pass_sets_the_sign_of_an_old_read(
 
 
 def test_r5_the_walk_behind_wanted_is_never_compiled(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Follow-up of #4526, point R5: the recursive walk behind `heads.wanted` ran with PostgreSQL's JIT; its estimate
-    passes `jit_above_cost`, and the compile cost about 120 ms of a 4 ms walk. Now `wanted` runs in a transaction whose
-    plans are never compiled (`heads.NO_JIT`). Red on develop: `jit` was on inside the walk."""
+    """Follow-up of #4526, point R5: the recursive walk behind `heads.wanted` ran with PostgreSQL's JIT on wherever the
+    server turns it on. Its measured estimate stays below the default `jit_above_cost` (`heads.NO_JIT`), so JIT is not
+    the cause of the one slow run of 124.8 ms, whose cause no measurement shows; `wanted` runs in a transaction whose
+    plans are never compiled all the same, a guard only. Red on develop: `jit` was on inside the walk."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A, ["e6" * 20])
     seen: list[Any] = []

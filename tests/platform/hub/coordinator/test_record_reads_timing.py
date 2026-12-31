@@ -1,12 +1,10 @@
 """U-HUB-coordinator (timing, ADR-1191): the coordinator's reads of the review records while `records_decide` is on
-(docs/platform/pull-request-records.md, "With the record deciding"; ADR-1468 and ADR-1476 with the records) - the
-candidates of the carry-over and of a scoped Review 1 (`carry.RECORD_CANDIDATES`) and the earlier records with merge
-blockers a scope names (`scope.RECORD_FINDINGS`), and the reader pass's tasks of the carry-over with the
-judgements that name a record counted (`carry.RECORD_DUE`, through `carry.due`) - each below 100 ms in every one of
-`CALLS` calls on a real PostgreSQL, measured with the wait for the pool's connection, beside `RECORDS` review records
-of other pull requests of the same repository with their review rows. The first two read the records of one pull
-request by `pull_record_by_pull` and each review row by `core_review_record`; `RECORD_DUE` is the plan of `_DUE`
-with one more filter on each task's own driver state, and `carry.due` reads the candidates of a due task as above.
+(docs/platform/pull-request-records.md, "With the record deciding"; ADR-1476 with the records) - the candidates of a
+scoped Review 1 (`carry.RECORD_CANDIDATES`) and the earlier records with merge blockers a scope names
+(`scope.RECORD_FINDINGS`) - each below 100 ms in every one of `CALLS` calls on a real PostgreSQL, measured with the
+wait for the pool's connection, beside `RECORDS` review records of other pull requests of the same repository with
+their review rows. Both read the records of one pull request by `pull_record_by_pull` and each review row by
+`core_review_record`.
 The sweep's whole read of a pull request (`store.facts`), which names the last clean record of each run by a second read
 of the candidates (`store.reviewed_of`, ADR-3099) and proves its base unchanged from GitHub's deliveries
 (`basehold.HELD`), stays below 100 ms with all of its statements together, beside `EVENTS` events of other pull requests
@@ -22,7 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub.agents import review2_fallback
-from agent_hub.coordinator import carry, machine, scope, store
+from agent_hub.coordinator import carry, scope, store
 from agent_hub.db.pool import transaction
 from agent_hub.features import RECORDS_DECIDE, Switches
 from tests.platform.hub.conftest import HubDatabase
@@ -97,13 +95,8 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
     task, session = _on(ops)
     repo = _pull(ops, task)
     now = _now(ops)
-    # the machine observed the head, and the driver state keeps judgements of comments from before the activation:
-    # while the records decide the task is due again (`RECORD_DUE`, a really due task)
     _session(ops, session, "working")
-    _sweep(ops, now)
-    stale = [machine.Carry(run, "carried", "b" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40) for run in (1, 2)]
-    with transaction(ops.hub.pool) as connection:
-        assert carry.keep(connection, UUID(task), HEAD, stale, now)
+    _sweep(ops, now)  # the machine observed the head
     # the measured pull request's earlier heads (step 0), then the other pull requests' records (step 1)
     owner.execute(_RECORDS, (repo, NUMBER, 0, now, 2 * HEADS + 2, 2, 2 * HEADS + 1, task))
     owner.execute(_RECORDS, (repo, NUMBER + 1000, 1, now, RECORDS, 0, RECORDS - 1, task))
@@ -121,21 +114,10 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
         with transaction(pool) as connection:
             assert len(scope.record_findings(connection, repo_id, NUMBER, head, since)) == scope.FINDINGS_MAX
 
-    def tasks() -> None:
-        with transaction(pool) as connection:
-            [item], _after = carry.due(connection, records=True)  # due: its judgements name comments
-            assert [found.run for found in item.runs] == [1]  # the clean Review 1 record of an earlier head
-
     def kept() -> None:
         return None
 
-    _timed(
-        (
-            ("RECORD_CANDIDATES", candidates, kept),
-            ("RECORD_FINDINGS", findings, kept),
-            ("RECORD_DUE", tasks, kept),
-        )
-    )
+    _timed((("RECORD_CANDIDATES", candidates, kept), ("RECORD_FINDINGS", findings, kept)))
 
     # the measured pull request's Review 2 records are clean too: the sweep names the newest record of each run
     owner.execute(

@@ -87,7 +87,9 @@ Review 2 over to the merged head of a core pull request in the working mode `coo
 diff unchanged against the head of a clean review (`agent_hub.coordinator.carry`) -, that run counts as the review of
 the merged head: a word `missing` or `stale` of that run becomes `ok` (Review 1) or `clean` (Review 2), in the facts of
 either source, before they open or change an obligation. Every other word stays, and the words a device reported are
-kept as they were read (`hub.merge_review`).
+kept as they were read (`hub.merge_review`). While the review records decide the hub writes no such judgement any more:
+a review `agent_hub.pulls.review_carry` carried over (ADR-2930) is a record of the merged head, which both sources read
+as its review, so only the judgements kept before count here.
 
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
 obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose

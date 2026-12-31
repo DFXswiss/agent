@@ -30,9 +30,9 @@ SPEC_HINTS = (
     " work.call"  # ML-18: join the calls stream of a work VM placed on the device now
 )
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
-SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed"
+SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed run.relay"
 # 03-api.md section 6.2: the frames from the device (the heartbeat; ADR-1776: the frames of a placed run's stream)
-SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close"
+SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close run.renew run.ended"
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
@@ -253,12 +253,16 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
         assert set(variant["properties"]) <= allowed, hint
 
 
-@pytest.mark.parametrize("frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close"}))
+@pytest.mark.parametrize(
+    "frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close", "run.renew", "run.ended"})
+)
 def test_run_frames_carry_only_ids_and_sealed_fragments(contracts: Contracts, frame: str) -> None:
     """03-api.md section 6.2, ADR-1776: a frame of a placed run's stream carries the attempt, its phase and role, and
-    at most a fragment of a record sealed between the two devices, a count of credit or a closing reason - nothing
-    the hub could read, and it is no hint (`SPEC_HINTS` stays content-free)."""
+    at most a fragment of a record sealed between the two devices, a count of credit, a closing reason, the
+    address and ticket of the relay or the totals of an ended stream (ADR-4674) - nothing of the content the hub could
+    read, and it is no hint (`SPEC_HINTS` stays content-free)."""
     allowed = {"type", "placement", "phase", "role", "data", "more", "n", "reason"}
+    allowed |= {"url", "ticket", "seconds", "bytes"}
     definition = defs(contracts, "ws/device/objects.json")[frame.replace(".", "_")]
     assert set(definition["properties"]) <= allowed, frame
     assert definition["additionalProperties"] is False
