@@ -515,6 +515,24 @@ describe('row variants', () => {
     return t;
   }
 
+  it('says at once what will not run for a pull request whose branch is in a fork', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const open = { state: 'open', state_reason: null };
+    const items = [
+      { ...(await sealedRow(t, { task: TASK, ref: A })), ...open, fork: true },
+      { ...(await sealedRow(t, { task: TASK, ref: B })), ...open },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    // the hub's stored word, before any read of the pull request itself
+    const note = within(item(A)).getByTestId('pulls.fork-checks');
+    expect(note).toHaveTextContent('the hub starts no light checks for it');
+    expect(note).toHaveTextContent('Create the branch in the repository itself');
+    expect(within(item(B)).queryByTestId('pulls.fork-checks')).toBeNull();
+  });
+
   it('shows forks, drafts, closed and unreadable pull requests', async () => {
     const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     await rows([

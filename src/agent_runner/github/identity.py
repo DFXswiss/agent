@@ -70,6 +70,12 @@ not act (it was taken back, another one is named, or for the push the session ha
 moved to another device, checked out again, or another session of the task made it) and the order gives an identity
 that may only read the repository, the pre-checks of both raise `WriterNeeded` as in (a).
 
+**The repository before a fork** (HOT-33 addendum of 2026-12-31, `branch_home.writes_here`): the pre-checks of
+`github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` raise `WriterNeeded` as well
+when the resolved identity may only read the repository, another record writes it (`other_writer`) and the branch is
+not in the own fork already. An own account that signs is thus replaced where it may only read (step 6 asks only for
+its signature), and an explicitly chosen one is refused with the record to name.
+
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified
 logs make it a `cred` reader of H, or it is a certified platform device while the platform key can bring H's `CK` - a
@@ -756,6 +762,15 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
     """The resolution's answer for a record of `keyed_writer`."""
     item, user = found.found, str(acting.identity_user(operation))
     return Resolved(item.id, item.owner, item.owner_kind, False, str(found.source), user, item.version)
+
+
+async def other_writer(request: PrecheckRequest, repo: str) -> Keyed | None:
+    """The record that would act in place of the identity of the running pre-check because it writes `repo` itself
+    (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`)."""
+    context, operation, session = request.context, request.operation, request.session
+    return await keyed_writer(
+        context, operation, session, await loaded(context), repo, skip=current().identity_id
+    )
 
 
 async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeeded) -> Resolved:

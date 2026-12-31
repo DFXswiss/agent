@@ -269,7 +269,54 @@ def test_only_the_counted_open_link_has_facts_of_its_watch_and_its_place_in_the_
     assert (by_tag["a"].counted, by_tag["a"].kept, by_tag["b"].kept) == (False, None, "unknown")
 
 
+def test_only_an_open_pull_request_from_a_fork_says_so() -> None:
+    """contracts/changes/PR-LINK-FORK.md: `fork` is on each open link of the pull request, and on no other row."""
+    forked = replace(CORE, fork=True, pull="R#1")
+    beside = replace(FACT, tag="b")
+
+    def says(*links: Fact) -> list[bool | None]:
+        return [json.loads(str(row.shown)).get("fork") for row in rows_of(links, {}, NOW)]
+
+    assert says(forked) == [True]
+    assert says(forked, beside) == [True, True]
+    assert says(CORE) == [None]
+    assert says(replace(forked, core="closed")) == [None]
+    assert says(replace(forked, core="merged")) == [None]
+    assert says(replace(forked, listed=False)) == [None]
+    # a link that has ended for itself, and a fork of another pull request, found by the name of a link alone
+    assert says(forked, replace(beside, outcome="closed", outcome_seen_at=LATER)) == [True, None]
+    assert says(replace(CORE, pull="R#1"), replace(NAMED, tag="b", fork=True, pull="R#2")) == [None, None]
+
+
 # --- the job against the database ------------------------------------------------------------------------------------
+
+
+def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoints) -> None:
+    """The facts of the hub's reader decide, only for a repository the platform coordinates; the read of one link says
+    the same as the list."""
+    task, _session = checkpoints.outbox.session()
+    links = [linked(checkpoints, task, number) for number in range(1, 5)]
+    desk = checkpoints.outbox.desk
+    for link, fork, coordinated in zip(links, (True, False, True, None), (True, True, False, True), strict=True):
+        listed, _held = tied(checkpoints, link)
+        desk.execute("UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", coordinated, listed)
+        if fork is not None:
+            desk.execute(
+                "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+                " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, now(),"
+                " now() FROM hub.core_pull p WHERE p.repo_id = %s",
+                Jsonb({"fork": fork}),
+                listed,
+            )
+    link_pass(checkpoints)
+    rows = {row["tag"]: row for row in page(checkpoints, state="open")["items"]}
+    assert [rows[link].get("fork") for link in links] == [True, None, None, None]
+    status, one = error(checkpoints.scene.reader.browser.get(f"{path(checkpoints)}/1/{links[0]}"))
+    assert (status, one["fork"]) == (200, True)
+    # the branch is in the repository now (another pull request of it): the next pass takes the hint back
+    desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
+    link_pass(checkpoints)
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None] * 4
 
 
 def watched(checkpoints: Checkpoints, link: str, state: str) -> None:

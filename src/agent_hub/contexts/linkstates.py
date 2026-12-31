@@ -4,7 +4,7 @@ PULLS-LINK-STATES.md, KONZEPT E-101; migration `20261229143000_pr_link_state`).
 The jobs `contexts.link_states` (`LinkStates`) and `contexts.link_states_fill` (`fill`) work out `hub.pr_link_state`,
 `hub.pr_link_figure` and `hub.pr_link_task_total`; the lists of `agent_hub.contexts.store` select and sort these rows
 and work nothing out. A row also holds what the list shows of its link (`shown`: the watch, `untold`, the auto-merge and
-the obligation), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
+the obligation, and `fork` for an open pull request whose checks the hub does not start), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
 figure it is counted in.
 
 **The state of a pull request** (`_state_of`), of all its links together (`agent_hub.contexts.same`, one root), the
@@ -264,6 +264,9 @@ class Fact:
     """Whether the hub's reader holds the pull request current (`pulls.held.READER_HOLDS`)."""
     outdated: bool = False
     """Whether GitHub changed the pull request after the state of the own read: the reader's row has a newer one."""
+    fork: bool = False
+    """Whether the branch of the pull request lies in a fork of a repository the platform coordinates, by the facts of
+    the hub's reader: the hub starts none of its checks there."""
     foreign: bool = False
     """Whether the link's own name says another pull request than its group is (`_as_of`)."""
 
@@ -386,7 +389,9 @@ def _facts_sql() -> str:
         " || '#' || x.number ELSE p.org_id || '/' || p.repo || '#' || p.number END,"
         # `pulls.held.READER_HOLDS` of the joined rows, for a tied link without a name as well
         " c.id IS NOT NULL AND r.unlisted_at IS NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
-        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false)"
+        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false),"
+        " r.coordinated IS TRUE AND EXISTS (SELECT 1 FROM hub.core_pull_facts h WHERE h.repo_id = r.id"
+        " AND h.number = coalesce(x.number, p.number) AND h.facts ->> 'fork' = 'true')"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -588,11 +593,14 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
     found = []
     hours = age_class(opened, now)
     read_from = {link.pull: (link.repo_id, link.number) for link in links}
+    fork = any(link.fork and link.pull in (None, *pulls) for link in links)
     for link in links:
         # a link whose name says another pull request than the group is: its state is of the group's (`_REOPENED`)
         repo_id, number = read_from[link.pull if link.pull in (None, *pulls) else pulls[0]]
         seen = shown.get(link.key, {})
         own, why = _own(link, links, pulls, state, reason)
+        if fork and own == OPEN:  # only then a key of the row: every other row stays as it was
+            seen = {**seen, "fork": True}
         row = Row(
             link.epoch,
             link.tag,

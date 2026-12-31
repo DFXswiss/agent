@@ -86,6 +86,9 @@ export interface PullLink {
   readonly openedAt?: string | null;
   /** Whether `openedAt` is when GitHub opened the pull request; else it is the time of the link. */
   readonly openedKnown?: boolean;
+  /** The open pull request's branch is in a fork, so the hub starts none of its checks and does not merge it
+   *  (contracts/changes/PR-LINK-FORK.md); absent for every other link and from an older hub. */
+  readonly fork?: true;
 }
 
 export type LinkState = 'open' | 'ended' | 'unknown';

@@ -2029,7 +2029,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
   - Where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52)
-  - Decides: whether a write goes to the repository or to a fork, which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+  - Decides: whether a write goes to the repository or to a fork (`src/agent_runner/github/branch_home.py` `writes_here`: the repository while any record of the task writes it, except for a branch the task has in its fork already), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
@@ -5699,6 +5699,8 @@ covers that.
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
   - Items: none - merges nothing since WP-29a (RG-04 removed); it reports the stored outcomes of attempts and carries out the hub's `dispatch` and `ready` orders, whose Ready rule is the item of `ready_rule.py`
+- Module: `src/agent_runner/github/branch_home.py`
+  - Items: GA-29
 - Module: `src/agent_runner/github/branches.py`
   - Items: GA-08
 - Module: `src/agent_runner/github/budgets.py`
