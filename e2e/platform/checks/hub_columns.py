@@ -268,7 +268,7 @@ device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory
   free_milli:number free_binding:code free_cpu_milli:number free_memory_milli:number free_disk_milli:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
   inbox_drained:uuids disconnected_at:time
-  runner_reported:flag reported_states:json@tasks
+  runner_reported:flag reported_states:json@tasks worked_at:json@tasks
 device_request: operations | id:uuid user_id:uuid device_id:uuid kind:code state:code envelope:json@ciphertext
   created_at:time expires_at:time org_id:uuid slot:uuid
   credential_id:uuid
@@ -650,6 +650,8 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json
+ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
+  asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
   unserved_by:uuid by_admin:flag waiting:code by_hub:flag

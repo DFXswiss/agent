@@ -592,7 +592,12 @@ def test_a_vm_its_target_reported_stopped_is_stopped_here_too(world: World) -> N
         kit, vms.deps.shell_for = vms.deps.shell_for, cast(Any, placed.shell)
         with pytest.raises(CallFailed) as caught:
             await vms.call(None, session(), "workvm_exec", RUN)
-        assert caught.value.message == manager_module.VOLUME_UNANSWERED  # no word of the VM, not a broken volume
+        # no word of the VM, not a broken volume; the device is the one the hub placed it on, by its ID
+        where = f"the work VM {ID} on the device {vm.remote_target}"
+        assert vm.remote_target is not None
+        assert caught.value.message == manager_module.VOLUME_UNANSWERED.format(where=where)
+        [line] = [entry for entry in world.logs if "volume_failed" in entry]
+        assert f"workvm_id={ID} placement={PLACEMENT} device={vm.remote_target} code=" in line
         assert (rows(world), list(vms.runs)) == ([("running", None, PLACEMENT, True)], [job])
         assert await placed.settle(vms) == []
         assert (rows(world), hub.told, placed.over) == ([KEPT], ["stop"], {})
