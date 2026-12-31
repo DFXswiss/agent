@@ -144,6 +144,7 @@ export const VIEW_PATTERNS = {
     '/platform/fleet/:device/vms',
     '/platform/fleet/:device/orgs',
   ],
+  'platform-alerts': ['/platform/alerts'],
   security: ['/security'],
   invite: ['/invite'],
   login: ['/login'],

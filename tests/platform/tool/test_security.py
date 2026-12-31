@@ -288,6 +288,22 @@ def test_platform_fleet_series(tool: Tool, hub: HubFake, account: User) -> None:
     assert len(asked) == reads
 
 
+def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
+    """`platform alerts` prints the rules in the hub's order and says of each whether the hub's evaluation still counts;
+    the hub refuses others than platform admins, and a row without its end is invalid."""
+    route = ("GET", "/v1/platform/alerts")
+    hub.hooks[route] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("platform", "alerts")[1]["hub_error"] == "forbidden"
+    current = {"rule": "agent-hub-data-volume-warning", "state": "ok", "stale_at": "2999-01-01T00:00:00.000Z"}
+    ended = {"rule": "agent-runner-hub-disconnected", "state": "ok", "stale_at": "2026-01-01T00:00:00.000Z"}
+    hub.hooks[route] = lambda body, request: (200, {"alerts": [ended, current]})
+    code, shown = tool.run("platform", "alerts")
+    assert (code, shown["alerts"]) == (0, [{**ended, "stale": True}, {**current, "stale": False}]), shown
+    for stale_at in (None, "soon"):
+        hub.hooks[route] = lambda body, request, end=stale_at: (200, {"alerts": [{**current, "stale_at": end}]})
+        assert tool.run("platform", "alerts")[1]["reason"] == "response_invalid", stale_at
+
+
 FLEET_ROUTE = ("GET", "/v1/platform/fleet")
 FLEET_SUMMARY = {"devices": 0, "online": 0, "vms": 0, "memory_alarms": 0}
 

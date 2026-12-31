@@ -929,6 +929,8 @@ const SHOWN = '/o/:org?show=';
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  // every alert rule of the platform with its state (ADR-4754)
+  '/platform/alerts': 'src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx',
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,

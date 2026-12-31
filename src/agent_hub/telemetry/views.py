@@ -56,6 +56,7 @@ VIEWS = (
     "settings",
     "platform-invites",
     "platform-fleet",
+    "platform-alerts",
     "security",
     "invite",
     "login",

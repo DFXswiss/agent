@@ -29,6 +29,7 @@ import '../../../src/core/i18n/lazy/monitoring';
 import '../../../src/core/i18n/lazy/monitors';
 import '../../../src/core/i18n/lazy/offers';
 import '../../../src/core/i18n/lazy/orgskills';
+import '../../../src/core/i18n/lazy/platform-alerts';
 import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
@@ -97,6 +98,9 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/members/InviteSection.tsx', 'members.invite.message.info', 'members.invite.message.hint'],
   ['src/ui/subscriptions/UrgencyHolds.tsx', 'subscriptions.urgency.info', 'subscriptions.urgency.held'],
   ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx', 'subscriptions.info', 'subscriptions.intro'],
+  ['src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx', 'platform-alerts.info', 'platform-alerts.info.what'],
+  ['src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx', 'platform-alerts.info', 'platform-alerts.info.no-data'],
+  ['src/ui/screens/platform-alerts/PlatformAlertsScreen.tsx', 'platform-alerts.info', 'platform-alerts.info.stale'],
   ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.intro'],
   ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.live'],
   ['src/ui/screens/platform-fleet/PlatformFleetScreen.tsx', 'platform-fleet.info', 'platform-fleet.figure.vms.hint'],

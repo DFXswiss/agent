@@ -38,6 +38,8 @@
 - `platform fleet-series --range [--device]`: the platform's load and work per step of a range, or one runner device's
   CPU, memory and disk use and load figure, as `GET /v1/platform/fleet/series` and
   `GET /v1/platform/fleet/{device}/series` send them to a platform admin (ADR-3035).
+- `platform alerts`: every alert rule of the platform with its state, as `GET /v1/platform/alerts` sends them to a
+  platform admin (ADR-4754), and whether the hub's evaluation still counts (`stale`).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -434,6 +436,24 @@ def platform_fleet_series(account: Account, range_id: str, device: str | None = 
     return answer
 
 
+def platform_alerts(account: Account) -> dict[str, Any]:
+    """Every alert rule of the platform with the state the hub evaluated last (`GET /v1/platform/alerts`, ADR-4754), the
+    most urgent first, as the hub sends them; the hub answers platform admins only (`forbidden`). A row counts until its
+    `stale_at`: from then on its state is unknown, and `stale` says so."""
+    rows = rows_of(account.call("GET", "/v1/platform/alerts"), "alerts")
+    now = time.time()
+    return {"alerts": [{**row, "stale": _ended(row.get("stale_at"), now)} for row in rows]}
+
+
+def _ended(stale_at: object, now: float) -> bool:
+    if not isinstance(stale_at, str):
+        raise unverified("response_invalid")
+    try:
+        return parse_time(stale_at).timestamp() < now
+    except CryptoError:
+        raise unverified("response_invalid") from None
+
+
 # --- security page ---
 
 
@@ -526,6 +546,10 @@ def _platform_fleet(account: Account, args: Any, context: Context) -> dict[str, 
 
 def _platform_fleet_series(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return platform_fleet_series(account, args.range, args.device)
+
+
+def _platform_alerts(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return platform_alerts(account)
 
 
 def _security(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -725,6 +749,15 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--range", required=True, choices=FLEET_RANGES)
     sub.add_argument("--device")
+    tree.command(
+        group,
+        "alerts",
+        _platform_alerts,
+        "every alert rule of the platform with its state, the most urgent first (platform admins)",
+        example="agent-platform platform alerts",
+        words="alarme alarmregeln störungen warnungen überwachung plattform zustand alerts firing monitoring health",
+        trim="first",
+    )
     tree.command(
         tree.commands,
         "security",
