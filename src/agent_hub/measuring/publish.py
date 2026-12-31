@@ -272,7 +272,7 @@ def facts(
     not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request; it holds
     what the text says of each, or nothing."""
     out = refused or {}
-    good:dict[str, int] = dict.fromkeys(lists.LISTS, 0)
+    good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
