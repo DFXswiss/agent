@@ -336,6 +336,7 @@ KEEP: LiteralString = (
     " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
+    " archive_told_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN NULL ELSE c.archive_told_at END,"
     " due_at = CASE WHEN c.state = EXCLUDED.state THEN c.due_at ELSE EXCLUDED.due_at END,"
     " reconciled_at = CASE WHEN c.state = EXCLUDED.state THEN c.reconciled_at END,"
     " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
@@ -346,7 +347,8 @@ KEEP: LiteralString = (
 """Write the rows that changed; the names of those it wrote. One that enters another state starts anew: due at once, and
 counted only after its next complete reconciliation. A row a `repository` delivery wrote since the pass read it
 (`archive_told_at` is no longer what the pass saw, `v.told_at`) is left as that delivery wrote it and is not among the
-names: the next pass decides with its word."""
+names: the next pass decides with its word. Where GitHub's ID of the name changes, another repository took it, and
+the word of a delivery of the one before is forgotten with it."""
 LOCK: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('covered_repo:' || %s::uuid, 0))"
 )
@@ -411,7 +413,8 @@ def _with(row: Row, fact: Any) -> Row:
         return row
     asked = getattr(fact, "asked_at", None)
     newer = row.told_at is None or (asked is not None and asked >= row.told_at + timedelta(seconds=TOLD_SECONDS))
-    newer = newer or (row.github_id is not None and row.github_id != fact.github_id)
+    another = fact.github_id is not None and row.github_id is not None and row.github_id != fact.github_id
+    newer = newer or another
     return replace(
         row,
         github_id=fact.github_id,
@@ -459,6 +462,19 @@ def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
     return logged
 
 
+def _others(stored: Mapping[str, Row], found: Collection[Row]) -> list[str]:
+    """The names, of the rows `found` this pass wrote, that another repository took: GitHub's ID of the name is no
+    longer the one the row kept. The pull requests held under such a name are those of the repository before
+    (`store.OTHER`)."""
+    names: list[str] = []
+    for row in found:
+        before = stored.get(row.full_name)
+        ids = (None if before is None else before.github_id, row.github_id)
+        if ids[0] is not None and ids[1] is not None and ids[0] != ids[1]:
+            names.append(row.full_name)
+    return names
+
+
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
     """Bring the organization's rows to what GitHub reaches now; how many changed. Another hub at work: none."""
     reach = cover.reach
@@ -480,6 +496,7 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
         kept.update(str(row[0]) for row in wrote)
     # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
     _corrected(stored, [row for row in found if row.full_name in kept])
+    store.write_other(connection, reach.org_id, _others(stored, [row for row in found if row.full_name in kept]), now)
     created.settle(connection, reach.org_id, cover.active, moved, now)
     return len(changed)
 

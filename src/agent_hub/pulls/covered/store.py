@@ -581,10 +581,31 @@ def write_gone(connection: Any, repo: Repo, number: int, *, claim: Claim, now: d
 
 
 LISTED: LiteralString = (
-    "UPDATE hub.covered_repo SET github_id = %(github_id)s, private = %(private)s,"
-    " default_branch = coalesce(%(default_branch)s, default_branch), state = 'covered', read_at = %(now)s,"
-    " read_error = NULL, read_failure = NULL WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
+    "WITH old AS (SELECT c.github_id FROM hub.covered_repo c WHERE c.id = %(id)s FOR UPDATE)"
+    " UPDATE hub.covered_repo c SET github_id = %(github_id)s, private = %(private)s,"
+    " default_branch = coalesce(%(default_branch)s, c.default_branch), state = 'covered', read_at = %(now)s,"
+    " read_error = NULL, read_failure = NULL,"
+    " archive_told_at = CASE WHEN c.github_id <> %(github_id)s THEN NULL ELSE c.archive_told_at END"
+    " FROM old WHERE c.id = %(id)s AND c.state IN ('covered', 'forbidden') RETURNING old.github_id"
 )
+"""The facts of the repository GitHub answered, and GitHub's ID the row kept before. With another ID the word of a
+`repository` delivery of the repository that had the name before is no word of this one."""
+OTHER: LiteralString = (
+    "UPDATE hub.covered_pull p SET state = CASE WHEN p.state = 'open' THEN 'closed' ELSE p.state END,"
+    " closed_at = coalesce(p.closed_at, %(now)s), updated_at = 'epoch'::timestamptz, generation = 0, due_at = NULL,"
+    " merge_ready = false, changed_at = %(now)s FROM hub.covered_repo c WHERE c.id = p.repo_id"
+    " AND c.org_id = %(org)s AND c.full_name = ANY(%(names)s) AND p.updated_at > 'epoch'::timestamptz"
+)
+"""Another repository took the name of each of `names`, by GitHub's ID: the pull requests the hub holds under the name
+are those of the repository that had it before. Each is ended and steps behind every answer GitHub gives of the new
+repository - its `updated_at` is 1970 and its `generation` 0, as of a row GitHub was never asked for - so the pull
+request of the same number there is written by its first delivery or read, whatever time the old row had."""
+
+
+def write_other(connection: Any, org_id: UUID, names: Collection[str], now: datetime) -> None:
+    """The repositories `names` of the organization are others than before, by GitHub's ID (`OTHER`)."""
+    if names:
+        connection.execute(OTHER, {"org": org_id, "names": sorted(names), "now": now})
 INCOMPLETE: LiteralString = (
     "UPDATE hub.covered_repo SET incomplete_since = coalesce(incomplete_since, %(started)s) WHERE id = %(id)s"
     " AND state = 'covered'"
@@ -609,9 +630,12 @@ PAUSED: LiteralString = (
 def write_listed(
     connection: Any, repo: Repo, *, github_id: int, private: bool, default_branch: str | None, now: datetime
 ) -> None:
-    """GitHub answered the first page of the repository's open pull requests, with these facts of it."""
+    """GitHub answered the first page of the repository's open pull requests, with these facts of it. Where the row
+    kept another GitHub ID, another repository took the name: the pull requests held under it are ended (`OTHER`)."""
     values = {"id": repo.id, "github_id": github_id, "private": private, "default_branch": default_branch, "now": now}
-    connection.execute(LISTED, values)
+    row = connection.execute(LISTED, values).fetchone()
+    if row is not None and row[0] is not None and int(row[0]) != github_id:
+        write_other(connection, repo.org_id, [repo.full_name], now)
 
 
 def write_incomplete(connection: Any, repo: Repo, started: datetime) -> None:

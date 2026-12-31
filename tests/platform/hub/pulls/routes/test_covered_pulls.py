@@ -532,6 +532,26 @@ def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
     assert (woken, sent) == ([], told)
 
 
+def test_an_organization_whose_settlement_fails_is_answered_beside_one_that_settles(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `54c571f6`: a settlement that failed without a lost connection was logged and its
+    organization answered as settled, so the relay kept nothing. `settle_between` answers it as failed, beside an
+    organization of the same call that settles."""
+    org, failing = UUID(str(desk.scene.org)), uuid4()
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    count(desk)
+    settle = shown.settle
+
+    def settled(connection: Any, org_id: UUID, now: Any, **more: Any) -> Any:
+        if org_id == failing:
+            raise ValueError("invented")
+        return settle(connection, org_id, now, **more)
+
+    monkeypatch.setattr(shown, "settle", settled)
+    assert nextstore.settle_between(desk.hub.app.state.hub, [org, failing]) == ([], [failing])
+
+
 def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(
     desk: Desk, seed: CoveredSeed
 ) -> None:

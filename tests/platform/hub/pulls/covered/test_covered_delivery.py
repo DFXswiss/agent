@@ -318,7 +318,7 @@ def test_a_late_delivery_of_a_pull_request_of_the_repository_that_had_the_name_w
     """Review 2 of #4657 at `54c571f6`: a `pull_request` delivery was taken by the name alone. A late close of a
     repository that had the name before wrote a row with a new turn for the repository that has it now, and the first
     read of that one's pull request of the same number, on its way, then wrote nothing. A row that keeps GitHub's ID
-    takes only a delivery of that ID; a check and a comment of the other repository mark nothing either."""
+    takes only a delivery of that ID; a check of the other repository marks nothing either."""
     covered.facts = {NAME: fact(github_id=71)}
     covered.reach(HOME, NAME)
     covered.pass_()
@@ -332,6 +332,34 @@ def test_a_late_delivery_of_a_pull_request_of_the_repository_that_had_the_name_w
     hand(covered, "pull_request", gh.pull_request(former, pull(state="closed", closed=3000), "closed", 3000))
     hand(covered, "check_run", gh.check_run(former, CheckRun(1, "test", HEAD, "completed", "failure"), "completed", 1))
     assert covered.pull(12, "state, due_at") == ("open", None)
+
+
+def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_it(covered: World) -> None:
+    """Review 2 of #4657 at `470f8037`: the pull requests of a repository stayed under its name when another one took
+    the name, and an ended one with a later `updated_at` kept the new repository's open pull request of the same
+    number out for good. When GitHub's ID of a name changes, by the list of the installations or by the reader's own
+    answer, the rows held under it are ended and step behind every answer of the new repository."""
+    held = "SELECT array_agg(state ORDER BY number), max(updated_at) = 'epoch', max(generation) FROM hub.covered_pull"
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    opened(covered, at=5000)
+    hand(covered, "pull_request", gh.pull_request(github(), pull(13, state="closed", closed=9000), "closed", 9000))
+    covered.facts = {NAME: fact(github_id=72)}
+    covered.reach(HOME, NAME)
+    covered.pass_(60)
+    assert covered.one(held) == (["closed", "closed"], True, 0)
+    other = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    for number in (12, 13):  # older than the rows of the repository before were: written all the same
+        hand(covered, "pull_request", gh.pull_request(other, pull(number), "opened", 1000))
+    assert covered.one(held) == (["open", "open"], False, covered.pull(13, "generation")[0])
+    # the reader learns of another ID with GitHub's answer of the list
+    with covered.writer.transaction():
+        listed = {"github_id": 73, "private": True, "default_branch": "main", "now": covered.clock()}
+        store.write_listed(covered.writer, covered.repo(NAME), **listed)
+    assert covered.one(held) == (["closed", "closed"], True, 0)
+    assert covered.one("SELECT github_id FROM hub.covered_repo") == (73,)
 
 
 def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(

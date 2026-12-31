@@ -653,7 +653,8 @@ def test_the_word_of_a_delivery_is_not_carried_to_another_repository_that_takes_
     covered.facts[name] = fact(github_id=73, asked_at=covered.clock() + timedelta(seconds=5))
     covered.pass_(10)
     assert covered.states()[name] == "covered"
-    assert covered.one("SELECT github_id, archived FROM hub.covered_repo WHERE full_name = %s", name) == (73, False)
+    row = "SELECT github_id, archived, archive_told_at FROM hub.covered_repo WHERE full_name = %s"
+    assert covered.one(row, name) == (73, False, None)  # the word of the repository before is forgotten with it
     # the same repository keeps the delivery's word against a list of that time
     with covered.writer.transaction():
         payload = {"repository": {"id": 73, "full_name": name}}

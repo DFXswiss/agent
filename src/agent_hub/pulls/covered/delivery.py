@@ -33,7 +33,7 @@ from uuid import UUID
 
 from agent_hub.pulls import handoff, shown
 from agent_hub.pulls.covered import store
-from agent_hub.webhooks.deliveries import action_of, repo_of
+from agent_hub.webhooks.deliveries import MAX_BIGINT, action_of, repo_of
 
 LOG = logging.getLogger("agent_hub.pulls")
 CHECKS = frozenset({"check_run", "check_suite", "status"})
@@ -142,14 +142,13 @@ it again (`repos._state`). `archive_told_at` holds the word against an older lis
 A name is not the repository: GitHub gives a renamed or deleted repository's name to another one, and a delivery can
 arrive late. So a row that keeps GitHub's ID of its repository takes the word only of a delivery of that ID; a row
 without one yet, and a delivery that names none, go by the name."""
-MAX_ID = 2**63 - 1
 
 
 def _github_id(payload: Mapping[str, Any]) -> int | None:
     """GitHub's ID of the delivery's repository; None where the payload names none a row could keep."""
     repository = payload.get("repository")
     found = repository.get("id") if isinstance(repository, dict) else None
-    return found if type(found) is int and 0 < found <= MAX_ID else None
+    return found if type(found) is int and 0 < found <= MAX_BIGINT else None
 
 
 def repository_told(
