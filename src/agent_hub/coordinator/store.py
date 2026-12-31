@@ -749,9 +749,11 @@ class Work:
     review_refused: datetime | None = None
     """When a limit refused the newest request for a subagent of the pull request, unless a review was created since."""
     may_work: bool = False
-    """Other work of the task may be for the pull request's delivered job (`_may_work`)."""
+    """Work the delivered job of the pull request began, though it wrote no head of it yet (`_may_work`)."""
     may_until: datetime | None = None
     """Until when that work counts once it ended; None while it runs, and without any."""
+    untied: bool = False
+    """What runs of `operating`, `helping` and `busy_since` is only work the hub can tie to no pull request."""
 
 
 CHECK_WAITS = ("test.run", "github.get_checks")
@@ -841,6 +843,15 @@ class Touches:
         when the task was asked for a review by a job that names no profile (`_asked`)."""
         subagent = self._subagents[session]
         return subagent.reviews or (session not in self._own and self._asked(subagent) is not None)
+
+    def fixes(self, session: UUID | None, pull: str) -> bool:
+        """Whether `session` is a subagent without a head of its own yet, no review, and was created while the delivered
+        job of `pull` was the main session's newest turn to a pull request: it was started for that job."""
+        subagent = None if session is None else self._subagents.get(session)
+        if subagent is None or self.on(cast(UUID, session), None) != ELSEWHERE:
+            return False
+        newest = _last(self._mains, subagent.at)
+        return newest is not None and newest.job and newest.pull == pull
 
     def _asked(self, subagent: Subagent) -> Touch | None:
         """The review job that names no profile (`Touch.plain`) and was the main session's newest turn to a pull request
@@ -937,6 +948,21 @@ class Working:
         several jobs (`Touches.among`), or with a job of `pull` that another one took the place of since."""
         return self.touches.among(session, pull) or self.taken.get(pull, (None,))[0] == session
 
+    def fixing(self, pull: str) -> list[Item]:
+        """The subagents started for the delivered job of `pull` that wrote no head yet (`Touches.fixes`), and their
+        operations."""
+        return [item for item in self.items if item.pull == ELSEWHERE and self.touches.fixes(item.session, pull)]
+
+    def turned(self, pull: str, main: Newest) -> bool:
+        """Whether the running turn of the task's main session may be on `pull`: the hub ties it there or to nothing,
+        it began with a job of `pull` (`mixed`), or such a job was handed into it (`Touch.mid`)."""
+        if main is None or main[1] in QUIET:
+            return False
+        if self.touches.on(main[0], None) in (None, pull) or self.mixed(main[0], pull):
+            return True
+        began = main[3]
+        return began is not None and any(job.mid and job.pull == pull and job.at >= began for job in self.touches.jobs)
+
 
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     """The operations and subagents of the task, each with its pull request (`attributed`), read only while the hub
@@ -1008,11 +1034,13 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
     """The work of the task that can still change the head of `pull` (`key_of`) or reviews it; `main` the task's newest
     main session. Work the hub can tie to no pull request - also the running turn of a session it can tie to none - only
     keeps a job a session has from counting as ended or left (`operating`, `helping`, `busy_since`, `quiet_since`); it
-    never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486)."""
+    never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486), nor, once it
+    is all that runs (`untied`), the repeat of a delivered fix, conflict or ask job (ADR-4700)."""
     here = [item for item in working.items if item.pull is None or item.pull == pull]
     helping = [item for item in here if item.began is None and item.subagent is not None]
     running = [item for item in helping if item.pull is not None and cast(Subagent, item.subagent).runs]
     ends = [item.ended for item in here if item.began is not None]
+    tied_ends = [item.ended for item in here if item.began is not None and item.pull is not None]
     helpers = [(cast(Subagent, item.subagent), item.reviews) for item in helping]
     moved = [helper.moved for helper, _reviews in helpers]
     waiting = {item.session for item in here if item.waits and item.pull is not None}
@@ -1040,7 +1068,9 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         testing=main is not None and main[0] in waiting,
         reviewing_since=max((cast(Subagent, item.subagent).at for item in running if item.reviews), default=None),
         operating=None in ends or unsure,
-        operated_at=max((ended for ended in ends if ended is not None), default=None),
+        operated_at=max((ended for ended in tied_ends if ended is not None), default=None),
+        untied=not (running or None in tied_ends or unsure)
+        and (None in ends or any(helper.runs for helper, _reviews in helpers)),
         helping=any(helper.runs for helper, _reviews in helpers),
         busy_since=max((helper.at for helper, reviews in helpers if reviews and helper.runs), default=None),
         quiet_since=max((at for at in moved if at is not None), default=None),
@@ -1050,32 +1080,23 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
 
 
 def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime | None]:
-    """Whether work of the task that `work_on` ties to another pull request, or to none, may be for the delivered job of
-    `pull` (ADR-3364), and until when once it ended (`Work.may_until`). Only a push tells what a session writes, so
-    until the job's own push the hub ties its work to an earlier one. It counts while it goes on and `DELIVERY_BOUND`
-    after its end:
-
-    - a subagent without the profile `review`, whenever its turn began: it may get the job while that turn runs;
-    - an operation, whenever it began, but not one of a subagent with that profile: the session may have started it for
-      this pull request before the job, or before the job's repeat;
-    - the last turn of the main session, while the job is the newest one the task got, or one given within
-      `DELIVERY_BOUND` of it (ADR-3486: the hub cannot tell which of them that turn is on, `_last`)."""
+    """Whether the delivered job of `pull` began work that `work_on` does not tie to it (ADR-3364 as amended by
+    ADR-4700), and until when once it ended (`Work.may_until`). Only a push tells what a session writes, so the hub
+    ties such work to its pull request by the job: the running turn that got it (`Working.turned`), and a subagent
+    started for it with its operations (`Working.fixing`), while they go on and `DELIVERY_BOUND` after their end. Work
+    of another pull request never counts, nor any the hub can tie to neither: a job a session dropped would wait up to
+    `machine.CHECKS_WAIT` in a task where something always runs."""
     if all(touch.pull != pull for touch in working.touches.jobs):
         return False, None
-    given = working.touches.jobs[-1].at - DELIVERY_BOUND
+    if working.turned(pull, main):
+        return True, None
     ends: list[datetime | None] = []
-    if main is not None and any(touch.pull == pull and touch.at >= given for touch in working.touches.jobs):
-        if main[1] not in QUIET:
-            return True, None
-        ends.append(main[3])
-    for item in working.items:
-        helper = item.subagent
-        if helper is not None and helper.reviews:
-            continue
+    for item in working.fixing(pull):
+        helper = cast(Subagent, item.subagent)
         if item.began is not None:
             runs, end = item.ended is None, item.ended
         else:
-            runs, end = helper is not None and helper.runs, None if helper is None else helper.moved
+            runs, end = helper.runs, helper.moved
         if runs:
             return True, None
         ends.append(end)
@@ -1478,7 +1499,7 @@ def light_absent(
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
-    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the five
+    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the
     fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`),
     `work` the task's work on it."""
     conflict = merge == "conflict"
@@ -1487,6 +1508,7 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
         "leads": True,
         "operated_at": work.operated_at,
         "may_work": work.may_work,
+        "untied": work.untied,
         "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
     }

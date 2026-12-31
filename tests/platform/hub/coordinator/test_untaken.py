@@ -47,7 +47,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
 )
 from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS
 from tests.platform.hub.coordinator.test_hand_back import ELSEWHERE, KEY, _take_part
-from tests.platform.hub.coordinator.test_leads import _two_pulls
+from tests.platform.hub.coordinator.test_leads import _two_pulls, _wrote
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
@@ -816,6 +816,37 @@ def test_a_subagent_that_runs_holds_no_replacement(ops: Ops) -> None:
     _online(ops, now + HOUR)
     _sweep(ops, now + HOUR)
     assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_a_fix_never_reported_replaces_its_session_beside_work_on_another_pull_request(ops: Ops) -> None:
+    """ADR-4700. The device never reports the delivery of a job `fix_checks`, while a subagent that wrote another pull
+    request of the task works for three hours. Red on the old state: the session stayed for all of them."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE number = %s", NUMBER + 1)
+    helper = _helper(ops, session, now - timedelta(minutes=30), profile="development")
+    _wrote(ops, task, helper, repo, number=NUMBER + 1, at=now - timedelta(minutes=5))
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _ended(ops, session, "idle", now)
+
+    def order(at: datetime) -> dict[str, Any]:
+        _online(ops, at)
+        _rows_kept(ops, repo, at)
+        _sweep(ops, at)
+        [older] = _driver(ops, task)[store.OTHERS].values()
+        found: dict[str, Any] = older["order"]
+        return found
+
+    given = order(now)
+    assert (given["kind"], given["delivered_at"]) == (machine.FIX_CHECKS, None)
+    assert order(now + timedelta(minutes=16))["told"] == 1
+    order(now + ABLE)
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+    late = order(now + HOUR)
+    old, new = _main_sessions(ops, task)
+    assert (old[:2], new[1]) == ((session, "stopped"), "requested")
+    assert (late["id"], late["woken"]) == (given["id"], new[0])
 
 
 def test_an_operation_that_never_ends_holds_the_replacement_for_a_bounded_time(ops: Ops) -> None:

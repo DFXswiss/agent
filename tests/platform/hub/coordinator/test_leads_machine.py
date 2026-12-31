@@ -476,6 +476,17 @@ def test_a_job_somebody_works_on_is_not_ordered_again(works: dict[str, object]) 
     assert step(working, given, 20 * MINUTE).order == given.order
 
 
+@pytest.mark.parametrize("works", [{"operating": True}, {"helping": True}, {"helper_busy_since": NOW}], ids=str)
+def test_work_tied_to_no_pull_request_holds_a_job_no_longer_than_its_bound(works: dict[str, object]) -> None:
+    """ADR-4700. Red on the old state: such work held the job for `CHECKS_WAIT`."""
+    given = delivered(step(FIXES["conflict"], State()))
+    working = led(**{"mergeable": "conflict", "helpers_read": True, "untied": True, **works})
+    assert step(working, given, 15 * MINUTE).order == given.order
+    assert order_of(step(working, given, 16 * MINUTE)).rested == 1
+    for held in (replace(working, may_work=True), replace(working, checking=True)):
+        assert step(held, given, 16 * MINUTE).order == given.order
+
+
 def test_a_job_is_ordered_again_only_while_the_hub_leads() -> None:
     before = facts(mergeable="conflict", helpers_read=True)
     given = delivered(step(before, State()))

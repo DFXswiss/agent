@@ -955,19 +955,25 @@ def test_work_counts_for_the_pull_request_the_machine_ties_it_to() -> None:
 
 
 def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
-    """A fixer tied to another pull request may be for the job (`store._may_work`); a review of another one never is.
-    Once it ended, it holds the job for `DELIVERY_BOUND`, and so does an operation of the pull request."""
+    """A subagent started for the job holds it before its first push (`store._may_work`), and for `DELIVERY_BOUND` once
+    it ended, as an operation of the pull request does. One tied to another pull request holds nothing (ADR-4700), and
+    neither does work tied to none."""
     key, elsewhere = store.key_of(REPO, 7), (SUB, REPO, 9, ago(minutes=50))
     kept = job("fix_review", ago(hours=1))
     main, none = session(moved=ago(minutes=40)), (False, None)
 
     def around(
-        *sessions: Session, operations: Any = (), checks: Any = none, rests: bool = True, reviews: bool = False
+        *sessions: Session,
+        operations: Any = (),
+        checks: Any = none,
+        rests: bool = True,
+        reviews: bool = False,
+        wrote: bool = False,
     ) -> Around:
         task = Task(kept, {}).with_work(
             operations,
             {item.id: item for item in (main, *sessions)},
-            [elsewhere],
+            [elsewhere] if wrote else [],
             [(REVIEW, REPO, 9, ago(minutes=20))],
             NOW,
         )
@@ -975,6 +981,9 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
 
     fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
     assert around(fixer).live == Live(nextstep.SESSION, SUB, ago(minutes=30))
+    assert around(fixer, wrote=True).live is None
+    push = (MAIN, ago(minutes=2), None, "github.push", OP, ago(minutes=2))  # it may go to any pull request
+    assert around(operations=[push]).live is None
     assert around(fixer, rests=False) == Around()
     assert around(rests=False, checks=(True, NOW)) == Around(None, True, (NOW,))
     ended = around(session(SUB, main=False, created_at=ago(minutes=55), moved=ago(minutes=6)), checks=(True, NOW))
@@ -985,7 +994,7 @@ def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
     assert around(review).live is None
     test_run = (MAIN, ago(minutes=20), ago(minutes=3), "test.run", OP, ago(minutes=20))
     assert around(operations=[test_run]).until == ago(minutes=3) + DELIVERY_BOUND
-    # the main session at work on something else ends no turn: the machine orders nothing meanwhile
+    # the turn of the main session on the job's pull request goes on: the machine orders nothing meanwhile
     busy = replace(main, state="working", moved=ago(minutes=20))
     assert around(busy).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
     # a delivered review job: the machine waits for the running turn too, and counts from the newest end alone

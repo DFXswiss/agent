@@ -1,7 +1,7 @@
 # ADR-4700: A turn that hangs, a job nobody takes and a review without a device
 
 Status: Accepted (2026-12-31).
-Amends [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) (point 3: what keeps a session from being replaced), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (the reasons of the waits) and [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) (the steps shown).
+Amends [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) (point 3: what keeps a session from being replaced), [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) (decision 1: what holds the repeat of a job), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (the reasons of the waits) and [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) (the steps shown).
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -12,13 +12,14 @@ Amends [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) (point 3: wha
 
 ## Context
 
-An investigation of the working mode `coordinator` found five ways in which a pull request rests although the hub leads it, or in which the hub names something that is not so.
+An investigation of the working mode `coordinator` found six ways in which a pull request rests although the hub leads it, or in which the hub names something that is not so.
 
 - Once the head had a Review 1, nothing bounded the session's own open turn: every wait and every repeat was judged only after its end, and a job that writes the head waited for it (`Order.parked`).
 - A session that did not take its job stayed as long as any subagent of the task ran, and its 15 minutes began again after each one.
 - A review subagent that only waited for a device counted as a running review; after four hours a second one was ordered beside it.
 - A review whose subagent a limit refused counted as a try, and finished review subagents that nobody stopped helped to fill that limit.
 - A job that waited for the end of a turn was audited as `undelivered`, and a stop a session worked on was called `person_asked`.
+- A delivered fix, conflict or `ask` job that a session dropped came again only once all other work of the task had ended, at the latest after six hours: a test run or a subagent of another pull request held it.
 
 ## Decision
 
@@ -48,6 +49,12 @@ There is no feature switch.
 7. **A stop a session works on is `session_asked`.**
    Since ADR-3398 the job `ask` goes to a session, not to a person.
    States and audit rows that hold `person_asked` are still read.
+8. **Only work of the pull request holds the repeat of its job** (`store._may_work`, `machine._idle`).
+   Its work is what the hub ties to it, the running turn that got the job, and a subagent started for the job before its first push, with its operations.
+   Such work holds the job as before, at the latest until six hours after the delivery.
+   Work of another pull request holds nothing.
+   Work the hub can tie to no pull request holds the job no longer than the growing time of ADR-3364, first 15 minutes after the delivery and after the last turn on the pull request.
+   It needs no bound of its own: one counted from each new operation or subagent would begin again and again in a task where something always runs.
 
 ## Consequences
 
@@ -56,6 +63,9 @@ There is no feature switch.
 - A pass reads for a working session two rows by their keys; the signs of the whole task are read only when the session itself has shown none for two hours.
 - A turn that computes locally for two hours without a single model request, operation or subagent is taken for one that hangs; its last checkpoint is kept and the next session goes on from there.
 - The end of a finished review subagent is a change of the task's sessions, so the quiet time of a job nobody works on may begin once more, by at most 15 minutes.
+- When one prompt brings the jobs of several pull requests, the hub cannot tell which of them a subagent started then works for until its first push.
+  Such a fix no longer holds the repeat, so its session may be told the same job once more while the fix runs; the job says that it came before.
+  That costs a turn, where a dropped job cost six hours.
 
 ## Alternatives considered
 

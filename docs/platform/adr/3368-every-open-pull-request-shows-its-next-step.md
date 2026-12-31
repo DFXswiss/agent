@@ -41,7 +41,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    2. only the owner's merge is missing, never of a superseded pull request;
    3. an operation, a review, another subagent or the main session works on it;
    4. a job is ordered and on its way;
-   5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));
+   5. the machine waits for a named event, or for work a delivered job began that wrote no head yet ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));
    6. a finished head only a person makes Ready or merges ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)) is the owner's as well, never of a superseded pull request;
    7. otherwise `idle`: nothing works on it.
 4. An ordered job or a wait whose time passed is `idle`, too.

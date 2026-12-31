@@ -131,7 +131,7 @@ that job within the driver's interval, instead of the next job the facts would g
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
-check run of it runs, nor other work of the task that may be for the job (`_idle`, `Facts.may_work`) - is ordered again,
+check run of it runs, nor work the job began that wrote no head yet (`_idle`, `Facts.may_work`) - is ordered again,
 first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, without an end (`_rested`), and at the latest
 `CHECKS_WAIT` after its delivery, whatever still counts as work. Only a job whose session's turn on this pull
 request runs waits longer; a job of another pull request does not hold it (ADR-3486). So none of them ends in the job
@@ -825,9 +825,12 @@ class Facts:
     """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
     `DELIVERY_BOUND`), read only while the hub leads."""
     may_work: bool = False
-    """Work of the task the hub ties to another pull request, or to none, goes on or ended within `DELIVERY_BOUND`, and
-    may be for the delivered job of this one (`store._may_work`), read only while the hub leads. Only `_idle` reads it:
-    no review and no first job waits for it."""
+    """The turn that got the delivered job of this pull request runs, or a subagent started for that job works, or did
+    within `DELIVERY_BOUND`, though none wrote its head yet (`store._may_work`), read only while the hub leads. Only
+    `_idle` reads it: no review and no first job waits for it."""
+    untied: bool = False
+    """What `operating`, `helping` and `helper_busy_since` name is only work the hub can tie to no pull request
+    (`store.work_on`), read only while the hub leads: it does not hold the repeat of a delivered job (`_idle`)."""
     held: bool = False
     """The pull request waits for a person (`agent_hub.personwaits`, ADR-1517), read only while the hub leads: its Ready
     and its merge wait, nothing before them (ADR-3398)."""
@@ -1816,10 +1819,14 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     pull request runs, and the bound passed since the job's delivery and since the newest end of a turn or a check run.
     The bound is `REVIEW_IDLE`, doubled with every time the job was ordered again for that (`Order.rested`), at most
     `FIX_WAIT`. An operation that ended holds the job only for `DELIVERY_BOUND`, as long as `Facts.operated_at` names
-    it, and does not start the growing bound again. Work the hub ties to another pull request counts as well while it
-    may be for the job (`Facts.may_work`): a second job beside a running fix is worse than a late one."""
-    working = facts.operating or facts.helping or facts.checking or facts.helper_busy_since is not None
-    if working or facts.may_work or not facts.turn_ended or not facts.helpers_read:
+    it, and does not start the growing bound again. Work the job itself began counts before its first push
+    (`Facts.may_work`): a second job beside a running fix is worse than a late one. Work of another pull request does
+    not count, and work the hub can tie to none (`Facts.untied`) holds the job no longer than the bound, which is at
+    least `REVIEW_IDLE` (ADR-4700)."""
+    working = facts.operating or facts.helping or facts.helper_busy_since is not None
+    if (working and not facts.untied) or facts.checking or facts.may_work:
+        return False
+    if not facts.turn_ended or not facts.helpers_read:
         return False
     ends = (facts.helper_quiet_since, facts.operated_at, facts.checked_at)
     return now > again_at(_began(state), order.rested, ends)

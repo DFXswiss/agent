@@ -19,7 +19,7 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
    session has not begun its turn within `DELIVERY_BOUND` after the delivery;
 5. `waiting`: the machine waits for a named event (`_wait`), also for the end of work that it counts for the pull
-   request though it cannot tie it to one, or ties it to another: that work may be for the delivered job (`Around`);
+   request though no head it wrote ties it there, such as a subagent started for the delivered job (`Around`);
 6. `waiting` for the checks or for GitHub: nothing else is known to happen, nothing of the work is missing, and the
    checks of the head run or GitHub computes its merge state (`Pull.awaits`) - also where the machine does not lead it;
 7. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
@@ -847,7 +847,7 @@ Link = tuple[UUID | None, str, int, datetime]
 """A link of a session: the session, the repository, the number and its time."""
 Work = tuple[str | None, Live, bool]
 """Running work of a task: the pull request it is tied to (None: the hub cannot tell), and whether it is that of a
-review (`store.Subagent.reviews`), which never holds another pull request's job (`store._may_work`)."""
+review (`store.Subagent.reviews`), which never holds another pull request's job."""
 
 
 def _worker(item: store.Item) -> Live:
@@ -958,8 +958,10 @@ class Task:
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job
         (`holder`), that one or none: nothing else is what the machine waits for. Once it ended, until the machine's
-        next pass, other work is `beside` it."""
-        here, held = {key, *([None] if self.alone() else [])}, kept is not None and kept.held
+        next pass, other work is `beside` it. Work the hub can tie to no pull request does not hold a job that comes
+        again when nobody works on it (`Kept.rests`), so it is not named there (`around`)."""
+        untied = self.alone() and not (kept is not None and kept.rests)
+        here, held = {key, *([None] if untied else [])}, kept is not None and kept.held
         holder = self.holder(kept, key) if kept is not None and held else None
         if holder is not None:
             return holder[1] if holder[0] in here else None
@@ -998,21 +1000,26 @@ class Task:
         reviews: bool = False,
     ) -> Around:
         """The work the machine counts for the pull request `key` though it ties it to none, and, for a job that comes
-        again when nobody works on it (`rests`), the work tied to another one that may be for it and the ends the
-        machine counts from (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
+        again when nobody works on it (`rests`), only the work that job began and the ends the machine counts from
+        (`store.work_on`); `checks` whether a check run of its head runs and the newest end. For a
         delivered review job (`reviews`) the task's running turn, which the machine waits for before it orders it
         again, and the newest end it counts from (`machine._run_ended`)."""
         untied = next((live for pull, live, _reviewer in lives if pull is None), None)
         if not (rests or reviews) or self.working is None:
             return Around(untied, checks[0], tuple(at for at in checks[1:] if at is not None))
-        work = store.work_on(self.working, key, self.newest())
-        if untied is None and ((rests and work.may_work) or self.main() is not None):
-            untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
+        main = self.newest()
+        work = store.work_on(self.working, key, main)
         if reviews:
+            if untied is None and self.main() is not None:
+                untied = next((live for _pull, live, reviewer in lives if not reviewer), None)
             return Around(untied, checks[0], quiet=work.quiet_since)
+        began = {item.id for item in self.working.fixing(key)}
+        if main is not None and self.working.turned(key, main):
+            began.add(main[0])
+        live = next((live for _pull, live, _reviewer in lives if live.id in began), None)
         operated = _after(work.operated_at, DELIVERY_BOUND)
         until = max((at for at in (operated, work.may_until) if at is not None), default=None)
-        return Around(untied, checks[0], (work.quiet_since, checks[1]), until, work.quiet_since)
+        return Around(live, checks[0], (work.quiet_since, checks[1]), until, work.quiet_since)
 
     def alone(self) -> bool:
         """The hub knows one open pull request of the task at most, so work it can tie to none is that one's."""
