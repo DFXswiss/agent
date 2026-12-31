@@ -322,6 +322,66 @@ def test_a_subagents_turn_is_continued_too_and_ends_when_the_retry_is_given_up(s
     run(store_dsn, body)
 
 
+def test_a_subagent_whose_login_was_refused_is_continued_on_the_ordered_access(store_dsn: str) -> None:
+    """A renewal revokes the former token at once. The subagent's turn is continued after short waits; while the hub's
+    order waits it follows that wait, and it goes on once an order names an access that works."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        await failed(found, child, retry.LOGIN_REFUSED)
+        first = retry.LOGIN_BACKOFF_S[0]
+        assert await row(found, child) == (retry.LOGIN_REFUSED, 0, at(T0 + first), None)
+        session = await found.stored(child)
+        waits_until = {"until": records.time_text(T0 + 3600), "dfx_choice": False}
+        hub_orders(found, listed(2, on_entry("b", seq=2, wait=waits_until)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, child) or ())[2] == at(T0 + 3600)
+        hub_orders(found, listed(2, on_entry("b", seq=3)))
+        assert await fallback.check(found.deliverer, session) is False
+        assert (await row(found, child) or ())[2] == at(T0 + first)
+        found.wall.now = T0 + first
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+        assert found.guest.speakers() == [speaker.PLATFORM_MODEL_CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_a_refused_login_has_waits_and_a_count_of_its_own_and_ends(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        await failed(found, child)
+        async with found.env.pool.connection() as conn:  # a rate limit that was waited for a day
+            await conn.execute("UPDATE runner.turn_retry SET attempts = 96 WHERE session_id = %s", (child,))
+        for attempt, delay in enumerate(retry.LOGIN_BACKOFF_S):
+            await failed(found, child, retry.LOGIN_REFUSED)
+            assert (await row(found, child) or ())[:3] == (retry.LOGIN_REFUSED, attempt, at(found.wall.now + delay))
+            found.wall.now += delay
+            await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION] * len(retry.LOGIN_BACKOFF_S)
+        ended: list[str] = []
+
+        async def turn_ended(_conn: Any, child_id: str, _at: datetime) -> None:
+            ended.append(child_id)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(instructions, "turn_ended", turn_ended)
+            await failed(found, child, retry.LOGIN_REFUSED)
+        assert ended == [child]
+        assert await row(found, child) is None
+
+    run(store_dsn, body)
+
+
+def test_a_main_session_whose_login_was_refused_is_left_to_the_revocation(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        sid = await started(found)
+        await failed(found, sid, retry.LOGIN_REFUSED)
+        assert await row(found, sid) is None
+
+    run(store_dsn, body)
+
+
 def test_a_suspended_subagent_is_left_to_its_own_area(store_dsn: str, monkeypatch: Any) -> None:
     async def body(found: FKit) -> None:
         child = await child_of(found, state_="suspended")
@@ -372,6 +432,8 @@ def test_the_continuation_align_and_waiting_helpers(store_dsn: str) -> None:
 def test_which_errors_are_retried() -> None:
     assert [retry.retryable(error) for error in ("rate_limit", "overloaded", "server_error")] == [True] * 3
     assert [retry.retryable(error) for error in ("unknown", None, 429, ["rate_limit"])] == [False] * 4
+    assert [retry.retryable(retry.LOGIN_REFUSED, depth) for depth in (0, 1, 2)] == [False, True, True]
+    assert not retry.retryable("billing_error", 1)
 
 
 @pytest.mark.parametrize("case", ["working", "stopped", "person"])
