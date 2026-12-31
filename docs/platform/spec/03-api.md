@@ -5917,9 +5917,10 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` (a walk asked for an import within the last 600 seconds);
     until 2026-12-26 (#2887) also `budget_unknown` (the pass's last reading of the App's budget was missing), which the contract keeps for the answers of an older hub: a missing reading slows nothing any more and is no reason;
     an open gap closes when its delivery arrives - through the job's own redelivery while the switch `github_delivery_redelivery` is on (S1c), or a person's from GitHub's list -, else after GitHub's three days;
+    since 2026-12-31 (#4715) also when a later attempt shows that the route refuses it for good, and after the last redelivery by the read of its content at GitHub (ADR-2032);
     `redelivery` is where GitHub last named the hook's webhook posting (`address`: `ours`, this hub's public webhook address, or `foreign_address`, where nothing is asked) and until when an answer of the hook (a rate limit, a refusal, GitHub's own failure) holds its redeliveries (`held_until`);
     `address` is absent also after the last read of the address failed, and nothing is asked then;
-    a gap's `asks` are the redeliveries asked as the gap's own (counted before the request; at most 5) and `ask_at` when its next one is due (absent: none will be asked, or a `signature` gap waits for a delivery its hook accepts);
+    a gap's `asks` are the redeliveries asked as the gap's own (counted before the request; at most 5) and `ask_at` when its next one, or after the fifth the read of its content, is due (absent: neither will be, or a `signature` gap waits for a delivery its hook accepts);
     `budgets` are the redeliveries per identity GitHub counts them against (`app:<App ID>`, the App's JWT) in the hour of the hub's clock of the last one and the hour before (`hub.gh_redelivery_budget`);
     `compared_through` is GitHub's time of the newest delivery the last complete walk compared (the name of the plan's section 7, step 4), `http_status` GitHub's recorded answer of the route (0: none);
     the newest open gaps of every hook (`hub.gh_delivery_gap`, at most 50, `truncated` when older ones were left out); the arrival of the newest stored delivery.

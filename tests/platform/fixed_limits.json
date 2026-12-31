@@ -489,6 +489,9 @@
    "MAX_REFUSALS": "retry",
    "SETTLED_MAX": "rate"
   },
+  "src/agent_hub/automerge/takenin.py": {
+   "NOT_OURS_MAX": "size"
+  },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
   },
@@ -900,6 +903,9 @@
   },
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
+  },
+  "src/agent_hub/deliveryledger/signing.py": {
+   "MAX_RUNS": "answer"
   },
   "src/agent_hub/deliveryledger/store.py": {
    "MAX_GAPS": "page",
@@ -2131,11 +2137,11 @@
    "MAX_HEADER_VALUE": "size",
    "MAX_NUMBER": "integer"
   },
+  "src/agent_hub/webhooks/intake.py": {
+   "MAX_BODY": "size"
+  },
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
-  },
-  "src/agent_hub/webhooks/routes.py": {
-   "MAX_BODY": "size"
   },
   "src/agent_hub/webhooks/sizes.py": {
    "MAX_EVENTS": "answer"
@@ -6446,6 +6452,7 @@
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry",
+   "/properties/base_round/maximum": "retry",
    "/properties/github_status/maximum": "external"
   },
   "contracts/audit/pr.note.json": {
