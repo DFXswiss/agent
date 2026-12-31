@@ -24,10 +24,10 @@ CREATE TABLE hub.coordinator_figures (
   -- how often the job began to compute it
   attempts    smallint    NOT NULL DEFAULT 0,
   computed_at timestamptz,
-  answer      jsonb,
+  figures     jsonb,
   CONSTRAINT coordinator_figures_period CHECK (since < until),
   CONSTRAINT coordinator_figures_ended CHECK ((state = 'asked') = (computed_at IS NULL)),
-  CONSTRAINT coordinator_figures_answer CHECK ((state = 'computed') = (answer IS NOT NULL))
+  CONSTRAINT coordinator_figures_computed CHECK ((state = 'computed') = (figures IS NOT NULL))
 );
 -- the same question waits once per workgroup; it also counts the waiting questions of a workgroup
 CREATE UNIQUE INDEX coordinator_figures_asked ON hub.coordinator_figures (wg_id, question) WHERE state = 'asked';

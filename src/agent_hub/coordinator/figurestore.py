@@ -57,7 +57,7 @@ PER_PASS = 5
 
 _KNOWN = "SELECT count(*) FROM hub.task WHERE id = ANY(%s) AND wg_id = %s"
 _NEWEST = (
-    "SELECT state, asked_at, computed_at, answer FROM hub.coordinator_figures WHERE wg_id = %s AND question = %s"
+    "SELECT state, asked_at, computed_at, figures FROM hub.coordinator_figures WHERE wg_id = %s AND question = %s"
     " ORDER BY asked_at DESC LIMIT 1"
 )
 _ASK = (
@@ -70,7 +70,7 @@ _CLAIM = (
     " WHERE state = 'asked' ORDER BY asked_at, id LIMIT 1) RETURNING id, wg_id, tasks, since, until, attempts"
 )
 """The question asked first; the try counts before the computing begins, so one that ends the process ends too."""
-_END = "UPDATE hub.coordinator_figures SET state = %s, computed_at = %s, answer = %s WHERE id = %s AND state = 'asked'"
+_END = "UPDATE hub.coordinator_figures SET state = %s, computed_at = %s, figures = %s WHERE id = %s AND state = 'asked'"
 
 _PULLS = (
     "SELECT DISTINCT p.created_at, p.repo_id, p.number, r.full_name, r.github_id, p.head_sha, p.merged_at, p.closed_at,"

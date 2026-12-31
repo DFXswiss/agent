@@ -1213,7 +1213,7 @@ class Estate:
             (
                 # an answered question for figures (migration 20261231080000_coordinator_figures)
                 "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by,"
-                " asked_at, state, attempts, computed_at, answer) VALUES (%s, %s, %s, repeat('a', 64), ARRAY[%s::uuid],"
+                " asked_at, state, attempts, computed_at, figures) VALUES (%s, %s, %s, repeat('a', 64), ARRAY[%s::uuid],"
                 " %s, %s, %s, %s, 'computed', 1, %s, '{\"items_left_out\": 0}')",
                 (new_id(), org, wg, new_id(), now - timedelta(days=1), now, writer.id, now, now),
             ),

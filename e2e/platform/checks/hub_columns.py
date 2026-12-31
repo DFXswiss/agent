@@ -660,7 +660,7 @@ ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number hea
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
-  asked_by:uuid asked_at:time state:code attempts:number computed_at:time answer:json
+  asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code

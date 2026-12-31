@@ -36,7 +36,7 @@ def _period(ops: Ops) -> tuple[datetime, datetime]:
 
 def _ask(ops: Ops, tasks: list[str], *, actor: Any = None, wg: str | None = None, **changes: Any) -> tuple[int, Any]:
     since, until = _period(ops)
-    body = {"tasks": tasks, "since": format_time(since), "until": format_time(until), **changes}
+    body = {"tasks": tasks, "since": format_time(since), "until": format_time(until)} | changes
     return error((actor or ops.scene.reader).browser.post(_path(ops, wg), json=body, extensions=NOT_CONTRACT))
 
 
@@ -127,7 +127,7 @@ def _led(ops: Ops, since: datetime) -> tuple[str, str]:
     _dispatched(ops, SECOND, at(81))
     rows: list[tuple[float, dict[str, Any]]] = [
         (10, {"step": "review_1", "job": "review_1", "head": FIRST}),
-        (40, {"step": "fixing", "job": "fixing", "head": FIRST}),
+        (40, {"step": "review_1", "job": "fix_review", "head": FIRST}),
         (60, {"step": "review_1", "job": "review_1", "head": SECOND}),
         (65, {"step": "review_1", "job": "review_1", "head": SECOND}),
         (80, {"step": "review_2", "job": "review_2", "head": SECOND}),
@@ -291,7 +291,8 @@ def test_only_a_reader_of_the_workgroup_sees_figures_and_only_of_its_tasks(ops: 
 )
 def test_a_question_out_of_form_is_refused(ops: Ops, changes: dict[str, Any]) -> None:
     task, _session = ops.session()
-    status, answer = _ask(ops, [task], **changes)
+    asked: dict[str, Any] = {"tasks": [task], **changes}
+    status, answer = _ask(ops, **asked)
     assert (status, answer["error"]) == (400, "request_invalid")
     assert ops.desk.rows("SELECT count(*) FROM hub.coordinator_figures") == [(0,)]
 

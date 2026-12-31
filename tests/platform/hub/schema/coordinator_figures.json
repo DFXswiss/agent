@@ -12,7 +12,7 @@
     ["state", "text"],
     ["attempts", "smallint"],
     ["computed_at", "timestamp with time zone"],
-    ["answer", "jsonb"]
+    ["figures", "jsonb"]
   ],
   "unique": [
     "wg_id, question"

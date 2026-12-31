@@ -22,6 +22,7 @@ from agent_hub.auth.fields import Uuid7
 from agent_hub.auth.keys import Principal
 from agent_hub.automerge.models import Time
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -56,7 +57,7 @@ class FiguresRequest(BaseModel):
 def _figures(context: HubContext, user: UUID, wg: UUID, body: FiguresRequest) -> dict[str, Any]:
     try:
         since, until = parse_time(body.since), parse_time(body.until)
-    except ValueError:  # a day no month has
+    except CryptoError:  # a day no month has
         raise HubError("request_invalid") from None
     asked = {"tasks": [UUID(task) for task in body.tasks], "since": since, "until": until}
     with transaction(context.pool) as connection:
