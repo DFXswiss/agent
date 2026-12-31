@@ -3540,8 +3540,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
 - **The order of the kinds, the crossing rules and the choice within the organization's subscriptions** are the
   hub's (`agent_hub.models.access`, 03-api.md `sessions[].access`): own subscription → own API key → the
   organization's subscriptions → DFX platform access, the owner's preference, `fallback` and the task's
-  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one with
-  the most free quota.
+  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one
+  the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names.
   The runner reads none of these inputs for a decision; `sessions[].fallback` and
   `sessions[].model_consent` of the device state are not read any more.
 - **The operator's pool** (`model.operator`): the operator's further subscriptions with `use: pool`, entries of the next point.

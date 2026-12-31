@@ -4,9 +4,9 @@ docs/platform/runner-host-inventory.md, "Stream"; ADR-2020 D-2020-13 and D-2020-
 
 `agent_runner.workvm.remote` holds the calls themselves - `RemoteShell` on the source, `RemoteServer` on the target,
 their sealed and numbered records over an abstract `Link`. This module is that `Link`: the phase `calls` of the
-placement on the daemon's device socket (`agent_runner.runplace.stream.Channel`), the same frames `run.*`, fragments of
-at most 40 KiB and the same credit window as a placed run's workspace. No process, socket, file or account of its own:
-nothing new on macOS (D-2020-14).
+placement on the daemon's `Channel` (`agent_runner.runplace.stream`: the device socket, or the hub's relay process when
+both runners know it), the same fragments of at most 40 KiB and the same credit window as a placed run's workspace. No
+process, socket, file or account of its own: nothing new on macOS (D-2020-14).
 
 **The call key.** Each placement's records are sealed with one call key (`remote.RecordSeal`), which the source makes
 (`remote.new_key`). Each stream the source opens begins with one record `K` that hands the key to the target: the

@@ -17,7 +17,9 @@ may void it (`handoff.hand_off_safely`, `heads.doubted`).
 - points 1 and 3 of Review 2 of #4457: a rate limit of the REST compare keeps what the first page proved, and every
   delivery of another GitHub ID is a sign, a tag push and an event the reader takes nothing of too;
 - points S5 and R3 of the follow-up of #4526: a first page GitHub answered in part keeps what it proves before the read
-  fails, and a hold of the REST compare records no successful read.
+  fails, and a hold of the REST compare records no successful read;
+- the follow-up of #4558: a first page that failed on the default branch, a comparison or no named part keeps another
+  GitHub ID, and the expiry and the relay's signs lock the repositories in the order of their id.
 
 `heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
 test names, the kept tip always first (`ASKED` empty: the real one); its statements are tested in
@@ -480,6 +482,53 @@ def test_point_5_github_takes_no_commit_as_head_ref_while_the_tip_moves_before_e
     assert scene.github.rest[-4] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip is asked first"
 
 
+def test_review_2_of_4558_rest_only_reads_of_a_moving_tip_answer_three_bases_each(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 2 of #4558 (ADR-695, the progress of REST-only reads): where GitHub takes no commit as `headRef` and the
+    default branch moves before every read, the kept tip takes one of the `heads.REST_MAX` compares of a read, so a
+    read answers `heads.REST_MAX - 1` bases, not `heads.REST_MAX`; every base gets its answer all the same, within the
+    bound the ADR states, and keeps it while the tip moves on."""
+    ASKED.clear()
+    bases = [format(0xBA5E0000 + number, "040x") for number in range(12)]
+    scene = Scene(writer, pool, key, github(B, A, *bases))
+    scene.github.repos[NAME].commit_heads = False
+    repo = scene.repo().id
+    with writer.transaction():
+        for number, base in enumerate(bases):  # the oldest push first, as `heads.pushed` keeps a base
+            writer.execute(
+                "INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at)"
+                " SELECT org_id, id, %s, %s FROM hub.core_repo WHERE id = %s",
+                (base, scene.clock() - timedelta(seconds=600 - number), repo),
+            )
+
+    def proved(round_: int) -> list[int]:
+        """The numbers of the bases a proof measured against counts now."""
+        owned = (format(0xD100000 + round_ * 100 + number, "040x") for number in range(12))
+        pairs = enumerate(zip(bases, owned, strict=True))
+        return [number for number, (base, head) in pairs if proof(scene, base, head)]
+
+    per_read = heads.REST_MAX - 1
+    line = [A, B]
+    reads, before = 0, 0
+    while (found := proved(reads)) != list(range(12)):
+        assert reads < -(-12 // per_read) + 3, f"after {reads} reads of a moving tip only {found} were answered"
+        if reads >= 3:  # the reads before named the default branch, kept its tip and switched to REST
+            gained = len(found) - before
+            assert gained >= min(per_read, 12 - before), f"read {reads}: {gained} answered"
+        before = len(found)
+        line.append(format(0x7100 + reads, "040x"))
+        at(scene, line[-1], *bases, *line[:-1])
+        scene.github.rest.clear()
+        read(scene)
+        reads += 1
+        assert len(scene.github.rest) <= heads.REST_MAX, "more REST compares than the bound of a read"
+        if scene.reader.compare_rest and reads >= 2:
+            assert scene.github.rest[0] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip first"
+            asked = [path for path in scene.github.rest[1:] if path.rsplit("...", 1)[1] in bases]
+            assert len(asked) <= per_read, "a read of a moving tip asked as many bases as one of a tip that stays"
+
+
 def test_review_2_point_1_a_rate_limit_of_the_rest_compare_keeps_what_the_page_proved(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -566,6 +615,178 @@ def test_s5_a_partial_first_page_keeps_what_it_proves_before_it_fails(
     read(scene)
     read(scene)
     assert proof(scene, C, "0a" * 20) is not None, "the whole reads after it did not give the proof back"
+
+
+@pytest.mark.parametrize("failed", ["default branch", "comparison", "no part"])
+def test_a_partial_first_page_that_failed_on_the_default_branch_keeps_another_github_id(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, *, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """Follow-up of #4558: a first page GitHub answered in part whose error also names the default branch, one of its
+    comparisons or no part at all made `graphql.parse_chain` answer nothing, so the other GitHub ID of the repository
+    created again under its name, on that same page, was dropped and the old proof counted on. Now the ID is read on its
+    own and breaks the chain; what GitHub failed on is no answer, and a partial page of the same ID that failed there
+    confirms nothing and breaks nothing. Red on develop at f52d8254: the GitHub ID stayed 4242 and the proof counted."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    original = scene.github._reconcile
+
+    def partial(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["pullRequests"]["nodes"].append(None)
+        if failed == "default branch":
+            data["defaultBranchRef"] = None
+        elif failed == "comparison" and isinstance(data.get("defaultBranchRef"), dict):
+            data["defaultBranchRef"]["base0"] = None
+        return data
+
+    errors: list[dict[str, Any]] = [
+        {"type": "FORBIDDEN", "path": ["repository", "pullRequests", "nodes", 0], "message": "Resource protected"}
+    ]
+    paths = {
+        "default branch": ["repository", "defaultBranchRef"],
+        "comparison": ["repository", "defaultBranchRef", "base0"],
+    }
+    if failed in paths:
+        errors.append({"type": "INTERNAL", "path": paths[failed], "message": "Something went wrong"})
+    else:
+        errors.append({"type": "INTERNAL", "message": "Something went wrong"})
+
+    def failing(on: bool) -> None:
+        monkeypatch.setattr(scene.github, "_reconcile", partial if on else original)
+        scene.github.part_errors = errors if on else []
+
+    failing(True)
+    before = answer(scene)
+    read(scene)  # the same repository: GitHub failed on the default branch, which tells nothing
+    assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a page that failed on the default branch moved the chain"
+    assert proof(scene, A, "e6" * 20) is not None, "a page of the same ID that failed on the default branch broke it"
+    failing(False)
+    read(scene)  # a whole read keeps the newest kept read younger than `heads.MAX_AGE_S`
+    assert proof(scene, A, "e7" * 20) is not None
+    failing(True)
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+    read(scene)
+    assert answer(scene)[1] == 5151, "the GitHub ID of the partial page was dropped with the default branch's failure"
+    assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID the partial page named"
+
+
+def whole_page_without_default(scene: Scene, monkeypatch: pytest.MonkeyPatch, *, error: bool) -> Any:
+    """GitHub answers every first page whole but with the default branch null, beside an error of it (`error`) or
+    alone (a repository without a default branch); the function that gives the answers back."""
+    original = scene.github._reconcile
+
+    def without(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["defaultBranchRef"] = None
+        return data
+
+    monkeypatch.setattr(scene.github, "_reconcile", without)
+    failed = {"type": "INTERNAL", "path": ["repository", "defaultBranchRef"], "message": "Something went wrong"}
+    scene.github.part_errors = [failed] if error else []
+
+    def restore() -> None:
+        monkeypatch.setattr(scene.github, "_reconcile", original)
+        scene.github.part_errors = []
+
+    return restore
+
+
+def stored_branch(scene: Scene) -> Any:
+    """The default branch the hub keeps of the repository (`hub.core_repo.default_branch`)."""
+    return scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0]
+
+
+def test_review_2_of_4558_point_3_a_whole_page_that_failed_on_the_default_branch_keeps_the_stored_branch(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4558, point 3: an otherwise whole first page whose default branch GitHub failed on (null beside its
+    error) was read as a repository without a default branch: the read broke the chain and wrote NULL over the stored
+    branch and tip. Now it keeps the stored branch, tip and answers and confirms nothing (`Page.default_read`). Red on
+    develop: the branch became NULL and the proof was void."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before, branch = answer(scene), stored_branch(scene)
+    whole_page_without_default(scene, monkeypatch, error=True)
+    read(scene)
+    assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a failure on the default branch moved the kept read"
+    assert stored_branch(scene) == branch, "a failure on the default branch wrote over the stored branch"
+    assert proof(scene, A, "e6" * 20) is not None, "a failure of GitHub on the default branch broke the chain"
+
+
+@pytest.mark.parametrize("renamed", [True, False], ids=["another name", "the same name"])
+def test_review_1_of_4589_a_failed_tip_under_another_default_branch_name_breaks_the_chain(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, *, monkeypatch: pytest.MonkeyPatch, renamed: bool
+) -> None:
+    """Review 1 of #4589, point 1 (security): where GitHub named the default branch but failed on its tip, the page
+    threw the name away with the tip, so a default branch changed from the kept one to `trunk` kept the old branch and
+    its proof counted on. Now a name that parses counts: another one breaks the chain; only a failed tip under the same
+    name is no answer. Red at 2feb9173 for another name: the proof counted on."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before = answer(scene)
+    name = "trunk" if renamed else before[2]
+    original = scene.github._reconcile
+
+    def tipless(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["defaultBranchRef"] = {"name": name, "target": None}
+        return data
+
+    monkeypatch.setattr(scene.github, "_reconcile", tipless)
+    path = ["repository", "defaultBranchRef", "target"]
+    scene.github.part_errors = [{"type": "INTERNAL", "path": path, "message": "Something went wrong"}]
+    read(scene)
+    if renamed:
+        assert answer(scene)[2] == "trunk", "the name GitHub gave beside the failed tip was thrown away"
+        assert proof(scene, A, "e6" * 20) is None, "the proof counted on under another default branch"
+    else:
+        assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a failed tip under the same name moved the kept read"
+        assert proof(scene, A, "e6" * 20) is not None, "a failed tip under the same name broke the chain"
+
+
+def test_review_1_of_4589_a_break_by_another_id_keeps_the_branch_and_no_tip_so_the_new_chain_recovers(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4589, point 2: a whole first page of another GitHub ID whose default branch GitHub failed on broke
+    the chain but kept the old repository's tip; the repository created again does not know that commit, so every later
+    read asked it, got no answer, neither confirmed nor broke the chain, and the exemption was lost for good. Now such a
+    break voids every answer and is a sign as before, keeps the branch name and stores no tip: the first whole read
+    after the doubt starts the chain again from GitHub's answers. Red at 2feb9173: the proof never came back."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before = answer(scene)
+    restore = whole_page_without_default(scene, monkeypatch, error=True)
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+    read(scene)
+    kept = answer(scene)
+    assert kept[1] == 5151, "the other GitHub ID did not break the chain"
+    assert (kept[2], kept[3]) == (before[2], None), "the break did not keep the branch name and drop the old tip"
+    assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID"
+    scene.github.repos[NAME].unknown = {A, B}  # the new repository knows neither old tip
+    restore()
+    read(scene)
+    read(scene)
+    assert proof(scene, C, "0b" * 20) is not None, "the whole reads after the break did not give the proof back"
+
+
+def test_review_2_of_4558_point_3_a_default_branch_missing_without_an_error_breaks_the_chain(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4558, point 3: a first page whose default branch is null without an error of GitHub names a
+    repository without a default branch; that still breaks the chain, as before (`heads.answered`)."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    whole_page_without_default(scene, monkeypatch, error=False)
+    read(scene)
+    assert answer(scene)[2] is None, "a repository without a default branch kept a branch"
+    assert proof(scene, A, "e6" * 20) is None, "a repository without a default branch kept the proof"
 
 
 @pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])
@@ -678,3 +899,62 @@ def test_the_hand_off_and_the_reader_of_one_repository_in_two_sessions(
         round(max(delivery_waits) * 1000, 3),
         round(sorted(delivery_waits)[100] * 1000, 3),
     )
+
+
+def test_the_expiry_and_the_relay_s_signs_lock_the_repositories_in_the_order_of_their_id(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, migrated_db: HubDatabase
+) -> None:
+    """Follow-up of #4558: `heads.expire` (in the claim of the hub's Ready, `prflow.ready._by_admin`, and in the passes
+    of the reader and the decision) updated every repository whose newest kept read is too old in the order the table
+    scan met them, while the relay's signs take the repositories a delivery names in the order of their id
+    (`handoff.signs`, `listed_repos`, `heads.doubted`). With the higher id stored first, the relay held the lower row
+    and waited for the higher one the expiry held while it waited for the lower one: PostgreSQL ended one of them as a
+    deadlock. Now the expiry locks its rows in the order of their id first. Red on develop at f52d8254: a deadlock."""
+    scene = Scene(writer, pool, key, github(A))
+    read(scene)
+    low, high = (row[0] for row in writer.execute("SELECT id FROM hub.core_repo ORDER BY id LIMIT 2").fetchall())
+    now = scene.clock()
+    with writer.transaction():
+        writer.execute(
+            "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_doubt_at = NULL WHERE id IN (%s, %s)",
+            (now - timedelta(hours=1), low, high),
+        )
+        # the lower id's row a newer version, stored after the higher one: the scan meets the higher id first
+        writer.execute("UPDATE hub.core_repo SET ancestry_doubt_at = NULL WHERE id = %s", (low,))
+    scanned = writer.execute("SELECT id FROM hub.core_repo WHERE id IN (%s, %s) ORDER BY ctid", (low, high))
+    stored = [row[0] for row in scanned.fetchall()]
+    assert stored == [high, low], "the scan does not meet the higher id first: the order this test needs"
+    failures: list[BaseException] = []
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as relay,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as ready,
+    ):
+        for connection in (relay, ready):
+            connection.execute("SET statement_timeout = '20s'")
+        pid = ready.info.backend_pid
+
+        def expiry() -> None:
+            try:
+                with ready.transaction():
+                    heads.expire(ready, now)
+            except BaseException as error:  # reported below
+                failures.append(error)
+
+        thread = threading.Thread(target=expiry)
+        try:
+            with relay.transaction():
+                heads.doubted(relay, low, branch=None, plain=True, github_id=1, now=now)  # the lower id first
+                thread.start()
+                waited = "SELECT count(*) FROM pg_stat_activity WHERE pid = %s AND wait_event_type = 'Lock'"
+                deadline = time.monotonic() + 10
+                while relay.execute(waited, (pid,)).fetchone() != (1,) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                heads.doubted(relay, high, branch=None, plain=True, github_id=1, now=now)
+        except psycopg.errors.DeadlockDetected as error:
+            failures.append(error)
+        thread.join(timeout=30)
+    assert failures == [], f"the expiry and the relay's signs waited for each other in a circle: {failures}"
+    doubts = writer.execute(
+        "SELECT count(*) FROM hub.core_repo WHERE id IN (%s, %s) AND ancestry_doubt_at IS NOT NULL", (low, high)
+    )
+    assert doubts.fetchone() == (2,)
