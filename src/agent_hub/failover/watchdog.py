@@ -50,7 +50,7 @@ every hub process) ends a session that stays longer:
   follows, `agent_runner.prompts.resume`, so an agent that never gets ready is left here): ended the same way, and the
   attempt goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When its turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
-  (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
+  (`recovery.repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
   notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,
   except after a credit, budget, model-quota or model-switch pause, whose continuation only the device holds.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without

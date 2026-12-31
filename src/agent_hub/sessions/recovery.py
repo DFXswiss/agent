@@ -31,7 +31,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   until a person wrote again; the failure then comes from its resume, the guest's report of its ended agent or the
   watchdog; or a turn that ended to wait for a subagent or an operation at work below it, after which the session's
   resume stalled and the watchdog ended it - on 2026-12-22 (task 01a29cae) the subagent's end woke nobody and the task
-  stood `failed`, `_repeats_open` - or after which its agent exited while it rested, task 01a29fc0 of 2026-12-22),
+  stood `failed`, `repeats_open` - or after which its agent exited while it rested, task 01a29fc0 of 2026-12-22, or
+  the platform lost the resting session for any other cause of `CAUSES`, ADR-4685),
   unless a prompt reached the hub after the break, which replaces it - stored once as
   `redeliver_event_id` of the failed session, and the attempt is marked `failover_of` that session with the newest
   checkpoint of the task pinned (`restore_object`), so the runner hands that prompt over once more and does not wait
@@ -266,9 +267,8 @@ def _repeats_cut(connection: Connection, session_id: UUID, routed: prompts.Route
 
 
 RESUMING = "resuming"
-AGENT_EXITED = "agent_exited"
 RESTING = frozenset({"idle", "suspended"})
-"""States a main session rests in after its turn ended (`_repeats_open`): `idle`, or `suspended` by the idle rule or
+"""States a main session rests in after its turn ended (`repeats_open`): `idle`, or `suspended` by the idle rule or
 because its VM stopped or vanished; a pause for a reason after the turn is excluded by `paused_since`."""
 TURN_ENDED_SQL = (
     "SELECT n.received_at FROM hub.session_transition w JOIN hub.session_transition n"
@@ -290,10 +290,13 @@ def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:
     return None if row is None else cast(datetime, row[0])
 
 
-def _repeats_open(
-    connection: Connection, session_id: UUID, cause: str | None, was: str, routed: prompts.Routed
-) -> bool:
-    """Whether the hub's watchdog ended a resume of a resting session (`stalled` in `resuming`) whose turn ended to
+def repeats_open(connection: Connection, session_id: UUID, was: str, routed: prompts.Routed) -> bool:
+    """Whether the lost session rested (`RESTING`, or `resuming` from its rest) after a turn that ended to wait for work
+    below it and no later prompt replaced its instruction, whatever ended it (ADR-4685; the caller decides whether the
+    platform answers for the cause, `CAUSES`): the runner, the device or the watchdog took the session away, so the end
+    of that work wakes nobody. The successor after a device failure asks the same (`agent_hub.sessions.failover`).
+
+    The first case: the hub's watchdog ended a resume of a resting session (`stalled` in `resuming`) whose turn ended to
     wait for work below it (`open_below`: a subagent or an operation at work when the rest began) and no prompt reached
     the hub after the rest began (task 01a29cae, 2026-12-22: the main session went idle for its subagent on another
     device, its device resumed it 2 minutes later and that resume never ended; the subagent's end woke nobody). Its
@@ -306,8 +309,7 @@ def _repeats_open(
     it (task 01a29fc0, 2026-12-22: four main sessions waited `idle` for their subagents when their agent ended; the
     runner stopped the subagents with their parent, nothing woke the task, and it stood `failed` until a person
     wrote). Without work below it such a session only rests (`rests`), as before."""
-    resting = (cause == STALLED and was == RESUMING) or (cause == AGENT_EXITED and was in RESTING)
-    if not resting:
+    if was != RESUMING and was not in RESTING:
         return False
     rested_at = turn_ended(connection, session_id)
     if rested_at is None or paused_since(connection, session_id, rested_at) or not open_below(connection, session_id):
@@ -520,7 +522,7 @@ def planned(
     cut = (
         was == WORKING
         or _repeats_cut(connection, session_id, routed)
-        or _repeats_open(connection, session_id, cause, was, routed)
+        or repeats_open(connection, session_id, was, routed)
     )
     again = routed.delivered[-1:] if cut and not interrupted else ()
     if not again and not routed.pending and not placing:

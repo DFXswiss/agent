@@ -70,7 +70,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
    (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
    provider refused the request, and rule 3d found no continuation due) → `blocked/model_refused` (ref: the main
-   session); a task with a link in a stored conflict that no session was told of past the
+   session); a task whose main session the hub could not wake for the end of a step it waited for
+   (`Inputs.wake_undelivered`, ADR-4685: the hub's attempts are used up and the session began no turn since) →
+   `blocked/wake_undelivered` (ref: the main session); a task with a link in a stored conflict that no session was told
+   of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
@@ -190,6 +193,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "urgency_hold",
                 "pulls_unfinished",
                 "model_refused",
+                "wake_undelivered",
             ),
         ),
         WORKING: (
@@ -307,6 +311,10 @@ MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
 platform is due (rule 3d comes first): nothing goes on by itself, so somebody must push it. It comes before the pull
 requests of the task: what they lack waits for the agent that stands still."""
+WAKE_UNDELIVERED: Outcome = (BLOCKED, "wake_undelivered")
+"""Rule 6 (ADR-4685): a step the idle task waited for ended, and the hub could not wake its main session for it within
+its attempts (`agent_hub.notifications.steps`); the reason is stored on the ping. The next turn of the session ends
+it."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -638,6 +646,9 @@ class Inputs:
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
+    wake_undelivered: bool = False
+    """The hub gave up waking the main session for the end of a step, and the session began no turn since (ADR-4685,
+    rule 6)."""
 
 
 @dataclass(frozen=True)
@@ -736,8 +747,10 @@ def _quota(inputs: Inputs) -> Attention:
 
 
 def _held_pulls(inputs: Inputs) -> Outcome | None:
-    """Rule 6: what holds the task's pull requests before the merge - an untold conflict, then an escalation of the
-    hub's supervision (ADR-1490)."""
+    """Rule 6: what holds the task before the merge of its pull requests - a wake that did not reach it (ADR-4685), an
+    untold conflict, then an escalation of the hub's supervision (ADR-1490)."""
+    if inputs.wake_undelivered:
+        return WAKE_UNDELIVERED
     if inputs.conflict_untold:
         return CONFLICT_UNTOLD
     return PULLS_UNFINISHED if inputs.pulls_unfinished else None

@@ -4,10 +4,14 @@
 
 - `received` for `RECEIVED_LIMIT` (10 min after the session's request time, `created_at`) - `expired` with
   `hub_unreachable` (a registration is decided in its own transaction, so this is a safety net);
-- `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`.
+- `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`;
+- `executing` for longer than any work of its type takes (ADR-4685) - `expired` with `timeout`: its executor is gone or
+  never reported the end, and the task would wait for it forever. The bound is `EXECUTING_LIMIT` (4 h after the hub
+  received `executing`; the longest test run takes 88 min, and a wait for a room or for GitHub's quota ends within
+  2 h), and `LONG_LIMIT` (24 h) for the types that wait for a subagent, a person or an ordered machine (`LONG_TYPES`).
 
-Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
-and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
+Each expiry wakes the task that waits for the operation (`agent_hub.notifications.steps.operation_ended`). It writes the
+operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
 hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
 transaction the states of their tasks follow (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: a task whose last
 running operation expired no longer works) and the attention records of their tasks are refreshed, each once and all
@@ -33,9 +37,10 @@ statement over the tasks with a running operation, and takes the audit lock with
 most `BATCH` tasks per pass, the rest in the next one.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
-the operations that wait for their decision or their start, and takes the global audit lock only when it found one
-(ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
-the same limits (`_expire`), since one may have started or ended meanwhile.
+the operations that wait for their decision or their start and by `operation_executing` of those that execute, and
+takes the global audit lock only when it found one (ADR-1191: every audited write of the hub waits for that lock).
+Under the lock it reads the found operations again by the same limits (`_expire`), since one may have started or ended
+meanwhile.
 
 It takes that lock only with a try (`audit.chain.try_audit_lock`), so the job never waits for the audit lock.
 While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
@@ -65,6 +70,7 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
+from agent_hub.notifications import steps
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -89,14 +95,37 @@ BATCH = 10
 HELD = 0
 """The passes of this process that ended because the audit lock stayed held (module docstring)."""
 _lock = threading.Lock()
-CODES = {"received": "hub_unreachable", "accepted": "timeout"}
+EXECUTING_LIMIT = timedelta(hours=4)
+LONG_LIMIT = timedelta(hours=24)
+LONG_TYPES = (
+    "github.request_connection",
+    "human.approval",
+    "human.question",
+    "mac.request",
+    "mail.draft",
+    "mail.send",
+    "person.request",
+    "subagent.instruct",
+    "subagent.request",
+    "telegram.send",
+)
+"""The types whose execution waits for a subagent, a person or an ordered machine (`LONG_LIMIT`)."""
+CODES = {"received": "hub_unreachable", "accepted": "timeout", "executing": "timeout"}
 OVERDUE_SQL = (
     "((state = 'received' AND created_at <= %(received)s) OR (state = 'accepted' AND decided_at <= %(accepted)s))"
 )
 """An operation is overdue (`_limits`); the states are literals, so the index `operation_unstarted` serves it."""
+LOST_SQL = (
+    "(state = 'executing' AND started_at <= %(executing)s AND (started_at <= %(long)s OR type <> ALL(%(long_types)s)))"
+)
+"""An operation has been executing for too long (`_limits`); the index `operation_executing` serves it."""
 DUE_SQL = (
     f"SELECT id FROM hub.operation WHERE {OVERDUE_SQL} AND id <> ALL(%(skipped)s::uuid[])"
     " ORDER BY created_at, id LIMIT %(batch)s"
+)
+LOST_DUE_SQL = (
+    f"SELECT id FROM hub.operation WHERE {LOST_SQL} AND id <> ALL(%(skipped)s::uuid[])"
+    " ORDER BY started_at, id LIMIT %(batch)s"
 )
 
 
@@ -136,13 +165,23 @@ def void_bookings(context: Any) -> int:
 
 
 def _limits(now: datetime) -> dict[str, Any]:
-    return {"received": now - RECEIVED_LIMIT, "accepted": now - ACCEPTED_LIMIT}
+    return {
+        "received": now - RECEIVED_LIMIT,
+        "accepted": now - ACCEPTED_LIMIT,
+        "executing": now - EXECUTING_LIMIT,
+        "long": now - LONG_LIMIT,
+        "long_types": list(LONG_TYPES),
+    }
 
 
 def _due(context: Any, now: datetime, skipped: Collection[UUID]) -> list[UUID]:
-    """The oldest `BATCH` overdue operations without those of `skipped`, read without a lock."""
+    """The oldest `BATCH` overdue operations without those of `skipped`, read without a lock: those that never started
+    first, then those that execute for too long, each found by its own partial index."""
+    values = {**_limits(now), "skipped": list(skipped)}
     with context.pool.connection() as connection:
-        rows = connection.execute(DUE_SQL, {**_limits(now), "skipped": list(skipped), "batch": BATCH}).fetchall()
+        rows = connection.execute(DUE_SQL, {**values, "batch": BATCH}).fetchall()
+        if len(rows) < BATCH:
+            rows += connection.execute(LOST_DUE_SQL, {**values, "batch": BATCH - len(rows)}).fetchall()
     return [row[0] for row in rows]
 
 
@@ -155,7 +194,7 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
         try_audit_lock(connection)
         found = connection.execute(
             "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
-            f" FROM hub.operation WHERE id = ANY(%(due)s) AND {OVERDUE_SQL}"
+            f" FROM hub.operation WHERE id = ANY(%(due)s) AND ({OVERDUE_SQL} OR {LOST_SQL})"
             " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
             {**_limits(now), "due": due},
         ).fetchall()
@@ -170,6 +209,8 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
             reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
+            # no runner tells this end: the task's main session learns it from the hub (ADR-4685)
+            steps.operation_ended(connection, ref.id, now, effects, told=False)
             effects.signal(
                 FINISHED_SIGNAL,
                 operation_id=ref.id,

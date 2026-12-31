@@ -212,7 +212,13 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-4685): the hub gave up a wake of the main session, which began no turn since (`_LINK_OPEN` says why
+    # it asks for one row in the order of the index, here `session_ping_undelivered`)
+    " (SELECT true FROM hub.session_ping g WHERE g.session_id = m.id AND g.delivered_at IS NULL"
+    " AND g.gave_up_at IS NOT NULL AND g.gave_up_at >= COALESCE((SELECT w.received_at FROM hub.session_transition w"
+    " WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1), '-infinity'::timestamptz)"
+    " ORDER BY g.created_at LIMIT 1) IS NOT NULL"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -479,7 +485,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    pulls_unfinished, order_waits, step_of, created_at, wake_undelivered = row[25:30]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -508,6 +514,7 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        wake_undelivered=bool(wake_undelivered),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 

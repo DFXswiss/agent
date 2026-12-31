@@ -4921,6 +4921,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.wake": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["ended", "carried", "missed", "again"]}],
+            "attempt": [{"type": "integer", "minimum": 0}],
+            "attempts": [{"type": "integer", "minimum": 1}],
+        },
+        "required": ["step", "step_id", "cause", "attempt", "attempts"],
+    },
+    "session.wake_undelivered": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["undelivered", "device_offline"]}],
+            "attempts": [{"type": "integer", "minimum": 1}],
+        },
+        "required": ["step", "step_id", "reason", "attempts"],
+    },
     "session.working": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],

@@ -7864,8 +7864,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)
     The row of `hub.central_channel` keeps `at`, no later than the hub's time (`agent_hub.central.channel`).
 - `item_kind`: `audit`
-  - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry`, also marks the `session_ping` row delivered;
-    the runner's own `subagent.finished`/`operation.finished` pings are audited without a hub row, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
+  - Body: `{action,result,task_id?,session_id?,target_kind,target_id,detail}` (closed list `contracts/enums/outbox-audit-actions.json`: `hook.denied`, `read.session.<tool>`, `ping.delivered` (for a hub ping, `whiteboard.entry` or the end of a step (ADR-4685), also marks the `session_ping` row delivered;
+    a runner's own `subagent.finished`/`operation.finished` ping without a hub row is audited alone, KOR-07), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `session.context_restored`,
     `session.context_fallback` (both also set `context_restore`/`context_reason` on the main session and send its `session` frame, §4.6.3))
   - Effect: audit row
 - `item_kind`: `wrap`
@@ -9836,7 +9836,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: MCP request body
   - Value: ≤ 1 MiB, checked after the authentication (`413 size_exceeded`, journaled)
 - Item: Operation expiry
-  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`
+  - Value: 10 min in `received` (hub unreachable) ⇒ `expired` (`hub_unreachable`); 30 min in `accepted` without `executing` ⇒ `expired`; 4 h in `executing`, 24 h for the types that wait for a subagent, a person or an ordered machine ⇒ `expired` (`timeout`, ADR-4685)
+- Item: Wake of a main session for the end of a step (ADR-4685)
+  - Value: at most 3 attempts, at once, after 2 min and after 10 min more; given up 10 min later (`undelivered`) or after 1 h offline (`device_offline`), then `blocked/wake_undelivered`
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend

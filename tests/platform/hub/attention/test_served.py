@@ -84,6 +84,7 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",

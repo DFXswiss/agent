@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-30).
 Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
+Amended by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) (2026-12-31): the hub writes the wake after an operation, also for one of an ended session, and ends an operation that stays `executing` for too long.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6) (the state of a task is transparent), [E-89](../KONZEPT.md#e-89) (the runner version, section 4)
 - Deviates from DESIGN.md: no
@@ -41,7 +42,7 @@ What the platform does after a refusal (unchanged by this decision):
 ### 1. One derivation of "the task works"
 
 - A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
-- An operation of an ended session wakes nobody and does not count.
+- An operation of an ended session does not count; its end is told to the task's next main session (ADR-4685).
 - Neither does anything of a session whose device failed (`session.interrupted_at`, ADR-087): its operations stay `executing` because nothing reports their end, and the task shows the failure (`scheduling` with `device_failed`, record `blocked/device_failed`) as before.
 - An operation counts neither while the device of its session is offline or retired, since a resting session there is never interrupted and the device cannot wake it, nor while a live main session of the task is interrupted.
 - The hub derives the state at a write of a session or an operation of the task.
@@ -98,7 +99,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The hub's own merge (`agent_hub/automerge`) reads of `task.state` only whether the task is closed, which this decision does not change, and no attention record.
 - `agent_hub/earlystop/store.py` `_session_reason`: the check of a turn that ended early answers `paused` for a turn whose `idle` transition carries a reason; a stop by the model provider counts as no such reason there, so the check judges a refused turn as it did while that turn had no reason.
 - `agent_hub/failover/sweep.py`: unchanged; a session it marks interrupted counts in nothing of the derivation, so its task still becomes `scheduling` with `device_failed` while an operation of it stays `executing`.
-- The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.
+- The wake of a main session after a subagent's turn is the runner's, the one after an operation also the hub's (ADR-4685); neither reads whether the task works.
 - `agent_platform/tasks.py` `task_wait`: it settles on the task state as before, so it now waits through subagents on their way and running operations without a change of its own.
 - `web/src/ui/task-tabs/details/DetailsTab.tsx` and `consumption/ConsumptionTab.tsx` refresh the consumption while `row.state` is `working`: they now also refresh while only an operation or a starting subagent runs.
 
@@ -109,7 +110,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The statement reads the sessions of the task by the indexes of `hub.session` that lead with `task_id`, their transitions by the primary key from the newest, and the running operations by the partial index `operation_task_running`.
 - The subscriber of the device signals runs on the notification worker, outside every request: one statement reads the tasks from the running operations to their sessions, and they are settled ten per transaction under the audit lock.
 - The job's search for lagging tasks is one statement per pass outside every request: it starts from the running operations (`operation_task_running`) and evaluates the derivation once per task that has one.
-- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
+- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685).
 
 ## Rollout
 

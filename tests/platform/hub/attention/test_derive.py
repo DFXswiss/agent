@@ -594,6 +594,19 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
 
 
+def test_a_wake_the_hub_gave_up_is_shown_while_the_task_rests() -> None:
+    """ADR-4685: a step the task waited for ended and the hub could not wake its agent for it. The idle task is
+    `blocked/wake_undelivered`, before what its pull requests lack and after a stop by the model provider."""
+    found = Attention("blocked", "wake_undelivered", "session", MAIN)
+    assert derive.derive(_inputs("idle", main_state="idle", wake_undelivered=True)) == found
+    lacking = _inputs("idle", main_state="idle", wake_undelivered=True, pull="pull_review_missing")
+    assert derive.derive(lacking) == found
+    refused = _inputs("idle", main_state="idle", wake_undelivered=True, task_reason="model_overloaded")
+    assert derive.derive(refused).reason == "model_refused"
+    assert derive.derive(_inputs("working", main_state="working", wake_undelivered=True)).category == "working"
+    assert derive.agent_state("blocked", "wake_undelivered") == "failed"
+
+
 def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:
     """ADR-4581, rule 5: a task whose main session ended its turn works while a subagent of it works or starts
     (`subagent_working` counts both) or an operation of it runs."""

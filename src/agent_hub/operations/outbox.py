@@ -1,11 +1,12 @@
 """Outbox handler extensions of the operations area (ADR-027 section 4 `<area>/outbox.py:HANDLERS`, ADR-030).
 
-They run after the base handlers of the outbox area (HUB-10), in the same savepoint, and only record signals that are
-sent after the commit (inputs of the session pings of HUB-15):
+They run after the base handlers of the outbox area (HUB-10), in the same savepoint, and record signals that are sent
+after the commit:
 
 - `operation_transition`: when the item ended the operation (`succeeded`, `failed`, `expired`; the base handler
   stored it with `finished_at` = this push's time - a repeated report of the current state changes nothing and
-  signals nothing), the signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `state`).
+  signals nothing), the durable wake of the task that waits for it (`agent_hub.notifications.steps`, ADR-4685) and the
+  signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `state`).
   The base handler already writes the row, the transition, the audit row, the `operation` frame and releases the
   dedupe slot on `failed`/`expired`.
 - `session_transition`: when a child session (one with a parent) ended now (`stopped`/`failed`, `ended_at` = this
@@ -20,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from uuid import UUID
 
+from agent_hub.notifications import steps
 from agent_hub.operations import remote
 from agent_hub.operations.steps import FINISHED_SIGNAL, FINISHED_STATES
 from agent_hub.outbox.base import Handler, ItemContext
@@ -38,6 +40,8 @@ def operation_finished(item: ItemContext, body: OperationTransitionBody) -> None
         (body.operation_id, body.state, item.now),
     ).fetchone()
     if row is not None:
+        # the durable wake of the task that waits for it (ADR-4685); the base handler holds the audit lock already
+        steps.operation_ended(item.connection, UUID(body.operation_id), item.now, item.effects, told=True)
         item.effects.signal(
             FINISHED_SIGNAL,
             operation_id=UUID(body.operation_id),

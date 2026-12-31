@@ -141,7 +141,7 @@ def test_the_idle_subagent_that_fails_with_it_keeps_the_task_waiting(desk: Desk)
 
 
 def assert_started_again(desk: Desk, task: str, first: str) -> str:
-    """The platform started the main session again (ADR-371, `recovery._repeats_open`): one attempt that takes the
+    """The platform started the main session again (ADR-371, `recovery.repeats_open`): one attempt that takes the
     failed session's last instruction again (`redeliver_event_id`), the task `scheduling` (not `failed`), and the audit
     row `session.recovered` with the cause; the attempt's ID. While a subagent still works the task reads `working`."""
     assert rests(desk, task, first) is False

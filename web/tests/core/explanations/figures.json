@@ -47,6 +47,7 @@
     "attention.reason.skills_unavailable": "state",
     "attention.reason.urgency_hold": "state",
     "attention.reason.vm_set_aside": "state",
+    "attention.reason.wake_undelivered": "state",
     "attention.search.none": "empty",
     "attention.subscriptions.orgs": "label",
     "attention.urgency.hint": "state",
