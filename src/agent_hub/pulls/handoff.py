@@ -19,9 +19,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
 
 - `pull_request`: number, title (cut to 300 characters), author, draft, labels, state (`merged` when GitHub says it was
   merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
-  not older than the stored one. A new head or base, or a reopen, makes the merge state not current and the CI of the new head is
-  computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
-  (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
+  not older than the stored one. A new head or base, or a reopen, makes the merge state not current, and the CI of the
+  new head is computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their
+  defaults (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
   repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
   draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
@@ -54,8 +54,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   facts judged the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). A push to a
   branch that is not listed does the same to the open pull requests into it, and writes no branch (#4601). A push to any
   branch counts as its newest move (`agent_hub.pulls.moves`), which tells a read under way that the base moved, also
-  of a pull request the hub does not know yet or holds as closed. A listed branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each
-  push was not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+  of a pull request the hub does not know yet or holds as closed. A listed branch also keeps its chain of pushes
+  (`LINEAR`): the head the newest delivered push left and since when each push was not forced and started where the one
+  before it ended, which proves that the branch was not rewritten since.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
