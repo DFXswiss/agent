@@ -81,13 +81,14 @@ def _locked_alone(path: Path) -> tuple[bool, int | None]:
     return False, descriptor
 
 
-def claim(home: Path) -> tuple[bool, int | None]:
+def claim(home: Path) -> tuple[bool, int | None] | None:
     """Whether an image build runs now, and the descriptor that keeps the gate closed until it is closed itself: no
-    other build begins meanwhile. No descriptor while a build passes the gate, which counts as one that runs. A lock
-    file that cannot be opened or locked says that none runs: it never keeps the daemon from a restart."""
+    other build begins meanwhile. None while a build passes the gate, which takes a moment: it cannot be closed now, so
+    the daemon asks again. A lock file that cannot be opened or locked says that no build runs, without a descriptor
+    for the gate's: it never keeps the daemon from a restart."""
     passes, gate = _locked_alone(home / GATE_NAME)
     if passes:
-        return True, None
+        return None
     found, descriptor = _locked_alone(home / LOCK_NAME)
     if descriptor is not None:
         os.close(descriptor)
@@ -95,8 +96,11 @@ def claim(home: Path) -> tuple[bool, int | None]:
 
 
 def running(home: Path) -> bool:
-    """Whether an image build runs now, or a daemon that is about to end keeps the gate closed."""
-    found, gate = claim(home)
+    """Whether an image build runs or passes the gate now, or a daemon that is about to end keeps the gate closed."""
+    claimed = claim(home)
+    if claimed is None:
+        return True
+    found, gate = claimed
     if gate is not None:
         os.close(gate)
     return found

@@ -145,7 +145,10 @@ def _planned(context: Any, check: SelfCheck, reason: str, failed: float) -> bool
     from agent_runner.vm import building  # noqa: PLC0415 - the areas ask this module for a restart
 
     home = getattr(getattr(context, "config", None), "home", None)
-    builds, lock = (False, None) if home is None else building.claim(home)
+    claimed: tuple[bool, int | None] | None = (False, None) if home is None else building.claim(home)
+    if claimed is None:
+        return False  # a build passes the gate right now: decided without the gate, the restart would let others begin
+    builds, lock = claimed
     try:
         work = [SESSION_START] if starts(context) else []
         if builds:

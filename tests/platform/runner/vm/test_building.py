@@ -58,7 +58,9 @@ def test_a_build_begins_only_once_the_next_daemon_has_the_store(
 ) -> None:
     """The daemon looked, found no build and decided its restart: a build begun before its process ended would lose the
     store, and one begun before the next daemon took the store would keep that daemon waiting until the build ends."""
-    runs, descriptor = building.claim(tmp_path)
+    claimed = building.claim(tmp_path)
+    assert claimed is not None
+    runs, descriptor = claimed
     assert runs is False
     assert descriptor is not None
     began: list[bool] = []
@@ -95,10 +97,12 @@ def test_no_second_build_begins_when_the_restart_comes_while_one_still_runs(
             began.append(True)
 
     with building.building(tmp_path):
-        runs, gate = building.claim(tmp_path)
+        claimed = building.claim(tmp_path)
+        assert claimed is not None
+        runs, gate = claimed
         assert runs is True
         assert gate is not None
-        assert building.claim(tmp_path) == (True, None)
+        assert building.claim(tmp_path) is None  # the gate is held
         waiting = threading.Thread(target=build)
         waiting.start()
         waiting.join(0.3)
@@ -110,7 +114,9 @@ def test_no_second_build_begins_when_the_restart_comes_while_one_still_runs(
 
 def test_a_build_goes_on_when_no_next_daemon_comes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(building, "NEXT_DAEMON_S", 0.1)
-    _, descriptor = building.claim(tmp_path)
+    claimed = building.claim(tmp_path)
+    assert claimed is not None
+    descriptor = claimed[1]
     assert descriptor is not None
     ending = threading.Timer(0.2, os.close, [descriptor])
     ending.start()

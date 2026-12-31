@@ -163,6 +163,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
   It takes that lock behind the gate `$AGENT_RUNNER_HOME/image-build.gate`.
   A daemon that decided a planned restart keeps the gate closed until its process ends, also when the time for a running build is over, so a build begun meanwhile waits at the gate and says so on stderr.
+  While a build passes the gate the daemon decides no planned restart and asks again.
   Then it waits until the next daemon has the store, at most 60 seconds (`building.NEXT_DAEMON_S`), and uses that store; a build that took the store first would hold the next daemon up until its end.
   Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
   A restart for a fault of the process waits for nothing.

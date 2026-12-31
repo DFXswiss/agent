@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import fcntl
 import io
 import os
 import subprocess
@@ -631,7 +632,8 @@ def test_the_daemon_asks_what_a_planned_restart_waits_for(tmp_path: Path) -> Non
 
 
 def test_a_restart_that_comes_while_a_build_still_runs_lets_no_other_begin(tmp_path: Path) -> None:
-    """The two hours of the running build are over; the gate stays closed until the process ends."""
+    """The two hours of the running build are over; the gate stays closed until the process ends. While another build
+    passes the gate at that moment, the restart is not decided yet: the daemon could not close it."""
 
     async def body() -> None:
         context = Context()
@@ -642,10 +644,14 @@ def test_a_restart_that_comes_while_a_build_still_runs_lets_no_other_begin(tmp_p
         found.clock = clock
         with building.building(tmp_path):
             assert await tasks.ask(context, "decisions", 0.0) is False
-            for _ in range(int(check.PLANNED_WAIT_S[check.IMAGE_BUILD] / 15)):
+            for _ in range(int(check.PLANNED_WAIT_S[check.IMAGE_BUILD] / 15) - 1):
                 clock.now += 15
-                decided = await tasks.ask(context, "decisions", 0.0)
-            assert decided is True
+                assert await tasks.ask(context, "decisions", 0.0) is False
+            clock.now += 15
+            with (tmp_path / building.GATE_NAME).open() as passing:
+                fcntl.flock(passing, fcntl.LOCK_SH)
+                assert await tasks.ask(context, "decisions", 0.0) is False
+            assert await tasks.ask(context, "decisions", 0.0) is True
         assert building.running(tmp_path) is True  # the build ended, the gate is still closed
         os.close(getattr(context, tasks.BUILD_LOCK))
         assert building.running(tmp_path) is False
