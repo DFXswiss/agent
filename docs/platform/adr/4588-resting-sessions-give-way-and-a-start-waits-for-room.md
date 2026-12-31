@@ -60,7 +60,7 @@ It amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (addendum of
   Each restart ended the sessions that were starting on the device, although no decision had changed.
 - The runner takes a new `idle.session_s` or `idle.vm_s` without a restart (`agent_runner.decisions.READ_AT_USE`) and announces `idle.live`.
   Any other changed value restarts it as before, because the areas read it when they start.
-- The hub names the shorter times only to a device that announced `idle.live` ([IDLE-LIVE](../../../contracts/changes/IDLE-LIVE.md)).
+- The hub names the shorter times only to a device that announced `idle.live` (`contracts/changes/IDLE-LIVE.md`).
   An older runner gets the stored times until it is updated, so point 1 begins there with the new runner.
   This replaces what the consequences say about an older runner.
 
