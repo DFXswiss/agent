@@ -247,8 +247,8 @@ PARALLEL = (
     " subagent yourself, as the job says. A job `conflict`: do its merge yourself, as the job says. Every other job:"
     " give it whole and unchanged to a subagent of its pull request, which does it and pushes; while one already works"
     " on that pull request, to that one, so that two never write one branch. At most one test run of this task runs at"
-    " a time, over all its subagents: who finds one running does everything else first. A review never waits for a"
-    " test run."
+    " a time, over all its subagents: who finds one running does everything else first. A review job never waits"
+    " for a test run: the hub gives it only once that review is due."
 )
 """What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands
 the jobs over, so its turn is short and no pull request waits for another one's work."""
@@ -284,8 +284,9 @@ HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for {wh
 HAND_BACK_STEPS = (
     "1. The hub gives no job for this pull request ({reason}: {why}), so it hands the pull request back to you.",
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, Review 2 and Ready,"
-    " and the merge only where your task's instructions ask for it.",
+    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, the heavy runs"
+    " the change touches with their rows, Review 2 and Ready, and the merge only where your task's instructions"
+    " ask for it.",
     "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
     " wait_seconds): no job of the hub follows for this pull request, and the hub counts this task as a normal one for"
     " it from now on.",
@@ -308,10 +309,10 @@ that the hub's machine does not drive; the session's brief says the same (images
 coordinator")."""
 HAND_BACK_STEP_OUTSIDE = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
-    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
-    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
-    " comment, Ready or merge of yours."
+    " the documents it names), Review 1 until it finds no defect, the light checks, the heavy runs the change"
+    " touches with their rows and Review 2; where its repository is a listed one, also the comment of Review 1, Ready"
+    " and the merge only where your task's instructions ask for it; where the organization does not list its"
+    " repository at all, step 2a holds instead, without a review comment, Ready or merge of yours."
 )
 """Step 2 of a hand-back while the hub keeps pull requests outside the core repositories (`HAND_BACK_OUTSIDE`): it asks
 for no review comment, no Ready and no merge of a pull request outside them."""
@@ -335,10 +336,10 @@ the core repositories"); the session's rules say the same (images/harness/topics
 `pull_records_all_repositories`)."""
 HAND_BACK_STEP_OUTSIDE_HUB = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
-    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
-    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
-    " comment or merge of yours."
+    " the documents it names), Review 1 until it finds no defect, the light checks, the heavy runs the change"
+    " touches with their rows and Review 2; where its repository is a listed one, also the comment of Review 1, Ready"
+    " and the merge only where your task's instructions ask for it; where the organization does not list its"
+    " repository at all, step 2a holds instead, without a review comment or merge of yours."
 )
 """Step 2 of a hand-back while the hub also acts outside the core repositories (`HAND_BACK_OUTSIDE_HUB`): a session
 asks for Ready there and the hub decides it, so only the review comment and the merge stay out."""

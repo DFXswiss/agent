@@ -610,18 +610,14 @@ _WORK = (
     " WHERE o.task_id = %(task)s AND (o.state = ANY(%(pending)s) OR o.finished_at >= %(since)s)"
 )
 """The operations of the task that have not ended (NULL) or ended since `since`, through the index `operation_task`."""
-LANE = (
-    "(s.depth > 1 AND EXISTS (SELECT 1 FROM hub.session p WHERE p.id = s.parent_session_id"
-    " AND p.agent_profile->>'name' = 'review'))"
-)
-"""Whether a session with the profile `review` started the session `s` (`Subagent.lane`), by the parent's key."""
 _SUBAGENTS = (
     "SELECT s.id, s.created_at, s.state <> ALL(%s), COALESCE(s.agent_profile->>'name' = 'review', false),"
-    f" (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id), {LANE}"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id), s.parent_session_id"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth > 0"
 )
-"""The subagents of the task, whether each runs, whether its profile is `review`, its newest state change and whether a
-review started it (`LANE`), through `session_task`."""
+"""The subagents of the task, whether each runs, whether its profile is `review`, its newest state change and the
+session that started it, through `session_task`. All of them are read, so a review started by a review is known from
+these rows alone (`_subagents`)."""
 HEAD_WRITES = ("github.push", "github.rebase", "github.create_pull_request")
 """The operations that write a head and leave no link before they end."""
 ELSEWHERE = ""
@@ -702,7 +698,8 @@ since the files a session edits stay on its device."""
 @dataclass(frozen=True)
 class Subagent:
     """A subagent session of the task: when it was created, whether it runs, whether its profile is `review`, its newest
-    state change, and whether a review started it (`lane`): then it is a part of that review, never one of its own."""
+    state change, and whether it is a review another review subagent started (`lane`): then it is a part of that review,
+    never one of its own."""
 
     at: datetime
     runs: bool
@@ -912,15 +909,22 @@ class Working:
         return mine and self.touches.own_review(cast(UUID, item.session))
 
 
+def _subagents(connection: Connection, task_id: UUID) -> dict[UUID, Subagent]:
+    """The subagents of the task (`_SUBAGENTS`); the parent of each `lane` is among them."""
+    rows = connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
+    asked = {row[0] for row in rows if row[3]}
+    return {
+        ident: Subagent(at, runs, reviews, moved, lane=reviews and parent in asked)
+        for ident, at, runs, reviews, moved, parent in rows
+    }
+
+
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     """The operations and subagents of the task, each with its pull request (`attributed`), read only while the hub
     leads and once for the task's other open pull requests together (`others`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
-    subagents = {
-        cast(UUID, row[0]): Subagent(*row[1:6])
-        for row in connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
-    }
+    subagents = _subagents(connection, task_id)
     pending = list(openpulls.PENDING_OPERATIONS)
     operations = connection.execute(
         _WORK, {"task": task_id, "pending": pending, "since": now - DELIVERY_BOUND}

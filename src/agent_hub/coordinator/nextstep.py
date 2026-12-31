@@ -792,7 +792,8 @@ _SESSIONS = (
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'),"
-    f" {store.LANE}"
+    " CASE WHEN s.depth > 1 AND s.agent_profile ->> 'name' = 'review' THEN coalesce((SELECT p.agent_profile ->> 'name'"
+    " = 'review' FROM hub.session p WHERE p.id = s.parent_session_id), false) ELSE false END"
     f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
     " AND x.state NOT IN ('stopped', 'failed') WHERE x.state <> ALL(%(quiet)s) UNION ALL"
     f" SELECT {_OF_SESSION} FROM hub.session x WHERE x.id = ANY(%(named)s) AND x.task_id = ANY(%(tasks)s)"
@@ -803,7 +804,8 @@ _SESSIONS = (
 """The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or an operation
 names, by their key; each with its newest state change and its newest `working` one. Of the tasks with a delivered
 job also the main sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a
-job."""
+job. The last column is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile
+is read by its key, and only for a review below another subagent."""
 _LINKS = (
     "SELECT k.task, w.* FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL ("
     + store.LINKS.format(task="k.task", roles="%(roles)s")

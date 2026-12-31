@@ -442,8 +442,8 @@ AUTHOR_WAIT = 4 * DELIVERY_BOUND
 OWN_TURN_WAIT = timedelta(minutes=10)
 """How long the main session's own turn on a pushed head holds its Review 1 after the head came and after the session's
 newest operation that writes a head (`Facts.wrote_at`), within `AUTHOR_WAIT` in all. The turn alone says nothing: the
-session may go on in it with other work. It is shorter than `DELIVERY_BOUND`, after which a session whose finished head
-got no job may start the review itself (topic `mode-coordinator`), so the hub's job comes first."""
+session may go on in it with other work. It is shorter than `DELIVERY_BOUND` after the push, when a session whose
+finished head got no job may start Review 1 itself (topic `mode-coordinator`), so the hub's job comes first."""
 CHECKS_WAIT = timedelta(hours=6)
 CARRIED, CHANGED, UNPROVEN = "carried", "changed", "unproven"
 OUTCOMES = (CARRIED, CHANGED, UNPROVEN)

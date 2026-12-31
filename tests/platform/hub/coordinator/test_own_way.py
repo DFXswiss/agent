@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.coordinator import machine, nextstep, store, texts
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator import test_machine as cases
 from tests.platform.hub.coordinator.test_coordinator import NUMBER, _ended, _helper, _jobs, _now, _post, _review, _sweep
@@ -252,6 +253,27 @@ def test_a_lane_of_a_review_is_no_review_the_session_started(ops: Ops) -> None:
     # a lane of another review that began first takes nothing from the review the job asked for
     assert (found.on(asked, None), found.on(part, None)) == ("o/r#1", None)
     assert (found.own_review(asked), found.own_review(part)) == (False, False)
+
+
+@pytest.mark.parametrize("state", ["working", "idle"])
+def test_the_page_and_the_machine_know_the_same_lanes(ops: Ops, state: str) -> None:
+    """The machine reads every subagent of the task, the page only those that run: it knows a lane also while the
+    review that started it rests. A review that a subagent of another profile started is none."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    reviewer = _helper(ops, session, now - 2 * MINUTE, state=state)
+    builder = _helper(ops, session, now - 2 * MINUTE, profile="development")
+    lane, nested = _helper(ops, reviewer, now - MINUTE), _helper(ops, builder, now - MINUTE)
+    ops.desk.execute("UPDATE hub.session SET depth = 2 WHERE id = ANY(%s::uuid[])", [lane, nested])
+    with transaction(ops.hub.pool) as connection:
+        machines = store.working_of(connection, UUID(task), now)
+        page = nextstep._tasks(connection, {UUID(task): True}, now)[UUID(task)]
+    assert (UUID(reviewer) in page.sessions) is (state == "working")
+    assert {ident for ident, kept in page.sessions.items() if kept.lane} == {UUID(lane)}
+    assert page.working is not None
+    for found in (machines, page.working):
+        assert not found.touches.own_review(UUID(lane))
+        assert found.touches.own_review(UUID(nested))
 
 
 def test_which_reviews_no_job_asked_for() -> None:

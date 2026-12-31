@@ -11,7 +11,8 @@ beside `HISTORY` transitions of each session (`store._TRANSITIONS`). `delivered`
 each time: the reset sets it undelivered again outside the timer. The reason of `start` is measured per statement and
 per decision of the sweep (its own test), and so are the statements and the decision of a task with several open pull
 requests (the addendum's own test) and the closing record a pass writes, the enrolment of the workgroups that lead
-their pull requests (`hub.wg_hub_leads`) and what a hub that leads reads (their own tests)."""
+their pull requests (`hub.wg_hub_leads`), what a hub that leads reads and the reads of a task's sessions with the
+reviews a review started (their own tests)."""
 
 from __future__ import annotations
 
@@ -30,13 +31,13 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, machine, store, texts
+from agent_hub.coordinator import carry, enrol, machine, nextstep, nextstore, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.prflow.facts import time_limited
-from agent_hub.pulls import handoff
+from agent_hub.pulls import handoff, overview
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -53,7 +54,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _sweep,
     _tied,
 )
-from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
+from tests.platform.hub.monitorops.test_notices_timing import ENDED_SESSIONS, SEEDED, SESSIONS_SQL, _measure, _seed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
@@ -749,6 +750,89 @@ def test_the_enrolment_stays_below_100_ms(
     _timed((("wanted (other workgroups lead)", nobody, lambda: None),))
     lead(ops.desk)
     _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))
+
+
+REVIEWS, MANY_REVIEWS = 20, 1_000
+"""Resting review subagents of each task of `_jobs` and of the measured one, each with one running review subagent of
+its own (the lanes' timing test)."""
+SUBAGENT_TRANSITIONS = 20
+SUBAGENTS_SQL = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at,"
+    " agent_profile, agent_path) SELECT gen_random_uuid(), p.task_id, p.org_id, p.wg_id, p.owner_id, p.id, p.depth + 1,"
+    " %(state)s, %(now)s, jsonb_build_object('name', 'review', 'operations', '[]'::jsonb, 'reads', 'all'),"
+    " concat_ws('.', p.agent_path, n) FROM hub.session p CROSS JOIN generate_series(1, %(count)s) n"
+    " WHERE p.task_id = ANY(%(tasks)s) AND p.depth = %(depth)s"
+)
+
+
+def _lanes(owner: psycopg.Connection[Any], tasks: list[UUID], reviews: int, now: Any) -> None:
+    """Each of the tasks has `reviews` resting review subagents, each with a running one of its own (`REVIEWS`), and
+    each of them `SUBAGENT_TRANSITIONS` transitions."""
+    for depth, state, count in ((0, "idle", reviews), (1, "working", 1)):
+        owner.execute(SUBAGENTS_SQL, {"tasks": tasks, "depth": depth, "state": state, "count": count, "now": now})
+    owner.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) SELECT s.id, n,"
+        " CASE WHEN n %% 2 = 1 THEN 'working' ELSE 'idle' END, %s, %s FROM hub.session s"
+        " CROSS JOIN generate_series(1, %s) n WHERE s.task_id = ANY(%s) AND s.depth > 0",
+        (now, now, SUBAGENT_TRANSITIONS, tasks),
+    )
+
+
+@pytest.mark.timing
+def test_the_sessions_with_their_lanes_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The two statements that tell a review a review started (`store.Subagent.lane`), each below 100 ms in every one of
+    `CALLS` calls (ADR-1191 section 6), with their plans printed: the subagents of one task as the machine reads them
+    (`store._SUBAGENTS`), 2,000 with 1,000 lanes; and the sessions of a page of `nextstore.PAGE` tasks as the job of the
+    pull request pages reads them (`nextstep._SESSIONS`), every task with a job that rests, 40 subagents and 20 running
+    lanes, the most this statement reads for each. Beside them `ENDED_SESSIONS` ended sessions of other tasks and
+    `TRANSITIONS` transitions of other sessions."""
+    _jobs(ops)
+    task, session = _on(ops)
+    now = _now(ops)
+    tasks = [UUID(str(row[0])) for row in ops.desk.rows("SELECT task_id FROM hub.task_mode WHERE task_id <> %s", task)]
+    _lanes(owner, tasks, REVIEWS, now)
+    _lanes(owner, [UUID(task)], MANY_REVIEWS, now)
+    owner.execute(SESSIONS_SQL, (ENDED_SESSIONS, False, session))
+    [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.session")
+    assert count >= ENDED_SESSIONS + 2 * (JOBS * REVIEWS + MANY_REVIEWS)  # the volume is there before the measurement
+    _transitions(owner, migrated_db, session, now)
+    quiet(migrated_db, "hub.session", "hub.task_mode")
+    page = tasks[: nextstore.PAGE]
+    mains = ops.desk.rows("SELECT id FROM hub.session WHERE depth = 0 AND task_id = ANY(%s)", page)
+    paged = {
+        "tasks": page,
+        "resting": page,
+        "quiet": list(store.QUIET),
+        "named": [UUID(str(row[0])) for row in mains],
+        "moved": now - machine.FIX_WAIT,
+    }
+    pool = ops.hub.pool
+
+    def subagents() -> None:
+        with transaction(pool) as connection:
+            found = store._subagents(connection, UUID(task))
+        assert (len(found), sum(one.lane for one in found.values())) == (2 * MANY_REVIEWS, MANY_REVIEWS)
+
+    def sessions() -> None:
+        with transaction(pool) as connection:
+            connection.execute(overview.NO_JIT)  # as the job of the pages (`nextstore._written`)
+            rows = connection.execute(nextstep._SESSIONS, paged).fetchall()
+        assert (len(rows), sum(row[-1] for row in rows)) == (len(page) * (1 + 2 * REVIEWS), len(page) * REVIEWS)
+
+    asked: tuple[tuple[str, str, Any], ...] = (
+        ("_SUBAGENTS", store._SUBAGENTS, (list(store.QUIET), UUID(task))),
+        ("_SESSIONS", nextstep._SESSIONS, paged),
+    )
+    for name, statement, params in asked:
+        with transaction(pool) as connection:
+            connection.execute(overview.NO_JIT)
+            lines = connection.execute(f"EXPLAIN (ANALYZE, BUFFERS) {statement}", params).fetchall()
+        plan = "\n".join(str(line) for (line,) in lines)
+        print(f"\n{name}:\n{plan}")
+        assert "Seq Scan on session" not in plan  # neither the sessions nor their transitions are read as a whole
+    _timed((("_SUBAGENTS (2,000)", subagents, lambda: None), ("_SESSIONS (a page)", sessions, lambda: None)))
 
 
 WORKGROUPS = 10_000

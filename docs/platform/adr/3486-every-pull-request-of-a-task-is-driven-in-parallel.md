@@ -33,7 +33,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    The main session has also finished it ten minutes after the head came and after its newest operation that writes a head (`machine.OWN_TURN_WAIT`, `store.AUTHOR_WRITES`: a commit, a base merge, a rebase or a push; amended on 2026-12-31).
    Its turn alone says nothing, because it may go on in it with other work, and a commit is the only sign of work on the head the hub sees.
    While a subagent that is no review and pushed nothing yet runs, that turn keeps the hour (`Facts.building`), since the subagent may build this head and only its push would tell; the ten minutes also count from its end.
-   Ten minutes are shorter than the 15 after which the session may start the review itself (point 10), so the hub's job comes first.
+   Ten minutes are shorter than the 15 after the push, after which the session may start Review 1 itself (point 10), so the hub's job comes first.
    A subagent keeps the hour: its turn is on its one pull request.
    Only the author's own wait counts: another session that waits for the checks of the same head says nothing about the one that writes it.
    The bound exists because a turn can go on for hours after the last push; a review of a head that then moves costs one review run.
@@ -62,7 +62,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    So its turn is short, and no pull request waits for another one's fix.
    The rule stands in the prompt (`texts.PARALLEL`) and in the topic `mode-coordinator`.
 7. **One test run of the task at a time stays**, over all its subagents, as the rules for test VMs ask.
-   No review waits for one.
+   Review 1 waits for none, and no review job does: Review 2 falls due only after the rows of the heavy runs the change touches ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 
 8. **A job nobody works on comes again beside the others.**
    The repeat of [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) waits for no job of another pull request any more, only for work that may be for it.
@@ -74,10 +74,12 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    A job ordered after that end waits only its own, so a new conflict is not held by the failed starts of another job.
 
 10. **A session goes on itself when the hub orders nothing** (added on 2026-12-31).
-    A session whose finished head got no review job within 15 minutes (`DELIVERY_BOUND`) after its push may start the due Review 1 or Review 2 itself, once (topic `mode-coordinator`).
+    A session whose finished head got no job for a review within 15 minutes (`DELIVERY_BOUND`) after that review fell due may start it itself, once (topic `mode-coordinator`).
+    Review 1 falls due with the push of the finished head.
+    Review 2 falls due at the head whose Review 1 has no defect once all its light checks are green and, where the change touches a heavy run, its rows are there and `heavy test rows` is green ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the 15 minutes count from the last of these, so the hub's job comes first there too.
     The hub knows such a review from its creation: a subagent with the profile `review` that no job asked for (`store.Touches.own_review`), created since the newest push to the pull request.
     It holds the first job of a run, and a review job no session got yet is withdrawn (`machine._beside`), so no second review starts when both act at the same moment.
-    A subagent that a review starts for itself is a part of that review and no review of its own (`store.LANE`).
+    A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
     A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
     Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
