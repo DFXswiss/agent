@@ -1280,8 +1280,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
+- The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
 - `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
-- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
+- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota with no continuation due): a new prompt starts the next turn.
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
@@ -1585,6 +1586,7 @@ The hub leads it from start to end; no session and no model takes part.
 Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
+Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
