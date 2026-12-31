@@ -335,13 +335,15 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed,children:{pending,oldest_requested_at}}}`
   - `orgs[].unique_name`: the name links carry in place of the organization's ID, null without one; `orgs[].former_names`: every other name it ever had, the one first used last first ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)); both are always there.
     This is the only answer that resolves a name, and only for the caller's own organizations: a client looks the first segment after `/o/` up here, and a name it does not find is an unknown organization, whether another one has it or nobody.
   - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
   - `cred_holders` names IDs only.
   - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
   - `access_decisions.platform`: only for a user with a platform role, the same of the decisions that concern no single person; only the token files of the time before 2026-12-27 made such decisions, so it counts no new one
+  - `access_decisions.children`: the user's subagents among them that wait for their first decision, without which they do not start, and the time of the oldest one's request, null while none waits (contracts/changes/SUBAGENT-START-WAITING.md)
+  - `access_decisions.all_children`: only for a user with a platform role, the same for the subagents of every person
   - `?passkeys=<1 to 200>` (contracts/changes/LISTS-ADMIN.md): only the newest passkeys, at most that many, with `passkeys_total`, the exact number of the active ones.
 - Endpoint: `GET /v1/me/passkeys`
   - Right: user
@@ -8393,6 +8395,7 @@ Integers reject booleans.
     While a rollout holds the device closed, `until` counts anew from each answer, so it moves; `get_operation` gives the current one.
     For a `test.run` the hub places on a device (ADR-1776) `message` names the hub's reason and what the run needs, without a device's figures: its cores, and the memory and disk its command declares.
     The platform asks again by itself until then; a guest with the change `VM-ROOM-WAITING` gets this answer as soon as the hub names a reason
+    A `pending` `subagent.request` whose child the hub placed on another device and that does not run yet carries the reason `subagent_start` (SUBAGENT-START-WAITING): `message` says why it waits, for example that the hub has not decided its model access yet, and `until` is the platform's next look, which moves with every answer.
   - A refused request says what helps to request it again (ADR-2944): the `message` of `params_invalid` names the example of the type, the one of `unknown_type` the closest known types, each with the next step.
     That holds for what the guest refuses itself, also arguments that do not match the tool, and for a `rejected` with `params_invalid` the platform answers within the wait, after its own words.
     An answer read later with `get_operation` and an operation that ends `failed` keep the platform's words alone; the `local_error` the runner gets stays the plain sentence
@@ -8752,6 +8755,8 @@ binding -, else the default of the ordered kind: the platform default with `requ
 for a parent's binding to its family's default).
 A child the registration places on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
 Until that decision is made `GET /v1/device/state` of its device does not list it, and `GET /v1/me` counts it in `access_decisions`; the hint `session.start` follows the decision.
+This first decision waits for no decision made again for a live session: it has a worker of its own in the hub (`agent_hub.models.pending`, "Two lanes").
+While it is open the state of the parent's device lists the child with the `reason` `access_pending`, so `get_subagent_result` and the `pending` answer of the request say what the start waits for.
 A child that waits without a device (`child_elsewhere` as well) has no such open decision, so `GET /v1/me` does not count it: the hub decides its access in the transaction that places it (`agent_hub.sessions.child_retry.place`).
 For both the first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
 A repeated registration (`replayed: true`) answers the order as it stands at that moment: `null` until the hub decided, then the child's current order; the parent's runner carries out neither for a child on another device.
