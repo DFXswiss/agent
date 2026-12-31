@@ -40,6 +40,10 @@ logged once (`runner.workvm answer_late`) and never sent again. A guest that ref
 (`400 request_invalid`: its contracts do not take it) gets the tool error `unavailable` (`REFUSED`) instead, once, so
 the session is not left waiting; the refusal is logged with the guest's code and pointers
 (`runner.workvm answer_refused`). Only a guest that could not be reached is asked again (`ANSWER_ATTEMPTS`).
+
+A tool error the session did not get, because its call was answered `timeout`, the answer came late or the guest was
+not reached, is handed back to the work VMs when it says what the next call must know (`CallFailed.unheard`: a task
+volume that did not open, a stopped VM that did not start). Only this module knows whether an answer arrived.
 """
 
 from __future__ import annotations
@@ -447,7 +451,7 @@ class Calls:
             del self.answered[next(iter(self.answered))]
         return True
 
-    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
+    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[bool] | None:
         """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
         background, once; nothing of the call runs (module docstring)."""
         if not self._take(pending_id):
@@ -476,10 +480,19 @@ class Calls:
     ) -> None:
         """The answer of one call within the time its guest waits (module docstring): the call's work (`_work`) runs
         as its own task; one that has not ended by then is answered `timeout` (`SLOW`) and goes on without its caller,
-        its end logged (`call_slow`)."""
-        begun = time.monotonic()
+        its end logged (`call_slow`). A tool error the session did not get is handed back (`CallFailed.unheard`)."""
+        begun, unheard = time.monotonic(), list[Callable[[], None]]()
         work = asyncio.ensure_future(
-            self._work(env, session, tool=tool, arguments=arguments, refused=refused, moved=moved, crowded=crowded)
+            self._work(
+                env,
+                session,
+                tool=tool,
+                arguments=arguments,
+                refused=refused,
+                moved=moved,
+                crowded=crowded,
+                unheard=unheard,
+            )
         )
         try:
             done, _ = await asyncio.wait({work}, timeout=max(0.0, guest_waits(arguments) - DELIVERY_S))
@@ -491,12 +504,24 @@ class Calls:
         else:
             answer = _error("timeout", SLOW)
             self.tasks.add(work)
-            work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun))
-        await self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=begun)
+            work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun=begun, unheard=unheard))
+        if not await self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=begun) and done:
+            _hand_back(unheard)
 
-    def _slow_end(self, env: Any, pending_id: str, tool: str, begun: float, work: asyncio.Task[Any]) -> None:
-        """A call answered `timeout` ended: its result is not sent (module docstring), only logged."""
+    def _slow_end(
+        self,
+        env: Any,
+        pending_id: str,
+        tool: str,
+        work: asyncio.Task[Any],
+        *,
+        begun: float,
+        unheard: list[Callable[[], None]],
+    ) -> None:
+        """A call answered `timeout` ended: its result is not sent (module docstring), only logged, and its tool error
+        handed back."""
         self.tasks.discard(work)
+        _hand_back(unheard)
         seconds = round(time.monotonic() - begun, 1)
         failed = None if work.cancelled() else work.exception()
         error = "cancelled" if work.cancelled() else "none" if failed is None else type(failed).__name__
@@ -504,34 +529,36 @@ class Calls:
 
     async def _deliver(
         self, env: Any, vm: VmRow, pending_id: str, *, tool: str, answer: dict[str, Any], begun: float
-    ) -> None:
+    ) -> bool:
         """Send the answer to the guest (module docstring): a late answer (`GONE`) and one already answered (`DONE`)
         end it, a refused one is replaced by `REFUSED` once and that is sent at once, outside the `ANSWER_ATTEMPTS` of
-        an unreachable guest (also after the last of them), and only an unreachable guest is asked again."""
+        an unreachable guest (also after the last of them), and only an unreachable guest is asked again. False: the
+        session has no answer, because the guest gave up on the call or was not reached."""
         replaced, attempt = False, 0
         while attempt < ANSWER_ATTEMPTS:
             try:
                 async with await env.client(vm) as client:
                     await client.answer_pending(pending_id, answer)
-                return
+                return True
             except GuestRefused as error:
                 seconds = round(time.monotonic() - begun, 1)
                 if error.error in GONE:
                     env.log(f"runner.workvm answer_late pending_id={pending_id} tool={tool} seconds={seconds}")
-                    return
+                    return False
                 if error.error in DONE:
-                    return
+                    return True
                 env.log(
                     f"runner.workvm answer_refused pending_id={pending_id} tool={tool} status={error.status}"
                     f" refusal={error.error} pointers={','.join(error.pointers) or '-'}"
                 )
                 if replaced:
-                    return
+                    return True  # it refuses whatever it is told, so also the next call's answer
                 answer, replaced = _error("unavailable", REFUSED), True  # sent next, counting no attempt
             except (GuestError, RunnerError) as error:
                 attempt += 1
                 env.log(f"runner.workvm answer_failed pending_id={pending_id} attempt={attempt} error={error.code}")
                 await asyncio.sleep(0.2 * attempt)
+        return False
 
     async def _work(
         self,
@@ -543,8 +570,10 @@ class Calls:
         refused: str | None,
         moved: bool,
         crowded: bool,
+        unheard: list[Callable[[], None]],
     ) -> dict[str, Any]:
-        """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`); a call
+        """The answer of one call (`spawn` counted it in `running` and judged the session's limit, `crowded`);
+        `unheard` takes what is to be called when the session does not get it (`CallFailed.unheard`); a call
         that reached a VM (`moving.watch`, `moving.effect_of`) is counted as an effect of its task (`Moves.effect`: a
         count, so no clock of this host is compared with the store's time of a turn)."""
         try:
@@ -563,7 +592,10 @@ class Calls:
                     else {key: value for key, value in arguments.items() if key != "target"}
                 )
                 with watch() as found:
-                    answer = await (self._on_mac if on_mac else self._outcome)(env, session, tool, rest)
+                    if on_mac:
+                        answer = await self._on_mac(env, session, tool, rest)
+                    else:
+                        answer = await self._outcome(env, session, tool, rest, unheard)
                 # a call on the dedicated Mac reaches it; a work VM or browser call only once it reached its VM
                 if effect_of(tool, on_mac or bool(found)):
                     moves_of(env.context).effect(session.task_id)
@@ -573,7 +605,12 @@ class Calls:
         return answer
 
     async def _outcome(
-        self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]
+        self,
+        env: Any,
+        session: LocalSession,
+        tool: str,
+        arguments: Mapping[str, Any],
+        unheard: list[Callable[[], None]],
     ) -> dict[str, Any]:
         if self.workvms is None:
             return _error("unavailable", NOT_ENABLED)
@@ -591,6 +628,8 @@ class Calls:
                 result = await self.workvms.call(env, session, tool, arguments)
             return {"status": "ok", "result": result}
         except CallFailed as failed:
+            if failed.unheard is not None:
+                unheard.append(failed.unheard)
             return _error(failed.error, failed.message)
         except Exception as error:  # a call must always be answered; type, place and a refused thread go to the log
             env.log(f"runner.workvm call_failed tool={tool} session_id={session.id} {describe(error)}")
@@ -616,6 +655,12 @@ def machine(tool: str, arguments: Mapping[str, Any]) -> str | None:
         return None
     value = arguments.get("target")
     return value if isinstance(value, str) else None
+
+
+def _hand_back(unheard: list[Callable[[], None]]) -> None:
+    """The session did not get the tool error of its call (`CallFailed.unheard`)."""
+    for keep in unheard:
+        keep()
 
 
 def _error(code: str, message: str) -> dict[str, Any]:

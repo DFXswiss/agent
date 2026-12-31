@@ -36,6 +36,7 @@ LABELS = {
     "event",
     "method", "statement", "sql",  # the durations of hub requests and statements (08 section 3.1, ADR-1191)
     "hook", "reason", "closed_by",  # the ledger of GitHub's deliveries (08 section 2, ADR-2032 S1)
+    "repository", "holder",  # the ages of the mirror's work and the process that does it (08 section 3, ADR-4716)
     "mode", "mountpoint",  # node_exporter's CPU and disk of the host (contracts/changes/VM-SLOTS.md)
 }  # fmt: skip
 
@@ -185,6 +186,10 @@ SPEC_RULES = {
     "agent-hub-pulls-read-slow": "10m",  # ADR-1137 section 7: the p95 of a read route above 100 ms
     "agent-hub-pulls-read-failing": "15m",  # ADR-1316 P5: more than 5 failed reads of the pull reader in 15 minutes
     "agent-hub-pull-facts-late": "0m",  # follow-up of #2576: the reader measures the wait itself, one is enough
+    "agent-hub-mirror-projector-late": "2m",  # ADR-4716: the projector runs every second
+    "agent-hub-mirror-reconciliation-late": "2m",  # ADR-4716: the mirror accepts at most 120 s
+    "agent-hub-github-reports-unfolded": "2m",  # ADR-4716: no report waits longer than a minute
+    "agent-hub-mirror-process-gone": "10m",  # ADR-4716: longer than a release of the process
     "agent-hub-database-growth": "60m",  # task 01a2699c: a day's growth above the runbook's expected rate
     "agent-hub-data-volume-warning": "10m",  # ADR-111 addendum 2026-12-07
     "agent-hub-data-volume-critical": "5m",  # ADR-111 addendum 2026-12-07
