@@ -2,13 +2,14 @@
 // task - read in pages by the cursor (as the reader comes to the end), a failed first read said instead of the list and a failed further
 // read said above it, each with "Read again"; a void on a later page applied in place, the pages read kept and the
 // focus on the row; the task of a page opened directly read first, its failure said with "Try again".
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { WorkLog } from '../../../src/core/work/worklogs';
 import { I18nProvider } from '../../../src/ui/i18n';
+import { type RowsPage, useOrderedPages } from '../../../src/ui/screens/task/work/orderedPages';
 import { WatchersScreen } from '../../../src/ui/screens/task/work/WatchersScreen';
 import { WorkLogsScreen } from '../../../src/ui/screens/task/work/WorkLogsScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
@@ -524,6 +525,44 @@ describe('the full list of the work logs', () => {
     await waitFor(() =>
       expect(screen.getByTestId('task.worklogs.page.empty')).toHaveTextContent('No time is logged on this task.'),
     );
+  });
+});
+
+describe('the pages of a list with a row put in while further pages are not read', () => {
+  interface Row {
+    readonly id: string;
+    readonly state?: string;
+  }
+  const keyOf = (row: Row) => row.id;
+  const pages: Record<string, RowsPage<Row>> = {
+    first: { items: [{ id: 'a' }, { id: 'b' }], next: 'c1' },
+    c1: { items: [{ id: 'c' }, { id: 'd' }], next: 'c2' },
+    c2: { items: [{ id: 'e' }, { id: 'new' }], next: null },
+  };
+  const load = async (before: string | null) => pages[before ?? 'first']!;
+  const NEW: Row = { id: 'new', state: 'here' };
+
+  it('keeps the row last while older pages come before it, and takes its place from the page that holds it', async () => {
+    const { result } = renderHook(() => useOrderedPages(load, keyOf));
+    const ids = () => result.current.pages.items.map(keyOf);
+    await waitFor(() => expect(ids()).toEqual(['a', 'b']));
+    act(() => result.current.change((rows) => [...rows, NEW], true));
+    expect(ids()).toEqual(['a', 'b', 'new']);
+    act(() => result.current.readOn());
+    await waitFor(() => expect(ids()).toEqual(['a', 'b', 'c', 'd', 'new']));
+    // the last page holds the row too: it stands once, as it is here
+    act(() => result.current.readOn());
+    await waitFor(() => expect(ids()).toEqual(['a', 'b', 'c', 'd', 'e', 'new']));
+    expect(result.current.pages.items.at(-1)).toBe(NEW);
+  });
+
+  it('keeps a row put in at the start there', async () => {
+    const { result } = renderHook(() => useOrderedPages(load, keyOf));
+    const ids = () => result.current.pages.items.map(keyOf);
+    await waitFor(() => expect(ids()).toEqual(['a', 'b']));
+    act(() => result.current.change((rows) => [{ id: 'z' }, ...rows]));
+    act(() => result.current.readOn());
+    await waitFor(() => expect(ids()).toEqual(['z', 'a', 'b', 'c', 'd']));
   });
 });
 
