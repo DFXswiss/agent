@@ -453,8 +453,8 @@ class Ticking:
 def test_a_failure_after_the_first_page_is_recorded_unless_a_later_reconciliation_succeeded(
     two: Two, monkeypatch: pytest.MonkeyPatch, status: int, code: str, overtaken: bool
 ) -> None:
-    """The second of two pages fails. The first one of the same read has written the repository and hides nothing; one of
-    a reconciliation that began later and succeeded does."""
+    """The second of two pages fails. The first one of the same read has written the repository and hides nothing; that
+    of a reconciliation that began later and succeeded does."""
     scene, app, repo = two.scene, two.scene.reader.app, two.scene.repo()
     assert app is not None
     scene.github.page = 2
