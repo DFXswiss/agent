@@ -331,11 +331,11 @@ def test_a_further_start_the_hub_recorded_is_no_double(changes: dict[str, Any], 
 
 
 @pytest.mark.parametrize(
-    ("hub", "opened", "kind"), [(True, 85, "repeated"), (False, 85, "doubled"), (True, 80, "doubled")]
+    ("by_hub", "opened", "kind"), [(True, 85, "repeated"), (False, 85, "doubled"), (True, 80, "doubled")]
 )
-def test_the_hubs_order_after_a_reopening_is_no_double(hub: bool, opened: float, kind: str) -> None:
+def test_the_hubs_order_after_a_reopening_is_no_double(by_hub: bool, opened: float, kind: str) -> None:
     pull = _led_pull(
-        starts=tuple(Start(at(minute), SECOND, "one", ordered=True, hub=hub) for minute in (81, 90)),
+        starts=tuple(Start(at(minute), SECOND, "one", ordered=True, hub=by_hub) for minute in (81, 90)),
         changes=(*_led_pull().changes[:2], Change(at(opened), "reopened"), _led_pull().changes[2]),
     )
     [item] = _compute(_led(pull))["items"]
