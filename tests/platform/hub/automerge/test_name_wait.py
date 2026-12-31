@@ -537,6 +537,25 @@ def test_a_head_and_reason_are_audited_once_whatever_comes_between(checkpoints: 
     assert noted(checkpoints) == ["heavy_rows"]
 
 
+@pytest.mark.parametrize(
+    ("before", "head", "marks", "repeats"),
+    [
+        ("review2", HEAD, ["checks"], True),
+        ("refused", HEAD, ["checks"], False),
+        ("outdated", HEAD, ["checks"], False),
+        ("outdated", HEAD, [store.OUTDATED, "checks"], True),  # the hub's own pass named it: no attempt ended
+        ("read_failed", HEAD, ["checks"], False),
+        ("review2", NEW_HEAD, ["checks"], False),
+    ],
+)
+def test_a_report_audits_a_named_wait_again_only_after_an_attempt_or_a_failed_read(
+    before: str, head: str, marks: list[str], *, repeats: bool
+) -> None:
+    """What ADR-695 (addendum of 2026-12-31) says of the audit rows of a head that waits for its checks again."""
+    state = store.State(store.WAITING, before, head_key=head, noted=marks)
+    assert store._repeats(state, HEAD, "checks") is repeats
+
+
 def test_the_name_marks_no_notice_as_told(checkpoints: Checkpoints) -> None:
     """The hub names the red check; the device's next report still tells the task of it, once, and audits no second
     row."""

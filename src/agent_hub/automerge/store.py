@@ -426,9 +426,9 @@ class State:
     clears it (`_handed_tell`), so it reaches
     the session exactly once (amendment of 2026-12-28 to ADR-695 section 10 point 9)."""
     noted: list[str] | None = None
-    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes one audit row per
-    head and reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of `reads.READ_REASONS` in
-    it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
+    """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes no second
+    audit row of a reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of
+    `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
     next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
 
@@ -1018,8 +1018,9 @@ def _marked(state: State) -> bool:
 
 
 def _repeats(before: State | None, head_key: str | None, key: str) -> bool:
-    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and nothing of
-    `RESUMED` came in between. An `outdated` the hub's own pass named ended no attempt."""
+    """Whether a report that moves the link to the wait `key` audits nothing: the head named it before, and the link
+    does not come from a reason of `RESUMED`. After one, a refused or outdated attempt or a failed read, the wait gets
+    another row although the head has one. An `outdated` the hub's own pass named ended no attempt."""
     if before is None or key not in _noted(before, head_key):
         return False
     return before.reason not in RESUMED or (before.reason == OUTDATED and _marked(before))
@@ -2033,8 +2034,9 @@ def name_wait(
     """Name why the link waits, without a device's report (ADR-695, addendum of 2026-12-31): the hub's own pass keeps no
     decision that is only a wait (`hubdecide._decide_one`), so the reason it would show was lost with it. Stores the
     reason, the head and nothing else of `before`, the state the caller locked: no mark that a task was told, no
-    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. One audit row per head and
-    reason (`State.noted`); a refused attempt is audited as such already, an order taken back never is. Nothing without
+    Ready, no start of the checks and no attempt; the facts of a refused attempt stay. An audit row only for a reason
+    the head has none of yet (`State.noted`; a report may add another, `_repeats`); a refused attempt is audited as such
+    already, an order taken back never is. Nothing without
     fresh facts, for a link that is no candidate or awaits an outcome, for one at rest during a freeze (`_rests`), which
     no report decides either, and nothing is written while the reason stays. For a head that misses nothing the caller
     says whether its pass just tried it and ordered nothing (`tried`): then the reason is why the hub cannot hand it
