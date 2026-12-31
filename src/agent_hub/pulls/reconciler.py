@@ -31,7 +31,7 @@ from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos, etag_figures, frames, reader, store
-from agent_hub.pulls.github_app import GitHubAppError, named
+from agent_hub.pulls.github_app import named
 from agent_hub.pulls.queue import DirtyQueue
 
 NAME = "pulls.reconcile"
@@ -78,11 +78,6 @@ class Reconciler(reader.Reader):
         except reader.Held:
             self.was_held = True
             self.reconciling.clear()  # a pass ended by a hold marks no reconciliation complete
-        except GitHubAppError as error:
-            if error.code not in reader.HOLDING:
-                raise
-            self.was_held = True
-            self.reconciling.clear()
         return changed
 
     def _reach_read(self, context: Any, now: datetime) -> bool:

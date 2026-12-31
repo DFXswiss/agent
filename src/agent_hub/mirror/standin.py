@@ -2,8 +2,8 @@
 
 The app runs its jobs as `HubJobs` (`agent_hub.app`): the job runner without the jobs of `agent_hub.mirror.LANE_JOBS`,
 and one `StandIn` with them beside it.
-The `StandIn` has a thread per job (`agent_hub.mirror.lane`) and connections of its own (`POOL_MAX`), so in the hub as well no
-other job and no request can fill them; only the interpreter is shared, which the mirror process ends.
+The `StandIn` has a thread per job (`agent_hub.mirror.lane`) and connections of its own (`POOL_MAX`), so in the hub as
+well no other job and no request can fill them; only the interpreter is shared, which the mirror process ends.
 Which process runs a job is decided by `agent_hub.mirror.duty`, and nothing is configured for it: the hub runs them
 until a mirror process is ready, and again when it is gone.
 

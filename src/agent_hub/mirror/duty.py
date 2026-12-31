@@ -19,7 +19,7 @@ allows that (its own locks and leases, ADR-4716 section 3).
 `idle_session_timeout` ends the session of a process that no longer looks at it (a stopped or frozen one), which frees
 its duties after `IDLE_SECONDS`.
 
-The same connection listens to `link.CHANNEL`; `on_message` gets each message, `on_connected` runs after each connect.
+The same connection listens to `CHANNEL`; `on_message` gets each message, `on_connected` runs after each connect.
 """
 
 from __future__ import annotations

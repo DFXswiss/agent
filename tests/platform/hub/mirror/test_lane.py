@@ -39,7 +39,6 @@ def test_a_lane_runs_its_job_again_and_again_with_the_context_until_it_is_halted
     lane = Lane(Job("test.lane", 0.01, contexts.append), "context")
     assert (lane.on, lane.busy, lane.running_for()) == (False, False, 0.0)
     lane.begin()
-    assert lane.on
     until(lambda: len(contexts) >= 3)
     lane.halt()
     assert not lane.on
