@@ -11,10 +11,10 @@ switch "Fable" off (`general` of the summary), over every provider:
   those of the tasks in the workgroups the person reads that it still holds. The deciding shares are the kept figures
   (`hub.urgency_figure`) of the person's organizations: the one of every program alike (KONZEPT E-100), and that with
   the switch "Fable" on only while such a task is held by it, for a task of an admin's private organization the figure
-  of the organization that judges it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a fresh figure the rule holds nothing
-  (`agent_hub.urgency.rule`, fail open), so none is below a threshold then. `low_runs_again_at` is when all of them
-  are at the threshold of `low` again if nothing more is used, null while none is below it and when one of them does
-  not get there within the preview;
+  of the organization that judges it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a
+  fresh figure the rule holds nothing (`agent_hub.urgency.rule`, fail open), so none is below a threshold then.
+  `low_runs_again_at` is when all of them are at the threshold of `low` again if nothing more is used, null while none
+  is below it and when one of them does not get there within the preview;
 - `tokens`: the tokens of the day until now and the average per day of the seven days before, for all providers
   (`provider` null) and for each one with a listed subscription or use, of the lines `workspace` of "Token use per
   hour" (`agent_hub.subscriptions.hours`). A day is one of `ZONE`, the zone the hub already counts its days in for
@@ -193,9 +193,7 @@ def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Sh
     urgencies = {row[2] for row in held}
     figures = connection.execute(FIGURES, {"orgs": list(orgs), "fresh": shared.now - rule.STALE}).fetchall()
     deciding = [
-        (org, str(variant), float(free))
-        for org, variant, free in figures
-        if variant != rule.FABLE or org in fable
+        (org, str(variant), float(free)) for org, variant, free in figures if variant != rule.FABLE or org in fable
     ]
     if not deciding:
         return Urgency(tuple(name for name in rule.THRESHOLDS if name in urgencies))

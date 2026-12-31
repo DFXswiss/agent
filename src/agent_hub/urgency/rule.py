@@ -129,9 +129,10 @@ def org_rows(
 
 
 def variant_rows(rows: Sequence[summary.Row], variant: str) -> list[summary.Row]:
-    """The rows of `org_rows` the figure of `variant` is the mean of, as `summary.org_figure` counts them."""
-    provider = summary.PROVIDER if variant in (GENERAL, FABLE) else variant
-    own = [row for row in rows if row.provider == provider]
+    """The rows of `org_rows` the figure of `variant` is the mean of, as `summary.org_figure` counts them: a row counts
+    in the variant named like its provider, else in `GENERAL` and `FABLE`."""
+    quota = GENERAL if variant == FABLE else variant
+    own = [row for row in rows if quota == (row.provider if row.provider in VARIANTS else GENERAL)]
     return [row for row in summary.for_fable(own, variant == FABLE) if row.category == summary.WORKSPACE]
 
 

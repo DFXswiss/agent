@@ -1360,8 +1360,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_overview": (
             "3c",
-            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their readings"
-            " and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
+            " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
         ),
         "list_total": (
             "3c",
