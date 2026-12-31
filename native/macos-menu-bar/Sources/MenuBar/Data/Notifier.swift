@@ -21,6 +21,9 @@ final class Notifier {
         known = defaults.data(forKey: Self.stateKey).flatMap { try? JSONDecoder().decode(NoticeState.self, from: $0) }
     }
 
+    /// The agent of the last completed read, also of the one before a restart.
+    var pairing: String? { known?.pairing }
+
     /// The next read is compared with nothing and stays silent.
     func forget() {
         known = nil

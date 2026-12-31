@@ -34,6 +34,15 @@ def test_a_row_only_an_entry_had_gets_its_line_at_its_place(entry: str, place: i
     assert (carried.text, carried.newer) == ("endpoint,ms,at\n" + between.join(rows), ())
 
 
+def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
+    held, other = 'GET /a,9,x,,900,"It waits, long."', "GET /c,1,x,,500,"
+    text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n{held}\n{other}\n"
+    renewed = Change("response-times", "GET /a", held, held.replace("9,x", "7,y"))
+    new = Change("response-times", "GET /b", "GET /b,0,0,,500,", "GET /b,7,y,,500,")
+    carried = carry(text, [renewed, new], entries=True)
+    assert (carried.text, carried.newer) == (text.replace(held, f"{renewed.becomes}\n{new.becomes}"), ())
+
+
 def test_a_line_that_is_no_csv_names_no_row() -> None:
     odd = "x\ry,1\n"
     new = Change("test-results", "d", "d,0,0,", "d,1,2,pass")

@@ -1756,7 +1756,8 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
 - Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `decisions.log_max_mib` kept), so the tail
   never needs the VM again (HOT-45).
-  After a poll that brought output the runner waits out the 5 s, so the end of a run can reach the user that much later: a defect against [E-105](../KONZEPT.md#e-105).
+  After a poll that brought a full 1 MiB the runner asks again at once; after a smaller piece of a job that still runs it sleeps for what is left of the interval, if anything is (`_pace`).
+  That the end of a run during that sleep reaches the user by the timer and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
   (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail.
