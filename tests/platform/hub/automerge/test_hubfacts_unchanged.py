@@ -367,11 +367,11 @@ def test_a_build_without_standing_answers_of_the_repository_is_not_remembered(la
     assert hubfacts._seen(lane.stored.context, read, job, built, (), **named) is None
 
 
-def test_a_build_that_read_the_definition_at_the_recorded_base_as_well_is_remembered(
+def test_a_build_whose_base_moved_on_is_remembered_by_the_definition_at_the_proven_tip(
     lane: Lane, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The base moved since GitHub recorded it for the pull request: the read of the heavy checks there stands beside
-    the read of the definition at the proven tip, and never without it."""
+    """The base moved since GitHub recorded it for the pull request: the build that read the definition at the proven
+    tip alone is remembered, one that read it at the recorded base is not."""
     lane.ready()
     monkeypatch.setattr(platform_light, "platform_runs", lambda _repo: True)
     held, clock = lane.scene.held(), lane.scene.clock
@@ -386,8 +386,8 @@ def test_a_build_that_read_the_definition_at_the_recorded_base_as_well_is_rememb
     named: dict[str, Any] = {"finished": False, "used": hubfacts.Used()}
     path = f"/repos/{held.repo}/contents/{gate.PATH}"
     at_tip, at_recorded = (hubfacts.Ask("one", path, (("ref", sha),)) for sha in (BASE, NEXT))
-    assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is not None
-    assert hubfacts._seen(lane.stored.context, read, job, built, (at_recorded,), **named) is None
+    assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip,), **named) is not None
+    assert hubfacts._seen(lane.stored.context, read, job, built, (at_tip, at_recorded), **named) is None
 
 
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:

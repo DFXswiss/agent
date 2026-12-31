@@ -546,6 +546,18 @@ def test_the_checks_a_link_names_are_read_from_the_kept_rows(
     assert found == (state if names else "success")
 
 
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_check_run_of_a_heavy_check_a_link_names_still_counts(conclusion: str) -> None:
+    """The view says what the decision says (`hubfacts.named_checks`): the check run counts, the status does not."""
+    at, heavy = datetime(2026, 12, 24, tzinfo=UTC), frozenset({"agent/coverage"})
+    kept = (
+        tree.Check("check_run", "agent/coverage", "", "completed", conclusion, 1, at),
+        tree.Check("status", "agent/coverage", "", "completed", "error", 2, at),
+    )
+    assert conditions._named_state(("agent/coverage",), True, kept, heavy) == conclusion
+    assert conditions._named_state(("agent/coverage",), True, kept[1:], heavy) == "success"
+
+
 def test_the_freeze_and_a_merge_into_the_same_base_hold_the_point_of_the_hub(checkpoints: Checkpoints) -> None:
     pull(checkpoints, NUMBER)
     facts(checkpoints)

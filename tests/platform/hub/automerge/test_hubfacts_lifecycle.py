@@ -612,6 +612,24 @@ def test_a_link_that_names_a_heavy_check_does_not_wait_for_it(
 
 
 @pytest.mark.parametrize(
+    ("status", "conclusion", "expected"),
+    [("completed", "failure", "failure"), ("in_progress", None, "pending"), ("completed", "success", "success")],
+)
+def test_a_check_run_of_a_named_heavy_check_still_counts(status: str, conclusion: str | None, expected: str) -> None:
+    """Review 2 of #4599: another App may report under the name of a heavy check, and the stored checks do not say
+    which App did, so its run counts for the link; the status beside it is a leftover and does not. Red before: the
+    name was dropped with all that stood under it."""
+    rows = (
+        ("check_run", "agent/coverage", status, conclusion),
+        ("status", "agent/coverage", "completed", "error"),
+    )
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, True, rows)
+    assert hubfacts.named_checks(("agent/coverage",), kept) == expected
+    alone = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, True, rows[1:])
+    assert hubfacts.named_checks(("agent/coverage",), alone) == "success"
+
+
+@pytest.mark.parametrize(
     ("reviews", "expected"),
     [
         (None, ("missing", "missing")),  # no review columns read: both missing, never the comments

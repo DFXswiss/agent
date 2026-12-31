@@ -159,13 +159,13 @@ def strictest(stored: Sequence[Any]) -> Conditions:
 def _named_state(
     names: tuple[str, ...], read: bool, found: Sequence[tree.Check], heavy: frozenset[str] = frozenset()
 ) -> str:
-    """The state of the checks the links name, as `hubfacts.named_checks` takes it: one of the contexts `heavy` asks for
-    nothing."""
+    """The state of the checks the links name, as `hubfacts.named_checks` takes it: of one of the contexts `heavy` only
+    a check run counts (`leftovers.asked`)."""
     if not names:
         return "none"
     if not read:
         return "failure"
-    names = tuple(name for name in names if name not in heavy)
+    names = leftovers.asked(names, heavy, ((check.kind, check.name) for check in found))
     if not names:
         return "success"
     runs = [
@@ -176,7 +176,7 @@ def _named_state(
     statuses = [
         {"context": check.name, "state": "pending" if check.status == "pending" else check.conclusion}
         for check in found
-        if check.kind == "status"
+        if check.kind == "status" and check.name not in heavy
     ]
     return check_rules.named_state(names, runs, statuses)
 

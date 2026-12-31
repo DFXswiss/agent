@@ -1145,8 +1145,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "ci_start_unknown_check"): (
         "A named check is heavy in `.agent/ci.json` on the base branch, and no heavy check runs in the CI; nothing was "
         "started. Run the command again with `--check` for the checks of kind light only; the result of a heavy one "
-        "comes from a row of the recorded heavy runs. Where the base made the check light a moment ago, run the "
-        "command again in a few minutes."
+        "comes from a row of the recorded heavy runs. No repetition starts it while the base names it heavy."
     ),
     ("hub_refused", "ci_start_duplicate"): (
         "A start of this head waits for the CI controller already; nothing was started. It is taken on the "

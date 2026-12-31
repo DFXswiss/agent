@@ -20,7 +20,9 @@ from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
 from agent_hub.pulls import device_pull, handoff, leftovers, sync, told
+from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.graphql import Branch, Check
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.webhooks import store
@@ -654,12 +656,52 @@ def test_every_other_red_status_still_counts_in_the_ci(writer: Connection, name:
 
 
 def test_a_check_run_of_a_heavy_check_s_name_still_counts(writer: Connection) -> None:
-    """The CI controller posts statuses alone, so a check run of that name is somebody's check."""
+    """The CI controller may report check runs as well (ADR-4550), so a run of that name is its leftover or another
+    App's check; the stored checks do not say which App posted it, so it counts."""
     repo = listed(writer)
     opened(writer)
     kept_facts(writer, repo, 12, ["agent/coverage"])
     stored_check(writer, repo, ("CI", "agent/coverage", "failure", 1))
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("event", ["check", "push"])
+def test_a_listed_branch_at_the_head_of_a_pull_request_counts_what_the_reader_counts(
+    writer: Connection, event: str
+) -> None:
+    """Review 2 of #4599: a branch has no base that names a heavy check, so its CI counts every status, from a webhook
+    as from the reader's reconciliation; the pull request of the same commit leaves the leftover out. Red before: the
+    webhooks wrote the CI of the pull request to the branch, and the next reconciliation wrote the other one."""
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
+    before = HEAD if event == "check" else DEVELOP
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s, ci = 'none' WHERE name = 'develop'", (before,))
+    if event == "check":
+        green = CheckRun(1, "test", HEAD, "completed", "success")
+        hand(writer, "check_run", gh.check_run(double(), green, "completed", 1100), 2)
+        assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+    else:
+        hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, HEAD, 1100), 2)
+
+    def branch() -> tuple[Any, ...] | None:
+        return writer.execute("SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE name = 'develop'").fetchone()
+
+    told = branch()
+    assert told == (HEAD, "failure", {"error": 1, **({"success": 1} if event == "check" else {})})
+    found = writer.execute(
+        "SELECT kind, name, workflow, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", (HEAD,)
+    ).fetchall()
+    checks = tuple(
+        Check(kind, name, workflow, status, conclusion, github_id, None, None)
+        for kind, name, workflow, status, conclusion, github_id in found
+    )
+    read = Branch("develop", HEAD, None, checks)
+    [of_reader] = [one for one in pull_store.listed(writer) if one.id == repo]
+    with writer.transaction():
+        pull_store.write_branch(writer, of_reader, read, FIXED_NOW)
+    assert branch() == told
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

@@ -141,6 +141,19 @@ def test_the_hub_refuses_a_check_its_facts_name_heavy(checkpoints: Checkpoints, 
     assert ask(checkpoints, admin, 38, **kind)[0] == 200  # a light check starts as before
 
 
+def test_the_newest_facts_say_which_check_the_hub_refuses(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4599: the facts built after a push to the base name the heavy checks at its tip. A check it made
+    heavy is refused, and one it made light starts."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 36)
+    heavy_facts(checkpoints, 36)
+    built = "UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE repo_id = %s AND number = 36"
+    desk.execute(built, '{"heavy_checks": ["agent/coverage", "agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["unit"]) == _refusal("unknown_check")
+    desk.execute(built, '{"heavy_checks": ["agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["coverage"])[0] == 200
+
+
 def test_facts_of_another_head_name_no_check_heavy(checkpoints: Checkpoints) -> None:
     reviewed(checkpoints, 37)
     heavy_facts(checkpoints, 37, head="e" * 40)

@@ -2,14 +2,15 @@
 such a status, green, red, pending or stopped, says nothing of the head and the stored CI (`hub.core_pull.ci`) leaves
 it out.
 
-Which status is one says the definition `.agent/ci.json` at the base of the pull request alone, read by the rule both
+Which status is one says the definition `.agent/ci.json` at the tip of the base branch alone, read by the rule both
 merge gates have (`agent_hub.automerge.rules.gate.required_checks_of`). The writers of the stored CI - a webhook's
 hand-off and the reader's reconciliation, both inside a database transaction - hold no definition and ask GitHub for
 none. The build of the facts reads it anyway (`agent_hub.automerge.hubfacts._heavy`) and keeps the contexts of its
 heavy checks with the facts of the head (`KEY`); this module reads them there, by the key of the facts.
 
 It fails closed: without facts of exactly the head, or with facts of a build that could not read the definition or of a
-repository whose light checks the platform does not run, nothing is a leftover and every status counts. A light check,
+repository whose light checks the platform does not run, nothing is a leftover and every status counts. The CI of a
+listed branch (`hub.core_branch.ci`) has no base and no facts, so there every status counts as well. A light check,
 a context the definition does not name and `heavy test rows` are never one.
 """
 
@@ -46,6 +47,15 @@ def _names(kept: Any) -> frozenset[str]:
 def of_facts(facts: Mapping[str, Any]) -> frozenset[str]:
     """The contexts of the heavy checks in the kept `facts` of a head (`KEY`)."""
     return _names(facts.get(KEY))
+
+
+def asked(names: Iterable[str], heavy: frozenset[str], checks: Iterable[tuple[str, str]]) -> tuple[str, ...]:
+    """Which of the checks `names` a link asks for can be asked for beside the `(kind, name)` checks of the head: a
+    heavy one never runs in the CI, so nothing waits for it, but a check run of its name is somebody's check - the
+    stored checks do not say which App posted it - and counts like any other. Its status never does, as in the stored
+    CI."""
+    runs = {name for kind, name in checks if kind == "check_run"}
+    return tuple(name for name in names if name not in heavy or name in runs)
 
 
 def possible(checks: Iterable[tuple[str, str]]) -> bool:

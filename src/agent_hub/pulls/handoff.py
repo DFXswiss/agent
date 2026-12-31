@@ -394,20 +394,42 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
     return [dict(zip(PULL_COLUMNS, row, strict=True)) for row in rows]
 
 
-def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`), the hub's own statuses and those a heavy check left there left out
-    (`derive.counts_as_check`, `leftovers.of_head`)."""
+def _rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.CheckRow]:
+    """The rows of `hub.core_check` the CI rollup of a head reads."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    rows = [derive.CheckRow(*row) for row in found]
-    asked = leftovers.possible((row.kind, row.name) for row in rows)
-    heavy = leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset()
+    return [derive.CheckRow(*row) for row in found]
+
+
+def _rollup(rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows`, only the newest run of a name counted (`derive.counted_results`), the hub's own statuses
+    and those of the contexts `heavy` left out (`derive.counts_as_check`)."""
     counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
     return derive.rollup(derive.counted_results(counted))
+
+
+def _pull_ci(
+    connection: Any, repo_id: UUID, head_sha: str, rows: Sequence[derive.CheckRow]
+) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its `rows`: what a heavy check left there does not count
+    (`leftovers.of_head`)."""
+    asked = leftovers.possible((row.kind, row.name) for row in rows)
+    return _rollup(rows, leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset())
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its rows of `hub.core_check` (`_pull_ci`)."""
+    return _pull_ci(connection, repo_id, head_sha, _rows(connection, repo_id, head_sha))
+
+
+def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of a listed branch at `head_sha`: a branch has no base that names a heavy check, so every status counts,
+    also at a commit that is the head of a pull request, as the reader's reconciliation counts it
+    (`agent_hub.pulls.store.write_branch`)."""
+    return _rollup(_rows(connection, repo_id, head_sha))
 
 
 def _state_change(old: str | None, new: str) -> str | None:
@@ -642,13 +664,16 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
-    ADR-1191)."""
-    ci, counts = head_ci(connection, repo.id, head_sha)
+    ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
+    (`branch_ci`, `head_ci`)."""
+    rows = _rows(connection, repo.id, head_sha)
+    ci, counts = _rollup(rows)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    ci, counts = _pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
@@ -824,7 +849,7 @@ def _push(hand: Hand) -> list[Read]:
         if after is not None:
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
-            ci, counts = head_ci(connection, repo.id, after)
+            ci, counts = branch_ci(connection, repo.id, after)
             connection.execute(
                 "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s"
                 " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s"

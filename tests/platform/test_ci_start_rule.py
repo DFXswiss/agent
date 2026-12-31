@@ -6328,10 +6328,11 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); no heavy suite runs in the "
-        "CI, neither by itself nor on an order (ADR-4554); a newer commit cancels everything of the older one at once "
-        "without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a "
-        "release pull request, a skip instruction, a push to a branch created before this rule, a push that changes "
-        "no file); the deploy workflows keep their serialization.",
+        "CI, neither by itself nor on an order (ADR-4554).",
+        "A newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
+        "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
+        "to a branch created before this rule, a push that changes no file); the deploy workflows keep their "
+        "serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
         "measuring run wrote gets them from the hub without a review "
         "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
