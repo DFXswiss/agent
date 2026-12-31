@@ -45,6 +45,9 @@ class Choice:
     until: float
     devices: dict[str, UUID] = field(default_factory=dict)
     """The device a ticket was issued for, by role."""
+    admitted: dict[str, UUID] = field(default_factory=dict)
+    """The device of the other end the admission named, by role: a hub that restarted knows it from the first end that
+    opens, also when the other one waits at the relay and opens nothing anew. It says nothing about what opened."""
     opened: set[str] = field(default_factory=set)
     """The roles that opened the present stream; a renewal opens none."""
     source: str | None = None
@@ -84,13 +87,18 @@ class Paths:
         self.direct[key] = now + DIRECT_SECONDS
         return False
 
-    def frame(self, device: UUID, placement: UUID, phase: str, role: str, *, renewing: UUID | None = None) -> str:
+    def frame(
+        self, device: UUID, placement: UUID, phase: str, role: str, *, peer: UUID | None = None, renewing: UUID | None = None
+    ) -> str:
         """The frame `run.relay` with the ticket of an admitted end. A role that opens again begins a new stream.
+        `peer`: for an end that opens, the device of the other end, only for `peers`.
         `renewing`: for a renewal, the device of the other end. It is recorded as well, so a hub that restarted knows
         both ends of the stream from the first renewal on (`peers`)."""
         now = self.clock()
         choice = self.choices.setdefault((placement, phase), Choice(0.0))
         choice.until = now + CHOICE_SECONDS
+        if peer is not None:
+            choice.admitted[PEER[role]] = peer
         if renewing is not None:
             choice.devices[PEER[role]] = renewing
         else:
@@ -138,8 +146,9 @@ class Paths:
         return [
             (peer, placement, phase, role)
             for (placement, phase), choice in self.choices.items()
-            if device in choice.devices.values()
-            for role, peer in choice.devices.items()
+            for devices in [choice.admitted | choice.devices]
+            if device in devices.values()
+            for role, peer in devices.items()
             if peer != device
         ]
 
