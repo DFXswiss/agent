@@ -338,8 +338,10 @@ def discard(
     by_kind: bool = False,
     only: Seen | None = None,
     compared: Compared | None = None,
+    known: bool = True,
 ) -> object:
-    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure).
+    """Remove a record; the kind the hub names of it, None from an older hub or for one that is gone (no failure while
+    it was `known`: another one removed it meanwhile; else there was nothing to remove and `not_found` is raised).
     `by_kind`: the record `fetch` marked `BY_KIND`; a hub that does not remove it by its ID either is refused with
     `REMOVAL_OUTDATED`, and nothing is removed (module docstring). `only`: the hub removes the record in this state
     alone (`version_conflict` for any other); an older hub refuses that (`older`) and removes nothing. `compared` (with
@@ -361,7 +363,9 @@ def discard(
     except PlatformError as error:
         if _hub_error(error) != "not_found":
             raise
-        refusals.settled(error)  # gone already; what the caller answers for it, the caller decides
+        if not known:
+            raise PlatformError("not_found", reason="subscription", subscription_id=record_id) from error
+        refusals.settled(error)  # gone already, as the caller wants it
     if by_kind:
         raise PlatformError("hub_refused", reason=REMOVAL_OUTDATED)
     return None

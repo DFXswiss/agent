@@ -314,9 +314,10 @@ def into_others(
 ) -> dict[str, Any]:
     """Write the proven `login` that `into` just stored into each of `others` (`alike`) as well, each only in the state
     it was compared in and by the same rule (`verified` of `into`). The answer `stored` names in `renewed` those that
-    got it and in `waiting` those that did not (also in `refused`, step `renew`): one that changed meanwhile or whose write was refused is compared again
-    by the next round, which raises the refusal then, because it writes nothing else. Nothing here hides that the login
-    is stored; addresses still due of `others` are `addresses_incomplete` with the whole answer."""
+    got it and in `waiting` those that did not (also in `refused`, step `renew`): one that changed meanwhile or whose
+    write was refused is compared again by the next round, which raises the refusal then, because it writes nothing
+    else. Nothing here hides that the login is stored; addresses still due of `others` are `addresses_incomplete` with
+    the whole answer."""
     renewed: list[str] = []
     waits: list[str] = []
     due: list[dict[str, Any]] = []

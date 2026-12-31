@@ -403,8 +403,11 @@ def test_the_address_of_a_former_record_is_never_stored_for_the_one_created_agai
 
     monkeypatch.setattr(subscriptions, "fetch", fetched)
     code, answer = tool.run("subscriptions", "addresses")
-    assert code == 0, answer
+    assert (code, answer["ok"]) == ((0, True) if known else (1, False)), answer
     assert [item["reason"] for item in answer["skipped"]] == ([] if known else ["needs_login"])
+    assert [(item["step"], item["reason"], item["subscription_id"]) for item in answer.get("refused", [])] == (
+        [] if known else [("address", "needs_login", rid)]
+    )
     sent = [(put["version"], put["sig"], put["address"]["sealed"]) for put in found.address_puts]
     assert [(version, sig) for version, sig, _text in sent] == ([(1, again["sig"])] if known else [])
     for _version, _sig, text in sent:
@@ -1017,7 +1020,7 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     assert (removed["status"], removed["revoke_at"]) == ("removed", page)
     assert (account.id, kind) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
-    assert (again["status"], "revoke_at" in again) == ("removed", False)
+    assert (again["error"], "revoke_at" in again) == ("not_found", False)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -1182,8 +1185,9 @@ def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
     [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
     members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
     if failing == "organizations":
-        assert (code, by_command, found.sealed[rid]) == (0, [[]], members - {first})
+        assert (code, by_command, found.sealed[rid]) == (1, [[]], members - {first})
         assert [error["step"] for error in out["upkeep"]["errors"]] == ["orgs"]
+        assert (out["error"], [item["step"] for item in out["refused"]]) == ("partly_refused", ["upkeep.orgs"])
         return
     assert (code, out["reason"], len(after)) == (1, "addresses_incomplete", 1)
     [other] = members - {first, acme}
@@ -1683,7 +1687,7 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     removed = tool.run("subscriptions", "remove", "--id", record_id)[1]
     assert (removed["status"], removed["revoke_at"]) == ("removed", page)
     assert record_id not in state_of(hub).records
-    assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
+    assert tool.run("subscriptions", "remove", "--id", record_id)[1]["error"] == "not_found"
     state_of(hub).refuse_delete = True
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
 
@@ -2432,7 +2436,8 @@ def test_a_use_that_could_not_be_set_after_the_login_names_its_command(tool: Too
     ]
     state_of(hub).refuse_put = True
     code, done = tool.run(*argv)
-    assert (code, done["step"], "use" in done) == (0, "done", False), done
+    assert (code, done["error"], done["step"], "use" in done) == (1, "partly_refused", "done", False), done
+    assert [(item["step"], item["hub_error"]) for item in done["refused"]] == [("use", "forbidden")]
     assert (done["use_failed"]["error"], done["use_failed"]["hub_error"]) == ("hub_refused", "forbidden")
     assert done["then"] == f"agent-platform subscriptions use --id {done['subscription_id']} --org {acme}"
     state_of(hub).refuse_put = False

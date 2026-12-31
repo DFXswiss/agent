@@ -302,7 +302,7 @@ def test_delete_removes_the_record(tool: Tool, hub: HubFake, account: User) -> N
     deleted = tool.run("mailbox", "delete", "--id", record_id)[1]
     assert (deleted["mailbox_id"], deleted["status"]) == (record_id, "deleted")
     assert record_id not in state_of(hub).records
-    assert tool.run("mailbox", "delete", "--id", record_id)[1]["status"] == "deleted"
+    assert tool.run("mailbox", "delete", "--id", record_id)[1]["error"] == "not_found"  # nothing was deleted
     state_of(hub).refuse_delete = True
     assert tool.run("mailbox", "delete", "--id", record_id)[1]["hub_error"] == "forbidden"
 

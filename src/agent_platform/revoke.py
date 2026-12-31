@@ -78,7 +78,9 @@ def _logs(account: Account, step: str | None = None) -> list[VerifiedLog]:
         return []
     found = []
     for item in listed:
-        org = str(item.get("org_id")) if isinstance(item, dict) else ""
+        org = item.get("org_id") if isinstance(item, dict) else None
+        if not isinstance(org, str):
+            continue  # no organization
         try:
             found.append(account.org_log(org))
         except PlatformError as error:

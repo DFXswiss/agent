@@ -575,7 +575,7 @@ Its list `refused` holds one entry `{step, error, next}` per missing step, with 
 A write the hub refused and no code of the command names becomes an entry by itself, with its method and path as the step.
 What an answer shows but could not read stands the same way in `not_read` and leaves `ok: true`.
 An act that waits by design (a merge request in the queue, a Ready handed to its session, a page opened for a person) is `ok: true` and names the state it reached, never the end.
-`tests/platform/tool/test_refusal_guard.py` holds every writing command to this.
+`tests/platform/tool/test_refusal_guard.py` holds the writing commands to this, `tests/platform/tool/test_refusal_sources.py` the source and the list of the commands.
 No output, log or error ever contains a token,
 key, claim or the secret of an invitation, except the one field `invite_link` of `org invite`, which is marked
 `"secret_fields":["invite_link"]` and meant only for the invitee (and of `register --remote`, meant only for the

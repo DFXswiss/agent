@@ -146,11 +146,12 @@ The hosted orchestrator has full access, and ADR-1750 section 4 calls each remai
 
 ## Refusals reported as success
 
-No command answers `ok: true` when a part of its effect was refused (`refusals.py`, 11-agent-access.md section 8.4): `equal`, except the one place below.
+No command answers `ok: true` when a part of its effect was refused (`refusals.py`, 11-agent-access.md section 8.4): `equal`.
 `cli.execute` closes every answer with the ledger of the run; a write the hub refused and no code names becomes an entry of `refused` by itself.
-`tests/platform/tool/test_refusal_guard.py` holds the source and every writing command to it, and a new command fails there until it is covered.
+`tests/platform/tool/test_refusal_guard.py` runs every writing command its hub double can serve with each write refused in turn, in the suite of the tool.
+`tests/platform/tool/test_refusal_sources.py` holds the source to it among the light checks, and a new command fails there until it stands in a table of `refusal_cases.py`.
 
-- `wgsettings.py`: `wg settings` and `wg repos` name a refused `PUT …/merge-constraints` in a field at most; `unintended` (U10), repaired by #4743.
+- `wgsettings.py`: the ledger names a refused `PUT …/merge-constraints` of `wg settings` and `repos allow|disallow`, so the save is no success (U10); #4743 adds the code `constraints_unpublished` and the command that publishes again.
 
 ### What stays `ok: true`
 
@@ -200,7 +201,7 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
   ADR-1750 section 4 lists them as open gaps.
   Repair: remove the five entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
   These are D17 (group A) for `recovery new`, and D13, D12 and D11 (group D) for the screen, the click and the mail provider's login.
-- U10, `wgsettings.py`: the place named in [Refusals reported as success](#refusals-reported-as-success).
+- U10, `wgsettings.py`: no longer a success; what is missing is the step that publishes again, see [Refusals reported as success](#refusals-reported-as-success).
 
 ## Steps kept for the person today
 

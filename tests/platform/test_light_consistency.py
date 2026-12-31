@@ -238,6 +238,8 @@ STAY = {
         "tests/platform/test_konzept.py",
         "tests/platform/test_hygiene.py",
         "tests/platform/tool/test_modes.py",
+        "tests/platform/tool/test_refusal_sources.py",
+        "tests/platform/tool/test_refusals.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_key_model.py",
         "tests/platform/test_skeleton.py",

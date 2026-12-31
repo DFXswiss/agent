@@ -1162,9 +1162,9 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     stored = _stored(moved, items)
     stays = [entry for entry in stored if entry.get("state") == "failed"]
-    for entry in stays:
+    for item in stays:
         stay = refusals.not_done if len(stays) == len(stored) else refusals.refuse
-        stay("move", unverified(str(entry.get("reason"))), org_id=org, subscription_id=entry["id"])
+        stay("move", unverified(str(item.get("reason"))), org_id=org, subscription_id=item["id"])
     return {"org_id": org, "transfer": final["transfer"], "moved": stored, "items": items}
 
 

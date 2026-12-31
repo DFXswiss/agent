@@ -802,6 +802,10 @@ def _to_write(
     return (None, "needs_login") if email is None else ((version, sig, email), None)
 
 
+REFUSED_FIELDS = {"code": "cause", "org": "org_id", "orgs": "orgs"}
+"""What an entry of `skipped` names beside its reason, and the field of `refused` that says the same."""
+
+
 def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     """`subscriptions addresses [--org <org_id>]` (module docstring): `written` names each record with the
     organizations it stored the address in (`orgs`) and whether it stored the owner's own one (`own`), `skipped` each
@@ -847,7 +851,7 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
         if item["id"] in emails:
             item.update(fallback_field(emails[item["id"]][3]))
     for item in skipped:
-        named = {name: item[name] for name in ("code", "org", "orgs") if name in item}
+        named = {name: item[key] for key, name in REFUSED_FIELDS.items() if key in item}
         refusal = PlatformError("hub_refused", reason=item["reason"], next=item["next"], **named)
         (refusals.refuse if written else refusals.not_done)("address", refusal, subscription_id=item["id"])
     return {"org_id": org, "written": written, "skipped": skipped}

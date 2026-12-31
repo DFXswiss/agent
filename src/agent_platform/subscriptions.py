@@ -2358,9 +2358,7 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     answer = fetch(account, record_id)
     asked = None if answer is None else sublist.named_kind(answer)
     by_kind = answer is not None and sublist.BY_KIND in answer
-    kind = sublist.discard(account, record_id, by_kind=by_kind) or asked
-    if answer is None and kind is None:  # neither shown before nor named by the removal: there was nothing to remove
-        raise PlatformError("not_found", reason="subscription", subscription_id=record_id)
+    kind = sublist.discard(account, record_id, by_kind=by_kind, known=answer is not None) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
     # nobody knows the provider of a record that was gone before or whose kind is not known here: no page is named
     # rather than the wrong one

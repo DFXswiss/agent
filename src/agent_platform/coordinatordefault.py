@@ -20,8 +20,8 @@ whole creation with `mode_needs_instruction` (`agent_hub.modes.choice.person_cho
 agent's pairing belongs to a session (the user's hosted orchestrator, which runs in a session too, may choose). A
 `coordinator` only the default named is passed to `tasks.task_create` as its `optional_mode`: on that refusal the same
 request - its task ID, its sealed events and its files, sealed, uploaded and committed once before it - is sent once
-more without it; the refused request created no task, and the answer names the mode left out (`refused`, step `mode`). A `coordinator` the person named is the person's own and stays
-refused.
+more without it; the refused request created no task, and the answer names the mode left out (`refused`, step `mode`).
+A `coordinator` the person named is the person's own and stays refused.
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ def with_coordinator(account: Account, wg: str, modes: list[str] | None, decline
         defaults = handling.default_modes(account, find_org(account, wg))
     except PlatformError as error:
         refusals.refuse("default_modes", error)  # the task is created without a mode its organization may name
-        refused =error.fields.get("hub_error")  # the hub's code where it answered, else the tool's own
+        refused = error.fields.get("hub_error")  # the hub's code where it answered, else the tool's own
         return Named(modes, str(refused) if isinstance(refused, str) else error.code)
     if MODE not in defaults:
         return Named(modes)

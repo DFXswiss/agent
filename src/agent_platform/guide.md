@@ -12,7 +12,7 @@ Every command prints one JSON object.
 `"ok": true` means done.
 `"ok": false` comes with `"error"` (a fixed code) and
 `"next"` (what to do), and the exit code is 1.
-With `partly_refused` a part is missing and the rest stands, with `not_done` the act itself did not happen: `refused` names each step with its reason and its own `next`.
+With `partly_refused` a part is missing and the rest stands, with `not_done` the act did not happen: `refused` names each step, its reason and its `next`.
 `not_read` names what a true answer could not read.
 Secrets (an invitation link, an API key, a prompt text) go on stdin, never on the command line;
 `--text -` reads the text from stdin.

@@ -639,8 +639,13 @@ def _plan(
     if failed:
         raise PlatformError("kas_incomplete", failed=failed, subscriptions=rows)
     if args.id is not None:
-        for row in rows:  # the one subscription asked for; `--all-missing` takes the candidates there are
-            if row["result"] == "unchanged" and row["reason"] != "mailbox_present":
-                why = PlatformError("invalid_argument", reason=row["reason"], next=KAS_UNCHANGED)
-                refusals.not_done("mailbox", why, subscription_id=row["subscription_id"])
+        _name_unchanged(rows)
     return {"dry_run": False, "kas_login": kas.login, "subscriptions": rows, **extra}
+
+
+def _name_unchanged(rows: list[dict[str, Any]]) -> None:
+    """The one subscription asked for (`--id`) got no mailbox; `--all-missing` takes the candidates there are."""
+    for row in rows:
+        if row["result"] == "unchanged" and row["reason"] != "mailbox_present":
+            why = PlatformError("invalid_argument", reason=row["reason"], next=KAS_UNCHANGED)
+            refusals.not_done("mailbox", why, subscription_id=row["subscription_id"])

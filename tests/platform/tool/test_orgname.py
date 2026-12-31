@@ -185,10 +185,11 @@ def test_an_admin_opening_renames_a_default_workgroup_still_called_default(
     name_default_wg(hub, account, team, "Default")  # as earlier clients named it
     assert other.run("org", "show", "--org", team)[1]["org_names"] == "not_admin"
     assert wg_names(tool, team)[wg] == "Default"
-    # an opening that fails to write still shows the org
+    # an opening that fails to write still shows the org, and names what it did not write
     hub.hooks[("POST", "/v1/events")] = lambda b, r: (200, {"results": []})
     shown = tool.run("org", "show", "--org", team)[1]
-    assert (shown["ok"], shown["org_names"]) == (True, "failed")
+    assert (shown["ok"], shown["org_names"], shown["name"]) == (False, "failed", "Acme")
+    assert "org_names" in [item["step"] for item in shown["refused"]]
     del hub.hooks[("POST", "/v1/events")]
     assert tool.run("org", "show", "--org", team)[1]["org_names"] == "renamed"
     assert wg_names(tool, team)[wg] == "Acme"

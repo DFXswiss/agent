@@ -232,7 +232,8 @@ class HubFake:
         body = {"seq": 0, "prev": "", "type": "root", "by": "platform-root", "ts": now_ms_text(), "v": 1}
         self._platform_append({**body, "pub": self.root_text})
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        # `stop` waits for the end of one poll: the default of 0.5 s was most of a short test's time
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True)
 
     # --- lifecycle ---
 

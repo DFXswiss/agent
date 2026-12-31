@@ -171,13 +171,14 @@ def test_set_list_replace_and_remove(tool: Tool, hub: HubFake, account: User) ->
         ("google_api_key", 2, True)
     ]
     assert "sk-proj" not in json.dumps(listed)
+    records.stored["openai_api_key"] = dict(records.stored["google_api_key"])
     assert tool.run("credentials", "provider", "remove", "--kind", "google_api_key")[1] == {
         "ok": True,
         "removed": True,
         "kind": "google_api_key",
     }
-    # gone already: `404` counts as done
-    assert tool.run("credentials", "provider", "remove", "--kind", "google_api_key")[1]["removed"] is True
+    # gone already: nothing was removed
+    assert tool.run("credentials", "provider", "remove", "--kind", "google_api_key")[1]["error"] == "not_found"
     assert records.deleted == ["google_api_key"]
     # a row of the second program's family stored here before the owner decision of 2026-12-14 stays removable
     assert tool.run("credentials", "provider", "remove", "--kind", "openai_api_key")[1] == {

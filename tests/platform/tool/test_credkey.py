@@ -1301,15 +1301,11 @@ def test_a_refused_org_log_makes_the_check_wait(
     holders(hub, 1, [stranger])
     seal(hub, account, "mailbox", MAILBOX, author=stranger, signer=Identity.generate())
     hub.hooks[("GET", f"/v1/orgs/{target}/log")] = lambda b, r: (status, {"error": code})
-    waiting = tool.run("credentials", "rotate")[1]
-    assert waiting == {
-        "ok": True,
-        "status": "not_owed",
-        "reason": "org_log_unavailable",
-        "orgs": [target],
-        "lost_devices": [],
-        "vault_resealed": 0,
-    }
+    exit_code, waiting = tool.run("credentials", "rotate")
+    assert (exit_code, waiting["error"], waiting["status"]) == (1, "partly_refused", "not_owed")
+    assert (waiting["reason"], waiting["orgs"]) == ("org_log_unavailable", [target])
+    assert (waiting["lost_devices"], waiting["vault_resealed"]) == ([], 0)
+    assert {(item["org_id"], item["hub_error"]) for item in waiting["refused"]} == {(target, code)}
     assert tool.run("credentials", "rotate", "--force")[1]["hub_error"] == code
     assert (account.id, "mailbox") in hub.credentials
     assert account.cred_epoch == 1

@@ -110,8 +110,13 @@ def test_decertified_devices_are_unassigned_and_missing_keys_wrapped(
 def test_failing_steps_are_reported_not_fatal(tool: Tool, hub: HubFake, account: User) -> None:
     org = team(tool)
     hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (503, {"error": "unavailable"})
-    written = tool.run("whiteboard", "add", "--org", org, "--text", "x")[1]
+    code, written = tool.run("whiteboard", "add", "--org", org, "--text", "x")
     assert written["scope_seq"] > 0
+    # the entry is written, and the answer is no success while a step beside it failed
+    assert (code, written["ok"], written["error"]) == (1, False, "partly_refused")
+    assert [(e["step"], e["org_id"], e["hub_error"]) for e in written["refused"]] == [
+        ("upkeep.catch_up", org, "unavailable")
+    ]
     assert [(e["step"], e["org_id"], e["hub_error"]) for e in written["upkeep"]["errors"]] == [
         ("catch_up", org, "unavailable")
     ]

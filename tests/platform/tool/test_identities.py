@@ -316,7 +316,7 @@ def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
     gone = further(hub, account)
     hub.hooks[("GET", f"/v1/github-identities/{gone}")] = lambda body, request: (404, {"error": "not_found"})
     assert tool.run("github", "remove", "--identity", gone)[1]["revoke_at"].startswith("https://")
-    # a company record (as admin), an unknown record (404 counts as done) and other refusals
+    # a company record (as admin), an unknown record (nothing was removed) and other refusals
     shared = company(hub, account, org)
     assert tool.run("github", "remove", "--identity", shared)[1] == {
         "ok": True,
@@ -326,11 +326,8 @@ def test_primary_and_remove(tool: Tool, hub: HubFake, account: User) -> None:
         "primary": False,
     }
     unknown = uuid7()
-    assert tool.run("github", "remove", "--identity", unknown)[1] == {
-        "ok": True,
-        "status": "removed",
-        "identity_id": unknown,
-    }
+    missing = tool.run("github", "remove", "--identity", unknown)[1]
+    assert (missing["ok"], missing["error"]) == (False, "not_found")
     hub.hooks[("DELETE", f"/v1/github-identities/{unknown}")] = lambda body, request: (500, {"error": "unavailable"})
     assert tool.run("github", "remove", "--identity", unknown)[1]["hub_error"] == "unavailable"
     assert tool.run("github", "remove", "--identity", "x")[1]["error"] == "invalid_argument"

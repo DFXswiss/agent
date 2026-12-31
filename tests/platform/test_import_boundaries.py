@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Iterator
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,7 @@ def module_name(path: Path, src: Path = SRC) -> str:
     return ".".join(parts)
 
 
+@cache
 def imports_of(path: Path, src: Path = SRC) -> set[str]:
     """Absolute names of every module imported by the file (relative imports resolved, `from a import b` as `a.b`)."""
     package = module_name(path, src)

@@ -27,7 +27,6 @@ from agent_runner.crypto.log.wraps import WrapSlot
 from agent_runner.crypto.wrap import unwrap_key
 
 from .conftest import Tool, pair_user
-from .fakes import mailboxes as mailbox_routes
 from .fakes.vault import state_of, store_item
 from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import default_wg, private_org
@@ -461,7 +460,11 @@ def test_a_rotation_of_the_credential_key_seals_the_personal_items_again(
     finally:
         account_now.close()
     code, again = tool.run("credentials", "rotate", "--force")
-    assert (code, again["vault_rewrap_error"]) == (0, "forbidden")
+    assert (code, again["vault_rewrap_error"]) == (1, "forbidden")
+    # the step, and beside it the write of the other item, whose refusal the step's own does not carry
+    steps = [item["step"] for item in again["refused"]]
+    assert steps[0] == "vault_rewrap"
+    assert all(step.startswith("PUT /v1/vault/items/") for step in steps[1:])
 
 
 def test_credentials_rotate_re_seals_what_another_clients_rotation_left(
@@ -497,7 +500,6 @@ def test_an_account_without_a_credential_key_has_nothing_to_re_seal(
 ) -> None:
     """No sealable `CK`, no personal item: the vault step counts 0 and asks for no key - `credentials rotate` names no
     error, and the further steps for a replaced agent are recorded as done, so the checks do not repeat them."""
-    mailbox_routes.install(hub)  # the mailbox step of the further steps reads the user's mailboxes
     user = hub.add_user(cred=False)
     pair_user(tool, hub, user)
     result = tool.run("credentials", "rotate")[1]

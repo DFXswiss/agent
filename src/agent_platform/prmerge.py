@@ -133,7 +133,7 @@ NOT_LIFTED = frozenset(
 while only a rule of GitHub holds the merge, for example a missing approval, which the person may pass over where GitHub
 lets them (ADR-3726); the page of the act refuses a real conflict itself."""
 NEVER_ASKED = frozenset({"draft", "release_pull"})
-"""The pull requests `pr merge --all` leaves out by its own meaning ("every ready one"): shown as blocked, no refusal."""
+"""What `pr merge --all` leaves out by its own meaning ("every ready one"): shown as blocked, no refusal."""
 UNANSWERED = (
     "The hub did not answer as expected, so whether it holds a merge request is unknown and it may still merge:"
     " check with merge list --wg <wg_id> or merge show <request_id> --follow before asking again."

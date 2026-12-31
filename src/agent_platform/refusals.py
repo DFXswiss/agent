@@ -56,7 +56,8 @@ def entry(step: str, error: PlatformError, **where: object) -> dict[str, Any]:
     shown = PlatformError(error.code, **{**where, **error.fields}).to_json()  # `next` names the organization
     shown.pop("ok")
     reason = refusal_reason(error)
-    return {"step": step, **shown, **({} if reason is None else {"reason": reason})}
+    # `step` is the part of the command, also when the failure has a field of that name (the step of a login)
+    return {**shown, **({} if reason is None else {"reason": reason}), "step": step}
 
 
 def causes(error: BaseException) -> Iterator[BaseException]:

@@ -1303,7 +1303,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "was changed. An admin gives the access with `agent-platform wg grant`."
     ),
     ("invalid_argument", "mention_not_reader"): (
-        "This person has no access to the task's workgroup, so nobody told them. An admin gives the access with "
+        "This member has no access to the task's workgroup, so nobody told them. An admin gives the access with "
         "`agent-platform wg grant`; then mention them with `agent-platform task mention <task_id> --event <event_id>`."
     ),
     ("invalid_argument", "mention_event"): (
@@ -1671,9 +1671,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
 
 class PlatformError(Exception):
     """A failure with a code of `CODES` and extra fields, all of them printed (module docstring); `detail` keeps the
-    `detail` of a hub refusal for the code that handles it (never printed)."""
+    `detail` of a hub refusal for the code that handles it (never printed). A field may be called `code` as well (the
+    word of a device or of a cryptographic check)."""
 
-    def __init__(self, code: str, **fields: object) -> None:
+    def __init__(self, code: str, /, **fields: object) -> None:
         if code not in CODES:
             raise ValueError(f"unknown error code {code}")
         self.code = code

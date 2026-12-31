@@ -22,6 +22,14 @@ from .conftest import Tool
 from .hubfake import HubFake, User, now_ms_text
 from .seeding import default_wg, private_org, reader
 
+CONSTRAINTS = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/merge-constraints"
+
+
+@pytest.fixture(autouse=True)
+def _constraints_are_kept(hub: HubFake) -> None:
+    """The hub takes the merge constraints of every save: a save whose constraints it refuses is no success."""
+    hub.add_route("PUT", CONSTRAINTS, lambda _request, _body, wg: (200, {}))
+
 
 def own_event(hub: HubFake, user: User, wg: str, body: object, *, ts: str | None = None, event_id: str = "") -> str:
     """A `settings.workgroup` event of the user written by another client, signed at `ts` (default: after every event
@@ -389,9 +397,12 @@ def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubF
         sent.append((wg, body))
         return answers.pop(0) if answers else (200, {})
 
+    hub.routes[:] = [route for route in hub.routes if route[1] != CONSTRAINTS]
     code, missing = tool.run("wg", "settings", "--wg", wg, "--merge-checks-green", "true")
-    assert (code, missing["merge_constraints"]) == (0, "not_found")  # a hub without the route: the save stands
-    hub.add_route("PUT", r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/merge-constraints", put)
+    # a hub without the route: the save stands, and the command is no success
+    assert (code, missing["ok"], missing["merge_constraints"]) == (1, False, "not_found")
+    assert [item["hub_error"] for item in missing["refused"]] == ["not_found"]
+    hub.add_route("PUT", CONSTRAINTS, put)
     code, saved = tool.run(
         "wg",
         "settings",
@@ -423,8 +434,9 @@ def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubF
         },
     )
     answers.append((409, {"error": "conflict", "detail": {"reason": "settings_stale"}}))
-    stale = tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "false")[1]
-    assert (stale["status"], stale["merge_constraints"]) == ("set", "settings_stale")
+    code, stale = tool.run("wg", "settings", "--wg", wg, "--pr-draft-default", "false")
+    assert (code, stale["status"], stale["merge_constraints"]) == (1, "set", "settings_stale")
+    assert [item["reason"] for item in stale["refused"]] == ["settings_stale"]
     assert wgsettings.constraints_body(wgsettings.DEFAULTS, 0, None) == {
         "scope_seq": 0,
         "event_id": None,

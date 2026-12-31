@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
@@ -140,10 +141,12 @@ def replaced_agents(
 
 
 def hub_revoked(account: Account) -> dict[str, str]:
-    """The user's agents the hub revoked, with the reason (`GET /v1/me/agents`); none when it does not answer."""
+    """The user's agents the hub revoked, with the reason (`GET /v1/me/agents`); none when it does not answer, which
+    `not_read` names: the records of a replaced agent may then stay signed by it."""
     try:
         rows = rows_of(account.call("GET", "/v1/me/agents"), "agents")
-    except PlatformError:
+    except PlatformError as error:
+        refusals.not_read("revoked_agents", error)
         return {}
     return {
         str(row["agent_id"]): str(row.get("revoked_reason"))
