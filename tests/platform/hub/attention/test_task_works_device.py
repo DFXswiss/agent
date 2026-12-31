@@ -22,9 +22,10 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions import signals as session_signals
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task, settle_all
 from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_task_works import _resting_with_operation, _state
@@ -535,6 +536,67 @@ def _get(situation: Situation, task: str) -> dict[str, Any]:
     body = dict(response.json())
     contracts_registry().validate("api/task-get.response.json", body)
     return body
+
+
+def _meaning(situation: Situation, task: str, session: str) -> dict[str, Any]:
+    """What the row of the session says it does, in the task's answer; the session's own answer and the frame's row say
+    the same."""
+    (listed,) = [row for row in _get(situation, task)["sessions"] if row["session"]["session_id"] == session]
+    response = situation.scene.writer.browser.get(f"/v1/sessions/{session}")
+    contracts_registry().validate("api/session-get.response.json", response.json())
+    with situation.hub.pool.connection() as connection:
+        frame = session_rows.session_frame(connection, session)["session"]
+    found: dict[str, Any] = listed["session"]["meaning"]
+    assert response.json()["session"]["meaning"] == frame["meaning"] == found
+    return found
+
+
+def test_the_row_of_a_session_says_what_it_does(situation: Situation) -> None:
+    """Each meaning in the row the Agent API serves: work, the wait of a held session, a device that does not answer,
+    rest after the turn, and the end."""
+    task, session = situation.working()
+    nothing = {"cause": None, "since": None}
+    assert _meaning(situation, task, session) == {"kind": "work", **nothing}
+    device = situation.scene.device.id
+    context = situation.hub.app.state.hub
+    away = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", away, device)
+    assert session_signals.follow_device(context, UUID(device)) == 1
+    silent = {"kind": "unknown", "cause": "device_silent", "since": format_time(away)}
+    assert _meaning(situation, task, session) == silent
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    session_signals.follow_device(context, UUID(device))
+    assert _meaning(situation, task, session) == {"kind": "work", **nothing}
+    until = away + timedelta(hours=1)
+    held = "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s"
+    situation.desk.execute(held, until, away, session)
+    assert operation_jobs.settle_lagging(context) == 1  # the comparison covers the meaning of a session as well
+    assert _meaning(situation, task, session) == {"kind": "wait", "cause": "quota_wait", "since": format_time(away)}
+    situation.desk.execute(held, None, None, session)
+    situation.hub.clock.advance(1)
+    situation.step(session, "idle")
+    assert _meaning(situation, task, session) == {"kind": "rest", **nothing}
+    situation.step(session, "stopped")
+    assert _meaning(situation, task, session) == {"kind": "end", **nothing}
+
+
+def test_the_frame_of_a_transition_carries_the_new_meaning(situation: Situation) -> None:
+    """The frame is recorded before the task is derived: it takes the meaning the derivation stores, without a read of
+    its own, and a session whose meaning changes without a transition gets a frame."""
+    task, session = situation.working()
+    situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, task)
+        assert row is not None
+        effects.org_frame(row.org_id, "session", session_rows.session_frame(connection, session))
+        refresh_task(connection, row, situation.hub.clock(), HUB, effects)
+        again = Effects()
+        connection.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", (session,))
+        refresh_task(connection, row, situation.hub.clock(), HUB, again)
+    for recorded, kind in ((effects, "rest"), (again, "work")):
+        frames = [data["session"] for _to, name, data, _wg in recorded.frames if name == "session"]
+        assert [(frame["session_id"], frame["meaning"]["kind"]) for frame in frames] == [(session, kind)]
 
 
 def test_the_task_names_the_continuation_whichever_record_wins(situation: Situation) -> None:

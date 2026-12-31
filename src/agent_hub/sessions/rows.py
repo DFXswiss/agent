@@ -82,6 +82,8 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 - `last_change_at` of a task: its last activity or its last state change, whichever is later.
 - `actions` of a task (`task_actions`): what may be done to it by its state; the client adds the writer right it
   verified itself.
+- `meaning` of a session (ADR-4759): what it does, `{kind, cause, since}` with `work`, `wait`, `rest`, `end` or
+  `unknown`, stored where the hub derives the task (`agent_hub.sessions.work.served`).
 - `running` of a session: it has not ended (`derive.FINAL`); `controls`: `interrupt` while a turn runs
   (`controls.INTERRUPTIBLE`) and `stop` until it begins to end (`derive.ENDING`), the two actions of
   `POST /v1/sessions/{session}/control`.
@@ -117,6 +119,7 @@ from agent_hub.sessions.derive import (
     model_outdated_sql,
     runner_not_updated_sql,
 )
+from agent_hub.sessions.work import served
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -324,6 +327,7 @@ SESSION_FIELDS = (
     "recovery_attempt",
     "recovery_not_before",
     "binding",
+    "meaning",
 )
 MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
 """SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
@@ -344,7 +348,7 @@ SESSION_COLUMNS = (
     " THEN bound_family ELSE COALESCE((SELECT c.provider_family"
     " FROM hub.session_combination c WHERE c.session_id = hub.session.id), (SELECT c.provider_family"
     " FROM hub.task_combination c WHERE c.task_id = hub.session.task_id), bound_family) END,"
-    " 'model_id', bound_model_id) END,"
+    " 'model_id', bound_model_id) END, meaning,"
     " CASE WHEN state_reason = 'combination_unavailable' THEN COALESCE((SELECT a.cause ->> 'detail'"
     " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END,"
     f" {label_sql('hub.session.model_id')}, {label_sql('hub.session.bound_model_id')}"
@@ -534,6 +538,7 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
         row, (detail, label, bound_label) = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS) :]
         found = _zip(SESSION_FIELDS, row)
         found["model_label"] = label
+        found["meaning"] = served(found["state"], found["meaning"])
         if found["binding"] is not None:
             found["binding"] = {**found["binding"], "model_label": bound_label}
         if detail is not None:

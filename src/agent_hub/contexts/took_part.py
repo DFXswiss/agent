@@ -94,10 +94,12 @@ read. One row of each part always comes (`nth`), without its columns when it was
 are all left out still says how many there are (`found`)."""
 _SESSIONS = (
     "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
-    f" {label_sql('s.model_id')}, s.early FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
-    "(SELECT o.id, o.parent_session_id, o.depth, o.state, o.model_id, o.created_at, o.ended_at, true AS early"
+    f" {label_sql('s.model_id')}, s.meaning, s.early FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
+    "(SELECT o.id, o.parent_session_id, o.depth, o.state, o.model_id, o.created_at, o.ended_at, o.meaning,"
+    " true AS early"
     " FROM hub.session o WHERE o.task_id = t.id ORDER BY o.created_at, o.id LIMIT %s)"
-    " UNION ALL SELECT n.id, n.parent_session_id, n.depth, n.state, n.model_id, n.created_at, n.ended_at, false"
+    " UNION ALL SELECT n.id, n.parent_session_id, n.depth, n.state, n.model_id, n.created_at, n.ended_at,"
+    " n.meaning, false"
     " FROM hub.session n WHERE n.id = ANY(%s::uuid[]) AND n.task_id = t.id) s"
 )
 """The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice), each

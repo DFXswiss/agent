@@ -8,6 +8,8 @@ is busy. A test fails when a state or an operation type has no entry here.
 `parts_sql` is the one read of a task's parts, four JSON columns in the statement of the caller; `parts` makes of them
 what works (`Parts.works`) and what does not (`Parts.waits`, oldest first). `agent_hub.sessions.derive.task_state`
 turns that into the state of the task. Nothing else in the hub and no client decides again whether something works.
+The meaning of each live session is stored with it (`hub.session.meaning`, `changed_meanings`, written by
+`agent_hub.sessions.taskstate.refresh_task`) and served with every row of a session (`served`).
 
 - A session on a retired device and an operation of an ended or interrupted session count as nothing. While the main
   session is interrupted no operation of the task counts: the task shows the failure of the device.
@@ -23,7 +25,7 @@ turns that into the state of the task. Nothing else in the hub and no client dec
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
@@ -240,12 +242,53 @@ class Wait:
         }
 
 
+Meaning = dict[str, str | None]
+"""What a session does, as `hub.session.meaning` holds it and the rows of a session name it: `kind` (`MEANINGS`), and for
+a wait and an unknown its `cause` and its beginning `since`, else null."""
+
+
+def meaning(kind: str, wait: Wait | None = None) -> Meaning:
+    """The stored form of what a session does."""
+    return {
+        "kind": kind,
+        "cause": None if wait is None else wait.cause,
+        "since": None if wait is None else format_time(wait.since),
+    }
+
+
+def served(state: str, kept: Meaning | None) -> Meaning:
+    """What a row of a session names as its meaning, from its state and `hub.session.meaning`. An end is said by the
+    state itself, so a session of a closed task needs no write. A row without a stored meaning (a hub of the version
+    before wrote it, or its task was not derived yet) rests in a state of rest and is unknown in every other one, never
+    working."""
+    kind = SESSIONS.get(state)
+    if kind == END:
+        return meaning(END)
+    if kept is not None:
+        return kept
+    return meaning(REST if kind == REST else UNKNOWN)
+
+
+def _meaning(works: bool, found: Sequence[Wait]) -> Meaning:
+    """The meaning of a session from the answer of `_session`: a turn that runs is work also while calls to GitHub wait;
+    else the last thing found is its own (`_session` names a wait for GitHub first)."""
+    if works:
+        return meaning(WORK)
+    if not found:
+        return meaning(REST)
+    own = found[-1]
+    return meaning(UNKNOWN if own.cause == DEVICE_SILENT else WAIT, own)
+
+
 @dataclass(frozen=True)
 class Parts:
     """What `parts` found: whether a part works, and the parts that do not, the oldest first."""
 
     works: bool = False
     waits: tuple[Wait, ...] = ()
+    sessions: Mapping[str, Meaning] = field(default_factory=dict, compare=False)
+    """The meaning of each session of the first column of `parts_sql`, by its ID; a live session that is not here
+    rests."""
 
     @property
     def silent(self) -> Wait | None:
@@ -366,13 +409,17 @@ def parts(
     *,
     main_interrupted: bool = False,
     stop: tuple[str, datetime] | None = None,
+    stopped: UUID | None = None,
 ) -> Parts:
     """The parts of a task from the two columns of `parts_sql` (module docstring). `stop`: the newest stop by the model
     provider that holds a live session of the task, with its time: while the runner's report of the continuation is
-    expected, and none is known yet, the task waits for the model provider since the stop."""
+    expected, and none is known yet, the task and that session, `stopped`, wait for the model provider since the
+    stop."""
     works, waits = False, []
+    meanings: dict[str, Meaning] = {}
     for row in sessions or ():
         active, found = _session(row, now)
+        meanings[row[0]] = _meaning(active, found)
         works = works or active
         waits.extend(found)
     for row in () if main_interrupted else operations or ():
@@ -383,9 +430,33 @@ def parts(
     if stop is not None and not any(wait.cause == MODEL_RETRY for wait in waits):
         until = continuation_expected(stop[0], stop[1], now)
         if until is not None:
-            waits.append(Wait(MODEL_RETRY, stop[1], until))
+            waits.append(Wait(MODEL_RETRY, stop[1], until, stopped))
+            if stopped is not None and meanings.get(str(stopped), meaning(REST)) == meaning(REST):
+                meanings[str(stopped)] = meaning(WAIT, waits[-1])
     waits.sort(key=lambda wait: (wait.since, wait.cause, str(wait.operation_id or wait.session_id)))
-    return Parts(works, tuple(waits))
+    return Parts(works, tuple(waits), meanings)
+
+
+def live_sql(task: str) -> str:
+    """SQL, one column with a JSON array (NULL for none) of the sessions of the task that have not begun to end:
+    `[id, state, on a retired device, stored meaning]`, read by `session_task_live` like `parts_sql`."""
+    return (
+        "(SELECT jsonb_agg(jsonb_build_array(s.id, s.state, d.retired_at IS NOT NULL, s.meaning))"
+        " FROM hub.session s LEFT JOIN hub.device d ON d.id = s.device_id"
+        f" WHERE s.task_id = {task} AND s.state NOT IN ('stopped', 'failed') AND s.state <> 'stopping')"
+    )
+
+
+def changed_meanings(live: Sequence[Sequence[Any]] | None, found: Parts) -> dict[str, Meaning]:
+    """The sessions of `live_sql` whose stored meaning is not the one of `found`, each with that one, by ID. A session
+    on a retired device has ended for the hub. Nothing is written for a resting session without a stored meaning: it is
+    served as resting (`served`)."""
+    changed = {}
+    for session, state, retired, kept in live or ():
+        now = meaning(END) if retired else found.sessions.get(session, meaning(REST))
+        if now != kept and not (kept is None and SESSIONS.get(state) == REST and now == meaning(REST)):
+            changed[session] = now
+    return changed
 
 
 def stored(found: Parts) -> list[dict[str, Any]]:

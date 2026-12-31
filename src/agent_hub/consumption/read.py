@@ -74,6 +74,7 @@ from agent_hub.monitoring.rollup import (
     egress_price,
     ran,
 )
+from agent_hub.sessions import work
 from agent_hub.subscriptions import sessions as served
 
 Connection = psycopg.Connection[Any]
@@ -91,6 +92,7 @@ _INTEGRALS = ("cpu_core_seconds", "mem_byte_seconds")
 
 _SESSIONS = (
     "SELECT s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.model_access,"
+    " s.meaning,"
     f" {', '.join(f'coalesce(u.{name}, 0)' for name in AI)}, coalesce(u.cost_micro_usd, 0), u.cost_basis,"
     " (SELECT coalesce(sum(c.amount_micro_usd), 0) FROM hub.charge c WHERE c.session_id = s.id),"
     f" {label_sql('s.model_id')}"
@@ -404,8 +406,8 @@ class _Row:
 def _session_json(row: tuple[Any, ...], now: datetime, figures: Mapping[str, Any] | None, held: Reserved) -> _Row:
     """The row of a session of the breakdown (`_SESSIONS`), its figures and its reservations; the subscriptions follow
     (`_with_subscriptions`)."""
-    session_id, parent, depth, state, model, created, ended, access = row[:8]
-    ai = _ai(row[8 : 8 + len(AI)])
+    session_id, parent, depth, state, model, created, ended, access, meaning = row[:9]
+    ai = _ai(row[9 : 9 + len(AI)])
     cost = int(row[-4])
     return _Row(
         session_id,
@@ -416,6 +418,7 @@ def _session_json(row: tuple[Any, ...], now: datetime, figures: Mapping[str, Any
             "depth": depth,
             "role": "main" if depth == 0 else "subagent",
             "state": state,
+            "meaning": work.served(state, meaning),
             "model_id": model,
             "model_label": row[-1],
             "created_at": format_time(created),
@@ -523,7 +526,7 @@ def _every_session(
     ai = dict.fromkeys(AI, 0)
     count = charged = runtime = 0
     for row in connection.execute(f"{_SESSIONS}{_NEWEST_FIRST}", of).fetchall():
-        for name, value in zip(AI, row[8 : 8 + len(AI)], strict=True):
+        for name, value in zip(AI, row[9 : 9 + len(AI)], strict=True):
             ai[name] += int(value)
         charged, runtime, count = charged + int(row[-2]), runtime + _runtime_ms(row, now), count + 1
         if count <= ROWS_MAX:

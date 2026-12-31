@@ -158,6 +158,9 @@
           "state": {
             "$ref": "../common.json#/$defs/session_state"
           },
+          "meaning": {
+            "$ref": "../common.json#/$defs/session_meaning"
+          },
           "vm_id": {
             "anyOf": [
               {

@@ -166,6 +166,39 @@ def test_the_meaning_of_a_session(
     assert found.works is works
     expected = () if cause is None or since is None else (Wait(cause, since, until, SESSION),)
     assert found.waits == expected
+    # the meaning stored with the session and served with its row says the same
+    if works or cause is None:
+        named = work.meaning(work.WORK if works else work.REST)
+    else:
+        named = work.meaning(work.UNKNOWN if cause == work.DEVICE_SILENT else work.WAIT, expected[0])
+    assert found.sessions == {str(SESSION): named}
+    ends = work.SESSIONS[row[1]] == work.END
+    assert work.served(row[1], named) == (work.meaning(work.END) if ends else named)
+
+
+@pytest.mark.parametrize("state", sorted(work.SESSIONS))
+def test_a_session_without_a_stored_meaning_is_never_served_as_working(state: str) -> None:
+    kept = work.SESSIONS[state] in {work.REST, work.END}
+    assert work.served(state, None) == work.meaning(work.SESSIONS[state] if kept else work.UNKNOWN)
+
+
+def test_only_a_changed_meaning_is_written() -> None:
+    session = str(SESSION)
+    found = work.parts([_session("working")], None, NOW)
+    works, rests, ends = (work.meaning(kind) for kind in (work.WORK, work.REST, work.END))
+    assert work.changed_meanings(None, found) == {}
+    assert work.changed_meanings([[session, "working", False, None]], found) == {session: works}
+    assert work.changed_meanings([[session, "working", False, works]], found) == {}
+    assert work.changed_meanings([[session, "working", True, works]], found) == {session: ends}
+    # a session `parts_sql` leaves out rests; without a stored meaning it is served so already
+    assert work.changed_meanings([[session, "idle", False, None]], Parts()) == {}
+    assert work.changed_meanings([[session, "idle", False, works]], Parts()) == {session: rests}
+
+
+def test_the_meaning_of_a_session_matches_the_contract() -> None:
+    contract = _defs()["session_meaning"]
+    assert tuple(contract["properties"]["kind"]["enum"]) == work.MEANINGS
+    assert set(work.meaning(work.REST)) == set(contract["required"]) == set(contract["properties"])
 
 
 @pytest.mark.parametrize("op_type", sorted(OPERATION_TYPES))
@@ -242,6 +275,9 @@ def test_a_stop_waits_for_the_report_of_its_continuation_once() -> None:
         assert found.waits == expected
     late = work.parts([_session("idle")], None, until, stop=("model_rate_limit", stopped))
     assert late == Parts()
+    # the stopped session, which `parts_sql` leaves out while it only rests, waits as well
+    named = work.parts(None, None, NOW, stop=("model_rate_limit", stopped), stopped=SESSION)
+    assert named.sessions == {str(SESSION): work.meaning(work.WAIT, Wait("model_retry", stopped))}
     # the reported continuation replaces the expected one
     reported = work.parts([_session("idle", retry=(LATER, SINCE))], None, NOW, stop=("model_rate_limit", stopped))
     assert reported.waits == (Wait("model_retry", SINCE, LATER, SESSION),)

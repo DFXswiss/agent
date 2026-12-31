@@ -1674,6 +1674,9 @@
         "state": {
           "$ref": "../common.json#/$defs/session_state"
         },
+        "meaning": {
+          "$ref": "../common.json#/$defs/session_meaning"
+        },
         "state_reason": {
           "anyOf": [
             {
@@ -8356,6 +8359,9 @@
         "state": {
           "type": "string",
           "pattern": "^[a-z_]{1,32}$"
+        },
+        "meaning": {
+          "$ref": "../common.json#/$defs/session_meaning"
         },
         "model_id": {
           "anyOf": [

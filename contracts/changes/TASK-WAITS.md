@@ -10,6 +10,13 @@ All changes are additive (ADR-027 section 3).
   An entry is `{cause, since, until, session_id, operation_id}` (`objects.json#/$defs/task_wait`, `common.json#/$defs/wait_cause`).
 - `state_at` of `pending` and `unknown` is the beginning of the oldest wait, not the time the hub noticed it.
 
+## Session rows
+- New optional field `meaning` of the `session_row`, of the sessions of `GET /v1/monitoring/overview`, of `GET /v1/tasks/{task}/consumption` and of the tasks involved in a pull request: `{kind, cause, since}` (`common.json#/$defs/session_meaning`).
+  `kind` is `work`, `wait`, `rest`, `end` or `unknown`; a wait and a silent device name their cause and beginning.
+- `state` keeps the state the device reported last. A client that says whether a session works reads `meaning`.
+- `unknown` without a cause: the hub has not derived the session yet, as after the update from an older hub.
+- A `session` frame is sent as well when only the meaning changed.
+
 ## Attention
 - New category `pending` with the causes of a wait as its reasons, and new category `unknown` with the reason `device_silent`.
 - The reasons `queued`, `starting`, `github_wait` and `model_retry` leave the category `working` and stand in `pending`.

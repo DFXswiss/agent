@@ -42,6 +42,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.sessions.derive import PENDING, UNKNOWN
 from agent_hub.sessions.derive import TASK_STATES as _TASK_STATES
+from agent_hub.sessions.work import served
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -66,7 +67,7 @@ _TASK_COLUMNS = (
 _SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
-    " first_working_at, ended_at, agent_path"
+    " first_working_at, ended_at, agent_path, meaning"
 )
 _SESSION_FIELDS = (
     "session_id",
@@ -91,6 +92,7 @@ _SESSION_FIELDS = (
     "first_working_at",
     "ended_at",
     "agent_path",
+    "meaning",
 )
 
 
@@ -217,6 +219,8 @@ def get_task(connection: Connection, view: DeviceView, task: UUID) -> dict[str, 
             f"SELECT {_SESSION_COLUMNS} FROM hub.session WHERE task_id = %s ORDER BY depth, created_at, id", (task,)
         )
     ]
+    for session in sessions:
+        session["meaning"] = served(session["state"], session["meaning"])
     # `runner_outdated` in the form the reading device knows (`agent_hub.compat`): a column of the same statement
     operations = [
         {

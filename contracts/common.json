@@ -1003,6 +1003,48 @@
         "device_silent"
       ]
     },
+    "session_meaning": {
+      "type": "object",
+      "description": "what a session does (ADR-4759, contracts/changes/TASK-WAITS.md): work while its turn runs, wait with a cause and a beginning, rest after an ended turn, end, or unknown while its device does not answer (cause device_silent) or before the hub derived it (cause null). The hub stores it where it derives the task; a client shows it and derives nothing. Absent from older hubs.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "work",
+            "wait",
+            "rest",
+            "end",
+            "unknown"
+          ]
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/wait_cause"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "since": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "cause",
+        "since"
+      ],
+      "additionalProperties": false
+    },
     "task_state": {
       "type": "string",
       "enum": [

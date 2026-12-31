@@ -66,7 +66,7 @@ from agent_hub.sessions.derive import (
     task_state,
 )
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.work import parts, stored
+from agent_hub.sessions.work import Meaning, changed_meanings, live_sql, parts, stored
 
 Connection = psycopg.Connection[Any]
 SIGNAL = "task.state"
@@ -351,18 +351,20 @@ def _main_session(connection: Connection, task_id: UUID, row: Sequence[Any] | No
 
 @dataclass(frozen=True)
 class Derived:
-    """What a task is now: its state and the parts of it that wait or are unknown (`hub.task.waits`)."""
+    """What a task is now: its state, the parts of it that wait or are unknown (`hub.task.waits`), and its sessions
+    whose stored meaning (`hub.session.meaning`) is another one now, by ID."""
 
     state: TaskState
     waits: list[dict[str, Any]]
+    sessions: dict[str, Meaning]
 
 
 def _derived(
     connection: Connection, task: TaskRow, row: Sequence[Any], now: datetime, scheduling_reason: str | None = None
 ) -> Derived:
-    """The derivation of `task` from the four columns of `derive.derivation_sql`. Without a `scheduling_reason` a task
-    that stays `scheduling` keeps its reason."""
-    main_row, sessions, operations, stop_row = row
+    """The derivation of `task` from the four columns of `derive.derivation_sql` and the one of `work.live_sql`. Without
+    a `scheduling_reason` a task that stays `scheduling` keeps its reason."""
+    main_row, sessions, operations, stop_row, live = row
     if scheduling_reason is None and task.state == SCHEDULING:
         scheduling_reason = task.state_reason
     main = _main_session(connection, task.id, main_row)
@@ -373,9 +375,10 @@ def _derived(
         now,
         main_interrupted=main is not None and main.interrupted and main.state not in FINAL,
         stop=stop,
+        stopped=None if stop_row is None else UUID(stop_row[2]),
     )
     state = task_state(closed=False, parts=found, main=main, scheduling_reason=scheduling_reason, model_stop=stop)
-    return Derived(state, stored(found))
+    return Derived(state, stored(found), changed_meanings(live, found))
 
 
 RESTING_FAILURES = (RESTS, "stalled")
@@ -403,8 +406,8 @@ def refresh_task(
     reopen: bool = False,
     derived: Derived | None = None,
 ) -> TaskRow:
-    """Derive and store the task state with its waits, touch `last_activity_at`, record the `task` frame (module
-    docstring).
+    """Derive and store the task state with its waits and the meaning of its sessions, touch `last_activity_at`, record
+    the `task` frame (module docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
     stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt). `derived`:
@@ -423,11 +426,12 @@ def refresh_task(
     since = None if found.since is None else min(found.since, now)
     if (found.state, found.reason) != (task.state, task.state_reason):
         task = _write_state(connection, task, found.state, found.reason, now, actor=actor, effects=effects, since=since)
-    connection.execute(
-        "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s), waits = %s,"
-        " state_at = COALESCE(%s, state_at) WHERE id = %s",
-        (now, Jsonb(derived.waits), since, task.id),
-    )
+    values = (now, Jsonb(derived.waits), since, task.id)
+    if derived.sessions:
+        written = connection.execute(_KEEP_ALL, (Jsonb(derived.sessions), list(derived.sessions), *values)).fetchall()
+        _session_frames(connection, task, {str(row[0]): row[1] for row in written}, effects)
+    else:
+        connection.execute(_KEEP, values)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
     if task.state == IDLE:
@@ -438,18 +442,46 @@ def refresh_task(
     return task
 
 
-_DERIVE = f"SELECT {derivation_sql('%(task)s')}"
-"""What the state of a task is derived from (`agent_hub.sessions.derive.derivation_sql`), in one statement however many
-sessions the task has."""
-_COMPARE = f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')} FROM hub.task"
+def _session_frames(connection: Connection, task: TaskRow, changed: dict[str, Meaning], effects: Effects) -> None:
+    """The `session` frames of the sessions whose stored meaning changed: a frame the caller recorded before (a
+    transition records it ahead of the derivation) takes the new meaning; only a session without one is read."""
+    rest = dict(changed)
+    for _audience, frame, data, _wg in effects.frames:
+        row = data.get("session") if frame == "session" else None
+        if row is not None and row["session_id"] in changed:
+            row["meaning"] = changed[row["session_id"]]
+            rest.pop(row["session_id"], None)
+    if rest:
+        for data in rows.session_frames(connection, [UUID(session) for session in rest]).values():
+            effects.org_frame(task.org_id, "session", data)
+
+
+_KEEP = (
+    "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s), waits = %s,"
+    " state_at = COALESCE(%s, state_at) WHERE id = %s"
+)
+_KEEP_ALL = (
+    "WITH meant AS (UPDATE hub.session s SET meaning = k.value FROM jsonb_each(%s::jsonb) k JOIN (SELECT id"
+    f" FROM hub.session WHERE id = ANY(%s::uuid[]) ORDER BY id {ROW_LOCK} SKIP LOCKED) h ON h.id = k.key::uuid"
+    f" WHERE s.id = h.id RETURNING s.id, s.meaning), kept AS ({_KEEP}) SELECT id, meaning FROM meant"
+)
+"""What `refresh_task` keeps of a derivation, one statement: the waits of the task, and with them the meaning of the
+sessions where it changed, by their primary key. A session another transaction holds is left out instead of waited for,
+so the lock order stays as it is; the comparison of the operations' job finds it (`outdated`)."""
+_DERIVE = f"SELECT {derivation_sql('%(task)s')}, {live_sql('%(task)s')}"
+"""What the state of a task and the meaning of its sessions are derived from (`agent_hub.sessions.derive.derivation_sql`,
+`agent_hub.sessions.work.live_sql`), in one statement however many sessions the task has."""
+_COMPARE = (
+    f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')}, {live_sql('hub.task.id')} FROM hub.task"
+)
 _SETTLE = f"{_COMPARE} WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK}"
 """The task rows `settle_all` holds, each with what its state is derived from: the lock and the read in one
 statement."""
 
 
 def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tuple[TaskRow, Derived | None]:
-    """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning or waits differ
-    from it. A closed task and a task without a main session (a captured one) are never outdated: a person set their
+    """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning, waits or the
+    meaning of a session differ from it. A closed task and a task without a main session (a captured one) are never outdated: a person set their
     state."""
     task = _task(tuple(row[:6]))
     if task.state == CLOSED or row[8] is None:
@@ -460,6 +492,7 @@ def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tupl
         (found.state, found.reason) == (task.state, task.state_reason)
         and (found.since is None or row[6] == min(found.since, now))
         and row[7] == derived.waits
+        and not derived.sessions
     )
     return task, None if same else derived
 
