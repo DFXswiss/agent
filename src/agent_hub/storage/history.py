@@ -1446,8 +1446,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_wait": (
             "3c",
             "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
-            " another wait (openpulls.wakes, 20261231071500_core_pull_order_limit); every order the guard made for it is"
-            " in core_pull_order with its step",
+            " another wait (openpulls.wakes, 20261231071500_core_pull_order_limit); every order the guard made for it"
+            " is in core_pull_order with its step",
         ),
         "covered_pull_shown": (
             "3c",

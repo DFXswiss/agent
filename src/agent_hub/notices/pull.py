@@ -117,7 +117,9 @@ NEXT = {
     "review2_defects": "Review 2 found defects at this head, so repair them and have the new head reviewed",
     "review1_missing": "Review 1 of exactly this head is missing, so run it",
     "review2_missing": "Review 2 of exactly this head is missing, so run it",
-    "checks_none": "no check ran for this head, so start its light checks",
+    "checks_none": "its light checks did not start, although they start by themselves once Review 1 of exactly this"
+    " head stands without a defect; start none by hand, but read what holds them back (`github.get_checks`) and repair that"
+    " cause",
     "checks_running": "a check of this head still has no result although it should have ended, so read it"
     " (`github.get_checks`) and start again what stands still",
     "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at"
