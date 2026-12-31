@@ -512,12 +512,18 @@ The Git mirror serves the whole commits of `github.checkout`, `github.bundle` an
 Two settings of the hub's service environment, read at the start of the hub:
 
 - `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
-  `http://` is refused while the hub's own public address is `https`.
+  `http://` is refused while the hub's own public address is `https`, and so is a host of more than 253 characters.
   Without it no ticket is given, no signal is sent and every device reads from GitHub.
 - `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
   The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
 
 The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM: only root can write the directory, and only the service's own account can read `key.pem` (mode 0600).
+- It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
 
 Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
 Tickets already given end within 300 seconds.
@@ -527,6 +533,7 @@ How to read whether it works:
 - **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
 - **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
   A lost signal delays a repository only until the mirror's next comparison with GitHub.
+  A repository whose deliveries come from an App's hook alone gets no signal and follows with that comparison.
 - **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
   `ms` includes the verification.
 - **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.

@@ -1177,6 +1177,10 @@ def _core_repo_names(path: Path) -> frozenset[str]:
     return frozenset(str(entry.repo).lower() for entry in entries if entry.repo is not None)
 
 
+_GIT_MIRROR_RE = re.compile(rf"https?://[a-z0-9.-]{{1,{MAX_HOST_NAME}}}(?::[0-9]{{1,5}})?")
+"""The form of the contract (`git_mirror.url`), which a runner takes as well: what it refuses must not start the hub."""
+
+
 def _git_mirror(
     environ: Mapping[str, str], public: PublicOrigin, core: frozenset[str], aliases: Mapping[str, str]
 ) -> GitMirror | None:
@@ -1193,8 +1197,11 @@ def _git_mirror(
     origin = _value(environ, GIT_MIRROR_ORIGIN)
     if origin is None:
         return None
-    if _API_URL_RE.fullmatch(origin) is None:
-        raise ConfigError(f"{GIT_MIRROR_ORIGIN} must be an http(s) origin without path, query or user")
+    if _GIT_MIRROR_RE.fullmatch(origin) is None:
+        raise ConfigError(
+            f"{GIT_MIRROR_ORIGIN} must be an http(s) origin without path, query or user, its host at most"
+            f" {MAX_HOST_NAME} characters"
+        )
     if public.origin.startswith("https://") and not origin.startswith("https://"):
         raise ConfigError(f"{GIT_MIRROR_ORIGIN} must be https on a hub whose {PUBLIC_URL} is https")
     return GitMirror(origin, core | frozenset(aliases.values()) | further)

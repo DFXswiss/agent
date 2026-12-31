@@ -3,8 +3,10 @@ one, one `POST /v1/sync` with a ticket of its own per repository, and no failure
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -110,14 +112,20 @@ def test_other_events_and_repositories_and_a_hub_without_a_mirror_signal_nothing
     assert mirror.got == []
 
 
-def test_repeated_changes_of_a_waiting_repository_are_one_signal(note: Callable[..., Mirror]) -> None:
+def test_repeated_changes_are_one_more_signal_after_the_rest_of_the_repository(
+    note: Callable[..., Mirror], monkeypatch: pytest.MonkeyPatch
+) -> None:
     entered, go_on = threading.Event(), threading.Event()
+    moments: list[float] = []
 
     def held(_request: httpx.Request) -> httpx.Response:
+        moments.append(time.monotonic())
         entered.set()
         assert go_on.wait(10)
         return httpx.Response(202)
 
+    assert signal.EVERY_S == 2.0
+    monkeypatch.setattr(signal, "EVERY_S", 0.5)
     mirror, context = note(held), SimpleNamespace(config=configured())
     signal.note(context, "push", None, ONE)
     assert entered.wait(10)
@@ -125,7 +133,61 @@ def test_repeated_changes_of_a_waiting_repository_are_one_signal(note: Callable[
         signal.note(context, "push", None, repo)
     go_on.set()
     mirror.counted(3, 0)
-    assert [repo for repo, _ticket in mirror.got] == [ONE, ONE, TWO]
+    assert [repo for repo, _ticket in mirror.got] == [ONE, TWO, ONE]  # the rest of one holds no other one up
+    for _ in range(5):
+        signal.note(context, "push", None, ONE)
+    mirror.counted(4, 0)
+    first, _other, second, third = moments
+    assert second - first >= 0.5
+    assert third - second >= 0.5
+    assert mirror.sender._waiting == {}
+
+
+def test_a_mirror_that_drips_its_answer_ends_at_the_deadline_and_the_next_signal_goes_on(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A real connection: a byte every 20 ms keeps every single read far below its own limit, the head never ends."""
+    assert (signal.CONNECT_S, signal.TOTAL_S) == (2.0, 5.0)
+    monkeypatch.setattr(signal, "TOTAL_S", 1.0)
+    dripped: list[float] = []
+
+    def serve(listener: socket.socket) -> None:
+        connection, _ = listener.accept()
+        with connection, contextlib.suppress(OSError):  # the sender went away
+            started = time.monotonic()
+            connection.sendall(b"HTTP/1.1 202 Accepted\r\nX-Drip: ")
+            while time.monotonic() - started < 10:
+                connection.sendall(b"x")
+                dripped.append(time.monotonic() - started)
+                time.sleep(0.02)
+        connection, _ = listener.accept()
+        with connection:
+            asked = b""
+            while not asked.endswith(b"}") and (chunk := connection.recv(65536)):  # a close before the rest is a reset
+                asked += chunk
+            connection.sendall(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(20)
+        server = threading.Thread(target=serve, args=(listener,))
+        server.start()
+        sender = signal.Sender()
+        monkeypatch.setattr(signal, "SENDER", sender)
+        context = SimpleNamespace(config=configured(f"http://127.0.0.1:{listener.getsockname()[1]}"))
+        with caplog.at_level(logging.WARNING, logger="agent_hub.gitmirror"):
+            signal.note(context, "push", None, ONE)
+            signal.note(context, "push", None, TWO)
+            server.join(20)
+            until = time.monotonic() + 10
+            while sender.lines()[2:] != [f'{signal.NAME}{{outcome="{name}"}} 1' for name in ("sent", "failed")]:
+                assert time.monotonic() < until, sender.lines()
+                time.sleep(0.005)
+        sender.close()
+    assert len(dripped) > 5
+    assert dripped[-1] < 5
+    assert [record.getMessage() for record in caplog.records] == [
+        "gitmirror.signal failed (TimeoutError), 1 failed since the start"
+    ]
 
 
 def test_a_failure_is_counted_and_logged_once_a_minute_and_the_next_signal_goes_on(
@@ -144,6 +206,7 @@ def test_a_failure_is_counted_and_logged_once_a_minute_and_the_next_signal_goes_
             raise found
         return found
 
+    monkeypatch.setattr(signal, "EVERY_S", 0.0)
     mirror, context = note(answer), SimpleNamespace(config=configured())
     with caplog.at_level(logging.WARNING, logger="agent_hub.gitmirror"):
         for sent, failed in ((0, 1), (0, 2), (1, 2)):

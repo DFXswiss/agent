@@ -78,6 +78,16 @@ def test_an_origin_out_of_form_stops_the_start(value: str) -> None:
         load_config(hub_environ(AGENT_HUB_GIT_MIRROR_ORIGIN=value))
 
 
+def test_the_host_of_the_origin_has_the_length_a_runner_takes() -> None:
+    """The contract and the runner take 253 characters; with a longer one every device would refuse the hub's answer."""
+    longest = f"https://{'m' * 253}:8443"
+    found = load_config(hub_environ(AGENT_HUB_GIT_MIRROR_ORIGIN=longest)).git_mirror
+    assert found is not None
+    assert found.origin == longest
+    with pytest.raises(ConfigError, match=r"AGENT_HUB_GIT_MIRROR_ORIGIN must be an http.*at most 253 characters$"):
+        load_config(hub_environ(AGENT_HUB_GIT_MIRROR_ORIGIN=f"https://{'m' * 254}:8443"))
+
+
 def test_a_hub_reached_with_tls_names_no_mirror_without_it() -> None:
     environ = hub_environ(
         AGENT_HUB_PUBLIC_URL="https://hub.example", AGENT_HUB_GIT_MIRROR_ORIGIN="http://mirror.example"

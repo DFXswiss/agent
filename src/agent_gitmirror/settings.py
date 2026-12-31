@@ -65,6 +65,9 @@ class Settings:
     root: Path
     repos: tuple[str, ...]
     """The covered repositories, `owner/name` in lower case, sorted."""
+    configured: tuple[str, ...]
+    """The same repositories in the same order, spelt as configured (the first spelling of each): GitHub is asked for
+    a token by these names (`apptoken`)."""
     listen: tuple[str, int]
     metrics_listen: tuple[str, int]
     tls_dir: Path | None
@@ -103,10 +106,12 @@ def load(environ: Mapping[str, str]) -> Settings:
     root = _path(values, "ROOT")
     if root is None:
         raise SettingsError(f"{PREFIX}ROOT is required")
+    configured = _repos(values)
     return Settings(
         hub_key=bytes.fromhex(key),
         root=root,
-        repos=_repos(values),
+        repos=tuple(repo.lower() for repo in configured),
+        configured=configured,
         listen=_listen(values, "LISTEN", "127.0.0.1:8095"),
         metrics_listen=_listen(values, "METRICS_LISTEN", "127.0.0.1:9478"),
         tls_dir=_path(values, "TLS_DIR"),
@@ -171,6 +176,7 @@ def _address(values: Mapping[str, str], name: str, default: str, *, files: bool 
 
 
 def _repos(values: Mapping[str, str]) -> tuple[str, ...]:
+    """The covered repositories as they are spelt, each once whatever its case, sorted by their lower case."""
     named = [("REPOS", item.strip()) for item in values.get("REPOS", "").split(",")]
     file = _path(values, "REPOS_FILE")
     if file is not None:
@@ -179,15 +185,16 @@ def _repos(values: Mapping[str, str]) -> tuple[str, ...]:
         except (OSError, UnicodeDecodeError):
             raise SettingsError(f"{PREFIX}REPOS_FILE cannot be read") from None
         named += [("REPOS_FILE", line.partition("#")[0].strip()) for line in lines]
-    found = set()
+    found: dict[str, str] = {}
     for source, item in named:
-        if item and not valid_repo(item):
+        if not item:
+            continue
+        if not valid_repo(item):
             raise _malformed(source)
-        found.add(item.lower())
-    found.discard("")
+        found.setdefault(item.lower(), item)
     if not found:
         raise SettingsError(f"{PREFIX}REPOS or {PREFIX}REPOS_FILE must name at least one repository")
-    return tuple(sorted(found))
+    return tuple(found[repo] for repo in sorted(found))
 
 
 def _app(values: Mapping[str, str]) -> App | None:

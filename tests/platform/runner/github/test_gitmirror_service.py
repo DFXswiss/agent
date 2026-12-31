@@ -4,11 +4,13 @@ holds what the GitHub double holds. Whatever the mirror does, the checkout is th
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import shlex
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -114,8 +116,13 @@ def changed(github: GitHub, bench: Bench) -> None:
     mirror = GitMirror(origin(bench), frozenset({REPO}))
     config = cast(HubConfig, SimpleNamespace(git_mirror=mirror, signer=lambda: SIGNER))
     before, sender = bench.synced("signal", REPO), signal.Sender()
-    with httpx.Client(trust_env=False) as client:
-        sender._send(client, config, REPO)
+
+    async def send() -> None:
+        async with httpx.AsyncClient(trust_env=False) as client:
+            await sender._send(client, config, REPO)
+
+    with ThreadPoolExecutor(1) as thread:  # as the sender's own thread; the caller's runs an event loop already
+        thread.submit(asyncio.run, send()).result()
     assert sender.lines()[2].endswith('{outcome="sent"} 1')
     until(lambda: bench.synced("signal", REPO) > before, "the fetch after the signal")
 

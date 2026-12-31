@@ -63,11 +63,17 @@ A runner names a repository only then, so nothing is named in plaintext where no
 
 ### Signal
 
-The relay job of the webhook deliveries (`agent_hub.webhooks.relay`) calls `gitmirror.signal.note` once per delivery, after its commit.
-A push, a created or deleted ref, and a pull request that was opened, reopened or got new commits put the repository into a set in memory.
-One thread sends the set as `POST /v1/sync` with a ticket per repository, 2 s to connect and 5 s in all.
+The relay job of the webhook deliveries (`agent_hub.webhooks.relay`) calls `gitmirror.signal.note` once per delivery it trusts, after its commit.
+Trusted is a delivery of an owner's hook, whose signature proves that it speaks for the owner of the repository.
+A delivery of an App's hook gives no signal, as it reaches no other reader of the hub: which installation an organization has is its own unchecked choice.
+A repository with an App's hook alone is kept in step by the mirror's regular comparison and by the fetch of a missing commit.
 
-- Repeated signals of one repository become one.
+A push, a created or deleted ref, and a pull request that was opened, reopened or got new commits put the repository into a set in memory.
+One thread sends the set as `POST /v1/sync` with a ticket per repository.
+A signal takes 5 s in all at most, 2 s of them to connect, also when the mirror drips its answer.
+
+- A repository is signalled again 2 s after its last signal at the earliest; all changes until then become one more signal at the end of that time.
+- The mirror does the same with its fetches: per repository one runs and at most one waits, however many signals arrive.
 - Nothing is retried: the mirror compares itself with GitHub regularly and catches a lost signal.
 - The thread starts with the first signal in whichever process runs the job, and it never raises into the job.
 - Sent and failed signals are counted in memory and written to the hub's existing metrics text file; there is no new route.
@@ -118,7 +124,16 @@ The mirror may keep:
 - objects no ref reaches any more, for 14 days,
 - counters in memory.
 
-It keeps nothing else: no working tree, no credential on disk, no log with content.
+It keeps nothing else: no working tree, no log with content, and no long-lived secret of access on disk.
+The App's private key and the tokens made with it stay in memory.
+
+The TLS key of the mirror is the one deliberate exception to "no secret on disk":
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies in a directory of the mirror's VM that only root can write (`AGENT_GITMIRROR_TLS_DIR` names it to the service), as a file only the service's own account can read (mode 0600).
+- A rebuild of the VM replaces it: the new VM makes a new key and gets a new certificate for it.
+- The rule against secrets on disk concerns long-lived secrets of access, which this key is not.
+  Whoever copies it can pose as the mirror in the local network until the certificate ends; the runner still takes only contents that have the IDs it asked for.
 
 **E-96, nothing is kept on a runner device.**
 The runner writes the mirror's answer to the scratch directory of the operation, which goes with the operation.
@@ -129,24 +144,37 @@ There is no cache and no other state on the device.
 - GitHub's check that the identity may read the repository runs before every operation, as before.
 - A ticket names one repository and is given to platform devices only, also for public repositories.
   A device of an organization reads from GitHub.
-- The mirror reads GitHub with installation tokens that may read contents of the covered repositories only.
+- The mirror reads GitHub with installation tokens, one per covered repository, that may read the contents of this repository only.
   They live one hour and stay in memory.
+  When GitHub refuses the token of one repository, the mirror logs the reason and only this repository is not served.
 
 ## Safety of the service
 
 A public, outdated forge was broken into once.
-These measures rule out a repeat:
+These measures are there to rule out a repeat.
+
+Built in this change, in the service itself:
 
 - No forge software: no web interface, no accounts, no registration.
-- Reachable only inside the local network of the runner devices.
-  Its name is a DNS-only record that resolves to a private address, so that a certificate verifies; it is never behind a tunnel or a public edge.
 - No content of a repository is executed: bare repositories, no hooks, hardened git calls.
-- The versions of the image and of git are pinned, with a documented quick update.
-- The VM reaches GitHub and no other internal service.
-- It has its own limit of processor, memory and disk.
+
+Built in the companion pull request of the infrastructure repository, a draft on 2026-12-31, and not part of this change:
+
+- **Pinned versions**: the base images by their digests and git by its package version, with a documented quick update.
+- **Outbound limit**: the VM reaches GitHub's Git and API names over TLS and no internal service.
+- **Resource limits**: its own limits of processor, memory and disk.
+- **Packet filter**: reachable only inside the local network of the runner devices.
+- **Name**: a DNS-only record that resolves to a private address, so that a certificate verifies; never behind a tunnel or a public edge.
+
+Until that pull request is merged and rolled out, no mirror runs and no origin is configured, so every read comes from GitHub.
 
 The path in the local network is the pattern the infrastructure repository uses for its other local channel, not a second way:
 a DNS-only record on the host's private address, a forwarded port of the VM, a packet filter that admits the runner network, and TLS with a certificate obtained over DNS-01.
+
+## Measured cost
+
+The cost of one ticket signature and the checkout with and without the mirror are not measured yet with the code of this change.
+The figures above come from a bare repository without the service, the ticket and the runner's check.
 
 ## Operation
 

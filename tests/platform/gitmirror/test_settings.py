@@ -19,9 +19,11 @@ APP = {"GITHUB_APP_ID": "12", "GITHUB_APP_INSTALLATION_ID": "34", "GITHUB_APP_KE
 
 
 def test_the_defaults(tmp_path: Path) -> None:
-    named = {"HUB_KEY": HUB_KEY.hex(), "ROOT": str(tmp_path), "REPOS": "Acme/Widgets, acme/b", "TLS_DIR": ""}
+    repos = "Acme/Widgets, acme/b,acme/widgets"
+    named = {"HUB_KEY": HUB_KEY.hex(), "ROOT": str(tmp_path), "REPOS": repos, "TLS_DIR": ""}
     found = load({PREFIX + name: value for name, value in named.items()} | {"HOME": "/x"})
     assert (found.hub_key, found.root, found.repos) == (HUB_KEY, tmp_path, ("acme/b", "acme/widgets"))
+    assert found.configured == ("acme/b", "Acme/Widgets")  # the first spelling, for GitHub
     assert (found.listen, found.metrics_listen) == (("127.0.0.1", 8095), ("127.0.0.1", 9478))
     assert (found.upstream, found.transport) == ("https://github.com", "https")
     assert (found.reconcile_seconds, found.miss_fetch_seconds, found.max_serves) == (300, 10, 16)

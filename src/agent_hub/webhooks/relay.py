@@ -31,9 +31,10 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   and `edited` that is handed to the pull reader is also noted for the job `pulls.page_link` (PR-2319,
   `agent_hub.pulls.page_link.PENDING`), in memory, without a statement, guarded (`_note`): the job puts the address of
   the pull request's page first in its text when it is not.
-- after its commit every relayed delivery, whatever its event and hook, is named to the Git mirror's signal in one call
-  (`agent_hub.gitmirror.signal.note`, ADR-4717): it signals a covered repository whose refs changed from a thread of its
-  own; in memory, without a statement, and nothing of it reaches the step.
+- after its commit every relayed delivery the relay trusts (`trusted`: none of an `app` hook while `APP_HOOK_HANDOFF` is
+  off), whatever its event, is named to the Git mirror's signal in one call (`agent_hub.gitmirror.signal.note`,
+  ADR-4717): it signals a covered repository whose refs changed from a thread of its own; in memory, without a
+  statement, and nothing of it reaches the step.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -103,8 +104,15 @@ class Step:
     reads: list[handoff.Read] = field(default_factory=list)
     arrival: github_echo.Arrival | None = None
     received_at: datetime | None = None
-    told: tuple[str, str | None, str | None] = ("", None, None)
-    """The delivery's event, action and repository, for the signal to the Git mirror."""
+    told: tuple[str, str | None, str | None] | None = None
+    """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
+    `trusted`."""
+
+
+def trusted(stored: store.Stored) -> bool:
+    """Whether the hub acts on a delivery: one of an `owner` hook, whose signature proves that it speaks for the owner
+    it names, and one of an `app` hook only once `APP_HOOK_HANDOFF` is on (that constant's reason)."""
+    return stored.kind != store.APP or APP_HOOK_HANDOFF
 
 
 def _arrival(stored: store.Stored, payload: dict[str, Any]) -> github_echo.Arrival | None:
@@ -144,7 +152,7 @@ def _hand_on(
     not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
     standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
-        if stored.kind != store.APP or APP_HOOK_HANDOFF:  # its signs all the same (`_signs`)
+        if trusted(stored):  # its signs all the same (`_signs`)
             _signs(connection, stored, now)
         return False, [], None
     payload = _payload(stored.body)
@@ -155,7 +163,7 @@ def _hand_on(
     seq = store.record(connection, stored.delivery_id, stored.hook_id, found, stored.received_at)
     if seq is None:  # its delivery ID is in the feed already (stored there before this table existed)
         return False, [], arrival
-    if stored.kind == store.APP and not APP_HOOK_HANDOFF:  # stored and fed, never read by the pull reader before S5
+    if not trusted(stored):  # stored and fed, never read by the pull reader before S5
         store.count(connection, store.HANDOFF_SKIPPED, store.APP_HOOK, now)
         return True, [], arrival
     _note(stored, payload, now)
@@ -226,7 +234,8 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, (stored.event, stored.action, stored.repo))
+    told = (stored.event, stored.action, stored.repo) if trusted(stored) else None
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -261,7 +270,8 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             break
         relayed += 1
         handoff.enqueue(step.reads)
-        signal.note(context, *step.told)
+        if step.told is not None:
+            signal.note(context, *step.told)
         _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
         unhinted += step.fed
         if unhinted >= HINT_EVERY:

@@ -160,7 +160,7 @@ def key_socket(tmp_path: Path) -> Iterator[tuple[Path, list[int]]]:
 
 
 def tokens(github: GitHub, path: Path, clock: Callable[[], float] = time.time) -> AppTokens:
-    return AppTokens(App(12, 34, path, github.url), [REPO, "acme/base", "other/x"], clock=clock)
+    return AppTokens(App(12, 34, path, github.url), ["Acme/Widgets", "acme/base"], clock=clock)
 
 
 def test_a_restricted_token_is_kept_until_shortly_before_its_end(
@@ -170,11 +170,11 @@ def test_a_restricted_token_is_kept_until_shortly_before_its_end(
     now = [time.time()]
     made = tokens(github, path, lambda: now[0])
     github.expires = now[0] + HOUR
-    assert made.token("acme", timeout=30) == f"{TOKEN}1"
-    assert made.token("acme", timeout=30) == f"{TOKEN}1"
+    assert made.token(REPO, timeout=30) == f"{TOKEN}1"
+    assert made.token(REPO, timeout=30) == f"{TOKEN}1"
     ((target, authorization, body),) = github.minted
     assert target == "/app/installations/34/access_tokens"
-    assert body == {"permissions": {"contents": "read"}, "repositories": ["widgets", "base"]}
+    assert body == {"permissions": {"contents": "read"}, "repositories": ["Widgets"]}  # as configured, this one alone
     signed, _, signature = authorization.removeprefix("Bearer ").rpartition(".")
     raw = base64.urlsafe_b64decode(signature + "=" * (-len(signature) % 4))
     KEY.public_key().verify(raw, signed.encode(), padding.PKCS1v15(), hashes.SHA256())
@@ -183,9 +183,9 @@ def test_a_restricted_token_is_kept_until_shortly_before_its_end(
     assert claims == {"iss": "12", "iat": int(now[0]) - 60, "exp": int(now[0]) + 540}
     now[0] += HOUR - 299  # less than five minutes before its end
     github.expires = now[0] + HOUR
-    assert made.token("acme", timeout=30) == f"{TOKEN}2"
-    assert made.token("other", timeout=30) == f"{TOKEN}3"
-    assert github.minted[-1][2]["repositories"] == ["x"]
+    assert made.token(REPO, timeout=30) == f"{TOKEN}2"
+    assert made.token("acme/base", timeout=30) == f"{TOKEN}3"
+    assert github.minted[-1][2]["repositories"] == ["base"]
     assert deliveries == [1]  # the key is read once
 
 
@@ -204,7 +204,7 @@ def test_a_restricted_token_is_kept_until_shortly_before_its_end(
 def test_no_token(github: GitHub, key_socket: tuple[Path, list[int]], status: int, answer: Any, code: str) -> None:
     github.answer = lambda: (status, answer)
     with pytest.raises(AppTokenError) as failed:
-        tokens(github, key_socket[0]).token("acme", timeout=30)
+        tokens(github, key_socket[0]).token(REPO, timeout=30)
     assert str(failed.value) == code
 
 
@@ -232,8 +232,40 @@ def test_no_delivery_in_time(github: GitHub, tmp_path: Path) -> None:
     with delivering(tmp_path / "s", line(), wait=5), pytest.raises(AppTokenError, match=r"^key_unavailable$"):
         read_key(tmp_path / "s", timeout=0.1)
     made = tokens(github, tmp_path / "absent")
-    with made._lock, pytest.raises(AppTokenError, match=r"^busy$"):
-        made.token("acme", timeout=0)
+    for lock in (made._locks[REPO], made._key_lock):
+        with lock, pytest.raises(AppTokenError, match=r"^busy$"):
+            made.token(REPO, timeout=0)
+
+
+def test_a_repository_github_gives_no_token_for_leaves_the_others_alone(
+    github: GitHub,
+    key_socket: tuple[Path, list[int]],
+    upstream: Upstream,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """GitHub answers 422 to a token that names a repository the installation does not reach: that one stays not ready,
+    with the reason in the log; the other one of the same owner is fetched."""
+    first = upstream.create()
+    app = {"GITHUB_APP_ID": "12", "GITHUB_APP_INSTALLATION_ID": "34", "GITHUB_APP_KEY_SOCKET": str(key_socket[0])}
+    named = {"REPOS": "Acme/Unreached,Acme/Widgets", "GITHUB_API": github.url}
+    chosen = settings(tmp_path / "root", github.url, **named, **app)
+    assert chosen.app is not None
+
+    def answer() -> tuple[int, Any]:
+        if github.minted[-1][2]["repositories"] == ["Unreached"]:
+            return 422, {}
+        moment = datetime.fromtimestamp(github.expires, UTC).isoformat()
+        return 201, {"token": f"{TOKEN}1", "expires_at": moment}
+
+    github.answer = answer
+    calls = Git(chosen.root / ".run", chosen.transport)
+    made = Store(chosen, calls, Metrics(), AppTokens(chosen.app, chosen.configured))
+    assert [made.sync(repo, "start") for repo in chosen.repos] == [False, True]
+    assert [made.ready(repo) for repo in chosen.repos] == [False, True]
+    assert made.ensure(REPO, [first]) == "hit"
+    assert "sync repo=acme/unreached trigger=start failed: AppTokenError: mint_refused 422" in caplog.text
+    assert [body["repositories"] for _path, _signed, body in github.minted] == [["Unreached"], ["Widgets"]]
 
 
 def test_git_fetches_with_the_token(
@@ -253,7 +285,7 @@ def test_git_fetches_with_the_token(
     assert chosen.app is not None
     calls = Git(root / ".run", chosen.transport)
     assert not Store(chosen, calls, Metrics()).sync(REPO, "start")
-    made = Store(chosen, calls, Metrics(), AppTokens(chosen.app, chosen.repos))
+    made = Store(chosen, calls, Metrics(), AppTokens(chosen.app, chosen.configured))
     assert made.sync(REPO, "start")
     late = upstream.commit({"a": "b"}, first)
     git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=upstream.path())
@@ -261,7 +293,7 @@ def test_git_fetches_with_the_token(
     for file in root.rglob("*"):
         assert not file.is_file() or TOKEN.encode() not in file.read_bytes()
     github.answer = lambda: (403, {})
-    refused = Store(chosen, calls, Metrics(), AppTokens(chosen.app, chosen.repos))
+    refused = Store(chosen, calls, Metrics(), AppTokens(chosen.app, chosen.configured))
     assert refused.ensure(REPO, ["1" * 40]) == "miss"
     assert not refused.sync(REPO, "reconcile")
     assert "failed: AppTokenError: mint_refused 403" in caplog.text

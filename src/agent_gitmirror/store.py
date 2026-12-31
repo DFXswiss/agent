@@ -63,7 +63,7 @@ COMMIT = "commit"
 class Tokens(Protocol):
     """Where the token of a fetch comes from (`apptoken.AppTokens`)."""
 
-    def token(self, owner: str, *, timeout: float) -> str: ...
+    def token(self, repo: str, *, timeout: float) -> str: ...
 
 
 class Store:
@@ -213,7 +213,7 @@ class Store:
 
     def _fetch(self, repo: str, refspecs: Sequence[str], timeout: float, *options: str) -> Done:
         deadline = time.monotonic() + timeout
-        token = None if self.tokens is None else self.tokens.token(repo.partition("/")[0], timeout=timeout)
+        token = None if self.tokens is None else self.tokens.token(repo, timeout=timeout)
         address = f"{self.settings.upstream}/{repo}.git"
         args = [f"--git-dir={self.path(repo)}", *FETCH, *options, "--end-of-options", address, *refspecs]
         return self.git.run(args, timeout=deadline - time.monotonic(), token=token)

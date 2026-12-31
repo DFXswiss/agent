@@ -69,7 +69,7 @@ class Service:
                 raise SettingsError(f"{PREFIX}ROOT cannot be written, or another process uses it") from None
             certificate = None if settings.tls_dir is None else Certificate(settings.tls_dir)
             self.metrics = Metrics()
-            tokens = None if settings.app is None else AppTokens(settings.app, settings.repos)
+            tokens = None if settings.app is None else AppTokens(settings.app, settings.configured)
             self.store = Store(settings, self.git, self.metrics, tokens)
             refresh = (lambda: None) if certificate is None else certificate.refresh
             self.scheduler = Scheduler(self.store, refresh)

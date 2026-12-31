@@ -237,7 +237,8 @@ def test_signals_come_first_and_coalesce(tmp_path: Path) -> None:
         scheduler.request("acme/b", SIGNAL)
     scheduler.request("acme/b", "reconcile")
     assert scheduler._take() == ("acme/b", SIGNAL)
-    scheduler.request("acme/b", SIGNAL)  # during its fetch: fetched again, but only afterwards
+    for _ in range(5):
+        scheduler.request("acme/b", SIGNAL)  # during its fetch: fetched again, but only afterwards, and once
     assert scheduler._take() == ("acme/a", "reconcile")
     assert scheduler._take() == ("acme/c", "reconcile")
     claimed: list[Any] = []
@@ -252,6 +253,7 @@ def test_signals_come_first_and_coalesce(tmp_path: Path) -> None:
     for thread in waiting:
         thread.join()
     assert sorted(claimed, key=str) == [("acme/b", SIGNAL), True]
+    assert not scheduler._waiting  # nothing is left of the five
     scheduler._stop.set()
     assert scheduler._take() is None
     assert not scheduler._claim("acme/z")

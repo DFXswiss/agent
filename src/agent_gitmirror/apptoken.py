@@ -5,14 +5,18 @@ The App's private key comes from a Unix socket, with the contract of the hub's o
 a line feed and closes the connection. The key is read when the first token is needed and stays in the memory of the
 process.
 
-A token is minted per owner of covered repositories, restricted to reading the contents of exactly these repositories,
-and renewed `EARLY_SECONDS` before it expires. Neither the key nor a token is ever written to a file, a log, a command
-line or an error; `AppTokenError` names a code only. Without a token the fetch fails: there is no fallback.
+A token is minted per covered repository, restricted to reading the contents of exactly this one, and renewed
+`EARLY_SECONDS` before it expires. The request names the repository in the spelling of the configuration; everything
+else here compares lower case. GitHub refuses a token (`mint_refused 422`) that names a repository the installation does
+not reach; with a token of its own per repository that leaves this one repository without its fetch and no other.
+Neither the key nor a token is ever written to a file, a log, a command line or an error; `AppTokenError` names a code
+only. Without a token the fetch fails: there is no fallback.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import re
 import socket
@@ -20,7 +24,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
@@ -83,42 +87,39 @@ def read_key(path: Path, *, timeout: float) -> rsa.RSAPrivateKey:
 
 
 class AppTokens:
-    """The tokens of `app` for the owners of `repos` (module docstring)."""
+    """The tokens of `app` for the repositories `configured`, named as the configuration spells them (module
+    docstring)."""
 
-    def __init__(self, app: App, repos: Sequence[str], *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, app: App, configured: Sequence[str], *, clock: Callable[[], float] = time.time) -> None:
         self.app = app
         self.clock = clock
-        self._names: dict[str, list[str]] = {}
-        for repo in repos:
-            owner, _, name = repo.partition("/")
-            self._names.setdefault(owner, []).append(name)
-        self._lock = threading.Lock()
+        self._names = {repo.lower(): repo.partition("/")[2] for repo in configured}
+        self._locks = {repo: threading.Lock() for repo in self._names}
+        self._key_lock = threading.Lock()
         self._key: rsa.RSAPrivateKey | None = None
         self._tokens: dict[str, tuple[str, float]] = {}
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
-    def token(self, owner: str, *, timeout: float) -> str:
-        """A token for the covered repositories of `owner`, within `timeout` seconds, or `AppTokenError`."""
+    def token(self, repo: str, *, timeout: float) -> str:
+        """A token for the covered repository `repo` (lower case), within `timeout` seconds, or `AppTokenError`."""
         deadline = time.monotonic() + timeout
-        if not self._lock.acquire(timeout=max(timeout, 0)):
-            raise AppTokenError("busy")
-        try:
-            token, expires = self._tokens.get(owner, ("", 0.0))
+        with _held(self._locks[repo], deadline):
+            token, expires = self._tokens.get(repo, ("", 0.0))
             if self.clock() < expires - EARLY_SECONDS:
                 return token
-            if self._key is None:
-                self._key = read_key(self.app.key_socket, timeout=min(deadline - time.monotonic(), KEY_SECONDS))
+            with _held(self._key_lock, deadline):
+                if self._key is None:
+                    self._key = read_key(self.app.key_socket, timeout=min(deadline - time.monotonic(), KEY_SECONDS))
+                key = self._key
             left = min(deadline - time.monotonic(), API_SECONDS)
-            self._tokens[owner] = self._mint(self._key, self._names[owner], left)
-            return self._tokens[owner][0]
-        finally:
-            self._lock.release()
+            self._tokens[repo] = self._mint(key, self._names[repo], left)
+            return self._tokens[repo][0]
 
-    def _mint(self, key: rsa.RSAPrivateKey, names: Sequence[str], timeout: float) -> tuple[str, float]:
+    def _mint(self, key: rsa.RSAPrivateKey, name: str, timeout: float) -> tuple[str, float]:
         """A new token and when it expires."""
         request = urllib.request.Request(
             f"{self.app.api}/app/installations/{self.app.installation_id}/access_tokens",
-            data=json.dumps({"permissions": {"contents": "read"}, "repositories": list(names)}).encode("utf-8"),
+            data=json.dumps({"permissions": {"contents": "read"}, "repositories": [name]}).encode("utf-8"),
             headers={
                 "Authorization": f"Bearer {self._assertion(key)}",
                 "Accept": "application/vnd.github+json",
@@ -147,6 +148,17 @@ class AppTokens:
         claims = {"iat": now - 60, "exp": now + 540, "iss": str(self.app.app_id)}
         body = f"{_segment({'alg': 'RS256', 'typ': 'JWT'})}.{_segment(claims)}"
         return f"{body}.{_encoded(key.sign(body.encode('ascii'), padding.PKCS1v15(), hashes.SHA256()))}"
+
+
+@contextlib.contextmanager
+def _held(lock: threading.Lock, deadline: float) -> Iterator[None]:
+    """Hold `lock`, waiting for it until `deadline` at most, or `AppTokenError`."""
+    if not lock.acquire(timeout=max(deadline - time.monotonic(), 0)):
+        raise AppTokenError("busy")
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _segment(value: Mapping[str, object]) -> str:

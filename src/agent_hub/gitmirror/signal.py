@@ -1,9 +1,13 @@
 """The signal that a covered repository changed at GitHub (ADR-4717): `POST <origin>/v1/sync` of the Git mirror.
 
-The job `webhooks.relay` calls `note` once per relayed delivery. A delivery that changes refs of a covered repository
-(`changes`) puts the repository into a small set in memory; one daemon thread, started at the first such delivery in
-whichever process runs the job, takes the set and sends one signal per repository with a ticket of its own
-(`agent_hub.gitmirror.ticket.sync`). Repeated deliveries of a repository that waits already are one signal.
+The job `webhooks.relay` calls `note` once per relayed delivery it trusts (`relay.trusted`: none of an `app` hook,
+whose installation an unverified choice bound). A delivery that changes refs of a covered repository (`changes`) puts
+the repository into a small set in memory; one daemon thread, started at the first such delivery in whichever process
+runs the job, takes the set and sends one signal per repository with a ticket of its own
+(`agent_hub.gitmirror.ticket.sync`). Repeated deliveries of a repository that waits already are one signal, and a
+repository is signalled again `EVERY_S` after its last signal ended at the earliest: the first change goes out at once,
+all that follow within that time are one more signal at its end. One signal ends within `TOTAL_S`, whatever the mirror
+does, also one that drips its answer; the answer's body is not read.
 
 The job never waits for the mirror and no failure reaches it. A signal is never repeated: the mirror compares every
 repository with GitHub on its own schedule, and a commit it lacks it fetches when it is asked for, so a lost signal
@@ -16,6 +20,7 @@ most one line per `LOG_EVERY_S`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -27,8 +32,11 @@ from agent_hub.config import HubConfig
 from agent_hub.gitmirror import ticket
 
 LOG = logging.getLogger("agent_hub.gitmirror")
-TIMEOUT = httpx.Timeout(connect=2.0, write=1.0, read=2.0, pool=1.0)
-"""Two seconds to connect and five in all."""
+CONNECT_S = 2.0
+TOTAL_S = 5.0
+"""The time of one signal in all, the connection included."""
+EVERY_S = 2.0
+"""The rest of a repository after a signal, before the next one for it."""
 LOG_EVERY_S = 60.0
 NAME = "agent_hub_git_mirror_signals_total"
 REF_EVENTS = frozenset({"push", "create", "delete"})
@@ -45,9 +53,11 @@ def changes(event: str, action: str | None) -> bool:
 class Sender:
     """The waiting repositories, the one thread that signals them and its counts (module docstring)."""
 
-    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._transport = transport
         self._waiting: dict[str, HubConfig] = {}
+        self._rested: dict[str, float] = {}
+        """When each signalled repository may be signalled again; covered repositories only, so it stays small."""
         self._changed = threading.Condition()
         self._thread: threading.Thread | None = None
         self._counts = {"sent": 0, "failed": 0}
@@ -65,22 +75,34 @@ class Sender:
             self._changed.notify()
 
     def _run(self) -> None:
-        # a connection per signal: the mirror may have closed one that was kept, and nothing here repeats a request
-        limits = httpx.Limits(max_keepalive_connections=0)
-        with httpx.Client(
-            timeout=TIMEOUT, limits=limits, follow_redirects=False, trust_env=False, transport=self._transport
-        ) as client:
+        # one event loop for the life of the thread: only a task can be ended at a deadline whatever the mirror does,
+        # a blocking client bounds each single read alone. A connection per signal: the mirror may have closed one that
+        # was kept, and nothing here repeats a request
+        client = httpx.AsyncClient(
+            timeout=httpx.Timeout(TOTAL_S, connect=CONNECT_S),
+            limits=httpx.Limits(max_keepalive_connections=0),
+            follow_redirects=False,
+            trust_env=False,
+            transport=self._transport,
+        )
+        with asyncio.Runner() as runner:
             while (found := self._next()) is not None:
-                self._send(client, *found)
+                runner.run(self._send(client, *found))
+            runner.run(client.aclose())
 
     def _next(self) -> tuple[HubConfig, str] | None:
+        """The repository that waits longest of those that rested, taken out of the set; waits until there is one. None
+        once the sender is closed and nothing waits."""
         with self._changed:
-            while not self._waiting:
-                if self._closed:
+            while True:
+                now = time.monotonic()
+                left = {repo: self._rested.get(repo, now) - now for repo in self._waiting}
+                ready = next((repo for repo, seconds in left.items() if seconds <= 0), None)
+                if ready is not None:
+                    return self._waiting.pop(ready), ready
+                if self._closed and not left:
                     return None
-                self._changed.wait()
-            repo = next(iter(self._waiting))
-            return self._waiting.pop(repo), repo
+                self._changed.wait(min(left.values(), default=None))
 
     def close(self) -> None:
         """End the thread after what waits now; the process's own sender lives as long as the process."""
@@ -90,19 +112,25 @@ class Sender:
         if self._thread is not None:
             self._thread.join()
 
-    def _send(self, client: httpx.Client, config: HubConfig, repo: str) -> None:
+    async def _send(self, client: httpx.AsyncClient, config: HubConfig, repo: str) -> None:
         """One signal; whatever goes wrong is counted, never raised: the thread stays for the next one."""
         try:
             assert config.git_mirror is not None  # `note` adds no repository without one
             signed = ticket.sync(config.signer(), repo, now=time.time())
-            answer = client.post(
-                f"{config.git_mirror.origin}/v1/sync",
-                json={"repo": repo},
-                headers={"Authorization": f"Bearer {signed}"},
-            )
-            reason = None if answer.status_code == httpx.codes.ACCEPTED else f"http_{answer.status_code}"
+            async with (
+                asyncio.timeout(TOTAL_S),
+                client.stream(
+                    "POST",
+                    f"{config.git_mirror.origin}/v1/sync",
+                    json={"repo": repo},
+                    headers={"Authorization": f"Bearer {signed}"},
+                ) as answer,
+            ):
+                reason = None if answer.status_code == httpx.codes.ACCEPTED else f"http_{answer.status_code}"
         except Exception as error:
             reason = type(error).__name__
+        with self._changed:
+            self._rested[repo] = time.monotonic() + EVERY_S
         self._count(reason)
 
     def _count(self, reason: str | None) -> None:
