@@ -34,6 +34,14 @@
         "oldest"
       ],
       "description": "the order by the ID of the run, which begins with its time: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order (any other 400 request_invalid, pointer /before); the events of a run stay newest first"
+    },
+    "waiting_run": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "waiting names the checks of this run alone (CI-WAITS); the runs stay the same"
+    },
+    "waiting_before": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the waiting_next_before of the page of waiting checks before (CI-WAITS)"
     }
   },
   "additionalProperties": false

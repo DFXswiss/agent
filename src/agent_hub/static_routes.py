@@ -63,6 +63,7 @@ SPA_ROUTES = (
     "/o/{org}/t/{task}/pulls/linked",
     "/o/{org}/t/{task}/ci",
     "/o/{org}/t/{task}/ci/checks",
+    "/o/{org}/t/{task}/ci/waiting",
     # the list pages of a task: every entry of a list its page shows ten of (06-web.md section 12.3c C3)
     "/o/{org}/t/{task}/links",
     "/o/{org}/t/{task}/fields",

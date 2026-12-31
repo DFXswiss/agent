@@ -304,7 +304,8 @@ def test_the_list_pages_of_a_task_a_whiteboard_entry_and_the_muted_users_are_ans
     assert {"/o/{org}/whiteboard/{entry}/history", "/o/{org}/w/{wg}/whiteboard/{entry}/history"} <= set(SPA_ROUTES)
     assert "/community/mutes" in SPA_ROUTES
     # the list pages of the linked pull requests and of the own CI of a task, and of the GitHub accounts
-    assert {f"/o/{{org}}/t/{{task}}/{name}" for name in ("pulls/linked", "ci", "ci/checks")} <= set(SPA_ROUTES)
+    lists = ("pulls/linked", "ci", "ci/checks", "ci/waiting")
+    assert {f"/o/{{org}}/t/{{task}}/{name}" for name in lists} <= set(SPA_ROUTES)
     assert {"/o/{org}/github/all", "/settings/connections/github"} <= set(SPA_ROUTES)
     support = "/support/{org}/{wg}/{task}"
     assert {f"{support}/sessions/{{session}}/files", f"{support}/operations/{{operation}}/result"} <= set(SPA_ROUTES)

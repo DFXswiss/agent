@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -22,20 +23,27 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
 from agent_hub.stream.publish import Audience, publish
 
 LOG = logging.getLogger("agent_hub.cicontrol")
 FRAME = "ci_waits"
-WAITING_MAX = 40
-"""The most checks one answer names, the first of the queue; the answer says how many there are."""
+WAITING_PAGE = 10
+"""The checks of one page; the answer says where the next one goes on."""
 
-_OF_TASK = (
-    # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
-    "SELECT h.id::text, r.full_name, h.number, h.head_sha, c.name, p.cpus, p.created_at, p.waits, count(*) OVER ()"
+_FROM = (
     " FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
-    " JOIN hub.core_repo r ON r.id = h.repo_id"
-    " WHERE p.state IN ('requested', 'placed', 'running') AND p.state = 'requested'"
-    " AND h.task_id = %s AND h.wg_id = %s ORDER BY p.priority, p.created_at, p.id LIMIT %s"
+    " JOIN hub.core_repo r ON r.id = h.repo_id WHERE h.task_id = %(task)s AND h.wg_id = %(wg)s"
+)
+_PLACE = f"SELECT p.priority, p.created_at{_FROM} AND p.id = %(before)s"
+"""Where the check a page goes on behind stands in the queue, also once it has a device."""
+_PAGE = (
+    f"SELECT p.id, h.id::text, r.full_name, h.number, h.head_sha, c.name, p.cpus, p.created_at, p.waits{_FROM}"
+    # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
+    " AND p.state IN ('requested', 'placed', 'running') AND p.state = 'requested'"
+    " AND (%(run)s::uuid IS NULL OR h.id = %(run)s::uuid) AND (%(before)s::uuid IS NULL"
+    " OR (p.priority, p.created_at, p.id) > (%(priority)s::integer, %(asked_at)s::timestamptz, %(before)s::uuid))"
+    " ORDER BY p.priority, p.created_at, p.id LIMIT %(count)s"
 )
 _TASKS = (
     "SELECT DISTINCT org_id, wg_id, task_id FROM hub.ci_head WHERE id IN (SELECT unnest(%(heads)s::uuid[])"
@@ -44,14 +52,35 @@ _TASKS = (
 )
 
 
-def of_task(connection: psycopg.Connection[Any], task: UUID, wg: UUID) -> dict[str, Any]:
-    """The checks of the task that wait for a device, in the order of the queue, and how many there are."""
-    rows = connection.execute(_OF_TASK, (task, wg, WAITING_MAX)).fetchall()
-    return {"waiting": [_waiting(row) for row in rows], "waiting_total": int(rows[0][-1]) if rows else 0}
+@dataclass(frozen=True)
+class Asked:
+    """What a reader asks for: the checks of one `run` alone, and those behind the one with the ID `before`, the
+    `waiting_next_before` of the page before."""
+
+    run: UUID | None = None
+    before: UUID | None = None
+
+
+def of_task(connection: psycopg.Connection[Any], task: UUID, wg: UUID, asked: Asked) -> dict[str, Any]:
+    """One page of the checks of the task that wait for a device, in the order of the queue. It names no number of them
+    all: none is stored, and a request counts nothing for a page (KONZEPT E-101)."""
+    given = {"task": task, "wg": wg, "run": asked.run, "before": asked.before, "count": WAITING_PAGE + 1}
+    place: tuple[Any, ...] = (None, None)
+    if asked.before is not None:
+        found = connection.execute(_PLACE, given).fetchone()
+        if found is None:
+            raise HubError("request_invalid", detail={"pointers": ["/waiting_before"]})
+        place = found
+    rows = connection.execute(_PAGE, {**given, "priority": place[0], "asked_at": place[1]}).fetchall()
+    page = rows[:WAITING_PAGE]
+    return {
+        "waiting": [_waiting(row) for row in page],
+        "waiting_next_before": str(page[-1][0]) if len(rows) > len(page) else None,
+    }
 
 
 def _waiting(row: tuple[Any, ...]) -> dict[str, Any]:
-    run, repo, number, sha, check, cpus, asked_at, waits, _total = row
+    _id, run, repo, number, sha, check, cpus, asked_at, waits = row
     kept: Mapping[str, Any] = waits or {}
     since = kept.get("since")
     return {

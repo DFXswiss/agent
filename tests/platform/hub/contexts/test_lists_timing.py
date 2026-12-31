@@ -168,6 +168,7 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
     turned = {"limit": "20", "sort": "oldest"}
     oldest = ops.scene.reader.browser.get(base, params=turned, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
+    waiting = f"{base}?limit=1&events=1"
     found = measure(
         ops,
         monkeypatch,
@@ -175,17 +176,17 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
             "the default page": base,
             "the largest page": largest,
             "the next page": f"{largest}&before={first['next_before']}",
-            "the checks that wait": f"{base}?limit=1&events=1",
+            "the checks that wait": waiting,
+            "the next checks that wait": f"{waiting}&waiting_before={first['waiting_next_before']}",
+            "the checks of a run that wait": f"{waiting}&waiting_run={first['waiting'][0]['run']}",
             "the oldest first": f"{largest}&sort=oldest",
             "the next page, the oldest first": f"{largest}&sort=oldest&before={oldest['next_before']}",
         },
         "ci-runs",
     )
     for answer in found.values():
-        assert (len(answer["waiting"]), answer["waiting_total"]) == (
-            waits.WAITING_MAX,
-            volume.WAITING_OWN * volume.WAITING_CHECKS,
-        )
+        assert len(answer["waiting"]) == waits.WAITING_PAGE
+        assert answer["waiting_next_before"] is not None
         assert {len(item["devices"]) for item in answer["waiting"]} == {volume.WAITING_DEVICES}
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])

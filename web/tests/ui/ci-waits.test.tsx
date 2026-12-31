@@ -1,16 +1,19 @@
 // U-WEB-ui-ci-waits (contracts/changes/CI-WAITS.md): the tab "CI" of a task names its checks that wait for a device -
 // why, since when and what each device lacks -, reads the list again at the live frame and after a reconnect, keeps it
-// over a failed read, says when it does not show every one, and shows at the address of a run only its own.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// over a failed read, shows the first ten with the way to the list page of them all, and at the address of a run only its
+// own; the list page brings them page by page.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useParams } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import answer from '../../../contracts/fixtures/api/task-ci-runs.response/valid/waiting.json';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putTasks } from '../../src/core/store/slices/tasks';
+import { CiWaitingScreen } from '../../src/ui/screens/task/CiScreen';
 import { CiTab } from '../../src/ui/task-tabs/ci/CiTab';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const ROUTE = `GET /v1/tasks/${TASK}/ci-runs`;
@@ -24,18 +27,33 @@ function Tab() {
 
 type Json = Record<string, unknown>;
 
-/** The tab over a hub whose list of waiting checks is `waits()`; the reads of the runs find none. */
-async function show(waits: () => Json, search = '?tab=ci') {
+const PATHS = [
+  { path: '/o/:org/t/:task', element: <Tab /> },
+  { path: '/o/:org/t/:task/ci/waiting', element: <CiWaitingScreen /> },
+];
+
+/** The tab, or the page at `place`, over a hub that answers `waits` for what is asked of the list of waiting checks; the
+ *  reads of the runs find none. */
+async function show(waits: (asked: URLSearchParams) => Json, place = '?tab=ci') {
   const t: TaskWorld = await taskWorld();
   putTasks(t.store, [taskRow(t)]);
-  const none = { runs: [], next_before: null, total: 0, waiting: [], waiting_total: 0 };
-  t.client.on(ROUTE, (_body, target) => (target.includes('?limit=1&') ? { ...none, ...waits() } : none));
+  const none = { runs: [], next_before: null, total: 0, ...list([]) };
+  t.client.on(ROUTE, (_body, target) => {
+    const asked = new URL(target, 'https://hub.example').searchParams;
+    return asked.get('limit') === '1' ? { ...none, ...waits(asked) } : none;
+  });
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <Tab /> }], `/o/${t.org}/t/${TASK}${search}`);
+  mount(t, PATHS, `/o/${t.org}/t/${TASK}${place}`);
   return t;
 }
 
-const list = (waiting: readonly unknown[], total = waiting.length): Json => ({ waiting, waiting_total: total });
+const NEXT = answer.waiting_next_before;
+/** The first page of a longer list: ten checks of as many runs. */
+const TEN = Array.from({ length: 10 }, (_, n) => ({ ...lint, run: `01930045-0000-7000-8000-00000000000${n}` }));
+const list = (waiting: readonly unknown[], next: string | null = null): Json => ({
+  waiting,
+  waiting_next_before: next,
+});
 const frame = (t: TaskWorld) =>
   act(() => void applyFrame(t.store, 'ci_waits', { org_id: t.org, wg_id: t.wg, task_id: TASK }, 0));
 const entries = () =>
@@ -66,9 +84,9 @@ describe('the checks that wait for a device', () => {
     ]);
     // never the ID of a device
     expect(screen.getByTestId('ci.waits')).not.toHaveTextContent(lint!.devices[0]!.device_id);
-    expect(within(second!).getByTestId('ci.wait.why')).toHaveTextContent('The hub has judged no device for it yet');
+    expect(within(second!).getByTestId('ci.wait.why')).toHaveTextContent('No judgement of the devices is stored');
     expect(within(second!).getByTestId('ci.wait.why').querySelector('time')).toBeNull();
-    expect(screen.queryByTestId('ci.waits.cut')).toBeNull();
+    expect(screen.queryByTestId('ci.waits.overview.show-all')).toBeNull();
   });
 
   it('are read again at the live frame and after a reconnect, and a failed read keeps them', async () => {
@@ -93,23 +111,28 @@ describe('the checks that wait for a device', () => {
     await waitFor(() => expect(screen.queryByTestId('ci.waits')).toBeNull());
   });
 
-  it('say how many of them are shown when it is not every one', async () => {
-    const heads = Array.from({ length: 12 }, (_, n) => ({
-      ...lint,
-      run: `01930045-0000-7000-8000-0000000000${String(n).padStart(2, '0')}`,
-    }));
-    await show(() => list(heads, 57));
+  it('are the first ten, with the way to every one of them that keeps the run', async () => {
+    const t = await show(() => list(TEN, NEXT));
     await waitFor(() => expect(entries()).toHaveLength(10));
-    expect(screen.getByTestId('ci.waits.cut')).toHaveTextContent('Shows 10 of 57 waiting checks');
+    const all = (org: string) => `/o/${org}/t/${TASK}/ci/waiting`;
+    expect(screen.getByTestId('ci.waits.overview.show-all')).toHaveTextContent(/^Show all$/);
+    expect(screen.getByTestId('ci.waits.overview.show-all')).toHaveAttribute('href', all(t.org));
+    cleanup();
+    const { org } = await show(() => list(TEN, NEXT), `?tab=ci&run=${OTHER}`);
+    const link = await screen.findByTestId('ci.waits.overview.show-all');
+    expect(link).toHaveAttribute('href', `${all(org)}?run=${OTHER}`);
   });
 
   it('are those of the run alone at its address, in place of "not known"', async () => {
     let own = true;
-    const t = await show(() => list(own ? [lint, { ...lint, run: OTHER }] : [lint]), `?tab=ci&run=${OTHER}`);
+    const t = await show(
+      (asked) => list(own && asked.get('waiting_run') === OTHER ? [{ ...lint, run: OTHER }] : []),
+      `?tab=ci&run=${OTHER}`,
+    );
     await waitFor(() => expect(entries()).toEqual([[OTHER, 'room', 'lint (2 CPU)']]));
     await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
     expect(screen.queryByTestId('ci.empty')).toBeNull();
-    expect(screen.queryByTestId('ci.waits.cut')).toBeNull();
+    expect(screen.queryByTestId('ci.waits.overview.show-all')).toBeNull();
     own = false;
     frame(t);
     expect(await screen.findByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known');
@@ -126,5 +149,49 @@ describe('the checks that wait for a device', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(entries()).toEqual([[OTHER, 'room', 'lint (2 CPU)']]));
+  });
+});
+
+describe('the list page of the checks that wait', () => {
+  it('has a row for every check, page by page, those of the run of its address alone', async () => {
+    const t = await show((asked) => {
+      if (asked.get('waiting_run') !== OTHER) return list([]);
+      return asked.get('waiting_before') === NEXT ? list([lint, unit]) : list(TEN, NEXT);
+    }, `/ci/waiting?run=${OTHER}`);
+    await waitFor(() => expect(entries()).toHaveLength(10));
+    expect(screen.getByTestId('ci.waiting.all.title')).toHaveTextContent('that wait for a device');
+    const back = `/o/${t.org}/t/${TASK}?tab=ci&run=${OTHER}`;
+    expect(screen.getByTestId('ci.waiting.all.back')).toHaveAttribute('href', back);
+    readOn('ci.waiting.all.rows');
+    await waitFor(() => expect(entries()).toHaveLength(12));
+    // one row per check, also of two with the same run and reason
+    expect(entries().slice(10)).toEqual([
+      [lint!.run, 'room', 'lint (2 CPU)'],
+      [lint!.run, 'none', 'unit (4 CPU)'],
+    ]);
+    // the hub stores no number of them, so the page states none
+    expect(screen.queryByTestId('ci.waiting.all.count')).toBeNull();
+  });
+
+  it('says that none waits, or that the read failed, and keeps the rows over a later failure', async () => {
+    let waits: () => Json = () => {
+      throw new HubError('unavailable', 503);
+    };
+    const t = await show(() => waits(), '/ci/waiting');
+    expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
+    expect(screen.getByTestId('ci.waiting.all.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=ci`);
+    waits = () => list([lint]);
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    await waitFor(() => expect(entries()).toHaveLength(1));
+    waits = () => {
+      throw new HubError('unavailable', 503);
+    };
+    frame(t);
+    expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
+    expect(entries()).toHaveLength(1);
+    waits = () => list([]);
+    frame(t);
+    expect(await screen.findByTestId('ci.empty')).toHaveTextContent('No check waits for a device.');
+    expect(screen.queryByTestId('ci.waits.failed')).toBeNull();
   });
 });

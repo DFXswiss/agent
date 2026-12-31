@@ -54,7 +54,7 @@ import { StateLabel } from '../../calm/StateLabel';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { EventTime } from '../chat/EventTime';
 import { LINK } from '../../screens/task/look';
-import { shownGroups, useCiWaits, Waits } from './Waits';
+import { useCiWaits, Waits } from './Waits';
 
 /** The ring of a check's state (the design's ring and word). */
 const RING: Readonly<Record<CiState, RingKind>> = {
@@ -331,8 +331,9 @@ export function RunRow({ item }: RowProps<RunItem>) {
   return <RunView {...item} single={false} />;
 }
 
-/** The list page of the runs of a task; the one of the checks of a run stands below it. */
+/** The list page of the runs of a task; those of the checks of a run and of the waiting checks stand below it. */
 const ciPath = (org: string, task: string): string => `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/ci`;
+const waitingPath = (org: string, task: string): string => `${ciPath(org, task)}/waiting`;
 
 /** The workgroup of the task and its checks in the store, which keeps them while the view shows them. */
 function useLiveChecks(taskId: string) {
@@ -465,10 +466,11 @@ function TabFrame({ status, children }: { readonly status: Load['status']; reado
 }
 
 /** The checks of the task that wait for a device, read once the task's row names its workgroup, like the runs. */
-function useTabWaits(taskId: string) {
+function useTabWaits(taskId: string, run: string | null) {
   const { app } = useAppEnv();
   return useCiWaits(
     taskId,
+    run,
     useStore((state) => state.tasks.tasks[taskId] !== undefined, app.store),
   );
 }
@@ -479,7 +481,7 @@ function WaitsFailed({
   load,
   again,
 }: {
-  readonly waiting: ReturnType<typeof useCiWaits>;
+  readonly waiting: Pick<ReturnType<typeof useCiWaits>, 'code'>;
   readonly load: Load;
   readonly again: () => void;
 }) {
@@ -491,16 +493,16 @@ function WaitsFailed({
 function NewestRuns({ orgId, taskId, tab }: { readonly orgId: string; readonly taskId: string; readonly tab: string }) {
   const { t } = useI18n();
   const { load, runs, unreadable, total, paging, again: runsAgain } = useCiRuns(orgId, taskId);
-  const waiting = useTabWaits(taskId);
+  const waiting = useTabWaits(taskId, null);
   const again = () => {
     runsAgain();
-    waiting.again();
+    waiting.reload();
   };
   const items = runs.map((item): RunItem => ({ ...item, org: orgId, tab }));
   return (
     <TabFrame status={load.status}>
       <WaitsFailed waiting={waiting} load={load} again={again} />
-      <Waits waits={waiting.waits} run={null} org={orgId} />
+      <Waits waits={waiting} run={null} org={orgId} allTo={waitingPath(orgId, taskId)} />
       {items.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
       {/* the link to every run stands also when none of the newest can be opened here: older ones may */}
       <Overview
@@ -534,22 +536,23 @@ function OneRun({
 }) {
   const { t } = useI18n();
   const { load, run, reading, again: runAgain } = useCiRun(orgId, taskId, id);
-  const waiting = useTabWaits(taskId);
+  const waiting = useTabWaits(taskId, id);
   const again = () => {
     runAgain();
-    waiting.again();
+    waiting.reload();
   };
   // no event tells of a run before a device has one of its checks: while they all wait, the card above says so, and
   // until that list was read the run is not called unknown
-  const waits = shownGroups(waiting.waits, id).length > 0;
-  const nothing: Load = load.status === 'ready' && waiting.loading ? { status: 'loading', code: null } : load;
+  const waits = waiting.rows !== null && waiting.rows.length > 0;
+  const unasked = waiting.rows === null && waiting.code === null;
+  const nothing: Load = load.status === 'ready' && unasked ? { status: 'loading', code: null } : load;
   return (
     <TabFrame status={load.status}>
       <Link to={{ pathname: tab, search: '?tab=ci' }} className={`${LINK} self-start text-sm`} data-testid="ci.all">
         {t('ci.run.all')}
       </Link>
       <WaitsFailed waiting={waiting} load={load} again={again} />
-      <Waits waits={waiting.waits} run={id} org={orgId} />
+      <Waits waits={waiting} run={id} org={orgId} allTo={waitingPath(orgId, taskId)} />
       {run !== null && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
       {run === null ? (
         !(waits && load.status === 'ready') && <CiNothing load={nothing} again={again} none={t('ci.run.missing')} />

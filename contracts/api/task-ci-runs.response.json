@@ -90,7 +90,7 @@
     },
     "waiting": {
       "type": "array",
-      "description": "the checks of the hub's own queue for the task that wait for a device, whatever the page, in the order of the queue (CI-WAITS); no event tells of them before a device has them",
+      "description": "one page of the checks of the hub's own queue for the task that wait for a device, in the order of the queue, a list of its own beside the runs (CI-WAITS); no event tells of them before a device has them",
       "items": {
         "type": "object",
         "properties": {
@@ -131,7 +131,7 @@
               "busy",
               null
             ],
-            "description": "room: every device was judged and none may take it; queue: it stands behind an earlier check and was not judged; busy: other placements of the hub went first; null: no round kept a reason yet"
+            "description": "room: every device was judged and none may take it; queue: it stands behind an earlier check and was not judged; busy: other placements of the hub went first; null: no reason is kept now, as before its first round or after a device gave it back"
           },
           "since": {
             "anyOf": [
@@ -193,11 +193,18 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 40
+      "maxItems": 10
     },
-    "waiting_total": {
-      "$ref": "../common.json#/$defs/count",
-      "description": "how many checks of the task wait; waiting names the first 40"
+    "waiting_next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the waiting_before of the next page of waiting checks; null at the end"
     }
   },
   "required": [
@@ -205,7 +212,7 @@
     "next_before",
     "total",
     "waiting",
-    "waiting_total"
+    "waiting_next_before"
   ],
   "additionalProperties": false
 }

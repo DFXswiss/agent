@@ -17,6 +17,7 @@ from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, github, scene
 from tests.platform.hub.cicontrol.test_controller import FULL, too_large
 from tests.platform.hub.merging.support import HEAD
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import frames
 
 __all__ = ["github", "scene"]
@@ -30,9 +31,9 @@ def published() -> Iterator[publish.MemoryPublisher]:
     publish.set_publisher(previous)
 
 
-def read(scene: Scene) -> dict[str, Any]:
+def read(scene: Scene, **asked: str) -> dict[str, Any]:
     """What a reader of the workgroup gets; the client holds the answer against its contract."""
-    response = scene.checkpoints.scene.reader.browser.get(f"/v1/tasks/{scene.task}/ci-runs")
+    response = scene.checkpoints.scene.reader.browser.get(f"/v1/tasks/{scene.task}/ci-runs", params=asked)
     assert response.status_code == 200, response.text
     return dict(response.json())
 
@@ -52,7 +53,7 @@ def test_a_reader_sees_for_each_device_why_a_check_waits(scene: Scene) -> None:
     jobs.plan(scene.context)
     asked = format_time(scene.hub.clock())
     answer = read(scene)
-    assert (answer["runs"], answer["waiting_total"]) == ([], 2)
+    assert (answer["runs"], answer["waiting_next_before"]) == ([], None)
     [(run,)] = scene.desk.rows("SELECT id::text FROM hub.ci_head")
     of_run = {"run": run, "repo": BACKEND, "number": NUMBER, "head_sha": HEAD, "cpus": 1, "asked_at": asked}
     unknown = {**of_run, "why": None, "since": None, "devices": []}
@@ -68,8 +69,7 @@ def test_a_reader_sees_for_each_device_why_a_check_waits(scene: Scene) -> None:
         {**of_run, "check": "format", "why": "queue", "since": judged, "devices": []},
     ]
     assert round_with(scene, ROOM) == 2
-    answer = read(scene)
-    assert (answer["waiting"], answer["waiting_total"]) == ([], 0)
+    assert read(scene)["waiting"] == []
 
 
 def test_every_step_that_changes_the_list_tells_the_open_pages_at_once(
@@ -119,7 +119,7 @@ def test_a_lost_device_gives_its_check_back_to_the_list(scene: Scene, published:
     published.clear()
     rounds.run(scene.context)
     assert len(frames(published, waits.FRAME)) == 2  # one for each step that took a check back
-    assert read(scene)["waiting_total"] == 2
+    assert len(read(scene)["waiting"]) == 2
 
 
 def test_a_frame_that_cannot_be_sent_fails_no_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,13 +129,29 @@ def test_a_frame_that_cannot_be_sent_fails_no_pass(scene: Scene, monkeypatch: py
     monkeypatch.setattr(waits, "publish", broken)
     scene.review()
     assert jobs.plan(scene.context) > 0
-    assert read(scene)["waiting_total"] == 2
+    assert len(read(scene)["waiting"]) == 2
 
 
-def test_the_answer_names_the_first_of_the_queue_and_says_how_many_wait(scene: Scene) -> None:
+def test_the_answer_gives_the_queue_page_by_page(scene: Scene) -> None:
     scene.review()
     jobs.plan(scene.context)
-    too_large(scene, waits.WAITING_MAX)
-    answer = read(scene)
-    assert (len(answer["waiting"]), answer["waiting_total"]) == (waits.WAITING_MAX, waits.WAITING_MAX + 2)
-    assert {item["cpus"] for item in answer["waiting"]} == {64}  # they stand before the two others
+    too_large(scene, waits.WAITING_PAGE)
+    first = read(scene)
+    assert [item["cpus"] for item in first["waiting"]] == [64] * waits.WAITING_PAGE  # they stand before the two others
+    behind = first["waiting_next_before"]
+    second = read(scene, waiting_before=behind)
+    assert [item["check"] for item in second["waiting"]] == ["checks", "format"]
+    assert second["waiting_next_before"] is None
+    # the check a page ended with waits no longer: the next page still goes on behind its place
+    scene.desk.execute("UPDATE hub.ci_placement SET waits = NULL, state = 'gone' WHERE id = %s", behind)
+    assert read(scene, waiting_before=behind) == second
+
+
+def test_the_answer_gives_the_checks_of_one_run_alone(scene: Scene) -> None:
+    scene.review()
+    jobs.plan(scene.context)
+    whole = read(scene)
+    [run] = {item["run"] for item in whole["waiting"]}
+    assert read(scene, waiting_run=run) == whole
+    none = read(scene, waiting_run=new_id())
+    assert (none["waiting"], none["waiting_next_before"]) == ([], None)

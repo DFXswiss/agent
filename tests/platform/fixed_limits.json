@@ -591,9 +591,6 @@
   "src/agent_hub/cicontrol/texts.py": {
    "DESCRIPTION_MAX": "external"
   },
-  "src/agent_hub/cicontrol/waits.py": {
-   "WAITING_MAX": "answer"
-  },
   "src/agent_hub/ciplace/store.py": {
    "DUE_MAX": "page",
    "ORDER_MAX": "size",
@@ -5901,7 +5898,7 @@
    "/properties/runs/maxItems": "page",
    "/properties/total/maximum": "answer",
    "/properties/waiting/items/properties/cpus/maximum": "resource",
-   "/properties/waiting/maxItems": "answer"
+   "/properties/waiting/maxItems": "page"
   },
   "contracts/api/task-consumption-sessions.response.json": {
    "/properties/sessions/maxItems": "page",

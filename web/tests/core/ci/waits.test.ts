@@ -5,25 +5,45 @@ import waitingAnswer from '../../../../contracts/fixtures/api/task-ci-runs.respo
 import unknownReason from '../../../../contracts/fixtures/api/task-ci-runs.response/invalid/unknown-reason.json';
 import { byReason, type CiWait, readCiWaits, waitGroups } from '../../../src/core/ci/waits';
 import { applyFrame } from '../../../src/core/net/frames';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { taskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const ROUTE = `GET /v1/tasks/${TASK}/ci-runs`;
 const [lint, unit] = waitingAnswer.waiting as unknown as readonly [CiWait, CiWait];
+const NEXT = waitingAnswer.waiting_next_before;
 
 describe('readCiWaits', () => {
   it('reads the list with the smallest page of the runs', async () => {
     const t = await taskWorld();
     t.client.on(ROUTE, () => waitingAnswer);
-    expect(await readCiWaits(t.context, TASK)).toEqual({ waiting: [lint, unit], total: 2 });
-    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/ci-runs?limit=1&events=1`]);
+    const page = { rows: [lint, unit], nextBefore: NEXT, truncated: false };
+    expect(await readCiWaits(t.context, TASK, null, null)).toEqual(page);
+    expect(await readCiWaits(t.context, TASK, lint.run, NEXT)).toEqual(page);
+    const smallest = `/v1/tasks/${TASK}/ci-runs?limit=1&events=1`;
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual([
+      smallest,
+      `${smallest}&waiting_run=${lint.run}&waiting_before=${NEXT}`,
+    ]);
   });
 
-  it('knows no waiting check of a hub before it', async () => {
+  it('knows no waiting check of a hub before it, which refuses the run', async () => {
     const t = await taskWorld();
+    const none = { rows: [], nextBefore: null, truncated: false };
     t.client.on(ROUTE, () => ({ runs: [], next_before: null, total: 0 }));
-    expect(await readCiWaits(t.context, TASK)).toEqual({ waiting: [], total: 0 });
+    expect(await readCiWaits(t.context, TASK, null, null)).toEqual(none);
+    t.client.on(ROUTE, () => {
+      throw new HubError('request_invalid', 400);
+    });
+    expect(await readCiWaits(t.context, TASK, lint.run, null)).toEqual(none);
+    // a refused cursor, or a refusal without either, is a failure
+    await expect(readCiWaits(t.context, TASK, lint.run, NEXT)).rejects.toMatchObject({ code: 'request_invalid' });
+    await expect(readCiWaits(t.context, TASK, null, null)).rejects.toMatchObject({ code: 'request_invalid' });
+    t.client.on(ROUTE, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(readCiWaits(t.context, TASK, lint.run, null)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
   it('refuses an answer out of form', async () => {
@@ -31,13 +51,13 @@ describe('readCiWaits', () => {
     for (const bad of [
       null,
       unknownReason,
-      { waiting: 'none', waiting_total: 0 },
-      { waiting: [{ ...lint, devices: 'none' }], waiting_total: 1 },
-      { waiting: [{ ...lint, more: 1 }], waiting_total: 1 },
-      { waiting: [], waiting_total: -1 },
+      { waiting: 'none' },
+      { waiting: [{ ...lint, devices: 'none' }] },
+      { waiting: [{ ...lint, more: 1 }] },
+      { waiting: [], waiting_next_before: 'next' },
     ]) {
       t.client.on(ROUTE, () => bad);
-      await expect(readCiWaits(t.context, TASK)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(readCiWaits(t.context, TASK, null, null)).rejects.toMatchObject({ code: 'unavailable' });
     }
   });
 });

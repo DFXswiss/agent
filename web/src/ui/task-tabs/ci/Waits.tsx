@@ -1,61 +1,39 @@
 // The checks of a task that wait for a device in the hub's own queue, above the runs of the tab "CI" (06-web.md section
 // 5.6a, contracts/changes/CI-WAITS.md): per run and reason the names and cores of the checks, since when they wait, why,
-// and each device of the workgroup by its name with what it lacks. The tab of all runs shows the first ten entries, the
-// address of one run its own; both say how many of the task's waiting checks they show when that is not every one.
+// and each device of the workgroup by its name with what it lacks. The tab of all runs shows the first ten checks of the
+// queue, the address of one run the first ten of its own; with more, "Show all" leads to the list page of them
+// (`ui/screens/task/CiScreen.tsx`), which keeps the run. It has no number, because the hub stores none (E-101).
 //
-// The list is read when the tab opens, whenever the live frame `ci_waits` names the task and after every reconnect. A
-// failed read keeps what was read before; the tab shows the failure with its "Try again".
-import { useCallback, useEffect, useState } from 'react';
+// The list is read when the view opens, whenever the live frame `ci_waits` names the task and after every reconnect. A
+// failed read keeps what was read before; the view shows the failure with its "Try again".
+import { useCallback } from 'react';
 import '../../../core/i18n/lazy/ci';
-import { byReason, type CiWaits, readCiWaits, type WaitGroup, waitGroups } from '../../../core/ci/waits';
+import { byReason, type CiWait, readCiWaits, type WaitGroup, waitGroups, waitKey } from '../../../core/ci/waits';
 import { parseTime } from '../../../core/encoding/time';
-import { requestErrorCode } from '../../../core/requests/client';
 import { Card } from '../../calm/Card';
-import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useDeviceNames } from '../../screens/devices/labels';
+import { type PagedList, usePagedList } from '../../screens/members/usePagedList';
 import { useAppEnv } from '../../shell/context';
 import { EventTime } from '../chat/EventTime';
 
-interface Read {
-  readonly task: string;
-  readonly waits: CiWaits | null;
-  readonly code: string | null;
-}
-
-/** The checks of `taskId` that wait for a device, null until they were read once; read only once `ready`. */
-export function useCiWaits(taskId: string, ready: boolean) {
+/** The checks of `taskId` that wait for a device, those of `run` alone where it names one, ten a page in the order of
+ *  the queue; read only once `ready`. */
+export function useCiWaits(taskId: string, run: string | null, ready: boolean): PagedList<CiWait> {
   const { app } = useAppEnv();
   const changes = useStore((state) => state.ciWaits.changes[taskId] ?? 0, app.store);
-  const [round, setRound] = useState(0);
-  const again = useCallback(() => setRound((value) => value + 1), []);
-  useLiveReload(app.store, again);
-  const [read, setRead] = useState<Read | null>(null);
-  useEffect(() => {
-    if (!ready) return undefined;
-    let newest = true;
-    readCiWaits(app.tasks, taskId).then(
-      (waits) => newest && setRead({ task: taskId, waits, code: null }),
-      (failure: unknown) =>
-        newest &&
-        setRead((before) => ({
-          task: taskId,
-          waits: before?.task === taskId ? before.waits : null,
-          code: requestErrorCode(failure),
-        })),
-    );
-    return () => {
-      newest = false;
-    };
-  }, [app, taskId, ready, changes, round]);
-  const shown = read?.task === taskId ? read : null;
-  return { waits: shown?.waits ?? null, code: shown?.code ?? null, loading: shown === null, again };
+  const read = useCallback((before: string | null) => readCiWaits(app.tasks, taskId, run, before), [app, taskId, run]);
+  const list = usePagedList(read, waitKey, changes, ready);
+  useLiveReload(app.store, list.reload);
+  return list;
 }
 
-interface WaitItem {
+/** Checks of one run that wait for the same reason, as one row shows them. */
+export interface WaitItem {
   readonly group: WaitGroup;
   readonly org: string;
 }
@@ -77,7 +55,7 @@ function Devices({ group: { first }, org }: WaitItem) {
   );
 }
 
-function WaitRow({ item }: RowProps<WaitItem>) {
+export function WaitRow({ item }: RowProps<WaitItem>) {
   const { t } = useI18n();
   const { first, checks } = item.group;
   return (
@@ -105,44 +83,35 @@ function WaitRow({ item }: RowProps<WaitItem>) {
   );
 }
 
-const waitKey = ({ group }: WaitItem): string => group.id;
+const groupKey = ({ group }: WaitItem): string => group.id;
 
-/** The groups a view shows: those of `run`, or of every run of the task. */
-export const shownGroups = (waits: CiWaits | null, run: string | null): readonly WaitGroup[] =>
-  waitGroups((waits?.waiting ?? []).filter((wait) => run === null || wait.run === run));
-
-/** The card of the waiting checks; nothing while none waits. */
+/** The card of the waiting checks; nothing while none waits. `allTo`: the list page of them. */
 export function Waits({
   waits,
   run,
   org,
+  allTo,
 }: {
-  readonly waits: CiWaits | null;
+  readonly waits: PagedList<CiWait>;
   readonly run: string | null;
   readonly org: string;
+  readonly allTo: string;
 }) {
   const { t } = useI18n();
-  const groups = shownGroups(waits, run);
-  if (waits === null || groups.length === 0) return null;
-  const items = groups.slice(0, OVERVIEW_LIMIT).map((group): WaitItem => ({ group, org }));
-  const shown = items.reduce((sum, { group }) => sum + group.checks.length, 0);
-  // of one run the others are left out on purpose: only a list the hub or this card cut says so
-  const cut = groups.length > items.length || waits.total > waits.waiting.length;
+  if (waits.rows === null || waits.rows.length === 0) return null;
+  const items = waitGroups(waits.rows).map((group): WaitItem => ({ group, org }));
   return (
-    <Card title={t('ci.waits.title')} titleId="ci-waits" testId="ci.waits">
-      <OverviewList
-        items={items}
-        getKey={waitKey}
-        Row={WaitRow}
-        label={t('ci.waits.title')}
-        framed={false}
-        testId="ci.waits.list"
-      />
-      {cut && (
-        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="ci.waits.cut">
-          {t('ci.waits.cut', { shown, total: waits.total })}
-        </p>
-      )}
-    </Card>
+    <Overview more={waits.more} allTo={allTo} filters={{ run }} testId="ci.waits.overview">
+      <Card title={t('ci.waits.title')} titleId="ci-waits" testId="ci.waits">
+        <OverviewList
+          items={items}
+          getKey={groupKey}
+          Row={WaitRow}
+          label={t('ci.waits.title')}
+          framed={false}
+          testId="ci.waits.list"
+        />
+      </Card>
+    </Overview>
   );
 }

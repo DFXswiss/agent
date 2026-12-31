@@ -393,7 +393,7 @@ describe('task tab CI', () => {
     const refs = t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').searchParams.get('ref'));
     expect(refs).toEqual([RUN]);
     const asked = t.client.of(RUNS).map((call) => new URL(call.target, 'https://hub.example').search);
-    expect(asked.sort()).toEqual(['?limit=1&events=1', '?limit=20&events=1']);
+    expect(asked.sort()).toEqual([`?limit=1&events=1&waiting_run=${RUN}`, '?limit=20&events=1']);
     await arrive(t, [
       entry(t, body({ state: 'running' })),
       entry(t, body({ queued_at: '2026-12-06T13:00:00.000Z', state: 'passed' }), NEXT),
