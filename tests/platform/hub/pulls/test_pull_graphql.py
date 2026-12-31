@@ -450,48 +450,62 @@ class Model:
 
     def read(self) -> None:
         """A full read of the pull request: of two runs that share a row the last one listed stays in it."""
-        self.write([*self.listed, *self.beyond])
+        self.answered = [*self.listed, *self.beyond]
+        self.write(self.answered)
         self.ci = self.given()
+
+    def remember(self, found: reader.Reader) -> None:
+        """The last full read was one of the reader `found`."""
+        found._answer(KEY, answer_of(*self.answered), self.ci)
+
+    def miscounted(self) -> bool:
+        """Whether develop's rule orders a read (`Stored.miscounted`): no row stands behind the stored CI, as the
+        statement of `store.stored_pulls` counts them (`_BEHIND`)."""
+        results = [check.conclusion for check in self.rows.values()]
+        if self.ci == "failure":
+            return not any(result in derive.FAILURE for result in results)
+        return self.ci == "pending" and all(result in derive.SUCCESS for result in results)
 
     def reconcile(self, found: reader.Reader | None) -> bool:
         """One reconciliation, whether it read the pull request in full: it takes the stored rows, writes the listing of
-        the branch and then reads. Without a reader `found` only develop's rule orders a read (`Stored.miscounted`: no
-        row gives the stored CI)."""
-        wanted = False
-        if self.ci in ("failure", "pending"):
-            wanted = not any(derive.rollup([check.conclusion])[0] == self.ci for check in self.rows.values())
-            if found is not None:
-                rows = [row_of(check) for check in self.rows.values()]
-                newest = derive.superseded_by(self.ci, rows)
-                pull = stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=derive.states(rows))
-                settled = found._settled(KEY, pull)
-                wanted = (settled is not None and settled.miscounted) or found._superseded(KEY, pull)
+        the branch and then reads. Without a reader `found` only develop's rule orders a read."""
+        wanted = self.miscounted()
+        if found is not None and self.ci in ("failure", "pending"):
+            rows = [row_of(check) for check in self.rows.values()]
+            judged = frozenset((row.kind, row.github_id, row.conclusion) for row in rows)
+            newest = derive.superseded_by(self.ci, rows)
+            pull = found._judged(KEY, stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=judged))
+            wanted = pull is not None and pull.miscounted
         self.write(self.listed)
         if wanted:
             self.read()
             if found is not None:
-                found._read_runs(KEY, SHA, [*self.listed, *self.beyond])
+                self.remember(found)
         return wanted
 
-    def reads(self, found: reader.Reader | None) -> int:
-        """The full reads of eight reconciliations; one that neither reads nor writes is followed by its like alone."""
-        count = 0
+    def reads(self, found: reader.Reader | None) -> tuple[int, int]:
+        """The full reads of eight reconciliations, and how many of them develop's rule orders none of from the same
+        rows; one that neither reads nor writes is followed by its like alone."""
+        count = extra = 0
         for _ in range(8):
-            before = self.rows
+            before, ruled = self.rows, self.miscounted()
             read = self.reconcile(found)
-            count += read
+            count, extra = count + read, extra + (read and not ruled)
             if not read and self.rows == before:
                 break
-        return count
-
-    def play(self, found: reader.Reader) -> tuple[int, int]:
-        """The reads of eight reconciliations, and those of develop's rule alone from the same rows."""
-        twin = copy.copy(self)  # `write` replaces the rows, so the two share none
-        return self.reads(found), twin.reads(None)
+        return count, extra
 
 
 def row_of(check: Check) -> derive.CheckRow:
     return derive.CheckRow(check.kind, check.workflow, check.name, check.github_id, check.conclusion)
+
+
+OPEN = graphql.parse_pull(full_node())
+
+
+def answer_of(*checks: Check, head_sha: str = SHA) -> graphql.Pull:
+    """GitHub's answer on the open pull request with `checks`."""
+    return replace(OPEN, head_sha=head_sha, checks=checks, checks_cursor=None)
 
 
 def scenes() -> Iterator[list[Listed]]:
@@ -512,94 +526,143 @@ def starts(scene: list[Listed]) -> Iterator[Model]:
     not red: beside the status of the heavy check GitHub's rollup shows no failure that is new."""
     yield Model(scene)
     *others, (newest, first) = scene
-    before = [*others, (run_of(newest.github_id - 1, newest.workflow, "failure"), first)]
-    told = Model(before)
+    told = Model(replaced(scene))
     told.write([run_of(newest.github_id, "", newest.conclusion)])
     told.answer(scene)
     yield told
-    for earlier in (before, others) if first else ():
+    for earlier in (replaced(scene), others) if first else ():
         model = Model(earlier)
         if model.ci == "failure":
             model.answer(scene)
             yield model
 
 
-def test_a_superseding_run_orders_at_most_one_read_more_than_develop_s_rule() -> None:
-    """Reviews of #4709: once GitHub's answer stops changing, the reads of eight reconciliations are at most those of
-    develop's rule and one more, and the stored CI is the one GitHub's answer gives, in every scene. A new, higher run
-    that is delivered while GitHub still answers the same orders one read more, and so does a restart of the hub at
-    most."""
+def replaced(scene: list[Listed]) -> list[Listed]:
+    """The scene before its newest run, with the failed run that one replaced."""
+    *others, (newest, first) = scene
+    return [*others, (run_of(newest.github_id - 1, newest.workflow, "failure"), first)]
+
+
+def stale(scene: list[Listed], model: Model, twin: Model, found: reader.Reader) -> Iterator[tuple[str, Model, Model]]:
+    """`model`, whose newest run is delivered, and its `twin` under develop's rule after one more reconciliation with a
+    stale answer of GitHub, which is right again from then on: the run missing, or listed as unfinished."""
+    *others, (newest, first) = scene
+    unfinished = [*others, (run_of(newest.github_id, newest.workflow, None), first)]
+    memory = dict(found.answers)
+    for name, answer in (("missing", replaced(scene)), ("unfinished", unfinished)):
+        found.answers = dict(memory)
+        late, other = copy.copy(model), copy.copy(twin)  # `write` replaces the rows, so they share none
+        for one, own in ((late, found), (other, None)):
+            one.answer(answer)
+            one.reconcile(own)
+            one.answer(scene)
+        yield name, late, other
+
+
+def test_the_stored_ci_becomes_the_one_github_s_runs_give_with_one_read_more_than_develop_s_rule() -> None:
+    """Reviews of #4709: once GitHub's answer stops changing, the stored CI becomes the one it gives, in every scene,
+    with and without the memory of the read before, also after a stale answer that followed the delivery. The reads of
+    eight reconciliations are at most those of develop's rule and one more. A new run that is delivered and that GitHub
+    never lists orders at most three reads where develop's rule orders none from the same rows; where it leaves no row
+    that gives the CI, develop's rule itself goes on reading (`Stored.miscounted`), which is counted apart."""
     found = reader.Reader(None)
-    played = more = 0
+    played = more = beyond = 0
     wrong: list[str] = []
 
-    def judge(step: str, scene: list[Listed], model: Model, *, least: int = 0) -> None:
-        nonlocal played, more
-        reads, develop = model.play(found)
-        played, more = played + 1, more + (reads > develop)
-        if not least <= reads <= develop + 1 or model.ci != model.given():
+    def judge(step: str, scene: list[Listed], model: Model, twin: Model, *, unlisted: bool = False) -> None:
+        nonlocal played, more, beyond
+        least = int(unlisted and step == "a new run" and model.ci != "success")
+        (reads, extra), (develop, _) = model.reads(found), twin.reads(None)
+        played, more, beyond = played + 1, more + (reads > develop), beyond + (reads > develop + 3)
+        within = extra <= 3 if unlisted else reads <= develop + 1
+        if reads < least or not within or model.ci != model.given():
             runs = [(run.github_id, run.workflow, run.conclusion, first) for run, first in scene]
-            wrong.append(f"{step}: {runs}: {reads} reads, develop {develop}, ci {model.ci}")
+            wrong.append(f"{step}: {runs}: {reads} reads, {extra} extra, develop {develop}, ci {model.ci}")
 
     try:
         for scene in scenes():
-            for index, model in enumerate(starts(scene)):
-                found.superseding.clear()
-                judge(f"start {index}", scene, model)
-                model.write([run_of(scene[-1][0].github_id + 1, "", "success")])
-                judge(f"start {index}, a new run", scene, model, least=int(model.ci != "success"))
-                found.superseding.clear()
-                judge(f"start {index}, a restart", scene, model)
+            for index, start in enumerate(starts(scene)):
+                for remembered in (False, True):
+                    found.answers.clear()
+                    model = copy.copy(start)
+                    if remembered:
+                        model.remember(found)
+                    memory = dict(found.answers)
+                    if index == 1:
+                        for name, late, twin in stale(scene, model, copy.copy(model), found):
+                            judge(f"a stale answer, {name}, remembered {remembered}", scene, late, twin)
+                    found.answers = memory
+                    judge(f"start {index}, remembered {remembered}", scene, model, copy.copy(model))
+                    model.write([run_of(scene[-1][0].github_id + 1, "", "success")])
+                    judge("a new run", scene, model, copy.copy(model), unlisted=True)
+                    found.answers.clear()
+                    judge("a restart", scene, model, copy.copy(model), unlisted=True)
     finally:
         found.loop.close()
-    print(f"{played} plays, {more} with one read more than develop's rule, {len(wrong)} wrong")
+    print(
+        f"{played} plays, {more} with more reads than develop's rule, {beyond} of them with more than three more"
+        f" (a run GitHub never lists), {len(wrong)} wrong"
+    )
     assert not wrong, "\n".join([str(len(wrong)), *wrong[:20]])
-    assert played > 30_000
+    assert played > 60_000
     assert more
 
 
-def test_a_reader_orders_one_read_per_superseding_run_and_head() -> None:
+def test_a_superseding_run_orders_reads_until_an_answer_lists_it_or_three_left_it_out() -> None:
     found = reader.Reader(None)
+    failed, other = run_of(21, "CI", "failure"), "d" * 40
+
+    def ordered(run: int = 22, result: str | None = "success", head_sha: str = SHA) -> bool:
+        judged = frozenset({("check_run", 21, "failure"), ("check_run", run, result)})
+        pull = found._judged(KEY, stored(ci="failure", head_sha=head_sha, superseded_by=run, judged=judged))
+        return pull is not None and pull.miscounted
+
     try:
-        assert not found._superseded(KEY, None)
-        assert not found._superseded(KEY, stored(ci="failure"))
-        asked = [found._superseded(KEY, stored(ci="failure", superseded_by=run)) for run in (22, 22, 21, 23, 23, 22)]
-        assert asked == [True, False, False, True, False, False]
-        assert found._superseded(KEY, stored(ci="failure", superseded_by=22, head_sha="d" * 40))
-        # what a read got counts as read, at the remembered head and for a remembered pull request alone
-        runs = [run_of(24, "", "failure"), run_of(30, "CI", "success")]
-        found._read_runs(KEY, SHA, runs)
-        assert found.superseding == {KEY: reader.Seen("d" * 40, 22, frozenset())}
-        found._read_runs(KEY, "d" * 40, runs)
-        states = {("check_run", 24, "failure"), ("check_run", 30, "success")}
-        assert found.superseding == {KEY: reader.Seen("d" * 40, 30, frozenset(states), "failure")}
-        found._read_runs(Key.pull(UUID(int=7), 6), SHA, runs)
-        assert list(found.superseding) == [KEY]
+        assert found._judged(KEY, None) is None
+        assert found._judged(KEY, stored(miscounted=True)) == stored(miscounted=True), "no head of a heavy check"
+        assert all(ordered(result=None) for _ in range(8)), "an order that no answer followed marks nothing"
+        found._answer(KEY, answer_of(failed, run_of(22, "", None)), None)
+        assert ordered(result=None), "an answer that was not written"
+        for expected in (True, True, False, False):
+            found._answer(KEY, answer_of(failed), "failure")
+            assert ordered(result=None) is expected
+        assert ordered(), "its new result is news"
+        assert ordered(23)
+        found._answer(KEY, answer_of(failed, run_of(23, "", "success")), "failure")
+        assert not ordered(23)
+        assert ordered(23, head_sha=other)
+        found._answer(KEY, answer_of(failed, head_sha=other), "failure")
+        assert ordered(23), "nothing is kept of an earlier head"
+        # an unfinished run that ended before GitHub was asked is listed
+        assert ordered(24, None)
+        found._answer(KEY, answer_of(failed, run_of(24, "", "success")), "failure")
+        assert found.answers[KEY].awaited is None
+        found._answer(KEY, replace(answer_of(failed), state="closed"), "failure")
+        assert found.answers == {}
     finally:
         found.loop.close()
 
 
-def test_a_row_the_reader_has_seen_orders_no_read_by_develop_s_rule() -> None:
-    """The read for run 30 stored it over the failed run 24 of the same read, which shares its row."""
+def test_rows_the_last_answer_listed_order_no_read_by_develop_s_rule() -> None:
+    """The read for run 30 stored it over the failed run 24 of the same answer, which shares its row."""
     found = reader.Reader(None)
+    answer = answer_of(run_of(24, "CI", "failure"), run_of(30, "CI", "success"))
 
-    def ordered(ci: str = "failure", head_sha: str = SHA, *states: derive.CheckState) -> bool:
+    def ordered(*states: derive.CheckState, ci: str = "failure", head_sha: str = SHA) -> bool:
         judged = frozenset({("check_run", 30, "success"), *states})
-        settled = found._settled(KEY, stored(ci=ci, head_sha=head_sha, miscounted=True, judged=judged))
-        return settled is not None and settled.miscounted
+        pull = found._judged(KEY, stored(ci=ci, head_sha=head_sha, miscounted=True, judged=judged))
+        return pull is not None and pull.miscounted
 
     try:
-        assert ordered(), "never read for a superseding run: develop's rule alone"
-        assert found._superseded(KEY, stored(ci="failure", superseded_by=30))
-        assert ordered(), "no read has answered yet"
-        found._read_runs(KEY, SHA, [run_of(24, "CI", "failure"), run_of(30, "CI", "success")])
+        assert ordered(), "no answer yet: develop's rule alone"
+        found._answer(KEY, answer, "failure")
         assert not ordered()
-        assert ordered(ci="pending"), "another CI than that read gave"
+        assert ordered(ci="pending"), "another CI than that answer gave"
         assert ordered(head_sha="d" * 40)
-        new: derive.CheckState = ("check_run", 31, None)
-        assert [ordered("failure", SHA, new) for _ in range(2)] == [True, False], "a new state orders one read"
-        assert found._settled(KEY, stored(miscounted=True)) == stored(miscounted=True), "no head of a heavy check"
-        assert found._settled(KEY, None) is None
+        for _ in range(8):
+            assert ordered(("check_run", 31, None)), "a row GitHub does not list, as on develop without a limit"
+            found._answer(KEY, answer, "failure")
+        assert not ordered()
     finally:
         found.loop.close()
 

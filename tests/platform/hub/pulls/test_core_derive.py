@@ -188,14 +188,6 @@ def test_the_newest_run_that_supersedes_what_stands_behind_the_ci(
     assert derive.superseded_by(ci, rows[::-1]) == newest
 
 
-def test_the_newest_run_that_supersedes_another_one() -> None:
-    rows = [run(1, "success", "CI"), run(9, None), run(12, "failure", "Nightly"), run(20, "success", name="lint")]
-    assert derive.newest_superseding(rows) == 12, "12 supersedes 9, whose workflow is unknown"
-    assert derive.newest_superseding(rows[:2]) == 9
-    assert derive.newest_superseding([rows[0], rows[2], rows[3]]) == 0
-    assert derive.newest_superseding([]) == 0
-
-
 def test_the_status_of_a_heavy_check_is_no_check() -> None:
     """ADR-4552: only a status of a context the base's definition names heavy; any other one and a check run count."""
     heavy = frozenset({"agent/coverage"})

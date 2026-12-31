@@ -529,7 +529,8 @@ class Stored:
     """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
     or `pending`: the highest GitHub ID among the runs that supersede every check behind it (`derive.superseded_by`),
     None when one of them is superseded by none. GitHub's rollup stays red by that status, so it does not show that the
-    stored `ci` is out of date; the reader reads the pull request for it once per run (`reader.Reader.superseding`)."""
+    stored `ci` is out of date; the reader reads the pull request until GitHub lists that run
+    (`reader.Reader._judged`)."""
     judged: frozenset[derive.CheckState] = frozenset()
     """The states of the counted checks `superseded_by` was judged from; none for every other pull request."""
 
@@ -632,8 +633,8 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
         stored = Stored(*values)
         if checks is not None:
             counted = [derive.CheckRow(*check) for check in checks]
-            newest = derive.superseded_by(stored.ci, counted)
-            stored = replace(stored, superseded_by=newest, judged=derive.states(counted))
+            judged = frozenset((row.kind, row.github_id, row.conclusion) for row in counted)
+            stored = replace(stored, superseded_by=derive.superseded_by(stored.ci, counted), judged=judged)
         found[number] = stored
     return found
 
@@ -728,10 +729,12 @@ def runs(
 
 @dataclass(frozen=True)
 class Written:
-    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub."""
+    """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, and the CI
+    it stored (None when it wrote nothing)."""
 
     changed: bool
     pending: bool
+    ci: str | None = None
 
 
 _PULL_COLUMNS = (
@@ -1087,7 +1090,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
-    return Written(answered or checks or reviews, mergeable_unanswered(pull))
+    return Written(answered or checks or reviews, mergeable_unanswered(pull), ci)
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})

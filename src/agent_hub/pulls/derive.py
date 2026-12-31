@@ -83,10 +83,6 @@ CheckState = tuple[str, int, str | None]
 """The kind, GitHub ID and conclusion of a check: what a read of it says, whatever row holds it."""
 
 
-def states(rows: Iterable[CheckRow]) -> frozenset[CheckState]:
-    return frozenset((row.kind, row.github_id, row.conclusion) for row in rows)
-
-
 def _superseded(row: CheckRow, other: CheckRow) -> bool:
     return (
         row.kind == other.kind == "check_run"
@@ -128,15 +124,6 @@ def superseded_by(ci: str, rows: Iterable[CheckRow]) -> int | None:
                 return None
             newest = max(newest or 0, *newer)
     return newest
-
-
-def newest_superseding(rows: Iterable[CheckRow]) -> int:
-    """The highest GitHub ID of a run of `rows` that supersedes another one of them; 0 without one."""
-    by_name: dict[str, list[CheckRow]] = {}
-    for row in rows:
-        by_name.setdefault(row.name, []).append(row)
-    pairs = ((row, other) for same in by_name.values() for row in same for other in same)
-    return max((other.github_id for row, other in pairs if _superseded(row, other)), default=0)
 
 
 def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:

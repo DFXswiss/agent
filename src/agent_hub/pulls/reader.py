@@ -30,7 +30,7 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
-   whose red CI a run may have superseded that this reader has not read it for yet (`Reader.superseding`),
+   whose red CI rests on runs superseded by one that GitHub's last answer did not list (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -83,7 +83,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -129,6 +129,8 @@ MERGEABLE_DELAYS = (2.0, 4.0, 8.0, 16.0, 30.0)
 TAKE = 100
 HOLDING = frozenset({"throttled", "rate_limited"})
 ANSWERED = frozenset({"MERGEABLE", "CONFLICTING"})
+TRIES = 3
+"""The answers that may leave out a superseding run before no more are asked for it alone (`Reader._judged`)."""
 
 
 class Held(Exception):
@@ -145,15 +147,16 @@ class Reconciling:
 
 
 @dataclass(frozen=True)
-class Seen:
-    """What a reader knows of the checks of a pull request it read for a superseding run (`Reader.superseding`): the
-    head, the highest superseding run, every state of a check its rows and reads showed, and the CI the check runs of
-    the last read give (None before that read)."""
+class Answer:
+    """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
+    give (none and None before the first one). `awaited` is the newest stored run a read was ordered for that no answer
+    listed yet, `missed` the answers since then that settled nothing."""
 
     head: str
-    newest: int
-    states: frozenset[derive.CheckState]
+    checks: frozenset[derive.CheckState] = frozenset()
     ci: str | None = None
+    awaited: derive.CheckState | None = None
+    missed: int = 0
 
 
 @dataclass(frozen=True)
@@ -228,8 +231,8 @@ class Reader:
     the same change is read there meanwhile, which answers this one (`_answered`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
-    superseding: dict[Key, Seen] = field(default_factory=dict)
-    """What this reader knows of each pull request it read for a superseding run (`_superseded`, `_settled`)."""
+    answers: dict[Key, Answer] = field(default_factory=dict)
+    """GitHub's last answer on each open pull request (`_judged`, `_answer`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -509,22 +512,16 @@ class Reader:
             for listed in page.pulls:
                 seen.add(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
-                key = Key.pull(repo.id, listed.number)
-                if (
-                    listed.number in outdated
-                    or _differs(
-                        self._settled(key, stored.get(listed.number)), listed, counting_base, models, records=records
-                    )
-                    or self._superseded(key, stored.get(listed.number))
-                ):
-                    self._order(key, queued)
+                row = self._judged(Key.pull(repo.id, listed.number), stored.get(listed.number))
+                if listed.number in outdated or _differs(row, listed, counting_base, models, records=records):
+                    self._order(Key.pull(repo.id, listed.number), queued)
             if page.cursor is None:
                 break
             cursor = page.cursor
         for number, row in stored.items():
             if row.state == "open" and number not in seen:
                 self._order(Key.pull(repo.id, number), queued)
-        self._forget_ended(repo.id, seen)
+        self.answers = {key: last for key, last in self.answers.items() if key.repo_id != repo.id or key.number in seen}
         # every page is answered: complete now, or once every pull request queued here is written (`_written`)
         if queued:
             self.reconciling[repo.id] = Reconciling(now, queued)
@@ -535,51 +532,45 @@ class Reader:
     def _order(self, key: Key, queued: set[Key]) -> None:
         """Queue the read of a pull request the reconciliation found and note it in its `queued`."""
         queued.add(key)
-        if not self.queue.enqueue(key, "reconcile", delay=self.found_wait):
-            self.superseding.pop(key, None)  # the queue is full: the next reconciliation orders it again
+        self.queue.enqueue(key, "reconcile", delay=self.found_wait)
 
-    def _forget_ended(self, repo_id: UUID, seen: set[int]) -> None:
-        """Drop what `superseding` holds of the repository's pull requests that are no longer open (not `seen`)."""
-        for key in [key for key in self.superseding if key.repo_id == repo_id and key.number not in seen]:
-            del self.superseding[key]
+    def _last(self, key: Key, head_sha: str) -> Answer:
+        last = self.answers.get(key)
+        return last if last is not None and last.head == head_sha else Answer(head_sha)
 
-    def _superseded(self, key: Key, stored: store.Stored | None) -> bool:
-        """Whether the stored red CI of a pull request may be out of date (`Stored.superseded_by`) by a run this reader
-        has not read it for yet: at another head, or a higher one than it remembers. It then remembers that run, so it
-        orders one read per superseding run, whatever GitHub's pages and the shared rows hold."""
-        if stored is None or stored.superseded_by is None:
-            return False
-        seen = self.superseding.get(key)
-        if seen is None or seen.head != stored.head_sha:
-            self.superseding[key] = Seen(stored.head_sha, stored.superseded_by, stored.judged)
-        elif stored.superseded_by > seen.newest:
-            self.superseding[key] = replace(seen, newest=stored.superseded_by, states=seen.states | stored.judged)
-        else:
-            return False
-        return True
-
-    def _settled(self, key: Key, stored: store.Stored | None) -> store.Stored | None:
-        """The stored pull request as `_differs` judges it. Two runs GitHub lists may share a row, so the read for a
-        superseding run may itself leave no row that gives the red CI (`Stored.miscounted`). While the runs of that read
-        gave this CI and no row shows a state the reader has not seen, another read would learn nothing: it orders
-        none. A new state orders one and is seen then."""
-        seen = self.superseding.get(key)
-        if stored is None or seen is None or seen.head != stored.head_sha or not (stored.miscounted and stored.judged):
+    def _judged(self, key: Key, stored: store.Stored | None) -> store.Stored | None:
+        """The stored pull request as `_differs` judges it: `miscounted` says whether a red CI beside the status of a
+        heavy check orders a read. It does for a superseding run (`Stored.superseded_by`) and where no row gives the CI
+        (`Stored.miscounted`; two runs GitHub lists may share a row), unless GitHub's last answer gave this CI and
+        listed that run, or every row, as stored. The awaited run orders reads also when its row is gone. For such a
+        run alone at most `TRIES` answers are asked; unlisted rows of a `miscounted` CI have no such limit."""
+        if stored is None or not stored.judged:
             return stored
-        if seen.ci == stored.ci and stored.judged <= seen.states:
-            return replace(stored, miscounted=False)
-        self.superseding[key] = replace(seen, states=seen.states | stored.judged)
-        return stored
+        last = self._last(key, stored.head_sha)
+        awaited = last.awaited
+        run = frozenset(state for state in stored.judged if state[:2] == ("check_run", stored.superseded_by))
+        shown = run or (stored.judged if stored.miscounted else run)
+        unlisted = [state for state in shown - last.checks if state[0] == "check_run"]
+        newest = max(unlisted, key=lambda state: state[1], default=None)
+        if newest and newest != awaited and (awaited is None or newest[1] >= awaited[1]):
+            last = self.answers[key] = replace(last, awaited=newest, missed=0)
+        news = bool(shown) and not (last.ci == stored.ci and shown <= last.checks)
+        tries = last.missed < TRIES
+        return replace(stored, miscounted=(last.awaited is not None and tries) or (news and (tries or not run)))
 
-    def _read_runs(self, key: Key, head_sha: str, checks: Sequence[Check]) -> None:
-        """A full read got `checks`: of a pull request this reader remembers at that head (`_superseded`) every
-        superseding run among them is read as well, also one a stored row shows only later."""
-        seen = self.superseding.get(key)
-        if seen is not None and seen.head == head_sha:
-            rows = [derive.CheckRow(one.kind, one.workflow, one.name, one.github_id, one.conclusion) for one in checks]
-            newest = max(seen.newest, derive.newest_superseding(rows))
-            ci, _ = derive.rollup(row.conclusion for row in rows if row.kind == "check_run")
-            self.superseding[key] = Seen(seen.head, newest, seen.states | derive.states(rows), ci)
+    def _answer(self, key: Key, pull: Pull, ci: str | None) -> None:
+        """Remember GitHub's answer `pull` once it is written with the stored CI `ci`; None: nothing was written."""
+        if pull.state != "open":
+            self.answers.pop(key, None)
+        elif ci is not None:
+            last = self._last(key, pull.head_sha)
+            checks = frozenset((check.kind, check.github_id, check.conclusion) for check in pull.checks)
+            given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
+            awaited = last.awaited
+            if awaited in checks or (awaited and awaited[2] is None and awaited[1] in {run for _, run, _ in checks}):
+                awaited = None  # GitHub lists it as stored, or an unfinished one already further on
+            missed = last.missed + (awaited is not None or given != ci)
+            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed)
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
@@ -849,15 +840,12 @@ class Reader:
             while pending:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
-                read = False
                 if repo is not None:
                     read = self._answered(context, item)
                     if not read:
                         read = await self._guarded(context, self._read(context, repo, item), repo, changed)
                     if read and item.key.kind == "pull":
                         self._written(context, repo, item.key)
-                if not read:
-                    self.superseding.pop(item.key, None)  # nothing was read: the next reconciliation orders it again
                 self.queue.done(pending.pop(0).key)
         finally:
             for item in pending:
@@ -914,7 +902,6 @@ class Reader:
             error = repository_error(answer)
             if error is not None:
                 self.reconciling.pop(repo.id, None)  # nothing was written: no reconciliation completes with it
-                self.superseding.pop(Key.pull(repo.id, number), None)
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
             node = pull_of(answer)
@@ -943,7 +930,7 @@ class Reader:
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
-        self._read_runs(Key.pull(repo.id, number), whole.head_sha, whole.checks)
+        self._answer(Key.pull(repo.id, number), whole, written.ci)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
