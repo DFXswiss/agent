@@ -242,7 +242,8 @@ def test_a_head_has_one_deadline_for_its_checks_however_often_the_step_begins() 
     back = step(runs, left, 2 * hours)
     assert (back.step, back.since, back.checks_since) == ("checks", NOW + 2 * hours, NOW)
     assert back.wait_until == NOW + machine.CHECKS_WAIT
-    assert step(runs, back, machine.CHECKS_WAIT).order is None
+    still = step(runs, back, machine.CHECKS_WAIT)
+    assert (still.step, still.order) == ("checks", order)  # the job of before, no new one
     assert order_of(step(runs, back, machine.CHECKS_WAIT + MINUTE)).reason == machine.CHECKS_REASON
     # a head that comes back after it asks at once; a red one is no end of the wait, its second start goes on in it
     assert order_of(step(runs, left, machine.CHECKS_WAIT + MINUTE)).kind == "ask"

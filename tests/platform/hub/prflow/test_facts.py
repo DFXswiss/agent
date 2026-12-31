@@ -1033,9 +1033,10 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
     # a runner or GitHub ended one of them, the time limit the other one (`check_details.runner`)
-    assert limited({"check_details": {"time_limit": [41], "runner": [42]}}) == (41, 42)
-    assert limited({"check_details": {"runner": [41, 42]}}) == (41, 42)
-    assert limited({"check_details": {"runner": [42]}}) == ()
+    helpers = {"helpers": ["cancel older runs"]}
+    assert limited({"check_details": {**helpers, "time_limit": [41], "runner": [42]}}) == (41, 42)
+    assert limited({"check_details": {**helpers, "runner": [41, 42]}}) == (41, 42)
+    assert limited({"check_details": {**helpers, "runner": [42]}}) == ()
     _red_check(owner, pull, "types", 45)
     assert limited() == ()
     assert limited({"check_details": {"runner": [41, 42]}}) == ()
