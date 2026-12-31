@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["name", "text"],
+    ["origin", "text"],
+    ["token_sha256", "bytea"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["retired_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "writer": [
+      "retired, never deleted (E-66, ADR-4755)"
+    ]
+  }
+}

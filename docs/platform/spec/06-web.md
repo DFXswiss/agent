@@ -703,6 +703,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/platform/invites/all`
   - Screen: every platform invitation, newest or oldest first, with search by the ID (§7.4)
   - Right: platform:inviter
+- Route: `/platform/operations/sources`
+  - Screen: the operations sources: each registered hub environment and the live tests with their newest results (§7.7)
+  - Right: platform:admin
 - Route: `/platform/fleet`
   - Screen: the platform's devices and VMs: the figures and one row per device (§7.6)
   - Right: platform:admin

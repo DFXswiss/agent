@@ -503,6 +503,29 @@ None of them is a secret; a missing or malformed one ends the start with exit co
 - The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
 - Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
 
+### 2.7 The operations sources (ADR-4755)
+
+The page `/platform/operations/sources` shows how each registered hub environment and the live tests are doing.
+All names here are invented; the real ones are entered with the command and never into a file of the repository.
+
+1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
+   `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
+   `agent-platform platform source add --kind live_tests --name live-a`
+2. Each command prints the report token once.
+   Put it on the host of that environment into a file only the reporter can read, never into the settings of its hub (`AGENT_HUB_*`), a repository or a log.
+3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
+4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
+   - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
+   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The live tests after each run, from the place that runs them:
+     `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
+   `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
+6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
+
+A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
+The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
