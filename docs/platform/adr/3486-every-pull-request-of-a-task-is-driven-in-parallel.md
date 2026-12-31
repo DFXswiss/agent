@@ -32,6 +32,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    It has finished the head when its turn ended, when it only waits for a `test.run` or a `github.get_checks` that it started after the push (`store.CHECK_WAITS`), or when it pushed nothing for one hour (`machine.AUTHOR_WAIT`, the time [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) leaves between two orders of a head).
    The main session has also finished it ten minutes after the head came and after its newest operation that writes a head (`machine.OWN_TURN_WAIT`, `store.AUTHOR_WRITES`: a commit, a base merge, a rebase or a push; amended on 2026-12-31).
    Its turn alone says nothing, because it may go on in it with other work, and a commit is the only sign of work on the head the hub sees.
+   While a subagent that is no review and pushed nothing yet runs, that turn keeps the hour (`Facts.building`), since the subagent may build this head and only its push would tell; the ten minutes also count from its end.
    Ten minutes are shorter than the 15 after which the session may start the review itself (point 10), so the hub's job comes first.
    A subagent keeps the hour: its turn is on its one pull request.
    Only the author's own wait counts: another session that waits for the checks of the same head says nothing about the one that writes it.
@@ -76,9 +77,11 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A session whose finished head got no review job within 15 minutes (`DELIVERY_BOUND`) after its push may start the due Review 1 or Review 2 itself, once (topic `mode-coordinator`).
     The hub knows such a review from its creation: a subagent with the profile `review` that no job asked for (`store.Touches.own_review`), created since the newest push to the pull request.
     It holds the first job of a run, and a review job no session got yet is withdrawn (`machine._beside`), so no second review starts when both act at the same moment.
-    A job the session got in that moment says that the review that runs already is its answer (`texts.OWN_REVIEW`).
+    A subagent that a review starts for itself is a part of that review and no review of its own (`store.LANE`).
+    The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
+    A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
     Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
-    One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own.
+    One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
 
 ## Consequences
 

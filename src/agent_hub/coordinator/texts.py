@@ -15,11 +15,13 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import UTC
 from typing import cast
 
 from agent_hub.automerge import ignores
 from agent_hub.automerge.rules import database_notice
 from agent_hub.automerge.rules.checks import HEAVY_ROWS
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import light, machine
 from .machine import Order
@@ -912,11 +914,19 @@ def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
 
 
 OWN_REVIEW = (
-    "When a review subagent you started yourself for this run of this head runs already, start no second one: it is the"
-    " answer to this job, so skip step 1."
+    "When a review subagent you started yourself for this run of this head at {since} UTC or later runs already, start"
+    " no second one: it is the answer to this job, so skip step 1. This job replaces one you started earlier: stop"
+    " that one with subagent.stop and do step 1."
 )
 """The job came at the moment the session started the review itself (topic `mode-coordinator`); one no session got yet
-is withdrawn instead (`machine._beside`)."""
+is withdrawn instead (`machine._beside`, whose bound `since` names: an older review was known when the job was ordered,
+which then comes to replace it, `machine.REVIEW_WAIT`)."""
+
+
+def _own_review(order: Order) -> str:
+    """`OWN_REVIEW` of the job, to the full second before the bound, so the text excludes no review the bound allows."""
+    since = (order.at - DELIVERY_BOUND).astimezone(UTC)
+    return OWN_REVIEW.format(since=since.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
@@ -955,7 +965,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     chosen = _chosen(order, repo, number, model)
     if order.leads:
-        steps.append(OWN_REVIEW)
+        steps.append(_own_review(order))
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'

@@ -5,7 +5,7 @@ turn holds Review 1 only while it still writes the head, and a review it starts 
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -42,6 +42,12 @@ def _committed(ops: Ops, session: str, at: datetime, kind: str = "github.commit"
     )
 
 
+def _own_text(ordered: datetime) -> str:
+    """What a review job ordered at `ordered` says of a review the session started itself."""
+    since = (ordered - DELIVERY_BOUND).astimezone(UTC)
+    return texts.OWN_REVIEW.format(since=since.strftime("%Y-%m-%d %H:%M:%S"))
+
+
 # -- the author's own turn ------------------------------------------------------------------------------------------
 
 
@@ -60,6 +66,32 @@ def test_the_authors_turn_holds_review_1_ten_minutes_after_its_last_write(ops: O
         assert _kinds(ops, task)[NEWEST] is None
     _sweep(ops, now + 15 * MINUTE)
     assert _kinds(ops, task)[NEWEST] == "review_1"
+
+
+def test_a_subagent_that_pushed_nothing_yet_keeps_the_hour_of_the_authors_turn(ops: Ops) -> None:
+    """The session waits in its turn for the subagent that builds the head: only its push would tell which head it
+    builds. The ten minutes count from its end; the turn on the newest pull request never holds the older one."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _ended(ops, session, "working", now - 11 * MINUTE)
+    builder = _helper(ops, session, now - 9 * MINUTE, profile="development")
+    for minutes in (0, 11, 40):
+        _sweep(ops, now + minutes * MINUTE)
+        assert _kinds(ops, task) == {NEWEST: None, OLDER: "review_1"}
+    assert _states(ops, task)[NEWEST]["wait_reason"] == "turn_open"
+    _ended(ops, builder, "stopped", now + 41 * MINUTE)
+    _sweep(ops, now + 50 * MINUTE)
+    assert _kinds(ops, task)[NEWEST] is None
+    _sweep(ops, now + 52 * MINUTE)
+    assert _kinds(ops, task)[NEWEST] == "review_1"
+
+
+def test_a_building_subagent_holds_a_head_no_longer_than_the_hour() -> None:
+    turn = led(turn_ended=False, building=True)
+    held = cases.step(turn, machine.State())
+    assert (held.order, held.wait_until) == (None, cases.NOW + machine.AUTHOR_WAIT)
+    assert cases.step(turn, held, machine.AUTHOR_WAIT).order is None
+    assert order_of(cases.step(turn, held, machine.AUTHOR_WAIT + MINUTE)).kind == "review_1"
 
 
 def test_the_authors_turn_never_holds_a_head_longer_than_the_hour() -> None:
@@ -110,9 +142,10 @@ def test_a_review_that_reads_nothing_holds_the_heads_for_fifteen_minutes_only(op
 def test_a_review_started_while_the_hub_orders_one_takes_the_place_of_the_job(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Hub and session act at the same moment: the review is created after `store.step` read the task's sessions and
-    before it wrote the job. The next pass withdraws the job no session got, so no second review starts; the job of the
-    pull request that review is not of comes again. Red on the old state: both jobs stayed."""
+    """Hub and session act at the same moment: the review is created after `store.step` read the task's sessions for the
+    newest pull request and before it wrote that one's job; the older one is read after it and sees the review already.
+    The next pass withdraws the job no session got, so no second review starts; the pull request that review is not of
+    gets its job then. Red on the old state: both got a job at once."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     started: list[str] = []
@@ -125,7 +158,7 @@ def test_a_review_started_while_the_hub_orders_one_takes_the_place_of_the_job(
 
     monkeypatch.setattr(machine, "decide", deciding)
     _sweep(ops, now)
-    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: "review_1"}
+    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: None}
     _sweep(ops, now + MINUTE)
     assert _kinds(ops, task) == {NEWEST: None, OLDER: None}
     assert _jobs(ops) == []
@@ -142,8 +175,8 @@ def test_a_job_the_session_got_at_that_moment_is_answered_by_the_review_that_run
     ops.desk.execute("UPDATE hub.core_pull SET changed_files = 0 WHERE number = %s", OLDER)
     _sweep(ops, now)
     [job] = _jobs(ops)
-    assert texts.OWN_REVIEW in job["text"]
-    _helper(ops, session, now + timedelta(seconds=1))
+    assert _own_text(now) in job["text"]
+    _helper(ops, session, now)
     assert _post(ops, job["id"], session).json() == {"state": "delivered"}
     for minutes in (1, 20, 60):
         _sweep(ops, now + minutes * MINUTE)
@@ -158,12 +191,67 @@ def test_a_review_that_hangs_ends_with_the_hubs_own_job() -> None:
     assert (held.order, held.wait_reason) == (None, "review_running")
     ordered = cases.step(hangs, held, machine.REVIEW_WAIT + MINUTE)
     assert order_of(cases.step(hangs, ordered, machine.REVIEW_WAIT + 2 * MINUTE)).id == order_of(ordered).id
+    job = order_of(ordered)  # its text ends the review that hangs, which began before the time it names
+    assert _own_text(job.at) in texts.text(job, cases.REPO, 7)
+    assert "stop that one with subagent.stop and do step 1" in texts.OWN_REVIEW
+    assert cases.NOW < job.at - DELIVERY_BOUND
     # only a review job gives way, and only while the hub leads
     conflict = cases.step(led(mergeable="conflict"), machine.State())
     beside = cases.step(replace(hangs, mergeable="conflict"), conflict, MINUTE)
     assert order_of(beside).id == order_of(conflict).id
     before = cases.facts(helpers_read=True, own_review_since=cases.NOW)
     assert order_of(cases.step(before, machine.State())).kind == "review_1"
+
+
+def test_a_review_older_than_the_result_of_review_1_is_no_review_2() -> None:
+    """The subagent of the head's own Review 1 may run on after its result: it neither holds nor withdraws Review 2."""
+    first = led(review1=cases.clean(1), ci="success", helpers_read=True)
+    ordered = cases.step(first, machine.State())
+    assert order_of(ordered).kind == "review_2"
+    for older in (cases.NOW - MINUTE, cases.NOW):
+        still = replace(first, own_review_since=older)
+        assert order_of(cases.step(still, machine.State())).kind == "review_2"
+        assert order_of(cases.step(still, ordered, MINUTE)).id == order_of(ordered).id
+    second = replace(first, own_review_since=cases.NOW + timedelta(seconds=1))
+    assert cases.step(second, machine.State(), MINUTE).order is None
+    beside = cases.step(second, ordered, MINUTE)
+    assert (beside.order, beside.wait_reason, beside.held_run) == (None, "review_running", 2)
+
+
+def test_a_withdrawn_second_start_still_counts_the_first_one() -> None:
+    first = cases.step(led(helpers_read=True), machine.State())
+    at = machine.REVIEW_WAIT + MINUTE
+    second = cases.step(led(helpers_read=True), cases.delivered(first), at)
+    assert (order_of(second).kind, second.tries) == ("review_1", 2)
+    own = led(helpers_read=True, helper_busy_since=cases.NOW + at, own_review_since=cases.NOW + at)
+    held = cases.step(own, second, at + MINUTE)
+    assert (held.order, held.wait_reason, held.tries) == (None, "review_running", 1)
+    again = cases.step(own, held, at + machine.REVIEW_WAIT + MINUTE)
+    assert (order_of(again).kind, again.tries) == ("review_1", 2)
+    found = replace(own, own_review_since=None, review1=cases.clean(1, cases.NOW + at + MINUTE), ci="success")
+    ended = cases.step(found, held, at + 2 * MINUTE)
+    assert (order_of(ended).kind, ended.tries) == ("review_2", 1)  # that review gave its result: a new run
+
+
+def test_a_lane_of_a_review_is_no_review_the_session_started(ops: Ops) -> None:
+    """A review subagent starts its lanes with the same profile: they hold no other pull request's first review."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    reviewer = _helper(ops, session, now - MINUTE)
+    _wrote(ops, task, reviewer, _repo(ops), number=NEWEST, at=now - MINUTE, role="read")
+    lane = _helper(ops, reviewer, now)
+    ops.desk.execute("UPDATE hub.session SET depth = 2 WHERE id = %s", lane)
+    _sweep(ops, now)
+    assert _kinds(ops, task) == {NEWEST: None, OLDER: "review_1"}
+    asked, part = UUID(int=2), UUID(int=3)
+    subagents = {
+        asked: store.Subagent(now + 2 * MINUTE, runs=True, reviews=True),
+        part: store.Subagent(now + MINUTE, runs=True, reviews=True, lane=True),
+    }
+    found = store.Touches([store.Touch(UUID(int=1), "o/r#1", now, job=True)], subagents)
+    # a lane of another review that began first takes nothing from the review the job asked for
+    assert (found.on(asked, None), found.on(part, None)) == ("o/r#1", None)
+    assert (found.own_review(asked), found.own_review(part)) == (False, False)
 
 
 def test_which_reviews_no_job_asked_for() -> None:

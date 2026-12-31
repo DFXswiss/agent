@@ -23,7 +23,8 @@
   green.
   Do it only where `github.list_reviews` shows no record of that run and none of your subagents reviews the head.
   Never stay in a turn to wait for those 15 minutes: the job comes sooner once your turn ends.
-  A job for the same run that comes meanwhile is answered by the review that runs: start no second one.
+  A job for the same run that comes meanwhile is answered by the review that runs: start no second one, unless the job
+  says that it replaces yours.
 - At most one test run of the task runs at a time, over all its subagents: do everything else first, and let no review
   wait for it.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
