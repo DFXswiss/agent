@@ -35,10 +35,16 @@ export function activeAgentKey(store: Store, userId: string, author: unknown): U
   return agent === null ? null : b64uDecode(agent.sig);
 }
 
-/** Whether what `author` wrote counts as written by the user (ADR-4749): the user, or the user's active, not revoked
- *  agent. */
-export function writesFor(state: StoreState, userId: string, author: unknown): boolean {
-  return author === userId || activeAgent(state, userId, author) !== null;
+/** Whether what `author` wrote counts as written by the user (ADR-4749): the user, or an active, not revoked agent of
+ *  the user with full access. `fullAccess` are the IDs of those agents as the hub names them (`org/orgname.ts`
+ *  `loadFullAccess`): the logs do not say whether an agent belongs to an ordinary session, which speaks for nobody. */
+export function writesFor(
+  state: StoreState,
+  userId: string,
+  author: unknown,
+  fullAccess: ReadonlySet<unknown>,
+): boolean {
+  return author === userId || (fullAccess.has(author) && activeAgent(state, userId, author) !== null);
 }
 
 /**
