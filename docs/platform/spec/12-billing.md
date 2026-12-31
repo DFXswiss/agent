@@ -70,13 +70,23 @@ field says USD.
   lacked, each at the catalog's price: the two models of 2026-12-22, `claude-opus-5-6` and `claude-sonnet-5-6` (the
   provider's list prices, the same as their 5.5 models), and ten older models of `access.subscription.allowed`
   (`claude-fable-5-1`, `claude-fable-5`, `claude-opus-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`,
-  `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` takes it
-  (`missing_models` finds none; the list of 2026-12-14 lacks twelve).
+  `claude-opus-4-5`, `claude-sonnet-5`, `claude-sonnet-4-6`, `claude-haiku-4-5`), so `price-list add` took it at the
+  catalog of that day (the list of 2026-12-14 lacks twelve).
   Everything else is as 2026-12-14, also the prices of the models it kept, where they differ from the catalog, and it
   names no `valid_from` either (test
-  `test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog`).
-  Billing is off and no list is in force: this list is added only with the owner's order to switch billing on, or
-  where a list is already in force; a release of the catalog adds no list.
+  `test_the_list_of_2026_12_22_lacks_no_dfx_model_of_its_day_and_prices_the_added_ones_as_the_catalog`).
+- `docs/platform/billing/price-list-2026-12-31.json` is the list of 2026-12-22 with the one model the example catalog
+  gained through DFX access on 2026-12-31, `deepseek/deepseek-v4.1-flash-1214`, at the catalog's price: the provider's
+  list price read on 2026-12-31 (input 0.15, output 0.60, cache read 0.003 USD per million tokens; no cache write
+  price is listed, so it stands at the input price, as for the 1017 model).
+  The provider's own endpoint doubles these prices on weekdays from 01:00 to 04:00 and from 06:00 to 10:00 UTC; a
+  list has one price per model and names the ordinary one, and the cost a session records is the one the provider
+  reports per request wherever it reports one.
+  `missing_models` finds none for it, the list of 2026-12-22 lacks exactly that model, everything else is unchanged,
+  and it names no `valid_from` (test
+  `test_the_list_of_2026_12_31_lacks_no_dfx_model_and_prices_the_added_one_as_the_catalog`).
+  Billing is off and no list is in force: the newest list is added only with the owner's order to switch billing on,
+  or where a list is already in force; a release of the catalog adds no list.
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
   The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
   The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.

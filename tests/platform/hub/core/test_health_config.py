@@ -139,7 +139,11 @@ def test_config(hub: HubHarness) -> None:
         "subagent_max_device_waiting": 100,  # no 0: the waiting first children of a device (#2046)
     }
     assert body["defaults"] == {"platform": "deepseek/deepseek-v4.1-flash-1017"}
-    assert body["models"]["platform"] == ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4-pro"]
+    assert body["models"]["platform"] == [
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "deepseek/deepseek-v4-pro",
+    ]
     assert "claude-opus-5-5" in body["models"]["api_key"]
     assert body["models"]["subscription"] == body["models"]["api_key"]
 

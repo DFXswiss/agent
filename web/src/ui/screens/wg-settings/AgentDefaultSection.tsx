@@ -70,7 +70,7 @@ function Editor({
   );
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   if (triple === null) return <p data-testid="wg-settings.agent-default.none">{t('combination.composer.none')}</p>;
-  const offered = list === null ? [] : familyModels(list, triple.provider_family).models;
+  const offered = list === null ? [] : familyModels(list, triple.provider_family, triple.access_kind).models;
   // a stored model the list does not offer stays visible as the current value until the admin picks another one
   const kept = model !== NO_MODEL && !offered.some((item) => item.modelId === model);
   const save = async (event: FormEvent) => {

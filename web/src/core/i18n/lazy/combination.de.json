@@ -7,7 +7,7 @@
   "agent.claude-code": "Claude",
   "agent.codex-app-server": "Codex",
   "family.claude": "Claude",
-  "family.openrouter": "DFX (OpenRouter)",
+  "family.openrouter": "DeepSeek (OpenRouter)",
   "family.openai": "OpenAI",
   "family.google": "Google",
   "kind.subscription": "Abo",

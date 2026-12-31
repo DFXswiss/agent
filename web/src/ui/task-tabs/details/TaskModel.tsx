@@ -46,7 +46,12 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const multiAgent = useStore(multiAgentOn, app.store);
   const pinned = multiAgent ? taskCombination(row) : null;
   // a task without a pinned combination runs the first program: never a model of a relayed family (the hub refuses it)
-  const offered = list === null ? null : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family);
+  // a pinned task takes only a model its access kind runs: a task on DFX access the models of DFX access, never one
+  // of a Claude access, and the other way round (the hub answers anything else `combination_fixed`)
+  const offered =
+    list === null
+      ? null
+      : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family, pinned?.access_kind);
   const text = useModelText();
   const fallback = useDefaultModel();
   // what a task of its own without a model runs on: a task that never had an agent (no main session, whatever its

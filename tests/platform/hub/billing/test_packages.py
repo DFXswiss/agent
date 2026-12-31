@@ -168,20 +168,24 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER
 
 
-def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_the_catalog() -> None:
-    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offers through DFX
-    access and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list lacks no DFX
-    model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), and each
-    of the twelve added models stands at its catalog price. The models kept from 2026-12-14 keep their prices, also
-    where the catalog names another price; no start of its own, everything else unchanged."""
+FLASH_1214 = "deepseek/deepseek-v4.1-flash-1214"
+"""The model the example catalog gained through DFX access on 2026-12-31, after the list of 2026-12-22."""
+
+
+def test_the_list_of_2026_12_22_lacks_no_dfx_model_of_its_day_and_prices_the_added_ones_as_the_catalog() -> None:
+    """The list of 2026-12-14 with every model the example catalog (the hub's catalog of a release) offered through DFX
+    access on 2026-12-22 and that list lacked - `claude-opus-5-6`, `claude-sonnet-5-6` and ten older models: the list
+    lacks no DFX model the catalog had then (`cli.missing_models` finds only the model of 2026-12-31, which the list of
+    that day adds), and each of the twelve added models stands at its catalog price. The models kept from 2026-12-14
+    keep their prices, also where the catalog names another price; no start of its own, everything else unchanged."""
     new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
     before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-14.json").read_text(encoding="utf-8"))
     catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
     parsed = prices.parse(new)
     assert parsed.valid_from is None
     config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
-    assert cli.missing_models(config, parsed) == []
-    added = cli.missing_models(config, prices.parse(before))
+    assert cli.missing_models(config, parsed) == [FLASH_1214]
+    added = [model for model in cli.missing_models(config, prices.parse(before)) if model != FLASH_1214]
     assert added == sorted(
         [
             "claude-opus-5-6",
@@ -202,6 +206,27 @@ def test_the_list_of_2026_12_22_lacks_no_dfx_model_and_prices_the_added_ones_as_
     for model in added:
         assert new["tokens"]["models"][model] == catalog["models"][model]["price_per_mtok"]
     kept = {key: value for key, value in new["tokens"]["models"].items() if key not in added}
+    assert {**new["tokens"], "models": kept} == before["tokens"]
+    assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
+        key: value for key, value in before.items() if key not in ("tokens", "note")
+    }
+
+
+def test_the_list_of_2026_12_31_lacks_no_dfx_model_and_prices_the_added_one_as_the_catalog() -> None:
+    """The list of 2026-12-22 with the one model the example catalog gained through DFX access on 2026-12-31: it lacks
+    no DFX model of the catalog (`cli.missing_models` finds none, so `agent-hub billing price-list add` takes it), the
+    added model stands at its catalog price, every other price and everything else is as 2026-12-22, and it names no
+    start of its own."""
+    new = json.loads((REPO / "docs/platform/billing/price-list-2026-12-31.json").read_text(encoding="utf-8"))
+    before = json.loads((REPO / "docs/platform/billing/price-list-2026-12-22.json").read_text(encoding="utf-8"))
+    catalog = json.loads((REPO / "contracts/model-catalog.example.json").read_text(encoding="utf-8"))
+    parsed = prices.parse(new)
+    assert parsed.valid_from is None
+    config = cast(HubConfig, SimpleNamespace(model_catalog=parse_model_catalog(catalog)))
+    assert cli.missing_models(config, parsed) == []
+    assert cli.missing_models(config, prices.parse(before)) == [FLASH_1214]
+    assert new["tokens"]["models"][FLASH_1214] == catalog["models"][FLASH_1214]["price_per_mtok"]
+    kept = {key: value for key, value in new["tokens"]["models"].items() if key != FLASH_1214}
     assert {**new["tokens"], "models": kept} == before["tokens"]
     assert {key: value for key, value in new.items() if key not in ("tokens", "note")} == {
         key: value for key, value in before.items() if key not in ("tokens", "note")

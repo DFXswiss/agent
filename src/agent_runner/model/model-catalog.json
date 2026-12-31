@@ -9,6 +9,7 @@
       "default": "deepseek/deepseek-v4.1-flash-1017",
       "allowed": [
         "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4.1-flash-1214",
         "deepseek/deepseek-v4-pro"
       ],
       "providers_allowed": []
@@ -238,6 +239,17 @@
     },
     "deepseek/deepseek-v4.1-flash-1017": {
       "label": "DeepSeek V4.1 Flash",
+      "context_window": 1048576,
+      "max_output": 393216,
+      "price_per_mtok": {
+        "input": 0.15,
+        "output": 0.6,
+        "cache_read": 0.003,
+        "cache_write": 0.15
+      }
+    },
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "label": "DeepSeek V4.1 Flash 1214",
       "context_window": 1048576,
       "max_output": 393216,
       "price_per_mtok": {
