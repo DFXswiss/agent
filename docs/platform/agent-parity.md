@@ -2598,6 +2598,9 @@ persons.
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
   - Kind: built
+- Step: next:not_settings_author
+  - Way without a person: `wg settings publish --wg` (the connected agent of the person whose save it was), or `wg settings --wg --pr-draft-default` with the present value (any agent whose account may write to the workgroup saves the settings again as its own; ADR-1316 D-7)
+  - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)
   - Kind: built
