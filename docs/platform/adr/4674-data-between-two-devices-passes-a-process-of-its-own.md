@@ -48,6 +48,18 @@ Faster handling of a frame moves that point but does not remove it, because the 
 8. **No feature switch.**
    The address of the relay is a property of the environment.
 
+## Addendum of 2026-12-31: an end waits behind no other device call
+
+The two ends of a stream of calls are admitted one after the other, because the target opens its end only when the hub has admitted the source.
+Each admission took a thread of the device calls and held up every later frame and heartbeat of its device socket, so with a crowded device lane the tickets came after the runner had given up.
+
+- The hub judges the ends that wait, of all devices, together: one thread and one connection of the general lane at a time.
+- A device socket handles different streams and its heartbeats side by side, and the frames of one stream in their order.
+- The audit rows of the streams are written in their order by one task, soon after the frame and with the frame's time.
+  It waits at most 80 ms for the audit lock and then lets the connection go before it tries again.
+- Rows that wait are lost when the process is killed; an orderly stop writes them, and names in the log what it could not write.
+- No connection is added to either pool.
+
 ## Why this is safe
 
 - Every record stays sealed for the peer device and signed by its sender (ADR-1776 section 5), so the relay reads and changes nothing, like the hub before.
