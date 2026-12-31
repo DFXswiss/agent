@@ -1298,7 +1298,7 @@ def test_two_runs_of_one_row_on_two_pages_keep_the_ci_red(scene: Scene, failed_f
     scene.github.page = 2
     pull = scene.github.repos[NAME].pulls[11]
     runs = [ran(21, "FAILURE", None), ran(22, "SUCCESS", None)]
-    first, last = runs if failed_first else reversed(runs)
+    first, last = runs if failed_first else runs[::-1]
     pull.contexts, pull.rollup = [first, LEFT if left else check_run("lint", 30), last], "FAILURE"
     scene.run()
     if left:
@@ -1308,10 +1308,18 @@ def test_two_runs_of_one_row_on_two_pages_keep_the_ci_red(scene: Scene, failed_f
         for _ in range(4):
             scene.run(60)
             assert scene.pull(11, "ci") == ("failure",)
-            assert scene.operations()[count:].count("pull") == reads
+            assert reads_of_11(scene, count) == reads
             assert row_of_test(scene, "") == (21, "failure")
         scene.queue.enqueue(Key.pull(scene.repo().id, 11), "check")
     assert scene.pull(11, "ci_counts") == ({"failure": 1, "success": 1 if left else 2},)
+
+
+def reads_of_11(scene: Scene, count: int) -> int:
+    """The reads of pull request 11 after the first `count` queries, each counted once however many pages it has."""
+    return sum(
+        operation == "pull" and asked["number"] == 11 and asked["comments"] is None and asked["contexts"] is None
+        for operation, asked in scene.github.queries[count:]
+    )
 
 
 def row_of_test(scene: Scene, workflow: str) -> Any:
@@ -1345,15 +1353,16 @@ def test_a_listed_branch_that_sees_the_first_checks_alone_orders_no_read_of_the_
     for _ in range(4):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
-        assert scene.operations()[count:].count("pull") == 0
+        assert reads_of_11(scene, count) == 0
     # 23 is new, 40 seconds after the last reconciliation: another App's run beside 21, or the re-run of 21
     new = ran(23, "SUCCESS", None if listed else workflow)
     new |= {"startedAt": "2026-11-21T12:04:05Z", "completedAt": "2026-11-21T12:04:10Z"}
     pull.contexts = branch.contexts = [new, LEFT, failed if listed else check_run("lint", 30)]
+    scene.run(60)  # writes the row of 23 with the branch, after it took the stored rows
     for _ in range(4):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure" if listed else "success",)
-        assert scene.operations()[count:].count("pull") == 1
+        assert reads_of_11(scene, count) == 1
     assert row_of_test(scene, workflow or "") == ((21, "failure") if listed else (23, "success"))
 
 
