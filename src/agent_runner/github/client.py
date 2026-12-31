@@ -129,6 +129,8 @@ KINDS = frozenset(
     }
 )
 REDIRECTS = frozenset({301, 302, 303, 307, 308})
+MOVED = frozenset({301, 307, 308})
+"""How GitHub answers an API request that names a repository by a former name (`GitHubError.moved`)."""
 _STATUS_KINDS = {401: "unauthorized", 404: "not_found", 409: "conflict", 410: "gone", 422: "unprocessable"}
 _LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
 _SSO_URL_RE = re.compile(r"url=(\S+)")
@@ -176,7 +178,9 @@ class GitHubError(Exception):
     `sso_url`: that URL when it is exactly GitHub's authorisation page of an organisation on the configured web host
     (`sso_link`; KOR-65: the one next step shown to the person, never anything else of the header). `call` names the
     request that failed as the meter names it (`quota.endpoint_of`: `POST /repos/{r}/issues/*/labels`, never a name),
-    set by `GitHubClient.request` and `items`; `ops.refused_text` names it in the failure of an operation."""
+    set by `GitHubClient.request` and `items`; `ops.refused_text` names it in the failure of an operation. `moved` is
+    the repository (`owner/name`) the failed request named when GitHub answered it with a redirect (`MOVED`): it was
+    renamed or transferred, and the client follows no redirect (`reach.renamed`)."""
 
     def __init__(
         self,
@@ -203,6 +207,7 @@ class GitHubError(Exception):
         self.sso = sso
         self.sso_url = sso_url
         self.call = call
+        self.moved: str | None = None
 
 
 class TextRefused(GitHubError):
@@ -935,12 +940,15 @@ class GitHubClient:
         return math.ceil(age) if age >= 0 and max(known) <= self.wall() else None
 
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
-        """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
+        """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint) and the repository
+        GitHub redirects (`GitHubError.moved`)."""
         try:
             return await self._ask(ask)
         except GitHubError as error:
             if not error.call:
                 error.call = ask.endpoint
+            if ask.repo is not None and error.status in MOVED:
+                error.moved = "/".join(self._relative(ask.target).split("/")[2:4])
             raise
 
     async def _ask(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:

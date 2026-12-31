@@ -256,6 +256,27 @@ def test_other_failures_are_no_access_refusal(error: GitHubError) -> None:
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("token", [APP, OAUTH, CLASSIC, FINE])
+def test_a_renamed_repository_is_refused_at_once_with_the_request_for_its_new_name(
+    store_dsn: str, places: GitHub, token: str
+) -> None:
+    """GitHub answers the former name with a redirect: `repo_not_accessible` without a step for a person, never held,
+    whatever the kind of token (before: the general sentence of a repository that could not be checked)."""
+    found = places.double.world.repo("octo-org", "hello")
+    assert found is not None
+    places.double.world.rename(found, "hello-new")
+
+    async def body(kit: OKit, _connect: Connect) -> None:
+        sid = await kit.session()
+        op = await kit.run(sid, "github.list_issues", {"repo": OWN})
+        assert op.answer is not None
+        assert (op.answer["status"], op.held_reason) == ("rejected", None)
+        text = reach.RENAMED.format(repo=OWN)
+        assert op.answer["error"] == {"code": "repo_not_accessible", "message": text}
+
+    access_run(store_dsn, places, token, body)
+
+
 def test_a_message_never_exceeds_the_contract() -> None:
     step = {"action": "install_app", "owner": "third-org", "url": "https://github.com/" + "x" * 2000}
     text = reach.message(step, THIRD)

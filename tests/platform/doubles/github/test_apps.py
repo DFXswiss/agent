@@ -225,6 +225,17 @@ def test_the_app_routes_answer_the_jwt(gh: Any) -> None:
     assert gh.api("GET", "/repos/octo-org/nothing/installation", token=jwt()).status == 404
 
 
+def test_the_installation_of_a_former_name_redirects_only_where_the_app_is_installed(gh: Any) -> None:
+    world = gh.double.world
+    for name in (REPO, "octo-org/hidden"):
+        repo = world.repo(*name.split("/"))
+        world.rename(repo, f"{repo.name}-new")
+    moved = gh.api("GET", f"/repos/{REPO}/installation", token=jwt())
+    assert (moved.status, moved.json()["message"]) == (301, "Moved Permanently")
+    assert gh.get(f"/repos/{REPO}-new/installation", token=jwt())["id"] == 41
+    assert gh.api("GET", "/repos/octo-org/hidden/installation", token=jwt()).status == 404
+
+
 def test_a_jwt_reaches_nothing_else_and_a_bad_one_is_refused(gh: Any) -> None:
     refused = gh.api("GET", "/user", token=jwt())
     assert (refused.status, refused.json()["message"]) == (403, "Resource not accessible by integration")

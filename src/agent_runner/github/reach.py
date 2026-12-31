@@ -34,6 +34,9 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - `404` with any other token (OAuth App, classic, unknown): `check_access` with `<web>/<owner>/<name>` - the account
   itself does not reach it (or it does not exist).
 
+A repository GitHub redirects, because it was renamed or transferred, is no access refusal: `renamed` ends it
+`repo_not_accessible` with the request to use the current name, without a next step for a person and never held.
+
 An executor whose request GitHub refuses that way after the pre-checks passed (`ops.executor`, a `403` only: a `404`
 there is the missing issue or pull request of the type) ends `repo_not_accessible` with the same sentence - the
 operation is already registered, so it is not held, but the session and the person see the one step; a permission
@@ -122,6 +125,20 @@ PERMISSION_UNASKED = (
     " permission the platform asked for, so the platform asks too few for this operation: no step of the owner of the"
     " task's GitHub identity changes that; report the operation to the platform's maintainers."
 )
+RENAMED = (
+    "GitHub answers that {repo} was renamed or transferred, so the platform does not reach it under this name. This is"
+    " no missing access and no missing installation: request the operation again with the repository's current name"
+    " (github.list_repositories lists the names the connection reaches)."
+)
+
+
+def renamed(error: GitHubError) -> CheckFailed | None:
+    """`repo_not_accessible` for a repository GitHub redirects (`GitHubError.moved`), whatever the token; None for any
+    other failure. It has no next step for a person, so it is never held: the session asks again with the new name. The
+    runner does not follow the redirect, since the workgroup's list and the hub's rules go by the name."""
+    if error.moved is None:
+        return None
+    return CheckFailed("repo_not_accessible", message=RENAMED.format(repo=error.moved))
 
 
 def permission_refusal(client: GitHubClient, repo: str, error: GitHubError) -> CheckFailed | None:

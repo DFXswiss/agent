@@ -1452,10 +1452,15 @@ class _Handler(DoubleHandler):
 
     def _r_repo_installation(self, call: Call) -> Result:
         """``GET /repos/{owner}/{repo}/installation`` with the App's JWT: the App's installation that covers the
-        repository, ``404`` when there is none (or the repository does not exist)."""
+        repository, ``404`` when there is none (or the repository does not exist); ``301`` for the former name of a
+        repository an installation of the App covers."""
         assert call.app is not None
         world = self.double.world
-        repo = world.repo(call.params["owner"], call.params["repo"])
+        names = call.params["owner"], call.params["repo"]
+        repo, moved = world.repo(*names), world.moved_to(*names)
+        if moved is not None and world.app_installation_for(call.app, moved) is not None:
+            url = f"{self.double.urls.api}/repositories/{moved.id}/installation"
+            raise Reply(301, render.error_body(301, "Moved Permanently", url=url), (("location", url),))
         inst = world.app_installation_for(call.app, repo) if repo is not None else None
         if inst is None:
             raise not_found()
