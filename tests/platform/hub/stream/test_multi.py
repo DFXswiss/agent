@@ -12,6 +12,7 @@ import psycopg
 import pytest
 
 from agent_hub.http.context import HubContext
+from agent_hub.stream import bus as bus_module
 from agent_hub.stream import service as service_module
 from agent_hub.stream.bus import GAP, wake_job
 from agent_hub.stream.publish import Audience, Published
@@ -91,9 +92,11 @@ def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
     hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`wake_job` of another process (ADR-4753): every hub that listens - here the harness and the live hub - wakes its
-    own job once in under a second, not before the commit and never after a rollback."""
+    own job once in under a second, not before the commit and never after a rollback. It travels on a channel of its
+    own: on the shared one, a hub process of the release before would refuse it with an error in its log."""
+    assert bus_module.JOB_CHANNEL not in {bus_module.STREAM_CHANNEL, bus_module.EVENT_CHANNEL}
     woken: list[str] = []
-    monkeypatch.setattr(service_module, "wake", woken.append)
+    monkeypatch.setattr(bus_module, "wake", woken.append)
     with hub.pool.connection() as connection:
         with connection.transaction(force_rollback=True):
             wake_job(connection, "ops.lost")

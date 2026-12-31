@@ -1,6 +1,6 @@
 """The live bus between hub processes: PostgreSQL `LISTEN`/`NOTIFY` (00-overview.md section 4, 03-api.md section 5).
 
-Every hub process runs one `Bus` with one dedicated autocommit connection that listens to two channels:
+Every hub process runs one `Bus` with one dedicated autocommit connection that listens to three channels:
 
 - `hub_events` (`agent_hub.events.notify.CHANNEL`): one message per committed event, sent by the bus of the process
   that stored it right after the commit (`send_events`; the storing transaction itself notifies only where no bus
@@ -13,7 +13,9 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   `NOTIFY_LIMIT` bytes (PostgreSQL allows 8000) travels as `{"i", "a", "f", "w", "r": true}` instead (without the
   data): the other processes send `resync {buffer_overflow}` to the browsers of that audience that would have
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
-  A command without a bus sends the one frame `job_wake` itself, inside its transaction (`wake_job`).
+- `hub_job_wake` (`JOB_CHANNEL`): the name of a wakeable job, whose next pass begins in every process
+  (`agent_hub.jobs.wake`). A command, a process of its own without a bus, sends it inside its transaction (`wake_job`).
+  A channel of its own, so a hub process of a release before it does not listen to it and receives nothing.
 
 Messages carry identifiers, metadata and items that are signed or encrypted end to end; never plaintext content.
 Sending is asynchronous: `send` and `send_events` queue the text, a sender thread issues `pg_notify` in order over the
@@ -51,14 +53,15 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.crypto.ids import uuid7
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
 from agent_hub.http import timing
-from agent_hub.stream.publish import ALL, CLOSE_KEYS, JOB_WAKE, Audience, Published, check
+from agent_hub.jobs import wake
+from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
+JOB_CHANNEL = "hub_job_wake"
 NOTIFY_LIMIT = 7900
 POLL_SECONDS = 0.25
 RECONNECT_MIN_SECONDS = 0.2
@@ -142,8 +145,7 @@ def wake_job(connection: psycopg.Connection[Any], job: str) -> None:
     """Wake the wakeable job `job` in every hub process when the running transaction is committed, never on a rollback:
     for a command, a process of its own without a bus, that changes what the job works on (ADR-4753). The notification
     is part of the transaction, so it is never sent without the change nor the change made without it."""
-    item = Published(Audience("all", ALL), JOB_WAKE, {"job": job})
-    connection.execute("SELECT pg_notify(%s, %s)", (STREAM_CHANNEL, encode(uuid7(), item)))
+    connection.execute("SELECT pg_notify(%s, %s)", (JOB_CHANNEL, job))
 
 
 Connect = Callable[..., psycopg.Connection[Any]]
@@ -303,6 +305,9 @@ class Bus:
                     return
                 self._on_event(parse(payload))
                 return
+            if channel == JOB_CHANNEL:
+                wake(payload)
+                return
             if payload.startswith(self._own):
                 return  # a message of this process, which delivered it at once: skipped before it is parsed
             message = decode(payload)
@@ -319,6 +324,7 @@ class Bus:
                 with self._connect(**self._connect_kwargs, autocommit=True) as connection:
                     connection.execute(f"LISTEN {EVENT_CHANNEL}")
                     connection.execute(f"LISTEN {STREAM_CHANNEL}")
+                    connection.execute(f"LISTEN {JOB_CHANNEL}")
                     self.listener_pid = connection.info.backend_pid
                     if listened:
                         self._on_gap()

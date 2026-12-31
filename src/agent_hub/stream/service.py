@@ -23,8 +23,6 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - A `close_keys` frame (`agent_hub.stream.publish.CLOSE_KEYS`, from any process) ends the user's streams opened with
   one of its keys (a revoked agent, an ended browser session; KOR-24) and the screens held with one of them (ADR-106
   section 3b, `agent_hub.vnc.relay`); it is never sent to a browser.
-- A `job_wake` frame (`agent_hub.stream.publish.JOB_WAKE`), sent by a command in a process of its own, begins the next
-  pass of the job it names here (`agent_hub.jobs.wake`); it is never sent to a browser either.
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
@@ -63,7 +61,6 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
-from agent_hub.jobs import wake
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
 from agent_hub.runplace import stream as runstream
@@ -73,7 +70,6 @@ from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
-    JOB_WAKE,
     LIVE,
     UNCONSUMED,
     UNUSABLE,
@@ -368,9 +364,6 @@ class StreamService:
         return list(table.get(audience.id, ()))
 
     def _deliver(self, item: Published) -> None:
-        if item.frame == JOB_WAKE:
-            wake(str(item.data.get("job")))
-            return
         if item.frame == CLOSE_KEYS:
             keys = set(item.data.get("key_ids", ()))
             self._end_keys(keys, self._browsers(item.audience))

@@ -28,8 +28,7 @@ from agent_hub.platform import fleet_store
 from agent_hub.release import cli, rollout
 from agent_hub.scheduler import load
 from agent_hub.stream import presence
-from agent_hub.stream.bus import STREAM_CHANNEL, decode
-from agent_hub.stream.publish import JOB_WAKE
+from agent_hub.stream.bus import JOB_CHANNEL
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_device_pause import close, open_again
@@ -393,11 +392,11 @@ def test_each_change_wakes_the_operations_page(watch: Watch, operator: Operator,
     (ADR-4753), a call that changes nothing tells nobody."""
     device = watch.desk.scene.device.id
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as listener:
-        listener.execute(f"LISTEN {STREAM_CHANNEL}")
+        listener.execute(f"LISTEN {JOB_CHANNEL}")
         for command in ("pause", "pause", "reopen", "reopen"):
             assert operator(command, device, COMMIT, REQUEST)[0] == 0
-        found = [decode(notice.payload).item for notice in listener.notifies(timeout=1)]
-    assert [(item.frame, item.data) for item in found] == [(JOB_WAKE, {"job": COLLECT_JOB})] * 2
+        found = [notice.payload for notice in listener.notifies(timeout=1)]
+    assert found == [COLLECT_JOB] * 2
 
 
 @pytest.mark.parametrize(
