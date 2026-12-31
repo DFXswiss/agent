@@ -63,8 +63,8 @@ PAUSES = ("model_quota_exhausted", "model_switched")
 without a wait (`agent_runner.model.fallback`)."""
 _AFTER_S, _SPREAD_S = refusals.WAITS[-1]
 CONTINUES_WITHIN = timedelta(seconds=_AFTER_S + _SPREAD_S + _AFTER_S)
-"""How long after its order a session whose continuation is due counts at most: the longest wait of the schedule with its
-whole spread (`agent_hub.models.refusals.WAITS`), and as long as the runner then holds it for the answer of another
+"""How long after its order a session whose continuation is due counts at most: the longest wait of the schedule with
+its whole spread (`agent_hub.models.refusals.WAITS`), and as long as the runner then holds it for the answer of another
 session (`agent_runner.model.retry.held`)."""
 PAUSED_WITHIN = limits.PROBE
 """How long after its order a session whose turn a pause cut counts (module docstring)."""
