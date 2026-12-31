@@ -407,7 +407,7 @@ from agent_runner.ci.definition import (
     version_in,
     version_of,
 )
-from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
+from agent_runner.ci.github import AWAITED, VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout, LinkUnreached
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, OrgName, Repository, org_name_of
@@ -659,6 +659,8 @@ class CheckRuns(Protocol):
 
     def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]: ...
 
+    def owed_end(self, repository: Repository, sha: str, context: str) -> Awaitable[None] | None: ...
+
     def red_runs(self, repository: Repository) -> list[tuple[str, str]]: ...
 
     def forget_run(self, repository: Repository, sha: str, context: str) -> None: ...
@@ -784,6 +786,9 @@ class Run:
     withheld: bool = False
     """The status is to be posted once more (`Controller._ask_again`), unless GitHub took a newer result of another pull
     request there (`Controller._replaced`)."""
+    own: bool = False
+    """The check had a status of its own before a restart (`Orphan.own`, `Ended`): it goes on with it also where the
+    repository's `statuses` no longer names one, else that status would stay `pending` (`Head.says`)."""
 
     @property
     def suffix(self) -> str:
@@ -865,6 +870,18 @@ class Head:
     archive_error: str | None = None
     """The kind of GitHub's failure (`GitHubUnavailable.kind`) of the last fetch of the head's archive that failed,
     None once one succeeded: a queued check without the archive names it (`WAIT_GITHUB`)."""
+    whole: bool = False
+    """The aggregate waited with a retry decision the head took over from before a restart (`Ended`): it goes on also
+    where the repository's `statuses` no longer names it, as `Run.own` does (`sums`)."""
+
+    def says(self, run: Run) -> bool:
+        """Whether the check's own status goes to GitHub."""
+        return self.repository.per_check or run.own
+
+    @property
+    def sums(self) -> bool:
+        """Whether the aggregate of the head's checks goes to GitHub."""
+        return bool(self.runs) and (self.repository.aggregated or self.whole)
 
     @property
     def order(self) -> tuple[int, float]:
@@ -1016,6 +1033,8 @@ class Orphan:
     restart shows the same "retry N/M after REASON"."""
     unsure: tuple[str, ...] = ()
     """Each queued check whose start got no answer (`Run.unsure`): the runner may run it, or have ended it, already."""
+    whole: bool = False
+    """The aggregate goes on although the repository's `statuses` no longer names it (`Head.whole`)."""
 
     @property
     def live(self) -> bool:
@@ -1039,6 +1058,7 @@ class Orphan:
             **({"waits": dict(self.waits)} if self.waits else {}),
             **({"again": {name: [reason, of] for name, reason, of in self.again}} if self.again else {}),
             **({"unsure": list(self.unsure)} if self.unsure else {}),
+            **({"whole": True} if self.whole else {}),
         }
 
 
@@ -1105,7 +1125,7 @@ def orphan_of(value: object) -> Orphan | None:
     waits = _waits_of(value.get("waits", {}))
     again = _again_of(value.get("again", {}))
     unsure = _names_of(value.get("unsure", []))
-    queued_at = value.get("queued_at", "")
+    queued_at, whole = value.get("queued_at", ""), value.get("whole", False)
     if own is None or ordered is None or attempts is None or tries is None or waits is None or again is None:
         return None
     if unsure is None or not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
@@ -1122,6 +1142,7 @@ def orphan_of(value: object) -> Orphan | None:
         or not isinstance(checks, dict)
         or not checks
         or not (link is None or isinstance(link, str))
+        or not isinstance(whole, bool)
     ):
         return None
     pairs: list[tuple[str, str | None]] = []
@@ -1130,9 +1151,8 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    return Orphan(
-        repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries, waits, again, unsure
-    )
+    kept = (own, ordered, attempts, queued_at, tries, waits, again, unsure, whole)
+    return Orphan(repo, number, sha, version, tuple(pairs), link, *kept)
 
 
 EndedKey = tuple[str, int, str, str, str]
@@ -1146,7 +1166,8 @@ the end) and, while that decision waits for the hub's schedule, when the end cam
 `Run.awaiting`), whether a command had ordered the check (`Run.ordered`), whether its own status goes to GitHub
 (`Repository.per_check`; an older controller posted a heavy check's in every setting) and whether the aggregate that
 waits for the decision does (`Repository.aggregated`). Both are those of the time of the end, so a status a repository
-no longer asks for gets its last word all the same."""
+no longer asks for gets its last word all the same, also where a head takes the decision over (`Run.own`, `Head.whole`).
+Without `pending` they say that GitHub has not taken such a last word yet."""
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
@@ -1850,6 +1871,9 @@ class Controller:
     unjudged_since: dict[EndedKey, float] = field(default_factory=dict)
     """Since when the waiting retry decision of an ended run of a head not followed waits (the controller's clock,
     `_judge_left`); in memory only, an entry goes with its decision."""
+    passed_by: set[tuple[str, int]] = field(default_factory=set)
+    """`(repository key, number)` of the open pull requests whose current head the last poll decided not to follow, for
+    nothing asks for it (`_pull`). One neither here nor in `heads` nor `refused` is still to be decided on."""
     left_runs: dict[EndedKey, tuple[int, str, float]] = field(default_factory=dict)
     """The runs of a head or definition the controller left (`_leave_run`): the last attempt, its end state and when it
     was left (wall clock); a run still open then counts as `error`. When the head or definition comes back, a check goes
@@ -2029,6 +2053,7 @@ class Controller:
                 await self._between()
             await self._settle(repository, pulls)
             self._prune_ended(repository, pulls)
+            await self._judge_left(repository, pulls)
             self._prune_gate_reads(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
@@ -2355,7 +2380,7 @@ class Controller:
             head.version,
             tuple((run.check.name, run.check_id) for run in runs),
             self.target(head),
-            tuple(run.check.name for run in runs if head.repository.per_check),
+            tuple(run.check.name for run in runs if head.says(run)),
             tuple(run.check.name for run in runs if run.ordered),
             tuple((run.check.name, run.attempt) for run in runs if run.attempt),
             head.queued_at,
@@ -2371,6 +2396,7 @@ class Controller:
                 if run.again is not None and run.state == "queued"
             ),
             tuple(run.check.name for run in runs if run.unsure and run.state == "queued"),
+            head.whole and not head.repository.aggregated,
         ).entry()
 
     def _ended_entries(self) -> list[dict[str, Any]]:
@@ -2392,8 +2418,7 @@ class Controller:
                     shown = run.want if waits is None else waits.status
                     status = None if shown is None else shown[1]
                     pending = None if waits is None else waits.wall
-                    own = waits is not None and head.repository.per_check
-                    whole = waits is not None and head.repository.aggregated
+                    own, whole = self._owes(head, run)
                     ordered = waits is not None and run.ordered
                     found[key] = (
                         run.attempt,
@@ -2440,6 +2465,16 @@ class Controller:
                 whole,
             ) in sorted(found.items(), key=lambda item: item[0])
         ]
+
+    @staticmethod
+    def _owes(head: Head, run: Run) -> tuple[bool, bool]:
+        """The statuses that wait for the ended run's last word, its own and the aggregate, as the ledger keeps them
+        (`Ended`): while its retry decision waits those the head posts, and afterwards the ones the repository's
+        `statuses` no longer names, until GitHub took them."""
+        if run.awaiting is not None:
+            return head.says(run), head.sums
+        own = run.own and not head.repository.per_check and run.want != run.posted
+        return own, head.whole and not head.repository.aggregated and head.summary() != head.summary_posted
 
     def _load_ended(self, entries: object) -> None:
         """The ended runs of the ledger (`ended`, absent in a ledger of an older start); an entry that does not fit is
@@ -2645,7 +2680,31 @@ class Controller:
                 if not self._reported(item, number) and not self._yields(item, number):
                     self._leave(item)
 
-    async def _judge_left(self, repository: Repository, pull: Pull) -> None:
+    async def _judge_left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """`_judge_unfollowed` for every pull request the poll does not follow (`passed_by`), after it decided on all of
+        them, so the order they are listed in makes no difference."""
+        for pull in pulls:
+            if (repository.key, pull.number) in self.passed_by:
+                await self._judge_unfollowed(repository, pull, pulls)
+
+    def _undecided_beside(self, repository: Repository, pull: Pull, pulls: Sequence[Pull]) -> bool:
+        """Whether another open pull request on the same commit is still to be decided on, and so may own the statuses
+        both share: this start has not followed its head yet, whose checks may run on (`orphans`; the definition, the
+        owner or the archive did not come), or its waiting retry decision needs the definition, which was not read.
+        One the poll follows, refused or passed by for good is decided on. An orphan that is over ended before
+        (`_settle`)."""
+        for other in pulls:
+            key = (repository.key, other.number)
+            if other.number == pull.number or other.head_sha != pull.head_sha:
+                continue
+            head = self.heads.get(key)
+            if (head is not None and head.sha == other.head_sha) or self.refused.get(key) == other.head_sha:
+                continue
+            if key not in self.passed_by or self._waits(repository, other.number, other.head_sha):
+                return True
+        return False
+
+    async def _judge_unfollowed(self, repository: Repository, pull: Pull, pulls: Sequence[Pull]) -> None:
         """Decide the waiting retry decisions of a head that is not followed for them: only starts of ADR-4463 asked for
         their checks (`PollOnly`), so no read at GitHub is made for them (KONZEPT E-93) and `_judge` never sees them.
         What the ledger holds is enough (Review 2 of #4562: the status stayed `pending` for ever). Once the hub's
@@ -2654,7 +2713,10 @@ class Controller:
         the schedule says: a run needs the head followed. The next start of it runs it under the next key.
 
         The decision is over only when GitHub took the statuses, or refused them for good: until then the ledger holds
-        it as waiting and the next poll posts them again, so a restart in between loses none."""
+        it as waiting and the next poll posts them again, so a restart in between loses none. It waits as well while
+        another pull request on the commit may own the statuses (`_undecided_beside`): an end posted now would stand
+        over a check that runs, and GitHub never reopens a check run. Once that one is followed, its statuses stand and
+        the decision ends without its own (`_yields`)."""
         key = (repository.key, pull.number)
         marks = self.poll_only.get(key)
         if marks is None or marks.sha != pull.head_sha:
@@ -2669,6 +2731,8 @@ class Controller:
             late = found[4] != RUNNER_RESTARTED and self.clock() - since >= UNJUDGED_KEEP_S
             if self.schedule_known or late:
                 judged.setdefault(place[3], {})[name] = found
+        if judged and self._undecided_beside(repository, pull, pulls):
+            return
         for version, ended in sorted(judged.items()):
             if not await self._post_left(repository, pull, version, ended):
                 continue
@@ -2760,6 +2824,9 @@ class Controller:
         before the head or its definition was left and came back (`left_runs`), except that a check that passed is not
         run again by a plain start.
 
+        The statuses that waited for the ended run's last word stay with the new one, whatever `statuses` names now
+        (`Run.own`, `Head.whole`).
+
         A run made here never takes the release of an earlier one (`Exemption`): only an admin's order that still waits
         releases it."""
         orders = self._open_orders(head, check)
@@ -2770,7 +2837,8 @@ class Controller:
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found, left = self.ended_runs.pop(key, None), self.left_runs.get(key)
         if found is not None:
-            attempt, state, tries, final, reason, status, pending, was_ordered, *_posted = found
+            attempt, state, tries, final, reason, status, pending, was_ordered, run.own, whole = found
+            head.whole = head.whole or whole
             # a person's new command after a restart runs a check again only after an `error` - whether the command was
             # read before or after the head was accepted again (Review 1 round 11) - under the next key so the runner
             # never joins the old end (a `cancelled` end has the status `error` too)
@@ -2930,7 +2998,9 @@ class Controller:
         )
         tries, waits = dict(orphan.tries), dict(orphan.waits)
         again = {name: (reason, of) for name, reason, of in orphan.again}
+        head.whole = head.whole or orphan.whole
         for run in head.runs:
+            run.own = run.own or run.check.name in orphan.own
             self._say_cut(head, run)
             run.attempt = max(run.attempt, attempts.get(run.check.name, 0))
             run.tries = max(run.tries, tries.get(run.check.name, 0))
@@ -2973,7 +3043,7 @@ class Controller:
             contexts = [
                 f"agent/{name}" for name, _check_id in orphan.checks if repository.per_check or name in orphan.own
             ]
-            contexts += [aggregate.CONTEXT] if repository.aggregated else []
+            contexts += [aggregate.CONTEXT] if repository.aggregated or orphan.whole else []
             description = stamped(orphan.version, note)
             for context in contexts:
                 item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
@@ -3932,7 +4002,7 @@ class Controller:
             if run.state in FINAL and not waited:
                 order = self._order(head, run)
                 word = run.want if run.want != run.posted else None  # the one GitHub had not taken
-                if reason == "superseded" and word is not None and repository.per_check:
+                if reason == "superseded" and word is not None and head.says(run):
                     await self._last_word(head, run.check.context, word, order=order, note=note)
                 continue
             if not waited:
@@ -3940,10 +4010,10 @@ class Controller:
                     await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
                 run.state, run.reason = "cancelled", reason
                 self.metrics.ended["cancelled"] += 1
-            if superseded and repository.per_check:
+            if superseded and head.says(run):
                 await self._last_word(head, run.check.context, ("error", note))
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)  # once: an ended run is audited already
-        if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
+        if reason == "superseded" and head.sums and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it
             await self._last_word(head, aggregate.CONTEXT, last)
@@ -3974,6 +4044,7 @@ class Controller:
 
     async def _pull(self, repository: Repository, pull: Pull) -> None:
         key = (repository.key, pull.number)
+        self.passed_by.discard(key)
         await self._supersede(repository, pull)  # `poll` did it already; a head followed now is the pull's head
         pending = self.pending.get(key)
         if pending is not None and pending[0] != pull.head_sha:
@@ -3990,7 +4061,7 @@ class Controller:
         if not ordered and not allowed and not self._start_waits(key, pull.head_sha):
             version = await self._waiting_version(repository, pull)
             if not self._orphaned(repository, pull, version):
-                await self._judge_left(repository, pull)
+                self.passed_by.add(key)
                 return  # ADR-889 rule 1: such a draft starts nothing - no attribution, status or VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
@@ -5000,7 +5071,7 @@ class Controller:
         page = self.target(head)
         for run in head.runs:
             self._order(head, run)
-            if head.repository.per_check and run.want is not None and run.want != run.posted:
+            if head.says(run) and run.want is not None and run.want != run.posted:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, stamped(head.version, description), page):
                     run.posted, run.withheld = run.want, False
@@ -5008,7 +5079,7 @@ class Controller:
                     if state in ("success", "failure"):
                         self._replaced(place, state, run.order)
                     self._taken(place, state, run.order)
-        if head.repository.aggregated and head.runs:
+        if head.sums:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
                 head, aggregate.CONTEXT, summary[0], stamped(head.version, summary[1]), page
@@ -5051,7 +5122,7 @@ class Controller:
             return run.order
         self.orders += 1
         run.counted, run.order, run.withheld = run.want, self.orders, False
-        if run.want is not None and head.repository.per_check and run.want[0] in ("failure", "error"):
+        if run.want is not None and head.says(run) and run.want[0] in ("failure", "error"):
             place = (head.repository.key, head.sha, run.check.context)
             self.fallen.setdefault(place, {})[head.number] = run.order
         return run.order
@@ -5087,10 +5158,10 @@ class Controller:
         for head in self.heads.values():
             if head.number == number or (head.repository.key, head.sha) != (item.repository.key, item.sha):
                 continue
-            if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
+            if item.context == aggregate.CONTEXT and head.sums:
                 found.append((head, None))
             for run in head.runs:
-                if run.check.context == item.context and run.want is not None and head.repository.per_check:
+                if run.check.context == item.context and run.want is not None and head.says(run):
                     found.append((head, run))
         return found
 
@@ -5110,9 +5181,9 @@ class Controller:
         head = self.heads.get((item.repository.key, number))
         if head is None or head.sha != item.sha:
             return False
-        if item.context == aggregate.CONTEXT and (head.invalid or (head.repository.aggregated and head.runs)):
+        if item.context == aggregate.CONTEXT and (head.invalid or head.sums):
             return True
-        return head.repository.per_check and any(run.check.context == item.context for run in head.runs)
+        return any(run.check.context == item.context and head.says(run) for run in head.runs)
 
     def _yields(self, item: Leftover, number: int) -> bool:
         """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
@@ -5215,8 +5286,10 @@ class Controller:
         """End every check run nobody will end any more (ADR-4550), after the poll decided on every head and orphan of
         the repository: GitHub keeps an unfinished one for up to 14 days, unlike a `pending` status, which only stands
         on an old commit. That is each unfinished run of a head that is not followed any more (its pull request closed
-        or merged, its last word was dropped): `error`, so `cancelled`, with `RUN_ENDED`. The newest run of a check the
-        definition no longer names becomes `neutral`, also one that ended red (`_removed`). One another followed pull
+        or merged, its last word was dropped): `error`, so `cancelled`, with `RUN_ENDED`. One whose last report is an
+        end already keeps that text, and only the check run is brought to it (`AppGitHub.owed_end`): a status that says
+        the end is not posted again on every poll. The newest run of a check the definition no longer names
+        becomes `neutral`, also one that ended red (`_removed`). One another followed pull
         request on the commit reports is brought to what that one says (`_ask_again`). A run waits while a last word
         goes to it (`leftovers`) or the ledger still holds its head (`orphans`, an end whose retry decision
         waits). The rest is `AppGitHub.tidy_runs`."""
@@ -5245,19 +5318,23 @@ class Controller:
                 reporters and self._ask_again(item, 0)
             ):
                 continue
-            version = version_in(text)
-            word = RUN_ENDED if version is None else stamped(version, RUN_ENDED)
-            report = self.github.status(repository, sha, state="error", context=context, description=word)
+            report = self.runs.owed_end(repository, sha, context)
+            if report is None:
+                version = version_in(text)
+                word = RUN_ENDED if version is None else stamped(version, RUN_ENDED)
+                report = self.github.status(repository, sha, state="error", context=context, description=word)
             await self._end_run(repository, sha, context, report)
         shas = {pull.head_sha for pull in pulls} | waiting | {item[1] for item in owed if item[0] == repository.key}
         await self.runs.tidy_runs(repository, shas)
 
     async def _end_run(self, repository: Repository, sha: str, context: str, end: Awaitable[None]) -> None:
         """Send the end of a check run; one GitHub refuses for good is forgotten, any other is sent with a later
-        poll."""
+        poll. One that awaits the hub's record is no failure of GitHub."""
         try:
             await end
         except GitHubUnavailable as error:
+            if error.kind == AWAITED:
+                return
             self.metrics.github["check_run"] += 1
             self.log(f"ci.github_failed call=check_run error={error.kind}")
             if error.kind in PERMANENT and self.runs is not None:

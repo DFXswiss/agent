@@ -175,7 +175,13 @@ However the results reach GitHub, nothing is read there for that end, nor for th
 
 - Where the creation of a check run had no answer, the check run says the end once the hub's record tells what became of that creation, or after the 10 minutes ADR-4550 names, also over a further restart.
   With `reports` at `check_runs` the ledger keeps the decision until then; in the other two settings the commit status says the end at once.
+  The check run then follows with the same text, and nothing is posted twice.
 - Where `statuses` changed meanwhile, the statuses the earlier setting left `pending` get the end too, the aggregate as well as the one of the check.
+  A head that takes the decision over, because the label `ci` came back, goes on with them until the check ended.
+- Where another open pull request has the same commit and the poll has not decided on it yet, the end waits in the ledger.
+  The check of that one may still run, and GitHub never reopens a check run.
+  Once it is followed, its results stand on the names both share, and the decision ends without a report there.
+  Where it closed, got another head, was refused or is a draft nobody follows, the end is reported.
 
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
@@ -430,6 +436,8 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   - The clocks of the hub and of the device run apart by more than the 0.2 % of `CLOCK_DRIFT`.
 - Where the hub's record cannot tell for 10 minutes what became of a check run asked for, the end goes to the check run before it.
   One GitHub made all the same stays `queued` until the record names it, and is ended then (ADR-4550, amendment, point 1).
+- The end of a left retry decision waits without a limit of its own while the poll cannot decide on another pull request at the commit.
+  That lasts as long as GitHub does not give the definition or the archive, or the hub not the owner.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.

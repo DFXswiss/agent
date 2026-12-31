@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -48,16 +49,16 @@ class Taken:
     review rule is asked for."""
 
     clock: Callable[[], float] = field(default_factory=steady)
-    _at: dict[UUID, float] = field(default_factory=dict)
-    """The oldest first."""
+    _at: OrderedDict[UUID, float] = field(default_factory=OrderedDict)
+    """The oldest first; the ordered kind, for a plain dictionary looks at every removed place again to find it."""
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def note(self, start: UUID, at: float) -> None:
         """The start was asked for at `at` (`clock`), before it was stored, so its age is never too low. Those older
         than `KEEP_S` go, each looked at once."""
         with self._lock:
-            while self._at and at - self._at[oldest := next(iter(self._at))] >= KEEP_S:
-                del self._at[oldest]
+            while self._at and at - self._at[next(iter(self._at))] >= KEEP_S:
+                self._at.popitem(last=False)
             self._at[start] = at
 
     def age_ms(self, start: UUID, created: datetime, now: datetime) -> int | None:

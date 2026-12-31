@@ -103,3 +103,6 @@ No heavy check runs in the CI any more, so nothing above that starts or repeats 
   The ledger then keeps it as an end judged for good (`final`), without `pending`, once GitHub took the statuses.
 - A waiting decision in the ledger says with `whole` that the aggregate `agent/ci` waited with it, as `own` says it of the check's own status.
   So both get their last word also where the repository's `statuses` changed meanwhile; an older controller reads past the word.
+- A head that takes such a decision over goes on with both until the check ended.
+  The ledger then holds `own` and `whole` without `pending` until GitHub took the last word, and `whole` on the entry of a head with open checks.
+- The decision waits while another open pull request on the same commit is not decided on yet, since its check may run on under the same names.

@@ -1780,6 +1780,7 @@ def test_the_ledger_leaves_out_what_does_not_fit_and_sends_its_cancels_again(tmp
         {**good, "attempts": {"Bad Name": 1}},
         {**good, "queued_at": 5},
         {**good, "queued_at": "yesterday"},
+        {**good, "whole": 1},
     ]
     cancels = {
         "ck-00000000000a": "superseded",
