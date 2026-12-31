@@ -348,15 +348,18 @@ def counting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "_picked", batched)
 
 
-def _batches(timed: Explaining) -> None:
-    """Every call ran `_CANDIDATES` and `_KNOWN` and, for a number with more than `store.ENOUGH` rows, `_CLASSES` and
-    the batches of its two reads of the stretches (`counting`), each at least one and the same in every call; at
-    `PLANNED` exactly one each (five statements)."""
+def _batches(timed: Explaining, found: set[int | None]) -> None:
+    """Every call ran `_CANDIDATES`, then, where the scope names a candidate, `_KNOWN` and, for a number with more than
+    `store.ENOUGH` rows, `_CLASSES` and the batches of its two reads of the stretches (`counting`), each at least one
+    and the same in every call; at `PLANNED` exactly one each (five statements). Without a candidate (no link) the
+    call ends after `_CANDIDATES`."""
     calls = len(timed.calls)
     if not timed.batches:
-        assert len(timed.took) == 2 * calls, (len(timed.took), calls)
+        alone = {calls} if found == {None} else set()
+        assert len(timed.took) in alone | {2 * calls}, (len(timed.took), calls, found)
         return
-    assert len(timed.batches) == 2 * calls and min(timed.batches) >= 1, timed.batches
+    assert len(timed.batches) == 2 * calls, timed.batches
+    assert min(timed.batches) >= 1, timed.batches
     assert timed.batches == timed.batches[:2] * calls, timed.batches
     assert len(timed.took) == 3 * calls + sum(timed.batches), (len(timed.took), timed.batches)
     assert STATEMENTS is None or timed.batches == [1] * (2 * calls), timed.batches
@@ -428,7 +431,7 @@ def _found(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[fl
             found, timed = await measure(ck, now, others=others)
             print(f"pull_of_branch others={others}: {len(timed.took)} statements, slowest {max(timed.took):.1f} ms")
             assert found == {expected}, found
-            _batches(timed)
+            _batches(timed, found)
             times["others" if others else "own"] = timed.took
             calls["others" if others else "own"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
@@ -440,7 +443,7 @@ def _found(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[fl
                     found, timed = await measure(ck, now, others=others, branch=branch)
                     wanted = None if others and tasks == 1 else first + index
                     assert found == {wanted}, (branch, others, found)
-                    _batches(timed)
+                    _batches(timed, found)
                     # every creation of `OPENINGS` an opening of its own, of `SPREAD` the first one alone
                     assert OPENED[str(first + index)] == (creations if opened else 1), (branch, OPENED)
                     times[f"{branch} {'others' if others else 'own'}"] = timed.took
@@ -453,7 +456,7 @@ def _found(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[fl
                 found, timed = await measure(ck, now, others=others, branch=branch)
                 # the last read, on `UP`, is the measured task's: other tasks' rows name only pull requests over by then
                 assert found == {None if others else UNNAMED_NUMBER + index}, (branch, others, found)
-                _batches(timed)
+                _batches(timed, found)
                 times[f"{branch} {'others' if others else 'own'}"] = timed.took
                 calls[f"{branch} {'others' if others else 'own'}"] = timed.calls
             _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
@@ -475,7 +478,8 @@ def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(
 ) -> None:
     times, calls = _found(rig, monkeypatch)
     print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
-    print(f"pull_of_branch: {ROUNDS + 1} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
+    own = times["own"]
+    print(f"pull_of_branch: {ROUNDS + 1} calls each, {len(own)} statements, slowest {max(own):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
     for opened, shapes in ((False, SPREAD), (True, OPENINGS)):
         for tasks, reads, creations in shapes:

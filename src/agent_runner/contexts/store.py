@@ -1251,6 +1251,8 @@ _Place = tuple[bool, bool, float, float]
 _Judged = tuple[_Place, bool]
 """The place of a candidate (`_judged`) and whether its time of an opening after the write is GitHub's (`opened_at`),
 not this device's: two such times of different clocks are compared with `GITHUB_SKEW_S` (`proof_of_branch`)."""
+_Candidate = tuple[_Place, int, tuple[str, ...], bool]
+"""A candidate of `proof_of_branch`: its place, its number, its proof and whether its opening is GitHub's time."""
 
 
 def _github_time(value: str | None) -> datetime | None:
@@ -1310,10 +1312,10 @@ def _judged(
     over, begun_after = span
     named = [row for row in rows if row.kind in _NAMING and row.branch == branch]
     mine = [row for row in named if scope(row.task_id)]
-    if not mine or (over is not None and over <= at) or (begun_after is not None and begun_after >= at):
+    # a merged pull request never opens again, whatever a later read from the cache says
+    merged = any(row.outcome == "merged" and row.outcome_at is not None and row.outcome_at <= at for row in rows)
+    if not mine or merged or (over is not None and over <= at) or (begun_after is not None and begun_after >= at):
         return None
-    if any(row.outcome == "merged" and row.outcome_at is not None and row.outcome_at <= at for row in rows):
-        return None  # a merged pull request never opens again, whatever a later read from the cache says
     seen = _observed(rows)
     before = [item for item in seen if item[0] <= at]
     newest = max(before) if before else None  # the newest; at the same moment open over closed
@@ -1596,8 +1598,8 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[_Place, int, tuple[str, ...], bool]] = []
-    unknown: list[tuple[_Place, int, tuple[str, ...], bool]] = []
+    fitting: list[_Candidate] = []
+    unknown: list[_Candidate] = []
     doubts: dict[bool | None, bool] = {True: False, None: False}
     for number, rows in by_number.items():
         try:
@@ -1620,6 +1622,15 @@ async def proof_of_branch(
                 fitting.append((judged[0], value, proof, judged[1]))
             elif fits is None:
                 unknown.append((judged[0], value, proof, judged[1]))
+    return _choice(fitting, unknown, doubts)
+
+
+def _choice(
+    fitting: list[_Candidate], unknown: list[_Candidate], doubts: dict[bool | None, bool]
+) -> tuple[int, tuple[str, ...], _Place] | None:
+    """The first of the candidates that fit by an ID or a name, else of those known by nothing (`proof_of_branch`);
+    None where one of them may have been opened before or after the write (`doubts`, `_begun_after`), or where the
+    first one opened after the write and another one did too by the other clock within `GITHUB_SKEW_S`."""
     chosen = fitting or unknown
     if doubts[True] or (not fitting and doubts[None]) or not chosen:
         return None  # a candidate that may have been opened before or after the write: no link (`_begun_after`)

@@ -576,11 +576,10 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
             assert found["found_again"] is True
             assert records.references("github.create_pull_request", found)["found_again"] is True
             result_ok("github.create_pull_request", found)
-            assert "found_again" not in records.stripped(found)
             # Review 2 of #4598: GitHub's time of its opening places it (`pulls.opened_at`), device-only as well
             assert found["opened_at"] == pull(start + timedelta(seconds=1))["created_at"]
             assert records.references("github.create_pull_request", found)["opened_at"] == found["opened_at"]
-            assert "opened_at" not in records.stripped(found)
+            assert {"found_again", "opened_at"}.isdisjoint(records.stripped(found))
             assert (await run(ctx(env, params, later, uuid7())))["existing"] is True  # another session
             # a pull request of the same account opened hours after that operation ended is no creation of the session
             opened[0] = pull(start + timedelta(hours=2))

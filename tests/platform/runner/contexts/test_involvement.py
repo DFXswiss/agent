@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import involvement, store
 from agent_runner.crypto import context as crypto
+from agent_runner.github import pulls
 from agent_runner.operations import records
 from agent_runner.sync.http import HubRefusal
 
@@ -1308,8 +1309,8 @@ params, result (None: an operation that ended without one) and state."""
 )
 def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: Rig, case: str) -> None:
     """Review 2 of #4598 at 5984e923 (`opened_after` red there, green with the rule of develop): a task pushes `a` at
-    100, opens #1 at 200, closes it at 300, asks to open #2 at 400 (the answer is lost, the operation fails) and finds #2
-    again in another operation at 600 (`found_again`). Taken as possibly open at the push, #2 got the push; #1, the
+    100, opens #1 at 200, closes it at 210, asks to open #2 at 400 (the answer is lost, the operation fails) and finds
+    #2 again in another operation at 600 (`found_again`). Taken as possibly open at the push, #2 got the push; #1, the
     first one opened after it, does - #2 was opened at 401 by GitHub's clock (`opened_at`). `opened_before`: #1 and the
     lost creation of #2 come before the push, so #2 was open at it and takes it. `no_time`: GitHub's time of #2 is not
     known, so whether it was open at the push is not either: no link rather than a wrong one. `within_skew`: GitHub
@@ -1329,7 +1330,7 @@ def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: 
 
         lost = 30 if case == "opened_before" else 400
         first = {"opened_before": 10, "two_clocks": 410}.get(case, 200)
-        one = {"number": 1, "id": 101, "head_repo_id": 5}
+        one: dict[str, Any] = {"number": 1, "id": 101, "head_repo_id": 5}
         if case != "two_clocks":
             one["opened_at"] = github(first + 1)
         again: dict[str, Any] = {"number": 2, "id": 102, "head_repo_id": 5}
@@ -1373,8 +1374,6 @@ def test_a_pull_request_found_again_is_placed_by_the_time_github_opened_it(rig: 
 def test_the_allowance_of_the_two_clocks_is_the_one_of_the_own_creation() -> None:
     """`store.GITHUB_SKEW_S` compares GitHub's `opened_at` with this device's rows by the allowance
     `github.pulls.OWN_SKEW_S` holds for the same two clocks."""
-    from agent_runner.github import pulls
-
     assert store.GITHUB_SKEW_S == pulls.OWN_SKEW_S
 
 
