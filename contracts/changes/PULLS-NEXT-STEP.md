@@ -16,6 +16,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
     A job no session gets before the running turn of its session ends is `waiting` with `other_job`.
     `idle` with `person_wait` is a finished pull request that waits for a person the hub keeps, no label.
     `owner` with `person_merge` is a finished pull request only a person makes Ready or merges, never a superseded one: that is `idle` with `closing` where the hub leads it; `waiting` with `earlier_open` waits for the merge of an earlier one.
+    `idle` with `person_merge` is the head of a fork whose light checks nobody started within 15 minutes: its checks are missing, and only a person goes on.
   - `step`: the next step, for `idle` what is missing, null only for `hidden`.
     A word of the hub this contract does not list is `unknown`, and `unknown` then holds that word.
   - `by`: `{kind, id}` with `session`, `review`, `operation`, `test_run`, `hub`, `checks`, `github` or `owner`; `id` names the session or the operation and is null for the others.
