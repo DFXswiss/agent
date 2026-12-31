@@ -67,15 +67,15 @@ async def send(env: ContextEnv, target: str, body: dict[str, object]) -> None:
         await env.hub.request("POST", target, body)
     except HubRefusal as refused:
         pull = body.get("pull")
-        if isinstance(pull, dict) and "id" in pull and (_names(refused, "/pull") or _names(refused, "/pull/id")):
+        if isinstance(pull, dict) and "id" in pull and (names(refused, "/pull") or names(refused, "/pull/id")):
             await send(env, target, {**body, "pull": {key: value for key, value in pull.items() if key != "id"}})
             return
-        if "aliases" not in body or not (_names(refused, "") or _names(refused, "/aliases")):
+        if "aliases" not in body or not (names(refused, "") or names(refused, "/aliases")):
             raise
         await env.hub.request("POST", target, {key: value for key, value in body.items() if key != "aliases"})
 
 
-def _names(refused: HubRefusal, pointer: str) -> bool:
+def names(refused: HubRefusal, pointer: str) -> bool:
     pointers = refused.detail.get("pointers")
     return refused.code == "request_invalid" and isinstance(pointers, list) and pointer in pointers
 
@@ -155,7 +155,7 @@ async def _post(env: ContextEnv, body: dict[str, object], sealed: str) -> None:
     try:
         await send(env, TARGET, {**body, "sealed": sealed})
     except HubRefusal as refused:
-        if not _names(refused, "/sealed"):
+        if not names(refused, "/sealed"):
             raise
         await send(env, TARGET, body)
 

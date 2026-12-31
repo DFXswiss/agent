@@ -1064,11 +1064,12 @@ def test_the_hand_back_asks_for_the_records_only_while_the_hub_keeps_pull_reques
 
 
 HAND_BACK_STEP_OUTSIDE_BEFORE = (
-    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks, the heavy runs the change"
-    " touches with their rows and Review 2; where its repository is a listed one, also the comment of Review 1, Ready"
-    " and the merge only where your task's instructions ask for it; where the organization does not list its"
-    " repository at all, step 2a holds instead, without a review comment, Ready or merge of yours."
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md,"
+    " the documents it names and the files in rules/ that apply to the change), Review 1 until it finds no defect, the"
+    " light checks, the heavy runs the change touches with their rows and Review 2; where its repository is a listed"
+    " one, also the comment of Review 1, Ready and the merge only where your task's instructions ask for it; where the"
+    " organization does not list its repository at all, step 2a holds instead, without a review comment, Ready or merge"
+    " of yours."
 )
 HAND_BACK_OUTSIDE_BEFORE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"

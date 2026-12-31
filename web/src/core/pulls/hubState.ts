@@ -10,7 +10,9 @@
 // one that is looked for. The route holds open pull requests alone, so one it does not list is `not_open`. The platform
 // starts no action on such a pull request (`display_only`): its state names no head repository (`head_repo` null), so
 // the view offers no "Fix conflicts" (`view.canFix`). Only a repository the route does not name is `not_kept`; one of
-// such an owner that the hub cannot read is named to an admin of the organization alone.
+// such an owner that the hub cannot read is named to an admin of the organization alone. The list of the repositories
+// has a bound (`STATES_REPOS_MAX`): a repository a full list does not name may be one the hub left out, so its pull
+// request is looked for on the pages like any other, has no reader's state, and is `unavailable` when no page lists it.
 //
 // A repository of that route whose reader is `failing` (its newest read failed for another reason than GitHub's
 // budget) carries that to its rows like the two states of the summary: the row is that of the read before, and the
@@ -103,6 +105,11 @@ async function readOne(context: TasksContext, org: string, ref: PullRef): Promis
 
 /** The most pages of the states a read asks for (10,000 pull requests): what it did not find by then is `unavailable`. */
 export const STATES_PAGES_MAX = 100;
+/** The most repositories the first page names (`maxItems` of `repos` in the contract of the route). A list of that
+ *  length may lack repositories: the hub keeps every coordinated core repository and leaves the last other ones by
+ *  name out, while their pull requests stay on the pages. A repository such a list does not name is therefore not
+ *  known to be none of the hub's (`readOthers`). */
+export const STATES_REPOS_MAX = 500;
 
 interface StatesPage {
   readonly pulls: readonly unknown[];
@@ -170,10 +177,17 @@ async function readOthers(
     for (const item of page.repos) {
       if (isRecord(item) && typeof item.repo === 'string') repos.set(item.repo.toLowerCase(), item);
     }
-    // only a pull request of a repository the hub reads is looked for on the pages
+    // a full list may lack a repository the hub reads (`STATES_REPOS_MAX`)
+    const cut = page.repos.length >= STATES_REPOS_MAX;
+    // what the hub says of a pull request no page lists; of a repository a full list does not name it says nothing
+    const missing = (ref: PullRef) => {
+      const repo = repoOf(ref);
+      return repo === null && cut ? 'unavailable' : unlisted(repo);
+    };
+    // only a pull request of a repository the hub reads, or may read, is looked for on the pages
     for (const [key, ref] of wanted) {
       const repo = repoOf(ref);
-      if (repo !== null && typeof repo.read_error !== 'string') continue;
+      if (repo === null ? cut : typeof repo.read_error !== 'string') continue;
       states.set(key, unlisted(repo));
       wanted.delete(key);
     }
@@ -183,10 +197,10 @@ async function readOthers(
         const key = pullKey({ repo: row.repo, number: row.number });
         const ref = wanted.get(key);
         if (ref === undefined) continue;
-        states.set(key, fromStates(ref, row, readerOf({ state: repoOf(ref)!.reader })));
+        states.set(key, fromStates(ref, row, readerOf({ state: repoOf(ref)?.reader })));
         wanted.delete(key);
       }
-      if (wanted.size === 0 || page.next === null) return settle((ref) => unlisted(repoOf(ref)));
+      if (wanted.size === 0 || page.next === null) return settle(missing);
       if (pages === STATES_PAGES_MAX) return settle(() => 'unavailable');
       page = await statesPage(context, org, page.next);
     }
