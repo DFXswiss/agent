@@ -277,12 +277,12 @@ def test_the_summary_names_the_first_ten_of_each_list_of_a_red_branch(desk: Desk
     develop, red = seed.id(), seed.id()
     seed.branch(repo, "develop", id=develop, head_sha=SHA_B, light_state="red", light_since=now)
     checks = [f"check {number:02d}" for number in range(many)]
-    rows = [{"list": "tests", "entry": f"row {number:02d}"} for number in range(many)]
+    rows = [{"list": "test-results", "entry": f"row {number:02d}"} for number in range(many)]
     pulls = list(range(1, many + 1))
     phase = {"id": red, "org_id": desk.scene.org, "branch_id": develop, "since": now, "head_sha": SHA_B}
     seed.insert("core_branch_red", {**phase, "checks": checks})
     cause = {"org_id": desk.scene.org, "red_id": red, "since": now, "unjudged": 0, "first_red_sha": SHA_B}
-    listed = {"kind": "rows", "reason": "row_missing", "entries": json.dumps(rows), "entries_total": many}
+    listed = {"kind": "rows", "reason": "list_check_failed", "entries": json.dumps(rows), "entries_total": many}
     known = {"last_good_sha": SHA_A, "pulls": pulls, "pulls_unnamed": 0}
     seed.insert("core_branch_red_cause", {**cause, **listed, **known, "id": seed.id()})
     code = {"kind": "code", "reason": "failed_check", "entries": "[]", "entries_total": 0}

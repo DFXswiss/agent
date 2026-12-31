@@ -188,7 +188,7 @@ def test_a_failure_that_no_commit_brought_blames_none_that_follows(world: World)
     world.green("a")
     world.push("b", "a", pull=12)
     world.check("b", types="success", tests="success")
-    assert world.step(60)
+    assert not world.step(60)  # green as before
     world.check("b", types="failure")
     assert world.step(1)
     first = world.causes()["unclear"]

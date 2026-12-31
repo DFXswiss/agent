@@ -891,7 +891,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
     )
     assert {name for (name,) in by_pull} >= BOUND_BY_PULL
     owned = ops.desk.rows(HUB_COLUMNS + " AND c.relname LIKE 'core\\_%%' AND a.attname = 'org_id' AND a.attnotnull")
-    assert sorted(name for (name, _) in owned) == every
+    # `core_branch_rule` alone may have a row without one, which holds for every organization (ADR-4679)
+    assert sorted(name for (name, _) in owned) == [name for name in every if name != "core_branch_rule"]
     referrers_owned = ops.desk.rows(
         HUB_COLUMNS + " AND c.relname = ANY(%s) AND a.attname = 'org_id' AND a.attnotnull", list(CORE_REPO_REFERRERS)
     )
