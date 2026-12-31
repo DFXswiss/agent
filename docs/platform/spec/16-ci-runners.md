@@ -2635,7 +2635,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
    So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
-   The first loss of a job's VM leaves no such pause, and after a stop it counts from the stop.
+   After a VM the hub gave up it is shorter: the first loss of a job's VM leaves no such pause, and after the second loss or a stop it counts from the time the hub gave the VM up, not from the end of the VM.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    A measuring VM that runs already is never ended for a check.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
