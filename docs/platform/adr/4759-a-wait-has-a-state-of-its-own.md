@@ -62,8 +62,8 @@ One of a session on an offline device is unknown, except a test that runs on ano
 
 | Operation types while `executing` | Meaning | Stored data that decides | Cause |
 |---|---|---|---|
-| `github.*` except `github.get_checks`, `ci.rerun`, `cloudflare.*`, `dfx.debug`, `loki.query`, `mail.draft`, `mail.label`, `mail.send`, `telegram.*`, `web.request`, `milestone.*`, `monitor.*`, `pull.*`, `task.*`, `review.verdict`, `security.report`, `human.*`, `person.request`, `subagent.stop`, `browser.close`, `mac.release`, `workvm.release` | work: the runner carries them out itself, without a queue | `operation.state` | |
-| the same `github.*` types while their session waits for the GitHub quota | wait | `session.github_wait_until` | `github_wait` |
+| the types the runner carries out itself (listed below) | work: they have no queue | `operation.state` | |
+| the `github.*` types of that list while their session waits for the GitHub quota | wait | `session.github_wait_until` | `github_wait` |
 | `github.get_checks` | wait | `operation.type` | `checks` |
 | `mail.find` | wait | `operation.type` | `mail` |
 | `host.*` | wait: nothing proves that the laptop answers | `operation.type` | `host` |
@@ -72,6 +72,13 @@ One of a session on an offline device is unknown, except a test that runs on ano
 | `test.run` whose attempt started and ended | wait for the result | `hub.run_placement.started_at`, `state` | `operation`, since the request |
 | `subagent.request` | none of its own: the subagent's session says whether it waits or works | the session with `origin_operation_id` | |
 | `subagent.instruct` | wait behind the running turn of the subagent | `operation.type` | `subagent` |
+
+The runner carries these types out itself:
+
+- `github.*` except `github.get_checks`, `ci.rerun`, `cloudflare.*`, `dfx.debug`, `loki.query`, `web.request`
+- `mail.draft`, `mail.label`, `mail.send`, `telegram.*`, `human.*`, `person.request`
+- `milestone.*`, `monitor.*`, `pull.*`, `task.*`, `review.verdict`, `security.report`
+- `subagent.stop`, `browser.close`, `mac.release`, `workvm.release`
 
 Notes:
 
@@ -147,19 +154,22 @@ The first passes after the release bring the stored tasks to the new states, and
 
 | Consumer | Result |
 |---|---|
-| `sessions/taskstate.py` | derives and writes the state, the reason, the beginning, `waits` and the meaning of the sessions; `settle` compares all five |
-| `sessions/rows.py`, `monitoring/read.py`, `consumption/read.py`, `contexts/involvement.py`, `contexts/took_part.py`, `device/tasks.py` | serve the stored `meaning` with every row of a session |
+| `sessions/taskstate.py` | writes the state, the reason, the beginning, `waits` and the meaning of the sessions; `settle` compares them |
+| `sessions/rows.py`, `monitoring/read.py`, `consumption/read.py` | serve the stored `meaning` with every row of a session |
+| `contexts/involvement.py`, `contexts/took_part.py` | serve the stored `meaning` with every row of a session |
 | `operations/jobs.py` | the comparison covers every open task with a live part, not only `idle` and `working` |
 | `sessions/signals.py` | also follows working sessions and test attempts on the device |
-| `attention/derive.py`, `attention/store.py`, `attention/read.py`, `attention/jobs.py` | categories, reasons and counters of section 5; the passed end of a wait is no matter of the record alone any more, the task is derived again |
+| `attention/derive.py`, `attention/store.py`, `attention/read.py`, `attention/jobs.py` | categories, reasons and counters of section 5; when the end of a wait passed, the task is derived again |
 | `attention/pulls.py` | read only for an `idle` task: a waiting task claims nothing about its pull requests |
-| `tasks/completion.py` | `agent_done` and `pending_reports` need `idle`; `pulls_ended` and `complete_all` need a record of `done` or `blocked` and now also a task that is neither `pending` nor `unknown`: a waiting task is never closed |
+| `tasks/completion.py`: `agent_done`, `pending_reports` | need `idle` |
+| `tasks/completion.py`: `pulls_ended`, `complete_all` | need a record of `done` or `blocked`, and never close a task that is `pending` or `unknown` |
 | `orchestration/events.py` | a wait and an unknown state are no event; the pass that looks for watched tasks still going on counts both |
 | `supervision/facts.py`, `supervision/rules.py` | an open operation still means wait; `needs_decision/model_refused` is supervised as `blocked/model_refused` was |
 | `notifications/rules.py`, `notifications/signals.py` | `task.idle` needs `idle` and is not sent while something is pending |
 | `contexts/watch.py` | derives the records of `idle` tasks; a waiting task is derived when its wait ends |
 | `scheduler/waiting.py` | reads `scheduling` only: unchanged |
-| `sessions/model_retry.py`, `autofix/store.py`, `subscriptions/orders.py`, `pulls/tasks.py`, `sessions/starts.py`, `tasks/kept.py`, `watchers/signals.py`, `watchers/changes.py` | read the sessions, or only whether the task is closed: unchanged |
+| `sessions/model_retry.py`, `autofix/store.py`, `subscriptions/orders.py`, `pulls/tasks.py` | read the sessions, or only whether the task is closed: unchanged |
+| `sessions/starts.py`, `tasks/kept.py`, `watchers/signals.py`, `watchers/changes.py` | read the sessions, or only whether the task is closed: unchanged |
 | `automerge`, `coordinator` | read only whether the task is closed: unchanged |
 | `glance/read.py`, `mainagents/read.py`, `tasks/people.py`, `tasks/read.py`, `tasks/query_fields.py` | count and filter by the new categories, situations and task states |
 | `device/tasks.py` | serves older runners a state they know (section 7) |
@@ -183,7 +193,7 @@ The derivation of the task writes it in the statement that stores the waits of t
 - An operation of a resting session does not change the meaning of that session: its turn has ended, and the operation stands in the `waits` of the task.
 - The web client maps the field to a word (`web/src/core/sessions/shown.ts`) and derives nothing from the task.
   A resting session is called "Resting" ("Ruht").
-- The command line shows the field with the main session of a task.
+- The command line shows the field with the main session of a task and with every session of the agent tree (`agents show`).
 - Not served: the usage report of a workgroup in the device API, a list of figures that names the reported state only.
 
 ## Bounds

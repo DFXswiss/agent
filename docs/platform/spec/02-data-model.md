@@ -969,7 +969,8 @@ A task of which nothing works while something of it waits is `pending`, with the
 A row without it is read as resting or ended by its state and as unknown in every other state.
 The partial index `task_active` (hub migration `20261231131418_task_active`) holds every task that works, waits or is unknown.
 An operation of an ended or interrupted session, or of one on a retired device, counts as nothing.
-The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired and a test that starts or ends on a machine write neither, so the subscriber of their signals (`device.presence`, `device.retired`, `run.placement`; `agent_hub.sessions.signals`) derives the tasks with a working session, a running operation or a running test on that device at once.
+The hub derives the state at a write of a session or an operation of the task.
+A device that goes away, returns or is retired and a test that starts or ends on a machine write neither, so the subscriber of their signals (`device.presence`, `device.retired`, `run.placement`; `agent_hub.sessions.signals`) derives the tasks with a working session, a running operation or a running test on that device at once.
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` too; only a connect through a hub process of an older release leaves such a time.
 The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`): it derives every task that works, waits or is unknown or has a running operation, corrects each whose stored state disagrees in transactions of at most ten tasks, and logs each one it corrected, once; the passed end of a wait has no event, so that correction is not logged.
 So `idle` without a reason means that no session of the task works, that nothing of it waits, and that no device of it is silent.

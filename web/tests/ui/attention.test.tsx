@@ -1225,7 +1225,7 @@ describe('agent tree', () => {
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
       ['Main agentRunning', '0'],
       ['Subagent 1Running', '1'],
-      ['Subagent 1.1Waiting', '2'],
+      ['Subagent 1.1Resting', '2'],
       ['Subagent 2Finished', '1'],
       ['Subagent 9.1.1Waiting', '3'],
     ]);
@@ -1406,6 +1406,8 @@ describe('the one overview of all tasks', () => {
       'overview.count.paused',
       'overview.count.pull',
       'overview.count.todo',
+      'overview.count.unknown',
+      'overview.count.pending',
       'overview.count.working',
       'overview.count.done',
     ]);

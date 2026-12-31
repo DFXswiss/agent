@@ -286,8 +286,14 @@ describe('groups', () => {
 
 describe('the overview of the open tasks', () => {
   it('puts a record into the number the hub names on it (contracts/changes/ATTENTION-STATE.md)', () => {
-    expect(OVERVIEWS).toEqual(['working', 'waiting', 'no_agent']);
-    expect(OVERVIEW_LIST).toEqual({ working: 'working', waiting: 'needs_decision', no_agent: 'no_agent' });
+    expect(OVERVIEWS).toEqual(['working', 'pending', 'unknown', 'waiting', 'no_agent']);
+    expect(OVERVIEW_LIST).toEqual({
+      working: 'working',
+      pending: 'pending',
+      unknown: 'unknown',
+      waiting: 'needs_decision',
+      no_agent: 'no_agent',
+    });
     expect(inList('no_agent', record('t', { category: 'blocked', reason: 'session_failed' }))).toBe(true);
     expect(inList('no_agent', record('t', { category: 'done', reason: 'closed' }))).toBe(false);
     // the hub's `overview` decides, never the client's reading of the category

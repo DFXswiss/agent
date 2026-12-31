@@ -470,7 +470,8 @@ sessions where it changed, by their primary key. A session another transaction h
 so the lock order stays as it is; the comparison of the operations' job finds it (`outdated`)."""
 _DERIVE = f"SELECT {derivation_sql('%(task)s')}, {live_sql('%(task)s')}"
 """What the state of a task and the meaning of its sessions are derived from
-(`agent_hub.sessions.derive.derivation_sql`, `agent_hub.sessions.work.live_sql`), in one statement however many sessions the task has."""
+(`agent_hub.sessions.derive.derivation_sql`, `agent_hub.sessions.work.live_sql`), in one statement however many
+sessions the task has."""
 _COMPARE = (
     f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')}, {live_sql('hub.task.id')} FROM hub.task"
 )

@@ -11,8 +11,8 @@ web client's grouping "By person" of the home page and of the agent tree, 06-web
   its subagents; `next_before` pages on. Without `--org` the command lists the user's connected AI agents as before
   (`security.agents_list`).
 - `agents show --task TASK`: the agent tree of a task (`GET /v1/tasks/{task}`): every session in tree order with its
-  handle, depth, state, GitHub identity (its own, else the task's), the person whose instruction created it
-  (`triggered_by`) and, for a subagent, its purpose where the user can open it (the sealed `operation.params` of the
+  handle, depth, state with its `meaning` (ADR-4759), GitHub identity (its own, else the task's), the person
+  whose instruction created it (`triggered_by`) and, for a subagent, its purpose where the user can open it (the sealed `operation.params` of the
   `subagent.request` the session was started for, `origin_operation_id`).
 - `agents rename --task TASK (--name TEXT | --automatic)`: seals and appends a `task.agent_name` event `{name}` (null
   = back to the automatic name) for the task's workgroup like the web client (`eventio.seal`, `POST /v1/events`);

@@ -13,7 +13,8 @@ All changes are additive (ADR-027 section 3).
 ## Session rows
 - New optional field `meaning` of the `session_row`, of the sessions of `GET /v1/monitoring/overview`, of `GET /v1/tasks/{task}/consumption` and of the tasks involved in a pull request: `{kind, cause, since}` (`common.json#/$defs/session_meaning`).
   `kind` is `work`, `wait`, `rest`, `end` or `unknown`; a wait and a silent device name their cause and beginning.
-- `state` keeps the state the device reported last. A client that says whether a session works reads `meaning`.
+- `state` keeps the state the device reported last.
+  A client that says whether a session works reads `meaning`.
 - `unknown` without a cause: the hub has not derived the session yet, as after the update from an older hub.
 - A `session` frame is sent as well when only the meaning changed.
 
