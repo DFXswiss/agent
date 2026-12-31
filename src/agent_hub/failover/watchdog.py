@@ -101,7 +101,7 @@ every hub process) ends a session that stays longer:
   device's reports up to its end. The delay is bounded (`LAG_CAP_SECONDS`) and read only from a report the hub
   received lately (`LAG_FRESH_SECONDS`): a start that really hangs is placed again or ended later by that bound at
   most. A device that reports nothing has no delay and is judged by the hub's clock alone.
-- **What the device's heartbeat names counts before its late reports** (addendum to ADR-371 of the same day, later).
+- **What the device's heartbeat names counts before its late reports** (addendum to ADR-371 of 2026-12-31).
   The delay above is an estimate from the last report that arrived: it is too small while the delay grows, it is
   bounded, and it left the waiting states out, whose prompt the hub counts as delivered only by the late `working`.
   The heartbeat names the state of every open session every 15 s and does not pass the outbox

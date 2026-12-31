@@ -1,4 +1,4 @@
--- 20261230235500_device_reported_states: the session states a device names in its heartbeat (ADR-371, addendum of 2026-12-30)
+-- 20261230235500_device_reported_states: the session states a device names in its heartbeat (ADR-371, addendum of 2026-12-31)
 -- requires: 0095_device_presence_kept
 -- requires: 20261210092540_row_history
 --
