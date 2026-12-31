@@ -378,6 +378,7 @@ Amended on 2026-12-30 (#4451): the state `ci.head_checks` names for a commit is 
 
 - The state repeats the pull reader's rollup (`derive.counted_results`), which knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it.
   Since #4560 one kind of run stands apart: a run whose App contradicts itself (the hub's ID or slug beside another one) or names no ID neither hides another run nor is hidden (`agent_hub.dfx_app.display.unproven`, `derive.apart`).
+  Since #4628 that holds also for a run that names no App at all, and a run whose proof changes moves to the row it then belongs to.
 - The rows name every run of the commit whose delivery the mirror stored, the hidden one too, and leave out older displays alone.
   For a head, the build of the facts (`agent_hub.automerge.mirrored`, `agent_hub.automerge.heldchecks`) and the session's read (`agent_hub.ghmirror.sessionchecks`) compare the state and the counts with the reader's and then judge the rows, so such a run still holds a merge.
   For GitHub's merge commit the reader stores no state: `Mirrored.merge_of` compares the rows with the hub's own rows (`hub.core_check`) and relies on the delivery ledger.

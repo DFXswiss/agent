@@ -1,4 +1,4 @@
-// The items of the operations page (06-web.md section 7.7) as the page (the ten worst) and its list page show them: what
+// The items of the operations page (06-web.md section 7.8) as the page (the ten worst) and its list page show them: what
 // an item is called, its colour as the ring with its word, its state in words with the few figures the hub stores beside
 // it, and the age of the measurement. A device is named here and led to its own page, which holds everything else of it
 // (REVIEW.md "Every view in one place"). An item whose time has ended is grey, and its state reads as the last known one.

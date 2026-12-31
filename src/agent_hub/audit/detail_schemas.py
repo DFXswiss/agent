@@ -2667,6 +2667,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["state", "from_state"],
     },
+    "ops_source.create": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
+    "ops_source.retire": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
     "orchestration.claim": {
         "properties": {
             "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
@@ -3944,6 +3952,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
     "read.platform.operations": {"properties": {}, "required": []},
+    "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
@@ -5422,6 +5431,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "number": [{"type": "integer", "minimum": 1}],
+            "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["mode", "step"],

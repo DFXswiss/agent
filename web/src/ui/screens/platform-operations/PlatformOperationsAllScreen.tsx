@@ -1,4 +1,4 @@
-// Every item of the operation, the list page `/platform/operations/all` of the operations page (06-web.md section 7.7,
+// Every item of the operation, the list page `/platform/operations/all` of the operations page (06-web.md section 7.8,
 // right platform:admin; calm pages C4): the same facts per item as there (`operations-list.tsx`, `ColumnRow`), by kind, so
 // the items of one kind stand together, or the worst first. Both orders are the hub's, which the page asks for (E-101),
 // and so is the number of items. The hub answers at most `OPERATIONS_MAX`; beyond them the page says how many of how

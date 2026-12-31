@@ -1,4 +1,4 @@
-// The operations page (06-web.md section 7.7, route `/platform/operations`, right platform:admin; ADR-4753): the state of
+// The operations page (06-web.md section 7.8, route `/platform/operations`, right platform:admin; ADR-4753): the state of
 // every item the hub stores at a glance - the numbers per colour as the hub keeps them, then the ten worst items
 // (`operations-list.tsx`) with the way to all of them (`PlatformOperationsAllScreen.tsx`). Without an item it shows one
 // sentence. Anyone but a platform admin gets the neutral "not available" page (06-web.md section 12.6), and nothing is

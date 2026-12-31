@@ -1,4 +1,4 @@
-// The operations page for platform admins (06-web.md section 7.7): `/platform/operations` with the numbers per colour
+// The operations page for platform admins (06-web.md section 7.8): `/platform/operations` with the numbers per colour
 // and the ten worst items, and the list page of every item.
 import type { RouteObject } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';

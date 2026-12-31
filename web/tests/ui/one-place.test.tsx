@@ -929,6 +929,7 @@ const SHOWN = '/o/:org?show=';
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+  '/platform/operations/sources': 'src/ui/screens/platform-ops-sources/PlatformOpsSourcesScreen.tsx',
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -1074,7 +1075,7 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberAccessScreen.tsx',
   },
-  // every item of the operations page (06-web.md section 7.7). The state of a runner device stands on that page and on
+  // every item of the operations page (06-web.md section 7.8). The state of a runner device stands on that page and on
   // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
   // every kind with the age of its value (an offline device: its last contact), and the line of a device links to its
   // page `/platform/fleet/:device`, the one place of its other values

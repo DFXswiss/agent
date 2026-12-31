@@ -146,6 +146,9 @@ describe('isLinkRow', () => {
       { opened_at: 5 },
       { opened_known: 'yes' },
       { opened_known: null },
+      // the hub names a fork or nothing (PR-LINK-FORK)
+      { fork: false },
+      { fork: 'yes' },
     ]) {
       expect(isLinkRow({ ...base, ...fields })).toBe(false);
     }
@@ -240,6 +243,11 @@ describe('openLink', () => {
       openedAt: AT,
       openedKnown: false,
     });
+    // a branch in a fork (PR-LINK-FORK)
+    const forked = { ...device, state: 'open' as const, state_reason: null, fork: true as const };
+    expect(isLinkRow(forked)).toBe(true);
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, forked)).toMatchObject({ fork: true });
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, told)).not.toHaveProperty('fork');
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;
     const opened = await openLink(t.store, t.org, t.wg, 1, person.tag, withoutSession as never);

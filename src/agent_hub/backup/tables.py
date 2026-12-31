@@ -528,6 +528,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
     TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
+    # the figures of the pull request process a reader of the workgroup asked for (20261231080000_coordinator_figures)
+    TableRule("coordinator_figures", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)
@@ -923,6 +925,14 @@ EXCLUDED: Mapping[str, str] = {
     "github_hook": (
         "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
+    ),
+    "ops_source": (
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
+    ),
+    "ops_report": (
+        "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"
+        " again"
     ),
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"

@@ -120,6 +120,9 @@ AUDIT_ACTIONS = frozenset(
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
+        "ops_source.create",  # ADR-4755
+        "ops_source.retire",
+        "read.platform.ops_sources",
         "read.github_identity",
         "read.me.github_identities",
         "read.me.subscriptions",

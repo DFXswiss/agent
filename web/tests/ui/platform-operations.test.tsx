@@ -10,6 +10,7 @@ import { pairKey } from '../../src/core/log/state';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPlatform } from '../../src/core/store/slices/orgs';
+import { isCurrent } from '../../src/ui/nav';
 import { nav } from '../../src/ui/screens/platform-operations/nav';
 import { PlatformOperationsAllScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsAllScreen';
 import { PlatformOperationsScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsScreen';
@@ -94,6 +95,9 @@ describe('the operations page', () => {
     expect(routes.map((route) => route.path)).toEqual([PAGE, ALL]);
     const admin = await world();
     expect(nav).toHaveLength(1);
+    // the operations sources below the page's address have an entry of their own (ADR-4755)
+    const current = [PAGE, ALL, '/platform/operations/sources'].filter((path) => isCurrent(nav[0]!, path));
+    expect(current).toEqual([PAGE, ALL]);
     expect(nav[0]!.hidden!(admin.store.getState())).toBe(false);
     vi.useRealTimers();
     const nobody = await world(false);

@@ -285,6 +285,8 @@ SPA_ROUTES = (
     # the operations page and the list page of every item (ADR-4753)
     "/platform/operations",
     "/platform/operations/all",
+    # the results of the registered operations sources (ADR-4755)
+    "/platform/operations/sources",
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",

@@ -1,4 +1,4 @@
-// The read of the operations page (06-web.md section 7.7, ADR-4753): the hub's items, read when the page opens and
+// The read of the operations page (06-web.md section 7.8, ADR-4753): the hub's items, read when the page opens and
 // again on every live frame `platform_operations` and after every reconnect. The page asks for nothing by a timer
 // (KONZEPT E-105): the hub sends the frame when an item changed and when it was measured again, so fresh times come by it.
 // The one timer here sends no request: `now` moves at the first end of what is shown, so nothing stays in its colour past

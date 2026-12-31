@@ -1,4 +1,4 @@
-// The items of the operations page (06-web.md section 7.7, ADR-4753): `GET /v1/platform/operations`, for platform
+// The items of the operations page (06-web.md section 7.8, ADR-4753): `GET /v1/platform/operations`, for platform
 // admins only. State, colour, order and the numbers per colour are the hub's; the browser counts and judges nothing
 // (E-101). A colour holds until the item's `stale_at`: from then on the item is grey here as in the hub's answer
 // (`colourAt`), so a page that stays open never shows old data green. The times of an answer are counted from the
