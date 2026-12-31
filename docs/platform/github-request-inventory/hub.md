@@ -688,6 +688,7 @@ Notes to the formulas:
 27. H-126 is sent only by a build of a head with a skipped run no list names (ADR-695, addendum of 2026-12-31); any other head costs nothing.
     It reads the listing of `.github/workflows` once per commit of the base, and only where the workflow is gone the comparison, once per head and commit, and `.github/pr-guard.json`, once per commit.
     The tip is read at first and, where a run was left out, again at the end: at most two reads per build, four where the default branch is not the base, each `304` while the branch stands.
+    Such a build also asks GitHub for its last answer of the pull request (H-14) where the deliveries would stand for it.
     A listing or configuration GitHub does not find costs one more read of it and one of the commit.
     A comparison that does not read or does not fit GitHub's figures of the pull request is not kept, so each further build of the head asks for it once more (`UNFIT`): at most four soon after an event, then one per rebuild.
     A pull request with 300 files or more asks for none.

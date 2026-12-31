@@ -1207,6 +1207,7 @@ The check suite of a workflow run is left out like one of an ignored workflow (a
 7. The lists of the check runs and of the workflow runs are complete: GitHub's `total_count` is a whole number, not negative, and names no more entries than it gave.
    A list that lacks one may lack a failed run of the suite.
 8. At the end of the build the base, and the default branch where point 4 read it, still stand at the commits of points 2 to 4.
+   GitHub's last answer of the pull request, asked again whatever the deliveries prove, still names the same base and the same default branch, since another one may require the workflow.
 
 What is unknown or did not read counts as before, and so does every other conclusion of such a run: a failed or cancelled run of a deleted workflow still holds the head.
 A base without any workflow file cannot be told from a commit GitHub does not serve yet, so its answer `404` leaves nothing out.
@@ -1215,6 +1216,8 @@ A comparison that does not read, a `404` among them, or that fails point 3 by it
 The head stays held, is built again after 0, 4, 15 and 60 seconds and then at its ordinary rebuilds, and each of these builds asks for the comparison once more; its facts are not renewed without a build meanwhile.
 A head whose merge base moved without a push to it, so that the comparison and GitHub's figures differ, stays held until they agree again.
 A listing counts as read only when each entry names a file of its own by its bare name and by the path of exactly that name.
+A path of the comparison, the listing or a run counts only in the one form GitHub writes it: relative, without an empty, `.` or `..` part, a backslash or a control character (`hubfacts._is_path`).
+An ID counts only as a whole number above zero (`hubfacts._github_id`), so a check run and a workflow run never meet at a value that names no suite, and a workflow run without a known suite leaves nothing out.
 A skipped run in general stays no pass.
 
 - **One set of suites:** `checks`, the state of the light checks alone, the running checks, the helper jobs, the ignored checks of the release page and the state of the checks in the triage of the coordinator leave out the same check suites.
@@ -1226,7 +1229,7 @@ A skipped run in general stays no pass.
   All are read at the commit and not by the branch's name, whose answer may be up to 30 seconds old.
   At a commit they never change, so all pull requests of the base share one read of the listing and of the configuration per commit, and each head costs one comparison per commit, one more for each build while it proves nothing.
 - **A base that moves during the build:** the end of a build that left such a run out reads the tips of point 8 again (`hubfacts._still`).
-  Where one is another commit or does not read, the build is dropped and the head is held until the next build, which judges the new commit.
+  Where one is another commit or does not read, or the default branch is another one, the build is dropped and the head is held until the next build, which judges the new commit.
   Nothing is judged a second time in the same build: a push can bring the workflow back, name it in the configuration or change what the pull request adds, and one comparison of the tips covers all three.
   The dropped build is tried again after 0, 4, 15 and 60 seconds (`told.AGAIN_S`), so a base that moves every few minutes holds no finished head for long.
 - **No push is needed:** the push that deletes the workflow makes the facts of the open pull requests of the base due at once where their merge state was current.

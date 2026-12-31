@@ -54,7 +54,7 @@ LIFECYCLE: dict[str, Any] = {
 }
 """The trusted lifecycle of DFXswiss/app after both."""
 PRESENT = ("light-cancel-pr-ci.yml", "pr.yml", "visual-update.yml")
-FILES = [
+FILES: list[dict[str, Any]] = [
     {"filename": "src/a.py", "status": "modified", "additions": 3, "deletions": 1},
     {"filename": "b.md", "status": "renamed", "previous_filename": "c.md"},
 ]
@@ -298,6 +298,11 @@ STAYS: dict[str, Change] = {
     "the pull request changes it": touches(filename=GONE, status="modified"),
     "the pull request deletes it": touches(filename=GONE, status="removed"),
     "the pull request renames it": touches(filename=f"{DIRECTORY}x.yml", status="renamed", previous_filename=GONE),
+    # the same file under a second way to write its path: red before, as paths are compared as they are written
+    "the pull request adds it in another form": touches(filename=f"./{GONE}", status="added"),
+    "the pull request renames it in another form": touches(
+        filename=f"{DIRECTORY}x.yml", status="renamed", previous_filename=f"./{GONE}"
+    ),
     "an entry of the files out of form": touches(filename="d.md", status="renamed"),
     "a file named twice": touches(filename="src/a.py", status="modified"),
     # in form, but not the files GitHub counts for the pull request
@@ -485,7 +490,7 @@ def test_where_the_platform_runs_the_checks_one_read_of_the_tip_serves_both(
         assert definition is not None
         return await hubfacts._still(
             read, built.REPO, NUMBER, pulled(), head=HEAD, base_ref="develop", noticing=(), tip=TIP,
-            definition=definition, tips={"develop": judged},
+            definition=definition, tips={"develop": judged}, default="develop",
         )  # fmt: skip
 
     if judged == MOVED:
@@ -549,6 +554,47 @@ def test_a_default_branch_whose_tip_does_not_read_leaves_nothing_out(app: Rules)
     read = beside_main()
     read.tips["main"] = [UNREADABLE]
     assert built.build(read).facts["checks"] == "failure"
+
+
+@dataclass
+class Delivered(Noted):
+    """A read whose deliveries prove the head: without `whole` the build's first answer of the pull request stands for
+    the last one (`AppRead.fresh`)."""
+
+    first: dict[str, Any] = field(default_factory=pulled)
+
+    async def fresh(self, path: str, params: Any = None, *, whole: bool = False) -> Any:
+        if path == f"/repos/{built.REPO}/pulls/{NUMBER}" and not whole:
+            return self.first
+        return await self.get(path, params)
+
+
+@pytest.mark.parametrize("form", [Noted, Delivered], ids=["asked", "proven by the deliveries"])
+def test_another_default_branch_during_the_build_leaves_the_decision_to_the_next_build(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, form: type[Noted]
+) -> None:
+    """Red before: the configuration of the old default branch decided, although the last answer named the new one,
+    whose configuration requires the workflow."""
+    read = form(**vars(head(GONE)))
+    configured(monkeypatch, app, {OTHER: lifecycle(**CONDITIONAL)})
+    read.answers[tip_at("main")] = {"object": {"sha": OTHER}}
+    read.pulls = [pulled(), pulled(base={"ref": "develop", "repo": {"default_branch": "main"}})]
+    with pytest.raises(hubfacts.Moved):
+        built.build(read)
+    assert built.build(read).facts["checks"] == "failure"
+
+
+def test_a_last_answer_without_a_default_branch_moves_the_build(app: Rules) -> None:
+    read = head(GONE)
+    read.pulls = [pulled(), pulled(base={"ref": "develop", "repo": {}})]
+    with pytest.raises(hubfacts.Moved):
+        built.build(read)
+
+
+def test_a_build_that_left_nothing_out_compares_no_default_branch(app: Rules) -> None:
+    read = head()
+    read.pulls = [pulled(), pulled(base={"ref": "develop", "repo": {"default_branch": "main"}})]
+    assert built.build(read).facts["checks"] == "success"
 
 
 # ------------------------------------------------------------------------- a `404` at a commit just pushed
@@ -823,6 +869,52 @@ def test_a_run_that_names_no_workflow_file_or_suite_counts(run: dict[str, Any]) 
     read = head()
     assert left_out(read, run) == frozenset()
     assert read.of_base() == []
+
+
+ODD_PATHS = ("./x.yml", "/x.yml", "a//x.yml", "a/../x.yml", "a/.", "a\\x.yml", "a\nx.yml", "\x00", ".", "", None, 5)
+ODD_IDS = (0, -1, True, "7", None, 1.0, 2**63)
+ODD_COUNTS = (-1, True, "3", None, 3.0)
+ODD = [
+    *(("path", value) for value in ODD_PATHS),
+    *(("id", value) for value in ODD_IDS),
+    *(("count", value) for value in ODD_COUNTS),
+]
+"""Values that are no path, no ID and no number as GitHub names them."""
+
+
+@pytest.mark.parametrize(("kind", "value"), ODD, ids=[f"{kind} {value!r}" for kind, value in ODD])
+def test_a_value_out_of_form_leaves_nothing_out(kind: str, value: Any) -> None:
+    """Every place `_left_out` takes a path, an ID or a number from. Red before for the paths of the comparison and for
+    the IDs 0, -1 and 2**63, which tied a check run to the run of a deleted workflow, and for the negative number."""
+    figures: dict[str, Any] = {"changed_files": 2, "additions": 3, "deletions": 1}
+    if kind == "path":
+        for item in (
+            {"filename": value, "status": "added"},
+            {"filename": "d.md", "status": "renamed", "previous_filename": value},
+        ):
+            assert hubfacts._file_facts([FILES[0], item], figures) is None
+        read = head()
+        lists(*NAMES, {"name": value, "path": f"{DIRECTORY}{value}"})(read)
+        assert asyncio.run(hubfacts._base_workflows(read, built.REPO, TIP)) is None
+        assert left_out(head(), {**workflow(GONE, 9), "path": value}) == frozenset()
+    elif kind == "id":
+        odd = {**workflow(GONE, 9), "check_suite_id": value}
+        assert left_out(head(), odd) == frozenset()
+        assert left_out(head(), workflow(CANCELLERS[0], 6), odd) == frozenset()  # it may be one of the suite 6
+        alone = hubfacts._runs_in([run_("job", "skipped", value)])
+        assert left_out(head(), workflow(GONE, 9), check_runs=alone) == frozenset()
+        assert not hubfacts._all_given([{"id": 1}, {"id": value}], [2])
+    else:
+        item = {**FILES[0], "additions": value}
+        assert hubfacts._file_facts([item, FILES[1]], {**figures, "additions": value}) is None
+        assert hubfacts._file_facts([FILES[0], FILES[1]], {**figures, "changed_files": value}) is None
+        assert not hubfacts._all_given([{"id": 1}], [value])
+
+
+@pytest.mark.parametrize("path", ["a.md", ".github/x.yml", "..a/b..", "a b/\u00e4.md", "...", GONE])
+def test_an_ordinary_path_is_in_form(path: str) -> None:
+    files = [FILES[0], {"filename": path, "status": "added"}]
+    assert hubfacts._file_facts(files, {"changed_files": 2, "additions": 3, "deletions": 1}) is not None
 
 
 def test_the_ignored_workflows_are_not_judged_beside_a_deleted_one() -> None:
