@@ -1234,6 +1234,7 @@ The new pull request then counted as created by the old task, and the exemption 
 Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
 There is no new feature switch; the owner asked for none.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

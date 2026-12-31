@@ -154,7 +154,8 @@ def session_over() -> LiteralString:
 
 _STATE = (
     "SELECT p.id, " + basestate.COVERED + ", b.head_sha, b.read_at, f.facts -> '" + basestate.KEY + "',"
-    " f.source_read_at, f.facts -> 'fork' = 'true'::jsonb, (SELECT m.ended_at FROM hub.merge_request m WHERE m.org_id = r.org_id"
+    " f.source_read_at, f.facts -> 'fork' = 'true'::jsonb,"
+    " (SELECT m.ended_at FROM hub.merge_request m WHERE m.org_id = r.org_id"
     " AND m.repo = r.full_name AND m.base = p.base AND m.state = 'merged' ORDER BY m.ended_at DESC LIMIT 1), p.repo_id,"
     " (SELECT q.base_since FROM hub.merge_request q WHERE q.id = %(request)s)"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"

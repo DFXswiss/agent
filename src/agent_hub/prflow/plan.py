@@ -63,7 +63,8 @@ them:
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
   (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
-  that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.  The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
+  that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
+  The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
   While the review records decide (`Done.records`, switch `records_decide`), the three carry `RECORDS` in their
@@ -388,6 +389,7 @@ class Done:
     false, every plan is as before."""
     restarted_at: datetime | None = None
     """When that second start of the view's head in the view's open cycle was carried out; None while it was not."""
+
 
 @dataclass(frozen=True)
 class Intent:

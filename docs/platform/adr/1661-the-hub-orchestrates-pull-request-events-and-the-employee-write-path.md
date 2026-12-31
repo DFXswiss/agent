@@ -490,7 +490,8 @@ The start of the light checks was refused before any request, counted as carried
     So the waits sum up to at least 61 minutes, longer than the hourly quota lasts.
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
 - Amended on 2026-12-31 (#4696): a start that is used up and brought no run gets the one recovery of section 5 in every repository, also where the retries of a run are a person's.
-  A `401` uses no start up: the provider sends the request once more with a new token ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 6).- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
+  A `401` uses no start up: the provider sends the request once more with a new token ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 6).
+- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
 ## Addendum: a draft hold is not written, and the hub's own statuses are no checks
 

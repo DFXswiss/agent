@@ -481,7 +481,8 @@ def read_done(
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),
-        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),    )
+        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
+    )
 
 
 def _mode_of(intent: Intent, mode: str) -> str:
