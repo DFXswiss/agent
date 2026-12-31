@@ -185,7 +185,8 @@ These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) 
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
   Both then reach the page and the device over their open connections.
-- Within an hour after the deployment the passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
+- Within an hour after the deployment the passes wake the resting tasks with open to-dos, ten per minute at most.
+  They close no task as a delivered result whose last turn ended before the update of its device, since nobody checked that turn; one whose pull requests all ended closes once its updated device reported its rest.
 - An event that finishes a task that rested long enough closes it in the pass it begins; only one the hub lost waits for the hourly look, and the log names it.
 - A finished task whose device was retired stays open until a person closes it.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
