@@ -789,9 +789,9 @@ describe('Manage subscriptions: the full list', () => {
 
   it('orders no part of the list by name while the rest is still read', async () => {
     let read!: (value: undefined) => void;
-    await page('/subscriptions/manage/all?sort=name', async (hub) => {
-      await ownSessions('claude', false)(hub);
-      hub.heldGet.set(id(1), new Promise((resolve) => (read = resolve)));
+    const { t, hub } = await page('/subscriptions/manage/all?sort=name', async (first) => {
+      await ownSessions('claude', false)(first);
+      first.heldGet.set(id(1), new Promise((resolve) => (read = resolve)));
     });
     await screen.findByTestId(`subcard.${id(0)}`);
     expect(screen.getByTestId('submanage.all.reading')).toBeVisible();
@@ -799,6 +799,16 @@ describe('Manage subscriptions: the full list', () => {
     // "further@…" before "own@…"
     await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]));
     expect(screen.queryByTestId('submanage.all.reading')).toBeNull();
+    // the whole list stays in the chosen order while it is read again
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    fireEvent.click(choose(0, 'edit').getByTestId('subcard.save'));
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]);
+    expect(screen.queryByTestId('submanage.all.reading')).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByTestId('submanage.loading')).toBeNull());
+    expect(cards('submanage.all.rows')).toEqual([id(1), id(0)]);
   });
 
   it('works on a row as on the landing page: an action of its menu changes the subscription', async () => {
