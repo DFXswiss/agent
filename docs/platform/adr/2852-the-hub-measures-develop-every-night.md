@@ -15,7 +15,7 @@ Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so
 Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
-Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row that a line of develop the hub cannot read holds back is named as not finished with this reason, not as newer on develop (points 7 and 8).
+Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row that a line of develop the hub cannot read holds back is named as not finished with this reason, not as newer on develop; below a header it cannot read nothing is entered, and a CRLF is an ordinary line end (points 7 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -76,6 +76,8 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
    Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
    A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
    A row without a readable line there stays out, is named as not finished with the reason that the line needs repair, and is not counted as entered: nobody renewed it, so it is not named as newer on develop.
+   Below a header the hub cannot read no line is entered, and the rows are named in the same way.
+   The end of a line, LF or CRLF, is no part of it and makes neither a line nor a header unreadable; a list keeps the line ends it has.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).

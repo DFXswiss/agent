@@ -171,6 +171,23 @@ def test_an_entry_renews_a_row_of_a_list_with_the_maxima() -> None:
     assert lists.parse(TIMES, found) == (Row("GET /a", RUN, AT, 12.5), Row("GET /b", RUN, AT, 7.0))
 
 
+@pytest.mark.parametrize(("header", "fixed"), [(TIME_HEADER, ""), (FULL_HEADER, ",900,It waits.")])
+def test_a_list_with_crlf_has_the_rows_of_the_one_with_lf(header: str, fixed: str) -> None:
+    """A single line comes without its end (`lists.fields`), so with one it is none the hub reads."""
+    line = f"GET /a,5,2026-11-20T10:00:00Z,{fixed}"
+    entry = {ENTRY: "00000000,2026-11-20T11:00:00Z,7,,GET /b\n"}
+    text = f"{header}{line}\n"
+    ended = text.replace("\n", "\r\n")
+    assert lists.parse(TIMES, ended) == lists.parse(TIMES, text) == (Row("GET /a", RUN, AT, 5.0),)
+    assert lists.texts(TIMES, ended, entry) == lists.texts(TIMES, text, entry)
+    crlf = {name: one.replace("\n", "\r\n") for name, one in entry.items()}
+    assert lists.texts(TIMES, ended, crlf) == lists.texts(TIMES, text, entry)
+    assert lists.row_of(TIMES, line) == Row("GET /a", RUN, AT, 5.0)
+    for end in ("\r\n", "\r", "\n"):
+        read = (lists.one_line(line + end), lists.fields(line + end), lists.written(line + end))
+        assert (*read, lists.row_of(TIMES, line + end)) == (False, None, None, None)
+
+
 def test_a_row_that_stands_twice_is_unreadable() -> None:
     assert lists.parse(TIMES, TIME_HEADER + "GET /a,0,0,\nGET /a,1,2026-11-20T10:00:00Z,\n") == (
         Row("GET /a", UNREADABLE),

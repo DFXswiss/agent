@@ -272,7 +272,8 @@ def one_line(text: str) -> bool:
 
 def fields(line: str) -> tuple[str, ...] | None:
     """The fields of a single line of a list as `parse` reads them, None for a text that is not exactly one line with
-    one readable record. Whoever judges a line reads it by this alone, so nobody sees another row in it than `parse`."""
+    one readable record. Whoever judges a line reads it by this alone, so nobody sees another row in it than `parse`.
+    The line comes without its end: who splits a file takes the LF or CRLF off first."""
     if not one_line(line):
         return None
     try:

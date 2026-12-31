@@ -7,7 +7,9 @@ In a list with entries beside it (ADR-3245) the file may have no line for a row 
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
 A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
-second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`).
+second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
+is not one readable record nothing is entered at all, because nobody can say which columns a line needs there.
+A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
 
@@ -30,7 +32,8 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Carried:
     """The text of the list with the changes, the entries whose line is another one by now, the changes the list does
-    not take (`_fits`), and those of a row whose only line on develop nobody can read: these rows stay as they were."""
+    not take (`_fits`), and those of a row whose only line on develop, or the header above it, nobody can read: these rows stay as
+    they were."""
 
     text: str
     newer: tuple[str, ...]
@@ -41,25 +44,34 @@ class Carried:
 def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
     """The list with the changes; `entries`: whether it has entries beside it (module docstring)."""
     lines = text.split("\n")
-    places = {line: at for at, line in enumerate(lines)}
-    named, odd = _read(lines)
+    plain = _plain(lines)
+    places = {line: at for at, line in enumerate(plain)}
+    named, odd = _read(plain)
     newer, refused, unreadable, added = [], [], [], []
-    columns = len(_fields(lines[0]))
+    header = lists.fields(plain[0])
     for change in changes:
         at = places.get(change.was)
         if at is None and change.entry not in named and _in(odd, change.entry):
             unreadable.append(change)
         elif at is None and (change.entry in named or not (entries and _never(change.was))):
             newer.append(change.entry)
-        elif not _fits(change, columns, new=at is None):
+        elif header is None:
+            unreadable.append(change)
+        elif not _fits(change, len(header), new=at is None):
             refused.append(change)
         elif at is None:
             added.append(change)
         else:
-            lines[at] = change.becomes
+            lines[at] = change.becomes + lines[at][len(plain[at]) :]
     for change in added:
-        _insert(lines, change, apart="\n\n" in text)
+        _insert(lines, change, apart="" in plain[1:-1])
     return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable))
+
+
+def _plain(lines: list[str]) -> list[str]:
+    """The lines of a text split at each LF, without the CR of a CRLF. Nothing ends the last one, so a CR stays there
+    as the control character it is."""
+    return [*(line.removesuffix("\r") for line in lines[:-1]), lines[-1]]
 
 
 def _fields(line: str) -> tuple[str, ...]:
@@ -120,11 +132,17 @@ def _order(entry: str, name: str) -> tuple[str, str]:
 
 
 def _insert(lines: list[str], change: Change, *, apart: bool) -> None:
-    """Put the line of a new row at its place, with the blank line between two rows the file has."""
-    own = _order(change.entry, change.list)
-    for at, line in enumerate(lines[1:], 1):
+    """Put the line of a new row at its place, with the line end of the header and the blank line between two rows the
+    file has."""
+    own, plain = _order(change.entry, change.list), _plain(lines)
+    end = lines[0][len(plain[0]) :]
+    blank = [end] if apart else []
+    for at, line in enumerate(plain[1:], 1):
         if line and _order((_fields(line) or ("",))[0], change.list) > own:
-            lines[at:at] = [change.becomes, ""] if apart else [change.becomes]
+            lines[at:at] = [change.becomes + end, *blank]
             return
-    end = len(lines) - (lines[-1] == "")
-    lines[end:end] = ["", change.becomes] if apart else [change.becomes]
+    if lines[-1] == "":
+        lines[-1:] = [*blank, change.becomes + end, ""]
+    else:  # nothing ends the last line, so nothing ends the new one either
+        lines[-1] += end
+        lines += [*blank, change.becomes]

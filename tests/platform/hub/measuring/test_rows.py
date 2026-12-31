@@ -6,6 +6,7 @@ import pytest
 
 from agent_hub.measuring.rows import carry
 from agent_hub.measuring.store import Change
+from agent_hub.pulls import lists
 
 LIST = "test,result\na,fail\nb,pass\nc,pass\n"
 
@@ -109,7 +110,7 @@ def test_a_line_that_is_not_one_readable_record_stays_out(becomes: str, columns:
 @pytest.mark.parametrize(
     "line",
     [
-        "GET /b,9,x,\r",
+        "GET /b,9,x,\r\r",
         "\rGET /b,9,x,",
         "GET /b,9,x,\x0b",
         "GET\x0b/b,9,x,",
@@ -141,11 +142,82 @@ def test_a_readable_line_of_the_row_counts_before_one_nobody_can_read(first: boo
     assert (carried.text, carried.newer, carried.unreadable) == (text.replace(f"\n{renewed}", "\nGET /b,7,y,"), (), ())
 
 
-def test_a_readable_line_names_only_the_row_of_its_first_field() -> None:
-    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /bc,9,x,\n"
-    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+ENDS = pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+WIDTHS = pytest.mark.parametrize(
+    ("columns", "fixed"), [("", ""), (",max_ms,max_reason", ",500,")], ids=["four columns", "six columns"]
+)
+
+
+@ENDS
+@WIDTHS
+@pytest.mark.parametrize("apart", [False, True])
+@pytest.mark.parametrize("last", [True, False], ids=["ended", "open"])
+def test_a_readable_line_names_only_its_own_row_whatever_ends_it(
+    end: str, columns: str, fixed: str, apart: bool, last: bool
+) -> None:
+    """A row whose name begins like another one's enters beside it, a row that stands there is replaced or newer, and
+    each line has the end of the list."""
+
+    def text(*rows: str) -> str:
+        head = f"endpoint,duration_ms,measured_at,ignored_until{columns}{end}"
+        return head + (end * (1 + apart)).join(rows) + end * last
+
+    held = [f"GET /a,9,x,{fixed}", f"GET /bc,9,x,{fixed}", f"GET /c,9,x,{fixed}"]
+    first = Change("response-times", "GET /b", f"GET /b,0,0,{fixed}", f"GET /b,7,y,{fixed}")
+    behind = Change("response-times", "GET /d", f"GET /d,0,0,{fixed}", f"GET /d,7,y,{fixed}")
+    renewed = Change("response-times", "GET /c", held[2], f"GET /c,7,y,{fixed}")
+    newer = Change("response-times", "GET /a", f"GET /a,8,w,{fixed}", f"GET /a,7,y,{fixed}")
+    carried = carry(text(*held), [first, behind, renewed, newer], entries=True)
+    assert carried.text == text(held[0], first.becomes, held[1], renewed.becomes, behind.becomes)
+    assert (carried.newer, carried.refused, carried.unreadable) == (("GET /a",), (), ())
+
+
+@ENDS
+@pytest.mark.parametrize(
+    ("columns", "fixed", "taken"),
+    [
+        ("", "", True),
+        ("", ",500,", False),
+        (",max_ms,max_reason", ",500,", True),
+        (",max_ms,max_reason", "", False),
+        (",max_ms,max_reason", ",,", False),
+    ],
+)
+def test_the_header_says_the_columns_of_a_new_line_whatever_ends_it(
+    end: str, columns: str, fixed: str, taken: bool
+) -> None:
+    text = f"endpoint,duration_ms,measured_at,ignored_until{columns}{end}"
+    new = Change("response-times", "GET /b", f"GET /b,0,0,{fixed}", f"GET /b,7,y,{fixed}")
     carried = carry(text, [new], entries=True)
-    assert (carried.text, carried.newer) == (text.replace("GET /bc", f"{new.becomes}\nGET /bc"), ())
+    assert carried.text == (f"{text}{new.becomes}{end}" if taken else text)
+    assert (carried.newer, carried.refused, carried.unreadable) == ((), () if taken else (new,), ())
+
+
+@ENDS
+@WIDTHS
+@pytest.mark.parametrize("odd", ['"{}', "{}\r\r", "{}\x0b", ""], ids=["quote", "CR", "VT", "empty"])
+def test_below_a_header_nobody_can_read_nothing_is_entered(end: str, columns: str, fixed: str, odd: str) -> None:
+    header = odd.format(f"endpoint,duration_ms,measured_at,ignored_until{columns}")
+    text = f"{header}{end}GET /a,9,x,{fixed}{end}GET /c,9,x,{fixed}{end}"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    whole = Change("response-times", "GET /d", "GET /d,0,0,,500,", "GET /d,7,y,,500,")
+    held = Change("response-times", "GET /a", f"GET /a,9,x,{fixed}", f"GET /a,7,y,{fixed}")
+    later = Change("response-times", "GET /c", f"GET /c,8,w,{fixed}", f"GET /c,7,y,{fixed}")
+    carried = carry(text, [new, whole, held, later], entries=True)
+    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /c",), ())
+    assert carried.unreadable == (new, whole, held)
+
+
+@ENDS
+@WIDTHS
+def test_a_new_line_whose_form_cannot_be_compared_stays_out(end: str, columns: str, fixed: str) -> None:
+    """`lists.fields` reads a quote inside a field, but `lists.written` gives no form of such a line."""
+    text = f"endpoint,duration_ms,measured_at,ignored_until{columns}{end}GET /a,9,x,{fixed}{end}"
+    new = Change("response-times", "GET /b", f"GET /b,0,0,{fixed}", f'GET /b,7,y"z,{fixed}')
+    assert lists.fields(new.becomes) is not None
+    assert lists.written(new.becomes) is None
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer, carried.refused, carried.unreadable) == (text, (), (new,), ())
 
 
 def test_a_line_nobody_can_read_leaves_the_rows_it_does_not_name_alone() -> None:

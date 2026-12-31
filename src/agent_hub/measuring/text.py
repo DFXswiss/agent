@@ -26,8 +26,8 @@ WHY_ENTER = {
     rules.TOO_LATE: f"not entered within {rules.ENTERED_WITHIN // timedelta(hours=1)} hours after the start",
 }
 """The same for a row that was measured, by the reason of the job that enters it."""
-UNREADABLE = "a line of develop with this name in it cannot be read and needs repair"
-"""What the text says of a row such a line holds back (`agent_hub.measuring.rows`)."""
+UNREADABLE = "a line of develop with this name in it, or the header of its list, cannot be read and needs repair"
+"""What the text says of a row such a line or header holds back (`agent_hub.measuring.rows`)."""
 
 
 @dataclass(frozen=True)
