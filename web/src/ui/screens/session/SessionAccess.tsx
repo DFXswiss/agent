@@ -1,10 +1,9 @@
 // Why the session runs on its model access (KONZEPT E-73, ADR-818 section 8; 06-web.md section 5.5): one line below
 // the subscriptions that served it, from the hub's newest decision (`subscriptions.decision` of
-// `GET /v1/sessions/{id}`): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." The figure is the
-// figure "net free" of "My subscriptions" the decision was made with, written as that page writes it (`freeText`);
-// that it was the most is the hub's statement (`mostFree`) - nothing is computed or compared here (E-58). So is
-// `inFlight`: another subscription had the higher figure and the sessions started on it since its reading put it
-// behind the chosen one - then the line says that instead of "the most". A session that keeps its subscription, one
+// `GET /v1/sessions/{id}`): the free quota and the sessions the hub decided with, "Runs on <name> – 72.5% free, other
+// sessions counted: 2.", and which of them decided. The quota is the figure "net free" of "My subscriptions", written
+// as that page writes it (`freeText`). What decided is the hub's statement - the quota (`mostFree`) or the sessions
+// (`inFlight`) -: nothing is computed or compared here (E-58). A session that keeps its subscription, one
 // on its owner's own access or on DFX access, one that waits on a subscription it cannot use now and one without any
 // access say so with the hub's reason - for a session without an access with the text of the error catalog for that
 // reason, not a second wording. A session that waits never says that it runs on the access it waits on: also not
@@ -35,8 +34,8 @@ type Texts = ReturnType<typeof useTexts>;
 type ErrorOf = ReturnType<typeof useI18n>['error'];
 
 /** The sentence of the ordered access (module comment). A session that waits does not run on the subscription its
- *  order names: it says why it waits on it. When the starts in flight decided (`inFlight`, the hub's statement) the
- *  chosen one is not called the freest. A session without an access says the text the error catalog has for the
+ *  order names: it says why it waits on it. When the counted sessions decided (`inFlight`, the hub's statement) the
+ *  line says that instead of naming the quota as the reason. A session without an access says the text the error catalog has for the
  *  hub's reason (`model_access_unavailable`, `model_quota_exhausted`: the texts of the session's failure). */
 function accessText(
   texts: Texts,
@@ -56,7 +55,8 @@ function accessText(
     }
     if (chosen.freePercent === null) return t('consumption.decision.chosen.unread', { name: named });
     const key = found.inFlight ? 'flight' : found.mostFree ? 'most' : 'kept';
-    return t(`consumption.decision.chosen.${key}`, { name: named, free: freeText(chosen.freePercent) });
+    const figures = { free: freeText(chosen.freePercent), sessions: String(chosen.placements) };
+    return t(`consumption.decision.chosen.${key}`, { name: named, ...figures });
   }
   // the hub orders a wait only on an access with a release time - the owner's own subscription (used up, or it
   // refused the session's model for a time: the decision names no cause for an own access, so its sentence says

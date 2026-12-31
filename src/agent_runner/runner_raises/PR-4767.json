@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not know the operation github.release_rules, so a hosted orchestrator on it cannot pass on the release of a rules pull request"}

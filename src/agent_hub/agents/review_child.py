@@ -388,7 +388,7 @@ def _access(
     that open it and leaves the others to the subscriptions below; one that is only used up leaves the
     organization's to an owner with the setting `fallback_own_to_dfx` or a task with the consent (`access.crosses`), as
     a session of the owner would wait for it otherwise - without them only on the devices where it gives way. Which
-    subscription serves, by the selection figure, the access decision says when the reviewer starts.
+    subscription serves, by the rule of KONZEPT E-73, the access decision says when the reviewer starts.
     `credential` when neither the organization nor the owner holds a record of the family that works, `quota` when one
     is there and none can be used now. `no_device` when one is free and no device of the organization can run the
     reviewer on it, also because the only kind of device it verifies on does not run the program. A record the

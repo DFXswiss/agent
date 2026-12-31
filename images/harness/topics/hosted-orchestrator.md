@@ -39,6 +39,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 - A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` needs a grant of an admin or a merge manager; on your user's word and with your user's rights set it
   yourself (`merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
+- `rules_release` needs your user's own word for exactly this pull request at this head, never a standing order: show
+  them the change, then pass their release on with `github.release_rules`; `rules_mixed` nobody releases.
 - A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
   That asks for no merge: run `pr merge` again only on your user's order, a standing one included.
 - `not_in_session` is a step of the person alone (passkey, account security, approvals, laptop bridge): tell them which.
@@ -71,9 +73,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - Your answers may reach the user over Telegram, and a text the user writes there is the user's instruction.
   Answer in text only, in the language of the user.
-- Build a question with fixed options, and every poll the user asks for, with `telegram ask`, and end your answer with
-  its `answer` verbatim.
+- Build a question with fixed options, and every poll asked for, with `telegram ask`; end with its `answer` verbatim.
 - What concerns a monitor goes to that monitor: `monitor show` and `monitor list` read its status, `task prompt` asks
-  its session, also to mute or acknowledge a hit, and `task pause` and `task resume` hold it.
-  Pass its answer on in this chat.
+  its session, also to mute or acknowledge a hit, `task pause` and `task resume` hold it; pass its answer on here.
 <!-- for end -->

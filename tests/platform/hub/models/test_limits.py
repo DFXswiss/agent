@@ -1,9 +1,9 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 section 6): the runner reports what a session's gateway observed
 (`access_observation`), the hub keeps the limits centrally with the rules the runner had - a streak of three `429`
 within 300 s without a success uses an access up for 900 s, a `401`/`403` blocks a subscription of the organization, a
-`429` defers it for 300 s for new placements, 60 s of grace after an order, one act per session within 600 s, a refused
-model for 6 hours, the `402` of a DFX key for 120 s - and decides again for the sessions on a limited access. "My
-subscriptions", the model picker and the decision read one state. Nothing is deleted."""
+`429` defers it for up to 300 s for new placements, 60 s of grace after an order, one act per session within 600 s, a
+refused model for 6 hours, the `402` of a DFX key for 120 s - and decides again for the sessions on a limited access.
+"My subscriptions", the model picker and the decision read one state. Nothing is deleted."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits, moves, occasions, quotas
+from agent_hub.models import access, limits, moves, quotas
 from agent_hub.models.access import SHARED, Order
 from agent_hub.models.limits import Limit
 from agent_hub.outbox import bodies
@@ -153,16 +153,15 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
 ) -> None:
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
+    # 80 and 35 free: also the second session has more left on the first one
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
     assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
     # one `429` defers the subscription for new placements for 300 s; the other session on it stays, and the refused
-    # session itself leaves it for the next by the figure at the periodic review (P1 of 2026-12-22,
-    # `limits.rate_limited`)
+    # session itself leaves it for the next by the figure right after the push (`limits.rate_limited`)
     assert _observe(keys, session, "429") == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
-    assert occasions.review(keys.hub) >= 1
     assert _held(keys, first) == [("deferred", deferred, None)]
     other, order = _placed(keys, keys.issuer)
     assert order == Order("subscription", SHARED, second)
@@ -236,15 +235,15 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     the hub decides again for its session; a short wait only counts towards the streak, as before."""
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
     assert order == placed == Order("subscription", SHARED, first)
     _wait(keys, 60)
-    # a short wait (within the streak window): only the deferral, as for a 429 without a wait - the other session
-    # stays, the refused one itself takes the next at the periodic review (P1 of 2026-12-22, `limits.rate_limited`)
+    # a short wait (within the streak window): only the deferral, until the provider's time but at least
+    # `SHORTEST_WAIT` - the other session stays, the refused one takes the next right after the push
+    # (`limits.rate_limited`)
     assert _observe(keys, session, "429", retry_after=37) == ("ok", None)
-    deferred = _now(keys) + timedelta(seconds=300)
-    assert occasions.review(keys.hub) >= 1
+    deferred = _now(keys) + limits.SHORTEST_WAIT
     assert _held(keys, first) == [("deferred", deferred, None)]
     assert (_current(keys, stayer)[3], _current(keys, session)[3]) == (first, second)
     # exactly the window is no longer wait either
@@ -273,7 +272,8 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
 def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys, subscription_kind: str) -> None:
     """Review 2 of #903: the wait is the untrusted guest's word. A huge `retry_after` marks the subscription used up
     for at most `LONGEST_WAIT` (8 days, the longest limit of a subscription), and a reading that shows the
-    subscription free ends that mark at once; a streak mark keeps its probe time over a free reading, as before."""
+    subscription free ends that mark - since 2026-12-31 not one taken right after the refusal, whose figures lag, but
+    one taken `SETTLED` later; a streak mark keeps its probe time over a free reading, as before."""
     keys.kind = subscription_kind
     meter, reader = keys.bill.meter, keys.bill.scene.writer
     meter.desk.online(meter.low)
@@ -291,27 +291,32 @@ def test_a_retry_after_mark_is_capped_and_ends_at_a_free_reading(keys: Keys, sub
     ]
     assert _current(keys, session)[3] == second
     later = format_time(LATER)
-    # a reading that shows the subscription free ends the mark
-    fetched = _wait(keys, 1)
-    meter.desk.online(meter.low)  # the polling device is online at its reading
-    body = meter.quota_body(reader.id, window("five_hour", 10, later), fetched=format_time(fetched))
-    assert meter.status("quota", {**body, "subscription_id": first}, meter.low) == ("ok", None)
+
+    def reading(fetched: datetime) -> datetime:
+        """A reading of the first subscription taken at `fetched` that shows it free."""
+        meter.desk.online(meter.low)  # the polling device is online at its reading
+        body = meter.quota_body(reader.id, window("five_hour", 10, later), fetched=format_time(fetched))
+        assert meter.status("quota", {**body, "subscription_id": first}, meter.low) == ("ok", None)
+        return fetched
+
+    # one taken right after the refusal may lag behind it: the mark holds and nobody goes back
+    reading(_wait(keys, 1))
+    assert ("exhausted", capped, None) in _held(keys, first)
+    assert _current(keys, session)[3] == second
+    # one taken `SETTLED` after it ends the mark: the subscription is a choice again
+    fetched = reading(_wait(keys, limits.SETTLED.total_seconds()))
     assert ("exhausted", capped, fetched) in _held(keys, first)
-    found = _state(keys, first)
-    assert found is not None
-    assert found.kind == "deferred"  # only the 300 s deferral of the 429 is left
-    # a streak mark of the other subscription is not ended by its free reading
+    assert _state(keys, first) is None
+    # a streak mark is not ended by a free reading
     other, order = _placed(keys, keys.issuer)
-    assert order == Order("subscription", SHARED, second)
+    assert order == Order("subscription", SHARED, first)
     _wait(keys, 61)
     for _ in range(3):
         assert _observe(keys, other, "429", device=keys.issuer) == ("ok", None)
     probe = _now(keys) + timedelta(seconds=900)
-    assert _held(keys, second)[-1] == ("exhausted", probe, None)
-    meter.desk.online(meter.low)
-    body = meter.quota_body(reader.id, window("five_hour", 10, later), fetched=format_time(_wait(keys, 1)))
-    assert meter.status("quota", {**body, "subscription_id": second}, meter.low) == ("ok", None)
-    assert _held(keys, second)[-1] == ("exhausted", probe, None)
+    assert _held(keys, first)[-1] == ("exhausted", probe, None)
+    reading(_wait(keys, limits.SETTLED.total_seconds()))
+    assert _held(keys, first)[-1] == ("exhausted", probe, None)
 
 
 @each_kind()
@@ -319,24 +324,29 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
-    session, _order = _placed(keys)
+    # the session ran on another subscription before its order on the first
+    former = _further(keys, writer, 5)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, former)
+    _limit(keys, former, "blocked", session, at=_now(keys))
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, first)
     # within 60 s after the order the request may still have carried the access before: it counts against nothing
     _wait(keys, 58)
-    assert _observe(keys, session, "429") == ("ok", None)
+    assert _observe(keys, session, "429", seq=2) == ("ok", None)
     assert _effects(keys, session) == ["grace"]
     assert _held(keys, first) == []
-    assert _observe(keys, session, "429") == ("ok", None)  # exactly 60 s after the order
+    assert _observe(keys, session, "429", seq=2) == ("ok", None)  # exactly 60 s after the order
     start = _now(keys)
     # two more within 301 s of the first: the first has left the window of 300 s, no mark
     _wait(keys, 199)
-    _observe(keys, session, "429")
+    _observe(keys, session, "429", seq=2)
     _wait(keys, 100)
-    _observe(keys, session, "429")
+    _observe(keys, session, "429", seq=2)
     assert _now(keys) - start == timedelta(seconds=301)
     assert _effects(keys, session) == ["grace", "deferred", "counted", "counted"]
     assert [row[0] for row in _held(keys, first)] == ["deferred"]
     # the next one has three within its 300 s
-    _observe(keys, session, "429")
+    _observe(keys, session, "429", seq=2)
     assert [row[0] for row in _held(keys, first)] == ["deferred", "exhausted"]
     # a success ends a streak: an answered request (a usage item with output tokens) of a session on the access
     other, order = _placed(keys, keys.issuer)
@@ -381,7 +391,7 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys, subs
     order and were taken for a request that still carried an access before - but a first placement has none. Now a
     `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the next session
     is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from another access
-    keeps the grace, and so does a `429`; a record written just before the refusal (a renewal race) is not blocked."""
+    keeps the grace; a record written just before the refusal (a renewal race) is not blocked."""
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
@@ -420,17 +430,13 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys, subs
 @each_kind()
 def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys, subscription_kind: str) -> None:
     """A session that ran on another access before its order may still send a request with that access within
-    `GRACE`: its `401` is no fact about the new one (`Observed.before`). A `429` keeps the grace also on a first
-    placement."""
+    `GRACE`: its `401` is no fact about the new one (`Observed.before`). A `429`: `test_refused_sessions.py`."""
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     _wait(keys, 120)
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, first)
-    _wait(keys, 5)
-    assert _observe(keys, session, "429") == ("ok", None)
-    assert _effects(keys, session) == ["grace"]
     # the session moves to the second subscription; a refusal within the grace of that order counts against nothing
     _limit(keys, first, "blocked", session, at=_now(keys))
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
@@ -490,8 +496,8 @@ def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys
     _wait(keys, 60)
     _observe(keys, session, "429")
     acted = _now(keys)
-    # the session moves to the second subscription and reports refusals of it
-    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
+    # the session has moved to the second subscription right after the push and reports refusals of it
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, second)
     _wait(keys, 60)
     _observe(keys, session, "401", seq=2)
     _observe(keys, session, "403", seq=2)
@@ -1568,7 +1574,7 @@ def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys, 
     yet blocks nothing."""
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
-    record, other = _further(keys, writer, 20), _further(keys, writer, 25)
+    record, other = _further(keys, writer, 20), _further(keys, writer, 65)
 
     def renew(version: int) -> None:
         keys.execute(
@@ -1702,7 +1708,7 @@ def test_a_renewal_committed_while_a_refusal_is_judged_never_gets_the_block(
 
 def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    first, second = _further(keys, writer, 20), _further(keys, writer, 90)
     _settings(keys, "auto", FABLE)
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, first)
@@ -1728,7 +1734,9 @@ def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: 
     assert _decide(keys, probe, _now(keys)) == Order("subscription", SHARED, first)
     keys.execute("UPDATE hub.credential SET version = 1 WHERE id = %s", first)
     assert _decide(keys, probe, until - timedelta(seconds=1)) == Order("subscription", SHARED, second)
-    assert _decide(keys, probe, until) == Order("subscription", SHARED, first)
+    # both windows have reset by then, so the figures no longer tell which one it takes: the first is a choice again
+    _decide(keys, probe, until)
+    assert _candidates(keys, probe)[first]["reason"] is None
 
 
 def test_a_model_refused_at_the_start_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
