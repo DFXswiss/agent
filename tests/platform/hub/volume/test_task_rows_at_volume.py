@@ -39,8 +39,8 @@ half of all copies `inProgress`, every third one a task of the second program wi
 `EPIC_EVERY`-th an epic of the topic with `EPIC_CHILDREN` stories that carry dates, and every `STEP_EVERY`-th waiting
 for the writer by name. So a count or a walk over the topic or the workgroup meets `TASKS` tasks, and the rows of a
 first page, the task read by the device and the task that is changed carry their history. The tables are vacuumed and
-analysed and the heap frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene
-reached are printed.
+analysed, the autovacuum workers waited for and a checkpoint written (`tests/platform/hub/quiet.py`), and the heap
+frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene reached are printed.
 
 **What the scene is not.** Every task has one owner and one workgroup, so the reads of a workgroup or a topic see all
 `TASKS` tasks at once; production spreads fewer tasks over more of both. Only `HISTORY` of them carry sessions, events
@@ -100,6 +100,7 @@ from tests.platform.hub.boards.support import board_of, column, get
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import CODEX, Desk
 from tests.platform.hub.volume import overrun, scene
 from tests.platform.hub.workflows.support import fields, topic
@@ -325,9 +326,11 @@ class Cell:
         )
 
 
-def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, subject: str) -> int:
-    """The copies' places (module docstring, "The scene"), as the superuser with the triggers off, then the vacuum;
-    the number above which the copies' numbers lie."""
+def grow(
+    admin: psycopg.Connection[Any], database: HubDatabase, desk: Desk, template: scene.Template, subject: str
+) -> int:
+    """The copies' places (module docstring, "The scene"), as the superuser with the triggers off, then the quiet
+    database (`quiet`); the number above which the copies' numbers lie."""
     ((number,),) = admin.execute("SELECT number FROM hub.task WHERE id = %s", (template.task,)).fetchall()
     first = int(number) + 100000  # `scene.SPECIAL`: a copy `k` holds the template's number + 100000 + k
     params = {
@@ -362,8 +365,9 @@ def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, s
     for statement in (SHAPE, COMBINED, *STEPS, ENDED):
         admin.execute(statement, {name: value for name, value in params.items() if f"%({name})s" in statement})
     admin.execute("SET session_replication_role = origin")
-    for table in VACUUMED:
-        admin.execute(f"VACUUM (ANALYZE) hub.{table}")
+    # the seed is written back before the first measured call, as in the other volume scenes: the vacuum, the wait for
+    # the autovacuum workers and the checkpoint (`tests/platform/hub/quiet.py`)
+    quiet(database, *(f"hub.{table}" for table in VACUUMED))
     held = admin.execute("SELECT count(*) FROM hub.task WHERE topic_id = %s", (subject,)).fetchall()[0][0]
     assert held == TASKS, f"the topic holds {held} tasks, not {TASKS}"
     return first
@@ -428,7 +432,7 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         # the copies' times reach `HISTORY` seconds past the template: the measurement runs after the last of them
         clock.advance(timedelta(seconds=TASKS, days=1).total_seconds())
         started = time.monotonic()
-        first = grow(admin, desk, template, subject)
+        first = grow(admin, database, desk, template, subject)
         seconds["grow"] = time.monotonic() - started
         found = facts(admin, desk, subject, first)
         counts = scene.counts(admin, template.device)
