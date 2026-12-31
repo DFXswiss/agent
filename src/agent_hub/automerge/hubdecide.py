@@ -44,8 +44,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
   alone delivers is marked delivered. Only why the link waits is stored afterwards in the same transaction, with an
   audit row when the head has none of that reason yet (`store.name_wait`, ADR-695 addendum of 2026-12-31): its page
-  names what holds it without a device's report. The links of a pull request no pass selects are named after a build that changed it
-  (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  names what holds it without a device's report. The links of a pull request no pass selects are named after a
+  build that changed it (`name_waits`). A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
   task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
   `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts

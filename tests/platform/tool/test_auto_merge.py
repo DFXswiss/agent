@@ -191,6 +191,11 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
         "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"
         " again)"
     )
+    # red before: the line of a draft held by the merge method alone named neither a step nor a person
+    assert pulls.auto_merge_line({**MERGE, "reason": "merge_method"}) == (
+        "Auto-merge: waiting - merge_method (next: a person allows a merge commit or a squash on the base in GitHub's"
+        " settings, or the hub reads them again)"
+    )
     # `draft` also shows while the hub has no facts of a new head: the step promises no Ready at once
     assert pulls.auto_merge_line({**MERGE, "reason": "draft"}) == (
         "Auto-merge: waiting - draft (next: the hub marks it ready once nothing else holds it)"

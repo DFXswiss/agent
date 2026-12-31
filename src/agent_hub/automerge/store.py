@@ -428,7 +428,8 @@ class State:
     noted: list[str] | None = None
     """The waiting reasons of `head_key` audited already (`_wait_key`), so the hub's own pass writes no second
     audit row of a reason without a read of the audit (`name_wait`, ADR-1191 section 6). A reason of
-    `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits it a second time.
+    `reads.READ_REASONS` in it marks that the hub's pass named a hold in its place meanwhile: no report tells or audits
+    it a second time.
     `OUTDATED` in it marks that the pass named a reason in place of an order taken back, or the other way round, so the
     next decision rests on what the last one left (`_taken_back`); its place says with which reason (`_marked`)."""
 

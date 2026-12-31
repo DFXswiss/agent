@@ -202,6 +202,7 @@
   "auto-merge.next.not_mergeable": "the task resolves the conflict with the base, if GitHub reports one",
   "auto-merge.next.changes_requested": "the task makes the requested changes",
   "auto-merge.next.pr_text": "the task corrects the title or the text",
+  "auto-merge.next.merge_method": "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again",
   "auto-merge.next.heavy_rows": "the task enters the results of the heavy test runs",
   "auto-merge.next.summary_missing": "the task adds the summary to the text",
   "auto-merge.next.ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",

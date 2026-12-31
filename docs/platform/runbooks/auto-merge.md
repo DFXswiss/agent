@@ -332,7 +332,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: the task's session fixes it with `github.update_pull_request`
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
-  - Remedy: allow a squash or a merge commit in the base's ruleset
+  - Remedy: a person allows a squash or a merge commit in the base's ruleset; when the methods could not be read, the hub reads them again with the next build of the facts
 - Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
   organization (`not_ready` with `ready_writer_unavailable`)
   - Meaning: three hub Ready intents of the head ended without the write, those that failed for a reason that passes by
