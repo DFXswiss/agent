@@ -220,10 +220,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "it; the hosted orchestrator is its user, like a local agent",
     ),
     "personacts/routes.py": (
-        3,
-        "a session rule (E-72): no session acts on GitHub as a person, has the hub read a pull request for an act or "
-        "names the person's GitHub account (ADR-3726, ADR-3819); the hosted orchestrator is its user, like a local "
-        "agent; the act itself is a step of the person (`GAPS`)",
+        5,
+        "a session rule (E-72): no session acts on GitHub as a person, has the hub read a pull request for an act, "
+        "names the person's GitHub account (ADR-3726, ADR-3819) or releases a rules pull request (ADR-4767); the "
+        "hosted orchestrator is its user, like a local agent, and its release names its session; the act itself is a "
+        "step of the person (`GAPS`)",
     ),
     "release/routes.py": (
         1,

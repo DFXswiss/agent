@@ -3318,7 +3318,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -5271,9 +5271,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
-- Regel / Stelle: [E-73](#e-73) Wahl des Abos
-  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
-  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
@@ -5287,6 +5284,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.

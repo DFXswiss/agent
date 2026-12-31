@@ -11,13 +11,19 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.migrate import run_migrate
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_LOOKUPS, ORCHESTRATOR_WRITES
+from agent_hub.profiles.model import (
+    BUILTIN,
+    ORCHESTRATOR,
+    ORCHESTRATOR_LOOKUPS,
+    ORCHESTRATOR_NOTES,
+    ORCHESTRATOR_WRITES,
+)
 from tests.platform.hub.agents.test_orchestrator_mission_writes import AT, MIGRATIONS, ORG, OWNER, WG, _session, _task
 from tests.platform.hub.conftest import HubDatabase
 
 NAME = "orchestrator_notes"
 BEFORE = {"name": ORCHESTRATOR, "operations": sorted(ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES), "reads": "all"}
-AFTER = BUILTIN[ORCHESTRATOR].as_json()
+AFTER = {**BEFORE, "operations": sorted({*BEFORE["operations"], *ORCHESTRATOR_NOTES})}
 
 
 def test_the_migration_gives_the_hosted_orchestrators_the_notes(hub_db: HubDatabase, tmp_path: Path) -> None:
