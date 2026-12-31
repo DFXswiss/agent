@@ -35,7 +35,8 @@ A merged link does not wait for a device's review facts when all of this is true
 - the hub's records tie the core pull request of the link to the task,
 - the reader or the reconciliation read it at or after the merge,
 - Review 1 and Review 2 are at the merged head, both without a defect,
-- no review record of that head holds a merge blocker.
+- no review record of that head holds a merge blocker,
+- no person put the task into the working mode `coordinator`, whose behaviour stays as it is.
 
 Everything else waits as before, so missing facts are never taken as clean ones.
 The hub writes no facts in the name of a device (`hub.merge_review`): a later report still opens an obligation, and a row with words stays proof of a device's read.
@@ -44,7 +45,7 @@ The hub writes no facts in the name of a device (`hub.merge_review`): a later re
 
 The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub.tasks.delivered`):
 
-1. Nothing of it works: it is idle, its attention record is `done/idle`, and no operation runs.
+1. Nothing of it works: it is idle, its attention record is `done/idle`, no session of it, subagents included, runs or starts, and no operation runs.
 2. The newest main session rests after a turn that ended normally.
 3. That turn gave an answer after the newest prompt; no prompt waits, and no person stopped or interrupted the session.
 4. 15 minutes passed since then.
@@ -53,13 +54,15 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
 7. No to-do of it is open.
 8. The early-stop check has no case for that turn end, or found it legitimate.
 9. No working mode, orchestrator, process analysis or urgency hold leads it.
+   The mode `auto_merge` leads no task: it only decides about pull requests.
 
 - What the hub cannot tell keeps the task open.
 - The close is audited `task.close {by: system, reason: result_delivered, at, pulls?}`, and a prompt reopens the task.
 - 15 minutes is the time the hub gives a wake to reach its session, so the close overtakes nothing the platform still hands over.
 - A pull request the task only read, reviewed or commented on is another task's.
 - The rule is read without a lock and again under the task's lock, so a second pass, a second process and a restart close a task once.
-- It applies to every task that rests today, 200 looked at per pass.
+- It applies to every task that rests today, at most 200 looked at per pass.
+- The close starts no turn of a session.
 
 ### 3. Open to-dos wake the task
 
@@ -75,12 +78,28 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 - The hub never drops a to-do.
   For one that is no longer valid the prompt asks the session to mark it done with the merged pull request that settled it, which is audited and can be opened again.
 - It follows the switch `task_todos`, without which no to-do holds a task, and not `pull_supervision`.
+- It wakes nothing while a session of the task, subagents included, or an operation runs, and no task a person put into the mode `monitor` or `coordinator`.
+
+### 4. An unchanged task costs a pass nothing
+
+Both jobs run every minute, and each reads its candidates with one statement over the tasks that are not closed, by a partial index.
+
+- A pass looks at a task only during five minutes after something of it changed or its waiting time passed: its state, its attention record, a to-do, or the bound of an undelivered wake.
+- Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a change none of these times shows and for a hub that did not run.
+- A look that decides nothing only reads: it takes no lock.
+- No position a restart could lose decides when a task is looked at.
+
+### 5. No setting and no mode is needed
+
+Closing and waking work without the workgroup setting `hub_leads` and without the working mode `coordinator`.
+They switch neither on, make neither a default, and leave a task a person put into the mode as it was.
 
 ## Consequences
 
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
   Both then reach the page and the device over their open connections.
-- After the deployment the first passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
+- Within an hour after the deployment the passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
+- What none of the watched times shows, such as a late decision of the early-stop check or the end of a pull request the task only pushed to, takes effect up to an hour later.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
   A device that does not run that check reports no case, and such a task closes.
@@ -92,4 +111,5 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 - Writing the hub's facts into `hub.merge_review`: a row with words there proves a device's read, on which a to-do of another task may be settled.
 - Closing a task without a pull request at the end of its turn: a person in a conversation could not answer first.
 - Closing a task with old to-dos after some time, or dropping them: real work would be lost unseen.
+- Looking at every resting task in every pass: it reads the same unchanged facts each minute, for each task.
 - A table and a notice kind of its own for the to-do wakes: a second mechanism beside ADR-1490, and an older runner would not hand the new kind.

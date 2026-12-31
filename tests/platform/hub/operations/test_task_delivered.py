@@ -234,6 +234,34 @@ def _monitor(ops: Ops, task: str, session: str) -> None:
     _turn(ops, session)
 
 
+def _mode(ops: Ops, task: str, mode: str) -> None:
+    """A person put the task into the mode."""
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " VALUES (%s, %s, 1, 'on', %s, 'web', %s)",
+        *(task, mode, ops.scene.writer.id, ops.hub.clock()),
+    )
+
+
+def _child(ops: Ops, task: str, session: str) -> None:
+    """A subagent of the session works, while the task's row still says `idle`."""
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, 'working', %s)",
+        *(str(uuid7()), task, ops.desk.org, ops.desk.wg, ops.scene.writer.id, session, ops.hub.clock()),
+    )
+
+
+def _coordinator(ops: Ops, task: str, session: str) -> None:
+    _mode(ops, task, "coordinator")
+    _turn(ops, session)
+
+
+def _subagent(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _child(ops, task, session)
+
+
 def _question(ops: Ops, _task: str, session: str) -> None:
     ops.desk.transition(session, "working")
     _says(ops, session)
@@ -279,6 +307,8 @@ KEPT: dict[str, Callable[[Ops, str, str], None]] = {
     "turn_cut": _credit,
     "prompt_waits": _prompted,
     "monitor": _monitor,
+    "coordinator": _coordinator,
+    "subagent_works": _subagent,
     "question": _question,
     "operation_runs": _operation,
     "open_todo": _todo,
@@ -292,16 +322,73 @@ KEPT: dict[str, Callable[[Ops, str, str], None]] = {
 def test_a_task_stays_open_while_anything_of_it_is(ops: Ops, case: str) -> None:
     task, session = _asked(ops)
     KEPT[case](ops, task, session)
-    _wait(ops, 4 * QUIET)
+    _wait(ops)  # the moment every finished task of this file closes
     assert _pass(ops) == 0
     assert _state(ops, task)[0] != "closed"
     assert audit_rows(ops.desk, "task.close") == []
 
 
+def test_closing_needs_and_sets_neither_the_hub_leads_setting_nor_a_working_mode(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    off = "SELECT (SELECT count(*) FROM hub.wg_hub_leads), (SELECT count(*) FROM hub.task_mode)"
+    assert ops.desk.rows(off) == [(0, 0)]
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert ops.desk.rows(off) == [(0, 0)]
+
+
+def test_the_mode_auto_merge_keeps_no_task_open(ops: Ops) -> None:
+    """It only decides about pull requests: a finished task without one would stay open for ever."""
+    task, session = _asked(ops)
+    _mode(ops, task, "auto_merge")
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def _looks(ops: Ops, task: str) -> int:
+    """How many passes of one hour, one a minute, look at the task."""
+    seen = 0
+    for _ in range(60):
+        _wait(ops, 60)
+        with ops.hub.pool.connection() as connection:
+            seen += UUID(task) in delivered.candidates(connection, ops.hub.clock())
+    return seen
+
+
+def test_an_unchanged_task_is_looked_at_once_an_hour(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _silent(ops, task, session)
+    _wait(ops)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == [UUID(task)]
+    _wait(ops, delivered.RECENT.total_seconds())
+    assert _looks(ops, task) == 1
+
+
+def test_a_task_that_rested_while_the_hub_was_down_closes_within_the_hour(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops, 86400)
+    closed = 0
+    for _ in range(60):
+        _wait(ops, 60)
+        closed += _pass(ops)
+    assert closed == 1
+    assert _closed(ops, task)
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
 def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
     """`held` names its first reason: the table above would also pass when one early point kept every task open."""
     found = {}
-    for case in ("early_stop_undecided", "no_answer", "turn_cut", "monitor", "operation_runs", "link_awaited"):
+    for case in (
+        *("early_stop_undecided", "no_answer", "turn_cut", "monitor", "coordinator", "subagent_works"),
+        *("operation_runs", "link_awaited"),
+    ):
         task, session = _asked(ops)
         KEPT[case](ops, task, session)
         _wait(ops)
@@ -311,6 +398,8 @@ def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
         "no_answer": "no_answer",
         "turn_cut": "turn_cut",
         "monitor": "led",
+        "coordinator": "led",
+        "subagent_works": "not_quiet",
         "operation_runs": "not_quiet",  # the task itself is `working` (ADR-4581)
         "link_awaited": completion.PULLS_OPEN,
     }
@@ -419,7 +508,12 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
 ) -> None:
     """Every table that grows with the platform's use is read by an index (ADR-1191). `enable_seqscan` off makes the
     plan independent of the few rows of a test: a table without a usable index is scanned all the same."""
-    parameters = {"task": str(uuid7()), "quiet": ops.hub.clock(), "roles": list(delivered.OWN_ROLES)}
+    parameters = {
+        "task": str(uuid7()),
+        "quiet": ops.hub.clock(),
+        "roles": list(delivered.OWN_ROLES),
+        "running": list(completion.RUNNING),
+    }
     with owner.transaction():
         owner.execute("SET LOCAL enable_seqscan = off")
         [(plan,)] = owner.execute("EXPLAIN (FORMAT JSON) " + getattr(delivered, statement), parameters).fetchall()

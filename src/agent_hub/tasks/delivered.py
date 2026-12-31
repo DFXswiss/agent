@@ -8,7 +8,8 @@ that one, in the same pass.
 The rule (`held`, None when it holds) reads the hub's own rows only. The task is closed when all of this is true:
 
 1. nothing of it works: it is `idle`, its attention record is `done/idle` (`agent_hub.attention.derive`: no question,
-   approval, refused operation, model stop, wait or open pull request), and no operation of it runs;
+   approval, refused operation, model stop, wait or open pull request), no session of it, subagents included, runs or
+   starts (`completion.RUNNING`), and no operation of it runs;
 2. the newest main session rests (`idle`, `suspended`) after a turn that ended normally: the first `idle` after its
    newest `working` has no reason (a credit, a quota, a cut of the device and a stop of the model provider name one);
 3. that turn answered: the session sent an output in it, after the newest prompt of the task, no input of a person came
@@ -20,18 +21,27 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
 7. no to-do of it is open, whatever the switch `task_todos` says;
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
    decided `legitimate`; an undecided or continued case and every other decision keep the task open;
-9. nobody else leads it: no working mode is on (`monitor` above all), it is no hosted orchestrator's task and no
-   process analysis, and no urgency hold of the session is open.
+9. nobody else leads it: no working mode is on but `auto_merge`, which only decides about pull requests and gives the
+   task no work, it is no hosted orchestrator's task and no process analysis, and no urgency hold of the session is
+   open.
 
 What cannot be read keeps the task open. The close is that of `completion` - the sessions stop, `completed_by` is
 `system` - audited `task.close {by: "system", reason: "result_delivered", at[, pulls]}` with the end of the turn. A
 prompt reopens the task as every closed one.
 
 The rule is read without a lock first, and again under the task's lock before anything is written, so a double pass, a
-second hub process and a restart close a task once, and a prompt that came in between keeps it open. A pass looks at
-`LIMIT` tasks and the next one goes on after the last of them (`contexts.jobs`), so tasks the rule holds open never keep
-the others from their turn. The time decides here and no event, so the job is what closes the task, up to a minute
-after the quiet time.
+second hub process and a restart close a task once, and a prompt that came in between keeps it open. The time decides
+here and no event, so the job is what closes the task, up to a minute after the quiet time.
+
+A pass costs one statement and nothing for a task that did not change (`candidates`): it looks at a task only during
+`RECENT` after its quiet time passed or after its attention record or one of its to-dos changed (`CHANGED`), and
+otherwise once an hour, in the minute its ID names (`SLOT`). That hourly look is the safety net for what none of these
+times shows, such as a late decision of the early-stop check, and for a hub that did not run for longer than `RECENT`.
+It keeps no position in memory that a restart could lose. A pass looks at `LIMIT` tasks at most and the next one goes on
+after the last of them (`contexts.jobs`), so tasks the rule holds open never keep the others from their turn.
+
+The rule needs neither the setting `hub_leads` of a workgroup nor the working mode `coordinator`, and changes nothing
+for a task a person put into that mode (point 9).
 """
 
 from __future__ import annotations
@@ -61,14 +71,29 @@ FIRST = UUID(int=0)
 OWN_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts")
 """The roles by which a task's own work is in a pull request (`agent_hub.contexts.watch.WORKING_ROLES` without `asked`:
 a person who asks for a review names the pull request of another task)."""
-_CANDIDATES = (
-    "SELECT t.id FROM hub.task t WHERE t.state = 'idle' AND t.id > %(after)s AND t.open_todos = 0"
-    " AND t.analysis IS NULL AND t.state_at <= %(quiet)s AND EXISTS (SELECT 1 FROM hub.task_attention a"
-    " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
-    " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
-    " AND s.state IN ('idle', 'suspended'))"
-    " ORDER BY t.id LIMIT %(limit)s"
+RECENT = timedelta(minutes=5)
+"""How long after a change a pass still looks at the task (module docstring): several passes, so one that failed, met a
+held row or fell into a restart of the hub is made up by the next."""
+SLOT = "mod(get_byte(uuid_send(t.id), 15), 60) = %(slot)s"
+"""The one minute of the hour in which a pass looks at the task `t` whatever changed: the last byte of a task ID is
+random, so the resting tasks spread over the hour."""
+CHANGED = (
+    "(EXISTS (SELECT 1 FROM hub.task_attention c WHERE c.task_id = t.id AND c.since > %(recent)s)"
+    " OR EXISTS (SELECT 1 FROM hub.task_todo_item i WHERE i.task_id = t.id AND i.state_at > %(recent)s))"
 )
+"""The attention record of the task `t` (also the end of its linked pull request) or a to-do of it changed within
+`RECENT`; both read by the task (`task_attention_pkey`, `task_todo_item_position`)."""
+_CANDIDATES = (
+    "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
+    " AND t.analysis IS NULL AND t.state_at <= %(quiet)s"
+    f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
+    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = 'done'"
+    " AND a.reason = 'idle') AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    " AND s.state IN ('idle', 'suspended')) OFFSET 0) f WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
+)
+"""The tasks a pass looks at (module docstring). The inner query is planned by itself (`OFFSET 0`), so it reads the
+tasks that are not closed by one of their partial indexes and never walks every task there was in the order of the
+IDs."""
 _OPEN_PULL = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
     " AND p.number = ct.number WHERE ct.task_id = %(task)s AND p.state = 'open'"
@@ -83,8 +108,9 @@ _OPEN_PULL = (
 the hub's state that is open, or one of any other repository without a known end - no outcome of its link and no ended
 core pull request of the same operation. Read by the task (`core_pull_task_task`, `pr_involvement_task`)."""
 _TURN = (
-    "SELECT s.id, t.state = 'idle' AND t.state_at <= %(quiet)s AND t.open_todos = 0 AND t.analysis IS NULL,"
-    " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on')"
+    "SELECT s.id, t.state = 'idle' AND t.state_at <= %(quiet)s AND t.open_todos = 0 AND t.analysis IS NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session r WHERE r.task_id = t.id AND r.state = ANY(%(running)s)),"
+    " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND m.state = 'on' AND m.mode <> 'auto_merge')"
     f" OR EXISTS (SELECT 1 FROM {HOSTED_ROWS} h WHERE h.task_id = t.id)"
     " OR EXISTS (SELECT 1 FROM hub.urgency_hold u WHERE u.session_id = s.id AND u.released_at IS NULL),"
     " w.received_at, i.received_at, i.reason,"
@@ -120,8 +146,13 @@ class Held:
 
 def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> list[UUID]:
     """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`)."""
-    params = {"after": after, "quiet": now - QUIET, "limit": limit}
+    params = {"after": after, "quiet": now - QUIET, "since": now - QUIET - RECENT, "limit": limit, **due(now)}
     return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
+
+
+def due(now: datetime) -> dict[str, Any]:
+    """The parameters of `SLOT` and `CHANGED` for a pass at `now`."""
+    return {"slot": int(now.timestamp() // 60) % 60, "recent": now - RECENT}
 
 
 def open_pull(connection: Connection, task_id: UUID) -> bool:
@@ -134,7 +165,8 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     """What keeps the task open now (module docstring), None in `why` when its result is delivered."""
     from agent_hub.supervision import facts as supervision  # noqa: PLC0415 - it imports the areas that import this one
 
-    row = connection.execute(_TURN, {"task": task_id, "quiet": now - QUIET}).fetchone()
+    turn = {"task": task_id, "quiet": now - QUIET, "running": list(completion.RUNNING)}
+    row = connection.execute(_TURN, turn).fetchone()
     if row is None:
         return Held("no_turn")
     session, rests, led, began, ended, reason, output, prompt, broken_off = row

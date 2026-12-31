@@ -10,9 +10,11 @@ the wakes for unreviewed heads.
 `case` says what the facts mean, `rules.decided` answers the row to append, as for the pull requests:
 
 - `RESOLVED`: no to-do is open, a pull request of the task is open (its own work goes on there), the task is closed, a
-  person stopped the session or interrupted its turn, no person ever wrote, or the task is in the mode `monitor`;
+  person stopped the session or interrupted its turn, no person ever wrote, or a person put the task into the mode
+  `monitor` or `coordinator`, whose behaviour stays as it is;
 - `WAIT`: the session works, starts or ended no normal turn after the newest input of a person, less than `GRACE` ago,
-  an operation of the task runs, or the attention record shows something else (`CALM`);
+  any session of the task, subagents included, runs or starts (`completion.RUNNING`), an operation of it runs, or the
+  attention record shows something else (`CALM`);
 - a `Case`: the open to-dos. Its key is the state the task is woken for once: the open to-dos and how many pull
   requests of the task ended. A to-do that was done, a new one and a follow-up that merged are each a new state.
 
@@ -22,12 +24,18 @@ a wake nobody delivered and the bound show the task to people (`blocked/pulls_un
 A to-do that is no longer valid holds no task for ever and is never dropped by the hub: the wake tells the session to
 mark it done with the merged pull request that settled it (`task.todo_done`, which names the pull request and is
 audited; a review or a person opens it again), and after the bound a person sees the task and may drop it.
+
+A pass costs one statement and nothing for a task that did not change (`candidates`): it looks at a task only during
+`delivered.RECENT` after the grace of its turn end, after a change of its attention record or a to-do, or after the
+bound of an undelivered wake, and otherwise once an hour in the minute its ID names (`delivered.SLOT`), as the safety
+net. The rule needs neither the setting `hub_leads` of a workgroup nor the working mode `coordinator`.
 """
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -36,12 +44,13 @@ import psycopg
 
 from agent_hub.attention import store as attention
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import delivered
+from agent_hub.tasks import completion, delivered
 
 from . import facts as reading
 from . import store
 from .rules import (
     CLEARED,
+    DELIVERY_BOUND,
     ENDED,
     ESCALATED,
     GRACE,
@@ -67,12 +76,20 @@ _NEWEST = (
     "(SELECT s.event IN ('woken', 'escalated') AND " + store.OF_TODOS.format(row="s") + " FROM hub.task_supervision s"
     " WHERE s.task_id = t.id AND s.event <> 'delivered' ORDER BY s.at DESC, s.id DESC LIMIT 1)"
 )
+_UNDELIVERED = (
+    "EXISTS (SELECT 1 FROM hub.task_supervision u WHERE u.task_id = t.id AND u.event = 'woken'"
+    " AND u.at > %(woken_since)s AND u.at <= %(woken_until)s)"
+)
+"""The delivery bound of a wake of the task `t` passed within `delivered.RECENT` (`task_supervision_task`)."""
 _CANDIDATES = (
-    "SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.id > %(after)s"
-    f" AND ((t.open_todos > 0 AND t.state = 'idle') OR {_NEWEST}) ORDER BY t.id LIMIT %(limit)s"
+    "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    f" AND (t.state_at > %(since)s OR {delivered.SLOT} OR {delivered.CHANGED} OR {_UNDELIVERED})"
+    f" AND ((t.open_todos > 0 AND t.state = 'idle') OR {_NEWEST}) OFFSET 0) f"
+    " WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
 )
 """The resting tasks with an open to-do, and those whose newest wake or escalation is about to-dos, so its end is
-written also once none is open."""
+written also once none is open; of both only the tasks a pass looks at now (module docstring). The inner query is
+planned by itself, as `delivered._CANDIDATES`."""
 _ROWS = (
     "SELECT s.id, s.event, s.key, s.person_at, s.session_id, s.at, s.wake_id, s.reason FROM hub.task_supervision s"
     f" WHERE s.task_id = %s AND ({store.OF_TODOS.format(row='s')} OR EXISTS (SELECT 1 FROM hub.task_supervision w"
@@ -82,15 +99,24 @@ _ROWS = (
 _OPEN = "SELECT id FROM hub.task_todo_item WHERE task_id = %s AND state = 'open' ORDER BY position LIMIT %s"
 _STATE = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND m.mode = 'monitor'"
-    " AND m.state = 'on'), count(*) FILTER (WHERE l.outcome IS NULL), count(*) FILTER (WHERE l.outcome IS NOT NULL)"
+    " AND m.state = 'on'), EXISTS (SELECT 1 FROM hub.session r WHERE r.task_id = %(task)s"
+    " AND r.state = ANY(%(running)s)), count(*) FILTER (WHERE l.outcome IS NULL),"
+    " count(*) FILTER (WHERE l.outcome IS NOT NULL)"
     " FROM hub.pr_link l WHERE l.task_id = %(task)s AND l.session_id IS NOT NULL"
 )
 
 
-def candidates(connection: Connection, limit: int, after: UUID = store.FIRST) -> list[UUID]:
+def candidates(connection: Connection, limit: int, now: datetime, after: UUID = store.FIRST) -> list[UUID]:
     """At most `limit` tasks from the one after `after` on, by task ID (`_CANDIDATES`)."""
-    found = connection.execute(_CANDIDATES, {"after": after, "limit": limit}).fetchall()
-    return [cast(UUID, row[0]) for row in found]
+    params = {
+        "after": after,
+        "limit": limit,
+        "since": now - GRACE - delivered.RECENT,
+        "woken_since": now - DELIVERY_BOUND - delivered.RECENT,
+        "woken_until": now - DELIVERY_BOUND,
+        **delivered.due(now),
+    }
+    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
 
 
 def key_of(todos: Sequence[Todo], ended: int) -> str:
@@ -100,8 +126,7 @@ def key_of(todos: Sequence[Todo], ended: int) -> str:
 
 
 def case(facts: Facts, todos: Sequence[Todo], ended: int, now: datetime, *, elsewhere: bool) -> Case | str:
-    """What the facts say (module docstring); `elsewhere`: an open pull request or the mode `monitor` leads the
-    task."""
+    """What the facts say (module docstring); `elsewhere`: an open pull request or a working mode leads the task."""
     if not todos or elsewhere:
         return RESOLVED
     if not facts.task_open or facts.stopped or facts.interrupted or facts.person_at is None:
@@ -125,9 +150,10 @@ def _decide(connection: Connection, task_id: UUID, now: datetime) -> tuple[Facts
     if facts is None:
         return None
     todos = [Todo(cast(UUID, row[0])) for row in connection.execute(_OPEN, (task_id, MAX_TODOS)).fetchall()]
-    state = connection.execute(_STATE, {"task": task_id}).fetchone()
-    monitor, unended, ended = cast(tuple[bool, int, int], state)
-    elsewhere = monitor or unended > 0 or delivered.open_pull(connection, task_id)
+    state = connection.execute(_STATE, {"task": task_id, "running": list(completion.RUNNING)}).fetchone()
+    monitor, works, unended, ended = cast(tuple[bool, bool, int, int], state)
+    facts = replace(facts, running=facts.running or works)
+    elsewhere = monitor or facts.coordinator or unended > 0 or delivered.open_pull(connection, task_id)
     rows = rows_of(connection, task_id)
     decision = decided(case(facts, todos, ended, now, elsewhere=elsewhere), facts, rows, now)
     return None if decision is None else (facts, rows, decision)

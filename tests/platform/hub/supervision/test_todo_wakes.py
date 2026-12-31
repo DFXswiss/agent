@@ -5,11 +5,15 @@ Red on the old state: an open to-do kept the task open (`completion.TODOS_OPEN`)
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import json
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub import features
@@ -18,7 +22,11 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import jobs, rules, store, texts, todos
 from agent_hub.tasks import delivered
+from tests.platform.hub import statement_budget
+from tests.platform.hub.attention.test_volume import V7
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_delivered import _child, _mode
 from tests.platform.hub.operations.test_task_todos import NUMBER, _added, _done, _ours, _repo
 from tests.platform.hub.supervision.test_supervision import _notices, _post, _prompt, _record, _rows
 from tests.platform.hub.supervision.test_supervision import _sweep as _pull_sweep
@@ -182,7 +190,7 @@ def test_a_stale_todo_is_settled_by_the_merged_pull_request_and_the_task_closes(
     assert _sweep(ops) == 0
     assert _events(ops, task) == [("woken", None), ("delivered", None), ("resolved", None)]
     with ops.hub.pool.connection() as connection:
-        assert todos.candidates(connection, 10) == []
+        assert todos.candidates(connection, 10, ops.hub.clock()) == []
     _wait(ops, delivered.QUIET.total_seconds())
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
     [(state, by)] = ops.desk.rows("SELECT state, completed_by FROM hub.task WHERE id = %s", task)
@@ -226,9 +234,15 @@ def _works(ops: Ops, _task: str, session: str) -> None:
     ops.desk.transition(session, "working")
 
 
+def _coordinator(ops: Ops, task: str, _session: str) -> None:
+    _mode(ops, task, "coordinator")
+
+
 KEPT = {
     "own_open_pull": _open_pull,
     "monitor": _monitor,
+    "coordinator": _coordinator,
+    "subagent_works": _child,
     "operation_runs": _running,
     "prompt_waits": _person_wrote,
     "works": _works,
@@ -242,6 +256,149 @@ def test_no_wake_while_the_task_goes_on_by_itself(ops: Ops, case: str) -> None:
     _wait(ops)
     assert _sweep(ops) == 0
     assert _rows(ops, task) == []
+
+
+def test_a_task_that_rested_while_the_hub_was_down_is_woken_once_within_the_hour(ops: Ops) -> None:
+    task, _session, _found = _settled(ops)
+    _wait(ops, 86400)
+    told = 0
+    for _ in range(60):
+        _wait(ops, 60)
+        told += _sweep(ops)
+    assert told == 1
+    assert [event for event, _reason in _events(ops, task)].count("woken") == 1
+
+
+# ------------------------------------------------------------------------------------------ the load of the passes
+
+RESTING, CLOSED, DUE = 1000, 20_000, 20
+"""Tasks that rest unchanged for two days, every second with an open to-do; closed tasks; and resting tasks whose minute
+of the hour is the one of the pass."""
+_SEED = f"""
+CREATE TEMP TABLE seed ON COMMIT DROP AS SELECT i, overlay({V7}::text placing lpad(to_hex(
+  (CASE WHEN i > %(resting)s + %(closed)s THEN %(slot)s ELSE (%(slot)s + 30) %% 60 END)::int), 2, '0')
+  from 35 for 2)::uuid AS id,
+  CASE WHEN i > %(resting)s AND i <= %(resting)s + %(closed)s THEN 'closed' ELSE 'idle' END AS state
+  FROM generate_series(1, %(resting)s + %(closed)s + %(due)s) i;
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, open_todos)
+SELECT id, %(org)s, %(wg)s, %(owner)s, state, %(at)s, %(at)s, %(at)s, CASE state WHEN 'closed' THEN %(at)s END,
+  CASE state WHEN 'idle' THEN i %% 2 ELSE 0 END FROM seed;
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
+SELECT {V7}, id, %(org)s, %(wg)s, %(owner)s, 0, CASE state WHEN 'idle' THEN 'idle' ELSE 'stopped' END, %(at)s FROM seed;
+INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
+  subagents_active, updated_at)
+SELECT id, %(org)s, %(wg)s, %(owner)s, 'done', state, %(at)s, 1, 0, 0, %(at)s FROM seed
+"""
+
+
+@pytest.fixture
+def estate(ops: Ops, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> psycopg.Connection[Any]:
+    """The tasks of `RESTING`, `CLOSED` and `DUE`, written without triggers, with the statistics autovacuum keeps; a
+    connection of the database's owner."""
+    now = ops.hub.clock()
+    values = {
+        "resting": RESTING,
+        "closed": CLOSED,
+        "due": DUE,
+        "slot": delivered.due(now)["slot"],
+        "org": ops.desk.org,
+        "wg": ops.desk.wg,
+        "owner": ops.scene.writer.id,
+        "at": now - timedelta(days=2),
+    }
+    with statement_budget.fixture_setup("estate"):
+        with migrated_db.admin(autocommit=False) as admin, admin.transaction():
+            admin.execute("SET LOCAL session_replication_role = replica")
+            psycopg.ClientCursor(admin).execute(_SEED, values)  # several statements: bound by the client
+        owner.execute("ANALYZE hub.task, hub.session, hub.task_attention")
+    return owner
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """Every statement on the hub's tables or its audit lock a connection runs, with its parameters."""
+    found: list[tuple[str, Any]] = []
+    execute = psycopg.Cursor.execute
+
+    def kept(self: Any, query: Any, params: Any = None, **options: Any) -> Any:
+        if "hub." in str(query) or "advisory" in str(query):
+            found.append((str(query), params))
+        return execute(self, query, params, **options)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", kept)
+    return found
+
+
+def _only_reads(asked: list[tuple[str, Any]]) -> bool:
+    """No statement writes a row, locks one or takes the audit lock."""
+    words = ("INSERT INTO", "UPDATE hub", "DELETE FROM", "FOR UPDATE", "FOR NO KEY UPDATE", "advisory")
+    return not [query for query, _params in asked if any(word in query for word in words)]
+
+
+def _plan(owner: psycopg.Connection[Any], query: str, params: Any) -> tuple[float, dict[str, int]]:
+    """The milliseconds of the statement and the rows it read of each table, also those a filter removed."""
+    [(plan,)] = owner.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + query, params).fetchall()
+    rows: dict[str, int] = {}
+    nodes = [plan[0]["Plan"]]
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("Plans", [])
+        if "Relation Name" in node:
+            each = node["Actual Rows"] + node.get("Rows Removed by Filter", 0)
+            table = str(node["Relation Name"])
+            rows[table] = rows.get(table, 0) + round(each * node["Actual Loops"])
+    return float(plan[0]["Execution Time"]), rows
+
+
+@pytest.mark.parametrize("job", ["todos", "delivered"])
+def test_unchanged_tasks_cost_a_pass_one_statement(
+    ops: Ops,
+    estate: psycopg.Connection[Any],
+    asked: list[tuple[str, Any]],
+    record_property: Callable[[str, object], None],
+    job: str,
+) -> None:
+    """A pass over 1 020 resting tasks beside 20 000 closed ones: the closed ones are not read, the unchanged ones cost
+    no statement of their own, and the look at a task whose minute it is only reads. The figures are kept with the
+    test's result."""
+
+    def sweep() -> int:
+        return _sweep(ops) if job == "todos" else context_jobs._delivered(ops.hub.app.state.hub, ops.hub.clock())
+
+    began = perf_counter()
+    assert sweep() == 0
+    elapsed = (perf_counter() - began) * 1000
+    (query, params), *looks = list(asked)
+    assert query.startswith("SELECT f.id FROM (")
+    assert looks
+    assert _only_reads(looks)
+    took, rows = _plan(estate, query, params)
+    assert rows["task"] <= RESTING + DUE + 10  # by a partial index of the tasks that are not closed
+    figures = {"pass_ms": round(elapsed, 1), "statement_ms": took, "rows": rows, "looks": DUE // 2}
+    record_property(f"load_{job}", json.dumps({**figures, "look_statements": len(looks)}))
+    ops.hub.clock.advance(60)  # the next minute: nobody's
+    asked.clear()
+    assert sweep() == 0
+    assert len(asked) == 1
+
+
+def test_a_wake_costs_a_few_statements_and_an_unchanged_state_only_reads(
+    ops: Ops, asked: list[tuple[str, Any]], record_property: Callable[[str, object], None]
+) -> None:
+    """Both off: no workgroup setting `hub_leads`, no working mode; the wake needs and sets neither."""
+    off = "SELECT (SELECT count(*) FROM hub.wg_hub_leads), (SELECT count(*) FROM hub.task_mode)"
+    _settled(ops)
+    _wait(ops)
+    assert ops.desk.rows(off) == [(0, 0)]
+    asked.clear()
+    assert _sweep(ops) == 1
+    wake = len(asked)
+    asked.clear()
+    assert _sweep(ops) == 0
+    assert len(asked) > 1  # looked at again, since its state is recent
+    assert _only_reads(asked)
+    record_property("load_wake", json.dumps({"wake_statements": wake, "look_statements": len(asked) - 1}))
+    assert ops.desk.rows(off) == [(0, 0)]
 
 
 def test_the_wake_needs_the_switch_of_the_todos_alone(ops: Ops) -> None:

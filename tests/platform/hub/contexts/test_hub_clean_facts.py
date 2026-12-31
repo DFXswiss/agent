@@ -119,16 +119,25 @@ UNCLEAR = {
 }
 
 
-@pytest.mark.parametrize("case", [*sorted(UNCLEAR), "blocker_recorded", "read_only_for_the_overview"])
+@pytest.mark.parametrize(
+    "case", [*sorted(UNCLEAR), "blocker_recorded", "read_only_for_the_overview", "coordinator_mode"]
+)
 def test_anything_but_clean_reviews_waits_for_the_device_as_before(
     checkpoints: Checkpoints, core_org: CoreOrg, case: str
 ) -> None:
-    """ADR-1153: the absence of facts, and every fact that is not clean, is never taken as clean reviews."""
+    """ADR-1153: the absence of facts, and every fact that is not clean, is never taken as clean reviews. A task a
+    person put into the mode `coordinator` behaves as before."""
     task, session, repo = _booked(checkpoints, core_org)
     assert not _waits(checkpoints, task)
     desk = checkpoints.outbox.desk
     if case == "blocker_recorded":
         _blocker(checkpoints, repo)
+    elif case == "coordinator_mode":
+        desk.execute(
+            "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+            " SELECT id, 'coordinator', 1, 'on', owner_id, 'web', state_at FROM hub.task WHERE id = %s",
+            task,
+        )
     elif case == "read_only_for_the_overview":
         desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
     else:

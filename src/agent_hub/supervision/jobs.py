@@ -63,8 +63,8 @@ def sweep(context: Any) -> int:
 
 
 WAKES_PER_PASS = 10
-"""The tasks one pass wakes for their to-dos at most: the first passes after a deployment find every resting task with
-an open to-do, and each wake is a turn of a session."""
+"""The tasks one pass wakes for their to-dos at most: the first hour after a deployment finds every resting task with an
+open to-do, and each wake is a turn of a session."""
 _after_todos: list[UUID] = [store.FIRST]
 """As `_after`, for `todos_sweep`."""
 
@@ -78,7 +78,7 @@ def todos_sweep(context: Any) -> int:
         return 0
     now = context.clock()
     with transaction(context.pool) as connection:
-        tasks = todos.candidates(connection, SWEEP_LIMIT, _after_todos[0])
+        tasks = todos.candidates(connection, SWEEP_LIMIT, now, _after_todos[0])
     _after_todos[0] = tasks[-1] if len(tasks) == SWEEP_LIMIT else store.FIRST
     told = woken = 0
     for task_id in tasks:

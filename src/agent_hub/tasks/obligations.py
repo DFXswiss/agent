@@ -806,14 +806,17 @@ _HUB_CLEAN = (
     " AND p.review1_on_head AND p.review1_result = 'no_defect'"
     " AND p.review2_on_head AND p.review2_result = 'no_defect'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
-    " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0))"
+    " AND b.head_sha = p.head_sha AND b.kind = 'review' AND b.blockers > 0)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = 'coordinator'"
+    " AND m.state = 'on'))"
 )
 """The hub itself read the core pull request of the merged link `hub.pr_link l` at or after its merge and holds both
 reviews of the merged head as clean (ADR-4681 section 1; the times as `_CORE_PULL`): the link then waits for no device.
 The pull request is the one the watch names, only while the hub's own records tie it to the link's task
 (`hub.core_pull_task`, as `agent_hub.contexts.watch.PULL_STATE`). A merge blocker recorded at that head holds whoever
-reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect - says nothing here, and the link
-waits for the facts its device reports as before. No row of `hub.merge_review` is written for it: rows with words are a
+reviewed. Anything else - no such row, a missing, stale or unparsed review, a defect, a task a person put into the
+working mode `coordinator`, whose behaviour stays as it is - says nothing here, and the link waits for the facts its
+device reports as before. No row of `hub.merge_review` is written for it: rows with words are a
 device's alone (`agent_hub.records.todos.OUTSIDE_PULL`), and a later report still opens an obligation."""
 _PENDING = f"{_UNREAD} AND NOT {_HUB_CLEAN}"
 """A merged link that keeps its task open until its review facts arrive (`waits_for_facts`). `_FIX` reads `_UNREAD`
