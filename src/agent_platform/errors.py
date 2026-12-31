@@ -323,10 +323,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<true|false>` with the present value changes nothing else."
     ),
     ("constraints_unpublished", "state_unconfirmed"): (
-        "The workgroup settings are stored at the hub (event `seq`; with `changed` false this command left them as they "
-        "were), but the hub did not confirm that their merge constraints are published (`cause`), and it merges nothing "
-        "for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish --wg "
-        "<wg_id>`, which publishes them and changes nothing when they are published already."
+        "The workgroup settings are stored at the hub (event `seq`; with `changed` false this command left them as "
+        "they were), but the hub did not confirm that their merge constraints are published (`cause`), and it merges "
+        "nothing for this workgroup while they are not. Do not save again: run `agent-platform wg settings publish "
+        "--wg <wg_id>`, which publishes them and changes nothing when they are published already."
     ),
     ("constraints_unpublished", "settings_invalid"): (
         "The newest workgroup settings (event `seq`) do not fit their contract, so no merge constraints are published "

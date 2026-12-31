@@ -246,9 +246,9 @@ def _may_pass(error: PlatformError) -> bool:
 
 
 def _put_constraints(account: Account, wg: str, body: dict[str, Any]) -> dict[str, Any]:
-    """The hub's answer to the publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after the hub's
-    `Retry-After`, else after the shared backoff, both at most `PUBLISH_BACKOFF_CAP_S`. The hub answers the repetition
-    of one it already took with the constraints it keeps, so a lost answer does no harm."""
+    """The hub's answer to the publication, repeated at most `PUBLISH_RETRIES` times while its failure may pass: after
+    the hub's `Retry-After`, else after the shared backoff, both at most `PUBLISH_BACKOFF_CAP_S`. The hub answers the
+    repetition of one it already took with the constraints it keeps, so a lost answer does no harm."""
     backoff = Backoff(cap=PUBLISH_BACKOFF_CAP_S)
     for _ in range(PUBLISH_RETRIES):
         try:
