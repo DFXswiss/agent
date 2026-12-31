@@ -43,7 +43,20 @@ def pull(number: int, **changed: Any) -> dict[str, Any]:
     return {"number": number, "state": "open", "head": head, "base": {"ref": BASE}, **changed}
 
 
-def client_of(key: rsa.RSAPrivateKey, *, branch: bool = True, verified: bool = True) -> tuple[GitHub, Any]:
+def begin(client: Any, *, branch: bool = True) -> None:
+    """The ordinary way to a commit: the client reads the heads and the open pull requests and makes a tree and a
+    commit."""
+    path = "/repos/DFXswiss/agent"
+    for read in (f"git/ref/heads/{BASE}", f"git/ref/heads/{BRANCH}", "git/ref/heads/main", "pulls"):
+        client.request("GET", f"{path}/{read}")
+    client.request("POST", f"{path}/git/trees", json=TREE)
+    parents = [BEFORE, HEAD] if branch else [HEAD]
+    client.request("POST", f"{path}/git/commits", json={**COMMIT, "parents": parents})
+
+
+def client_of(
+    key: rsa.RSAPrivateKey, *, branch: bool = True, verified: bool = True, pending: Pending | None = None
+) -> tuple[GitHub, Any]:
     """A client that read the heads and the open pull requests and made a tree and a commit, and its GitHub."""
     path = "/repos/DFXswiss/agent"
     fork = {"ref": BRANCH, "repo": {"full_name": "somebody/agent"}}
@@ -58,12 +71,9 @@ def client_of(key: rsa.RSAPrivateKey, *, branch: bool = True, verified: bool = T
             ("POST", f"{path}/git/commits"): (201, {"sha": ENTERED, "verification": {"verified": verified}}, {}),
         }
     )
-    client = provider(github, key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
-    for read in (f"git/ref/heads/{BASE}", f"git/ref/heads/{BRANCH}", "git/ref/heads/main", "pulls"):
-        client.request("GET", f"{path}/{read}")
-    client.request("POST", f"{path}/git/trees", json=TREE)
-    parents = [BEFORE, HEAD] if branch else [HEAD]
-    client.request("POST", f"{path}/git/commits", json={**COMMIT, "parents": parents})
+    held = provider(github, key, pending=pending)
+    client = held.role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    begin(client, branch=branch)
     github.calls.clear()
     return github, client
 
@@ -385,6 +395,39 @@ def test_a_recovery_ends_the_permission_a_read_of_the_pull_request_gave(key: rsa
     assert len(github.requests()) == 2
 
 
+@pytest.mark.parametrize("outcome", ["refused", "begun", "finished"])
+def test_the_client_that_made_the_commit_keeps_no_write_beside_a_recovery(key: rsa.RSAPrivateKey, outcome: str) -> None:
+    """The very client that read the heads and the open pull request and made the commit: after a refused or a finished
+    recovery, or one another write ended, it can neither move the branch nor write a text, a tree or a commit, until it
+    begins anew with its reads."""
+    github, client = client_of(key, pending=Runs(OTHER if outcome == "refused" else ENTERED))
+    github.answers["PATCH", f"/repos/DFXswiss/agent/{REF}"] = (200, {"object": {"sha": ENTERED}}, {})
+    if outcome == "refused":
+        with pytest.raises(DfxAppError) as raised:
+            client.recover(ENTERED, 7)
+        assert raised.value.code == "recovery_refused"
+    else:
+        client.recover(ENTERED, 7)
+    if outcome == "finished":
+        assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["", ""]
+    github.calls.clear()
+    for method, rest, body in (
+        ("POST", "git/refs", {"ref": "refs/heads/measuring/results", "sha": ENTERED}),
+        ("PATCH", REF, MOVED),
+        ("PATCH", "pulls/7", TEXT),
+        ("POST", "git/trees", TREE),
+        ("POST", "git/commits", COMMIT),
+    ):
+        with pytest.raises(DfxAppError) as raised:
+            client.request(method, f"/repos/DFXswiss/agent/{rest}", json=body)
+        assert raised.value.code == "body_refused"
+    with pytest.raises(DfxAppError) as raised:
+        client.record(ENTERED, lambda _commit: None)
+    assert (raised.value.code, github.requests()) == ("commit_unverified", [])
+    begin(client)
+    assert writes(client, REF, MOVED) == ""
+
+
 def test_a_write_github_refused_ends_the_recovery(key: rsa.RSAPrivateKey) -> None:
     github = taking(502)
     client = fresh(key, github, Runs())
@@ -409,8 +452,19 @@ def test_an_older_pass_writes_no_text_after_a_newer_one(key: rsa.RSAPrivateKey) 
     assert github.requests()[-1].body == said
 
 
-@pytest.mark.parametrize("step", ["recover", "move", "text"])
-def test_a_recovery_is_bound_to_the_repository_of_the_token(key: rsa.RSAPrivateKey, step: str) -> None:
+@pytest.mark.parametrize(
+    ("step", "named", "code"),
+    [
+        ("recover", "app", "recovery_refused"),
+        ("move", "app", "cross_repo"),
+        ("move", "agent", "recovery_refused"),
+        ("text", "app", "cross_repo"),
+        ("text", "agent", "recovery_refused"),
+    ],
+)
+def test_a_recovery_is_bound_to_the_repository_of_the_token(
+    key: rsa.RSAPrivateKey, step: str, named: str, code: str
+) -> None:
     """`repo` of a client can be changed after it was made; the key of its token cannot. The record here names the
     refresh in either repository."""
     asked: list[str] = []
@@ -433,11 +487,11 @@ def test_a_recovery_is_bound_to_the_repository_of_the_token(key: rsa.RSAPrivateK
         if step == "recover":
             client.recover(ENTERED, 7)
         else:
-            client.request("PATCH", f"/repos/DFXswiss/app/{rest}", json=body)
+            client.request("PATCH", f"/repos/DFXswiss/{named}/{rest}", json=body)
 
     with pytest.raises(DfxAppError) as raised:
         go()
-    assert (raised.value.code, len(github.requests())) == ("recovery_refused", sent)
+    assert (raised.value.code, len(github.requests())) == (code, sent)
     assert set(asked) <= {"dfxswiss/agent"}
 
 

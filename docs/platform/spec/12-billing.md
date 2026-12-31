@@ -143,6 +143,9 @@ has no account).
   starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7).
   Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
+- Items: the meter measures every 5 s and sends one `runtime` item per bearer and VM for about 120 s (`ITEM_S`), earlier when the person, capacity, booking or holder changes or the VM stops (ADR-062 §3).
+  No combined item spans a full UTC hour, the first interval of a dedicated Mac is sent at once, and one tick sends at most 10 items.
+  Until it is sent, the runtime is kept in `runner.billing_item`.
 - Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
   goes to its session.

@@ -25,7 +25,7 @@ contract check and is printed only):
 - `cancel, by ticket`, `cancel, unknown ticket`: a source settles a request whose answer was lost (`store.withdraw`);
 - `poll, lost targets`: `POLL_MAX` placements of one device that went offline an hour ago (`_lost`), read only.
 
-The job, each step on its own (`jobs.step`, one transaction: the row lock, the placement lock tried, the candidates,
+The job, each step on its own (`jobs.step`, one transaction: the placement lock, the row lock, the candidates,
 their occupancy and the open placements) and each round's read of the due rows (`store.due`): `job place` (the
 `TRIES` new requests), `job refused` (the refused ones placed anew) and `job lost targets` (one round over the lost
 device's placements: the running ones `vm_lost`, the placed ones placed anew), and the end path without the
@@ -264,6 +264,14 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert job("job lost targets" + switched(closing)) == store.DUE_MAX
     after = post("/poll", {"ids": lost})["placements"]
     assert sum(item["state"] == "gone" or item["target_id"] in roomy for item in after) == store.DUE_MAX
+    # what that round left on the lost device would fill the next ones, since a round takes lost placements first
+    desk.execute(
+        "UPDATE hub.ci_placement SET state = 'gone', reason = 'lost', ended_at = %s WHERE id = ANY(%s::uuid[])"
+        " AND state IN ('placed', 'running') AND NOT target_id = ANY(%s::uuid[])",
+        hub.clock(),
+        lost,
+        list(roomy),
+    )
     # the end path (Review 2 defects 1 and 3): requests the job ends `unplaced` without the placement lock
     waiting = [placed(index, 3000 + index)["id"] for index in range(TRIES)]
     assert _job(hub, figures, "job unplaced", place=False) == TRIES
@@ -302,7 +310,7 @@ def _job(hub: Any, figures: dict[str, list[float]], name: str, *, place: bool = 
         until = time.monotonic() + jobs.STEP_RETRY_SECONDS
         told = jobs.step(hub.pool, item.id, hub.clock, online, until, place=place)
         figures[name].append(time.perf_counter() - started)
-        assert told is not None, "no other transaction holds the audit lock here"
+        assert isinstance(told, list), "a check of a device's controller never waits for room in the queue"
     return len(due)
 
 
