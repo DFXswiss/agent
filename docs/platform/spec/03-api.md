@@ -2957,6 +2957,8 @@ names its own in `combination_detail` (below).
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
   `combination {agent_program, provider_family, access_kind, model_id}`.
   Every task row also carries `agent_program`, the program the task runs: the one of its combination, else the one the hub runs a task without a combination with (contracts/changes/TASK-AGENT-PROGRAM.md).
+  The rows of the device's task reads (§6.1) carry it too, without a `combination`.
+  The hub keeps it in the row of the task (`hub.task.agent_program`, 02-data-model.md) and derives nothing when it answers.
   A client reads the program of a task there and assumes none for a missing `combination`.
 - **Fixed.**
   `agent_program`, `provider_family` and `access_kind` never change: a write that would change one is
