@@ -13,7 +13,7 @@ from agent_runner.model import access, retry, revocation
 from agent_runner.prompts import speaker
 
 from .fallback_kit import T0, FKit
-from .test_retry import FIRST, at, child_of, failed, observe, row, run, started, waits
+from .test_retry import FIRST, at, child_of, failed, observe, row, run, shown, started, waits
 from .test_retry_schedule import RETRY, due, exhausted, hub_sends
 
 LOGIN = retry.LOGIN_REFUSED
@@ -34,16 +34,15 @@ async def look(found: FKit, sid: str, until: float | None = None) -> Any:
 
 
 async def refused_child(found: FKit) -> str:
-    """A subagent whose sign-in the provider refused now, with the credential `former`."""
+    """A subagent whose sign-in the provider refused now, with the credential `former`, after three tries: it waits for
+    the longest time of the schedule."""
     hub_sends(found, RETRY)
     child = await child_of(found)
     signed_in(found, child, "former")
     await failed(found, child, LOGIN)
+    await exhausted(found, child, 3)
+    await failed(found, child, LOGIN)
     return child
-
-
-def longest(sid: str) -> Any:
-    return due(sid, T0, 3)
 
 
 def first_after(sid: str, renewed_at: float) -> Any:
@@ -52,11 +51,49 @@ def first_after(sid: str, renewed_at: float) -> Any:
     return at(renewed_at) + timedelta(seconds=RETRY["waits"][0]["after_s"]) + timedelta(seconds=spread)
 
 
-def test_a_refused_sign_in_waits_for_its_renewal_and_goes_on_right_after_it(store_dsn: str) -> None:
+def test_a_refused_sign_in_takes_the_growing_waits_with_a_count_of_its_own(store_dsn: str) -> None:
+    """A renewal is over in seconds, so the first tries come soon, also after a long rate limit; then the longest wait
+    repeats. A rate limit that follows waits by the whole chain."""
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        child = await child_of(found)
+        signed_in(found, child, "former")
+        await failed(found, child)
+        await exhausted(found, child, 200)
+        for own in range(5):
+            await failed(found, child, LOGIN)
+            expected = due(child, T0, own)
+            assert await row(found, child) == (LOGIN, 200 + own, expected, None)
+            assert await look(found, child) == expected
+            await exhausted(found, child, 201 + own)
+        await failed(found, child)
+        assert await row(found, child) == ("rate_limit", 205, due(child, T0, 3), None)
+
+    run(store_dsn, body)
+
+
+def test_a_hub_without_the_schedule_hears_the_time(store_dsn: str) -> None:
+    """Only a hub with the schedule shows the wait for the person who can sign in; an older one is told when the turn
+    goes on, also when the order moves it."""
+
+    async def body(found: FKit) -> None:
+        found.set_desired({**(found.kit.session_env.desired or {}), "model_fallback": {"api": retry.REPORT_API}})
+        child = await child_of(found)
+        await failed(found, child, LOGIN)
+        assert await waits(found) == [(child, shown(T0 + FIRST))]
+        assert await look(found, child, T0 + 3600) == at(T0 + 3600)
+        assert (await waits(found))[-1] == (child, shown(T0 + 3600))
+
+    run(store_dsn, body)
+
+
+def test_a_refused_sign_in_goes_on_right_after_its_renewal(store_dsn: str) -> None:
     async def body(found: FKit) -> None:
         child = await refused_child(found)
-        assert await row(found, child) == (LOGIN, 0, longest(child), None)
-        assert await look(found, child) == longest(child)  # nobody signed in: only the longest wait
+        longest = due(child, T0, 3)
+        assert await row(found, child) == (LOGIN, 3, longest, None)
+        assert await look(found, child) == longest  # nobody signed in
         assert await waits(found) == []  # it is a wait for a person: no time of its own goes to the hub
         found.wall.now = T0 + 300
         signed_in(found, child, "renewed")
@@ -115,8 +152,8 @@ def test_after_a_restart_the_first_credential_counts_once(store_dsn: str) -> Non
         await retry.run_once(found.deliverer)
         now = found.wall.now
         await failed(found, child, LOGIN)
-        assert await look(found, child) == due(child, now, 3)
-        assert (await row(found, child) or ())[1] == 1
+        assert await look(found, child) == due(child, now, 4)
+        assert (await row(found, child) or ())[1] == 4
 
     run(store_dsn, body)
 

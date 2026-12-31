@@ -21,11 +21,11 @@ idle until a person wrote again, although the instruction was not done.
   * `idle` with `LOGIN_REFUSED` of a **subagent**: a renewal of a subscription revokes the former access token at once,
     and until the gateway holds the new one, or the hub ordered another access, every request is refused with `401`.
     Its turn is recorded the same way, so the turn stays its instruction's turn and the next instructions wait
-    instead of each being used up by the dead token. The hub's schedule decides when it is tried again ("A refused
-    sign-in of a subagent" below); towards a hub that sends none it takes the same waits (`BACKOFF_S`) with a count
-    of its own. The hub still decides the access: it gets the `401` as an observation (`model.orders.observed`), and
-    a wait its order names is followed (`align`). After the last wait the child fails as before. A **main session**
-    is left to `model.revocation`, which holds its prompts until its gateway holds a valid access;
+    instead of each being used up by the dead token. It takes the same waits (`BACKOFF_S`, or the ones of the hub's
+    schedule, "A refused sign-in of a subagent" below) with a count of its own. The hub still decides the access: it
+    gets the `401` as an observation (`model.orders.observed`), and a wait its order names is followed (`align`).
+    After the last wait the child fails as before. A **main session** is left to `model.revocation`, which holds its
+    prompts until its gateway holds a valid access;
   * `idle` without `stop_error` or with another one (a normal end, an error a retry cannot help) removes the row;
   * `prompt_accepted` of any other prompt than this row's continuation: a person wrote, or the end of a credit or
     model pause took the turn on (`ANEW`), so the row is removed and a later refusal counts from the start. Any other
@@ -74,16 +74,13 @@ idle until a person wrote again, although the instruction was not done.
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
   row due for the next run, also while the session it resumed is still `resuming`. So does a subagent whose access was
   withdrawn meanwhile (`_emptied`: a deleted credential, ADR-4686), until a later order's access is in its gateway.
-- **A refused sign-in of a subagent** (`LOGIN_REFUSED`, ADR-4686). A main session goes on by `model.revocation` and by
-  the hub's wake. A subagent had neither: its instruction ended with the refusal, the next waiting one was handed over
-  and refused as well, and after the last one the child failed with `agent_exited`; the three waits of `BACKOFF_S` last
-  13 minutes, while a person signs in again after hours. Where the hub's schedule names attempts for the class, its
-  turn stays the instruction's turn like after a rate limit (`continues`), so the instructions behind it stay in the
-  queue until the sign-in works again; a schedule without attempts for it continues none. `align` starts the turn right
-  after the gateway of the session got another credential (`_login`, the rule of `revocation.renewed`), spread over the
-  sessions that waited for the same sign-in; without one it is tried again at the longest wait of the schedule, which
-  costs one refused request. The hub gets no time for it (`_report`): it is a wait for the person who can sign in, whom
-  the hub tells (`agent_hub.models.refused_login`), not one that ends by itself.
+- **A refused sign-in of a subagent** (`LOGIN_REFUSED`) under the hub's schedule (ADR-4686). The three waits of
+  `BACKOFF_S` last 13 minutes and fit a renewal, while a person signs in again after hours. The schedule therefore goes
+  on at its longest wait until its attempts for the class are used up; one that names none continues no such turn.
+  `align` starts the turn earlier, right after the gateway of the session got another credential (`_login`, the rule of
+  `revocation.renewed`), spread over the sessions that waited for the same sign-in. The hub gets no time for it
+  (`_timed`): it is a wait for the person who can sign in, whom the hub tells (`agent_hub.models.refused_login`), not
+  one that ends by itself. A hub without the schedule is told the time like after a rate limit.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
   session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
   that moves; once the order waits no more it is due at its own backoff time again. An order that waits because no
@@ -164,15 +161,6 @@ def retryable(error: object, depth: int = 0) -> TypeGuard[str]:
     return isinstance(error, str) and (error in RETRYABLE or (depth > 0 and error == LOGIN_REFUSED))
 
 
-def continues(env: Any, session: LocalSession, error: object) -> TypeGuard[str]:
-    """The turn of `session` that ended with `error` is continued by this module: a retryable error, but no refused
-    login where the hub sends a schedule that names no attempts for it (module docstring)."""
-    if not retryable(error, session.depth):
-        return False
-    given = policy.continuations(env.desired) if error == LOGIN_REFUSED else None
-    return given is None or given.attempts.get(LOGIN_REFUSED, 0) > 0
-
-
 def backoff(error: str, attempts: int) -> float | None:
     """The wait before the next continuation of a turn that ended with `error` after `attempts` continuations, None
     when the platform gives up (module docstring)."""
@@ -195,15 +183,15 @@ def _wait(
     """The wait after the failure and the session's own part of the spread, both in seconds, by the hub's schedule
     (`policy.continuations`), else `backoff` without a spread; None when the platform gives up: the number of the class
     is reached by its own continuations - `attempts` without the ones `before` its newest refusals -, or the largest
-    number by all of them."""
+    number by all of them. The wait grows with all of them, a refused sign-in's with its own ones (`LOGIN_REFUSED`)."""
     given = policy.continuations(env.desired)
     if given is None:
         delay = backoff(error, attempts)
         return None if delay is None else (delay, 0.0)
-    if attempts - before >= given.attempts.get(error, 0) or attempts >= max(given.attempts.values()):
+    own = attempts - before
+    if own >= given.attempts.get(error, 0) or attempts >= max(given.attempts.values()):
         return None
-    # no wait helps a refused sign-in, so it is asked blindly only as seldom as the schedule allows (`_login_due`)
-    after, spread = given.waits[-1 if error == LOGIN_REFUSED else min(attempts, len(given.waits) - 1)]
+    after, spread = given.waits[min(own if error == LOGIN_REFUSED else attempts, len(given.waits) - 1)]
     return after, round(spread * _fraction(session_id, failed_at), 3)
 
 
@@ -298,9 +286,11 @@ def _login(env: Any, session_id: str, failed_at: datetime) -> datetime | None:
     return wait.renewed_at
 
 
-def _login_due(env: Any, session_id: str, failed_at: datetime, wait: tuple[float, float], until: float | None) -> Any:
-    """When a turn a refused sign-in ended is continued: the first wait of the schedule after the gateway got another
-    credential, else its longest one after the refusal; not before the end `until` the order names."""
+def _login_due(
+    env: Any, session_id: str, failed_at: datetime, wait: tuple[float, float], until: float | None
+) -> datetime:
+    """When a turn a refused sign-in ended is continued: at its own `wait` after the refusal, by the hub's schedule
+    already at the first wait after the gateway got another credential; not before the end `until` the order names."""
     due = failed_at + timedelta(seconds=wait[0] + wait[1])
     given, renewed_at = policy.continuations(env.desired), _login(env, session_id, failed_at)
     apart = timedelta(0)
@@ -310,6 +300,12 @@ def _login_due(env: Any, session_id: str, failed_at: datetime, wait: tuple[float
         if renewed_at is not None:
             due = min(due, max(renewed_at, failed_at) + timedelta(seconds=after) + apart)
     return due if until is None else max(due, datetime.fromtimestamp(until, UTC) + apart)
+
+
+def _timed(env: Any, error: str) -> bool:
+    """The hub hears the time of the continuation. A hub that sends the schedule shows a refused sign-in as the wait for
+    the person who can sign in, so it is told no time for it (module docstring)."""
+    return error != LOGIN_REFUSED or policy.continuations(env.desired) is None
 
 
 async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: datetime | None) -> None:
@@ -386,11 +382,6 @@ async def align(
     wait = _wait(env, session_id, found[0], found[2], attempts=int(found[1]), before=int(found[6]))
     if wait is None:
         return  # the schedule changed since the row was recorded: its continuation stays due at the recorded time
-    if found[0] == LOGIN_REFUSED:
-        due = _login_due(env, session_id, found[2], wait, until)
-        if due != found[4]:
-            await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
-        return
     delay, spread = wait
     not_before = found[3]
     if not_before is not None and _released(found[5], seq, until):
@@ -404,8 +395,12 @@ async def align(
     if until is not None and until > due.timestamp():
         due = datetime.fromtimestamp(until, UTC)
     due += timedelta(seconds=spread)
+    if found[0] == LOGIN_REFUSED:
+        due = _login_due(env, session_id, found[2], wait, until)
     if due != found[4]:
         await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
+    if not _timed(env, found[0]):
+        return
     named = _reported(env)
     withheld = session_id in named and named[session_id] is None
     if missing:
@@ -498,7 +493,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         return
     provider = _provider_waits(env).pop(session.id, None)  # the turn ended: its provider's time ends with it
     error = body.get("stop_error")
-    if not continues(env, session, error):
+    if not retryable(error, session.depth):
         await _drop(env, conn, session.id)
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
@@ -526,7 +521,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL",
         (session.id, error, now, attempts, due, not_before, observed_seq, before),
     )
-    if error != LOGIN_REFUSED:
+    if _timed(env, error):
         await _report(env, conn, session.id, due)
     _line(
         env,

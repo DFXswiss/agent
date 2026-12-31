@@ -12,7 +12,7 @@ newest message, `results.newest`, and the turn of the prompt before), an instruc
 `turn_floor`, and the accepted instructions before it keep it as their `turn_ceiling`, with the child's newest message
 at that moment as their `ceiling_message`: a turn a person types into the pane later is a later turn and not their
 result (KONZEPT E-56, `results.final`). A turn the model provider refused and the platform continues (`idle` with a
-`stop_error` `model.retry.continues` names for a subagent, a refused login included) is not ended here and the
+`stop_error` `model.retry.retryable` names for a subagent, a refused login included) is not ended here and the
 platform's continuation of it bounds nothing (`model.retry.is_continuation`): the continued turn is still the
 instruction's, and its answer the instruction's result; `model.retry` ends the turn when it gives up."""
 
@@ -59,7 +59,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
             await remote.mark_accepted(journal.env, conn, session, str(prompt_id))
     elif state == "prompt_refused" and body.get("reason") == "delivery_failed":
         await _refused(journal.env, conn, session, prompt_id, at)
-    elif state == "idle" and not retry.continues(journal.env, session, body.get("stop_error")):
+    elif state == "idle" and not retry.retryable(body.get("stop_error"), session.depth):
         # a turn a retryable model error or a refused sign-in ended is continued by the platform (`model.retry`),
         # which ends it itself when it gives up; a child whose parent runs on another device also marks the end in its
         # own event order

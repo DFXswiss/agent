@@ -39,7 +39,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The platform goes on for 8 days after a rate limit, the longest limit of a subscription, and for 1 day after an overload or a server error.
 - Each class is judged by its own refusals that no other class interrupts, so one overload after days of a rate limit is the first of its class.
   All refusals of a chain together end after 8 days, so classes that take turns do not go on without end.
-  The wait before the next try follows the whole chain and does not start at the shortest one again when the class changes.
+  The wait before the next try follows the whole chain and does not start at the shortest one again when the class changes; only a refused login of a subagent follows its own count (section 3).
 - A continued turn that ran 15 minutes had answers again: the next refusal starts the count anew.
 - After a rate limit the sessions of a device on one access share one answer instead of asking one by one.
   One continuation is waited for 60 seconds, a refusal holds the others for 5 minutes, the time a rate limit defers an access for new placements, and one that goes on frees them, spread over a minute.
@@ -81,9 +81,11 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   A later refusal of that login gives one new notification, and an unread one of the former login does not hold it back.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.
 - A subagent whose login was refused keeps the turn of its instruction, so the instructions behind it stay in the queue and nothing fails it.
-  Its runner continues the turn 10 to 70 seconds after the gateway of the session got another credential, and without one at the longest wait of the schedule, which costs one refused request every 15 to 30 minutes.
+  One mechanism of the runner does it, the one that already bridges a renewal that revokes the former access token (`agent_runner.model.retry`, `LOGIN_REFUSED`): the waits of section 1 with a count of the class's own, and never before the end the access order names.
+  This decision extends it in two points: the schedule goes on every 15 to 30 minutes at the cost of one refused request each, and the turn starts already 10 to 70 seconds after the gateway of the session got another credential.
   The hub's count for the class `authentication_failed` bounds it at 8 days; then the turn ends and the subagent fails as before.
-  Towards a hub that sends no schedule the runner keeps its own three waits of 10, 180 and 600 seconds for the refused login of a subagent, with a count of its own.
+  The hub gets no time for such a turn, because it waits for the person who can sign in.
+  Towards a hub that sends no schedule the mechanism is unchanged: three waits of 10, 180 and 600 seconds, whose times the hub gets.
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
   It is not resumed while its access order waits or names no access, because the resume would fail it.
