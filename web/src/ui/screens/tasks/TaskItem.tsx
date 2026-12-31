@@ -235,7 +235,7 @@ export const ROW_AGENT: AgentNameIds = {
 const NO_PR = 'text-xs font-medium text-gray-900';
 
 /**
- * The state of a row's task in the five words of the DFX Work design with its ring (`WorkStateWord`): the hub's
+ * The state of a row's task in the seven words of the DFX Work design with its ring (`WorkStateWord`): the hub's
  * `work_state` of the task's attention record, which the list selected once for the row (`item.attention`, the record
  * `selectWorkState` reads); empty while the hub names none - the client derives no state. `label` names the cell on a
  * phone card of the overview.

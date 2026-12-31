@@ -191,7 +191,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
-    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its seven task states as tiles,
+    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its task states,
     the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations";
     the period filter stands in the header (§4.0, ADR-4707)
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
@@ -1108,7 +1108,7 @@ It shows, in this order, and nothing else:
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
 2. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
 3. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the seven task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "Goes on by itself", "Not known", "No agent" and "Finished today";
+4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members", five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", and below them one line of links with the numbers of "Goes on by itself" and "Not known" (`home.org-card.waits`, ADR-4759; the summary keeps its six figures, C14);
 5. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
 6. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
 7. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
@@ -1862,7 +1862,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
   2. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
-  3. the organization card (`home.org-card`) with the seven task states as tiles, as on Home;
+  3. the organization card (`home.org-card`) with the task states, as on Home;
   4. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
   5. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;

@@ -323,7 +323,7 @@ function sortKey(t: (key: string) => string, names: Names, row: TaskRow, column:
   if (typeof value === 'number') return value;
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (column === 'status' || column === 'urgency') return codeRank(column, value as string);
-  // the task state in the design's order of the five states
+  // the task state in the design's order of the seven states
   if (column === STATE_COLUMN) return WORK_STATES.indexOf(value as WorkState);
   if (column === 'created' || column === 'activity') return value as string;
   const field = names.field(column);

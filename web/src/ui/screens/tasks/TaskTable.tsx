@@ -709,7 +709,7 @@ export function TaskTable({
 }
 
 /**
- * The columns of the board: the five task states of the DFX Work design in their order (the prototype's board), each
+ * The columns of the board: the seven task states of the DFX Work design in their order (the prototype's board), each
  * the hub's `work_state` of a row's attention record; a row the hub names no state for stands in none.
  */
 const BOARD_COLUMNS: readonly WorkState[] = WORK_STATES;
@@ -726,7 +726,7 @@ interface BoardFacts {
 }
 
 /**
- * The board: five presentation columns over one shared window of its rows, below `md` the one chosen column alone. The
+ * The board: seven presentation columns over one shared window of its rows, below `md` the one chosen column alone. The
  * window holds only rows a shown column has - on a phone those of the chosen column, else its end would stay in view
  * behind rows nobody sees and the board would read the whole list. A column's number is the hub's count (`counts`) or
  * none, never the rows of the window, which are only part of the list (rule E-58).

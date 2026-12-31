@@ -11,7 +11,7 @@ import { filterKey, parseFilter } from './filters';
 
 export { WORK_STATES, type WorkState };
 
-/** The counters of the five states as the hub counts them, under the filters of the request. */
+/** The counters of the seven states as the hub counts them, under the filters of the request. */
 export interface WorkStateCounts {
   /** The tasks per state, matching every filter but the overview and the situation (as the situations). */
   readonly byWorkState: Readonly<Record<WorkState, number>>;
@@ -26,7 +26,7 @@ export const WAIT_STATES: readonly string[] = ['pending', 'unknown'];
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 /**
- * The counters of the five states of a counters answer: null when the answer has neither field (a hub of before
+ * The counters of the seven states of a counters answer: null when the answer has neither field (a hub of before
  * DFX-WORK-STATES: the page shows no figure, "–"), `undefined` when they are of another form (the answer is refused).
  */
 export function readWorkStateCounts(body: Readonly<Record<string, unknown>>): WorkStateCounts | null | undefined {
@@ -39,7 +39,7 @@ export function readWorkStateCounts(body: Readonly<Record<string, unknown>>): Wo
   return { byWorkState: byWorkState as Record<WorkState, number>, doneToday: today };
 }
 
-/** Whether a text is one of the five states (a value of the hub's query `work_state`). */
+/** Whether a text is one of the seven states (a value of the hub's query `work_state`). */
 export const isWorkState = (value: unknown): value is WorkState => WORK_STATES.includes(value as WorkState);
 
 /** The list key `key` filtered by the task state `state` (the hub's query `work_state`), or without that filter for
