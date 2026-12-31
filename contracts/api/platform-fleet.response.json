@@ -1063,6 +1063,9 @@
         "start_failures": {
           "$ref": "../common.json#/$defs/device_start_failures"
         },
+        "operations_waiting": {
+          "$ref": "../common.json#/$defs/device_operations_waiting"
+        },
         "feature_difference": {
           "anyOf": [
             {
@@ -1390,6 +1393,7 @@
             "runner_version": {},
             "runner_commit": {},
             "start_failures": {},
+            "operations_waiting": {},
             "feature_difference": {},
             "capacity": {},
             "capacity_low": {},
@@ -1432,6 +1436,7 @@
             "runner_version": {},
             "runner_commit": {},
             "start_failures": {},
+            "operations_waiting": {},
             "feature_difference": {},
             "capacity": {},
             "capacity_low": {},

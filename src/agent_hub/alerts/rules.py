@@ -146,6 +146,7 @@ FACTS_WAIT = "agent_hub_pull_facts_wait_seconds"
 UNHEALTHY = "agent_hub_github_hook_unhealthy"
 START_FAILURES = "agent_hub_device_start_failures"
 PROMPT_WAIT = "agent_hub_device_prompt_wait_seconds"
+OPERATIONS_WAITING = "agent_hub_device_operations_waiting"
 UNCLEAN = "agent_hub_unclean_starts"
 BUDGET_LIMIT = "agent_hub_github_budget_limit"
 BUDGET_LEFT = "agent_hub_github_budget_remaining"
@@ -185,6 +186,7 @@ WANTED = frozenset(
         UNHEALTHY,
         START_FAILURES,
         PROMPT_WAIT,
+        OPERATIONS_WAITING,
         UNCLEAN,
         BUDGET_LIMIT,
         BUDGET_LEFT,
@@ -684,6 +686,15 @@ RULES = (
         10,
         2 * MINUTE,
         _wrong_only(PROMPT_WAIT, ("device",)),
+    ),
+    _hub(
+        "device-operations-waiting",
+        "Operations of a device wait for their start",
+        "warning",
+        "gt",
+        0,
+        5 * MINUTE,
+        _wrong_only(OPERATIONS_WAITING, ("device",)),
     ),
     _hub(
         "restarts-unclean",

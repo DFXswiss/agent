@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources-create.response.json",
+  "title": "POST /v1/platform/ops-sources response",
+  "description": "The new source and its report token (ADR-4755), answered only this once; the hub keeps its SHA-256.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "enum": [
+        "hub_env",
+        "live_tests"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 267
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  },
+  "required": [
+    "id",
+    "kind",
+    "name",
+    "origin",
+    "token"
+  ],
+  "additionalProperties": false
+}

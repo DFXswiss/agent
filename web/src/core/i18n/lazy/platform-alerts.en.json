@@ -94,6 +94,7 @@
   "rule.agent-runner-hub-unreachable": "Agent runner cannot reach the hub",
   "rule.agent-hub-device-start-failing": "Starts keep failing on a device",
   "rule.agent-hub-device-prompts-late": "Prompts wait for their delivery on a device",
+  "rule.agent-hub-device-operations-waiting": "Operations of a device wait for their start",
   "rule.agent-hub-restarts-unclean": "The hub process keeps ending without its orderly stop",
   "rule.agent-hub-github-budget-low": "GitHub budget below 30 % early in its window",
   "rule.agent-hub-github-quota-wait": "A task waited for a GitHub quota - a defect",

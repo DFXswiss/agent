@@ -158,6 +158,7 @@ def run(context: Any) -> int:
         if told is None:
             continue
         decided += 1
+        news += item.hub and bool(told)  # it has a device now, so it says no longer why it waits
         for device in dict.fromkeys(told):
             hint(UUID(device), "reconcile")
     if news + _keep_unjudged(context, unjudged):

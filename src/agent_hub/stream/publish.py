@@ -53,6 +53,7 @@ BROWSER_FRAMES = frozenset(
         "pr_watch",
         "direct_message",
         "platform_alerts",
+        "platform_ops_sources",
         "resync",
     }
 )

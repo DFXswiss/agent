@@ -40,9 +40,10 @@ def rule(name: str) -> rules.Rule:
 
 
 def expand(values: str) -> list[float | None]:
-    """The samples of promtool's short form: `ax3` is a and three more, `a+bx3` grows by b, `_x3` is three gaps."""
+    """The samples of promtool's short form: `ax3` is a and three more, `a+bx3` grows by b, `_x3` is three gaps, and
+    `stale` is the mark of a series that ended, here a gap as well."""
     found: list[float | None] = []
-    for part in values.split():
+    for part in values.replace("stale", "_").split():
         parsed = _PART.fullmatch(part)
         assert parsed is not None, part
         times = int(parsed["times"] or 0)

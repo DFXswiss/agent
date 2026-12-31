@@ -14,7 +14,7 @@ import pytest
 from agent_runner import registry
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.config import load_config
-from agent_runner.contexts import prlinks, session_request, store, tasks
+from agent_runner.contexts import involvement, prlinks, session_request, store, tasks
 from agent_runner.contexts.env import ContextEnv, contexts_for, existing
 from agent_runner.crypto import context as crypto
 from agent_runner.sessions.extensions import request_amenders, state_observers
@@ -165,9 +165,11 @@ async def succeeded_pull(
     number: object = 7,
     existing: bool = False,
     age_s: float | None = None,
+    pull_id: int = 1,
 ) -> str:
     """A succeeded `github.create_pull_request` operation of session 1 (`existing`: it adopted an open one), finished
-    `age_s` seconds ago (an adoption: past `store.ADOPTED_WAIT_S` unless given)."""
+    `age_s` seconds ago (an adoption: past `store.ADOPTED_WAIT_S` unless given); `pull_id` GitHub's ID of the pull
+    request (`result.id`)."""
     op_id = f"01930007-0000-7000-8000-{n:012d}"
     from psycopg.types.json import Jsonb  # noqa: PLC0415
 
@@ -185,7 +187,7 @@ async def succeeded_pull(
                 ORG,
                 Jsonb({"repo": repo, "head": "a", "base": "b", "title": "t"}),
                 Jsonb(
-                    {"number": number, "url": "https://example.com/pr", "id": 1, "draft": True}
+                    {"number": number, "url": "https://example.com/pr", "id": pull_id, "draft": True}
                     | ({"existing": True} if existing else {})
                 ),
             ),
@@ -386,6 +388,44 @@ def test_a_session_that_adopts_its_own_pull_request_keeps_its_link_created(rig: 
         pulls = HubPulls(ck.contexts.hub, ck.contexts.db, ck.contexts.sessions.storage_key, Book(), ck.lines.append)
         assert await pulls.find("Owner/Repo", 7, ORG) == Owner(ORG, WG, TASK, session_id(1))
         assert await prlinks.round(ck.contexts) == 0  # settled once
+
+    run(rig, body)
+
+
+def test_a_session_that_adopts_a_new_pull_request_of_its_old_number_adopts_it(rig: Rig) -> None:
+    """Finding C of the review of #4532, red at develop 7e0b2964: session S created #7 (ID 1001) of a repository, which
+    was made anew under the same name; S then finds the new #7 (ID 2001) open. Name and number alone took it for S's
+    own creation found again: settled without a registration, and its involvement skipped as `own_creation`, so the
+    link stayed sealed as created and no row said adopted. Now the IDs decide where both name one: the new #7 is
+    registered and sealed as adopted and its involvement is `adopted`; the old one found again (equal IDs) stays
+    settled as before."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        made = await succeeded_pull(env, pull_id=1001)  # S creates #7 of Owner/Repo
+        kept = await succeeded_pull(env, 2, repo="Owner/Kept", pull_id=1001)  # and #7 of Owner/Kept
+        assert await prlinks.round(ck.contexts) == 2
+        again = await succeeded_pull(env, 3, repo="owner/kept", existing=True, pull_id=1001)  # the same one again
+        adopted = await succeeded_pull(env, 4, existing=True, pull_id=2001)  # the new #7 of the remade Owner/Repo
+        assert await prlinks.round(ck.contexts) == 1
+        assert any("pr_link_own_adoptions_settled count=1" in line for line in ck.lines)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT operation_id::text, state FROM runner.context_pr_link WHERE operation_id = ANY(%s::uuid[])",
+                ([again, adopted],),
+            )
+            assert dict(await cur.fetchall()) == {again: "done", adopted: "done"}
+        wk = scope_key("wg", WG, 1)
+        tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
+        origin = f"device:{session_id(1)}"
+        binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": origin}
+        stored = ck.store.stored[(1, tag)]["sealed"]
+        opened = crypto.open_pr_link_body(crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=stored)
+        assert opened == ("Owner/Repo", 7, True)  # sealed as adopted now
+        assert await involvement.round(ck.contexts) == 4
+        submitted = {key: sent["role"] for key, sent in ck.store.involved.items()}
+        assert submitted == {made: "created", kept: "created", adopted: "adopted"}
+        assert any(f"pr_involvement_skipped reason=own_creation operation_id={again}" in line for line in ck.lines)
 
     run(rig, body)
 

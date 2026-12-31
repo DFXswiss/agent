@@ -11,7 +11,8 @@ every phase and every checkout gets the same sequence; a request due while the o
 
 It prints:
 
-- every request in its parts, as `../device-lane/measure.py` splits it;
+- every request in its parts, as `../device-lane/measure.py` splits it, per call as means and as the longest single
+  wait for a worker thread, wait for a connection and time in statements;
 - the processor time of the process per kind of thread (`/proc/self/task`): the event loop, the device lane, the jobs;
 - in the phases that end in `-profile` who holds the interpreter lock, per function, sampled by `py-spy --gil`. Those
   phases are apart, so the sampling never disturbs the figures of the others.
@@ -30,6 +31,9 @@ Usage (in the root of a checkout, with `.[platform,platform-test]`, `py-spy`, `A
 port 8788; an older checkout by the path of this file with its `src` first in `PYTHONPATH`):
 
     python docs/platform/measurements/device-load/measure.py --title develop --phases 0 1 1-profile 2
+
+`--one-lane` serves the same hub without the worker lanes of the reports and of the work starts
+(`agent_hub.http.timing.REPORT_ROUTE`, `START_ROUTE`): their work shares the device lane, for a comparison.
 """
 
 # ruff: noqa: PLC0415
@@ -150,10 +154,14 @@ class Control(lane.Control):  # type: ignore[misc, name-defined]
             part.rename(result)
 
 
-def serve(environ: Json) -> int:
+def serve(environ: Json, one_lane: bool = False) -> int:
     from agent_hub import cli
     from agent_hub.config import load_config
+    from agent_hub.http import timing
 
+    if one_lane:
+        # no route is the reports' or the work starts' own: their work shares the device lane, as before those lanes
+        timing.REPORT_ROUTE = timing.START_ROUTE = ""
     cli.SERVER_OBSERVERS.append(Control().attach)
     return cli.serve(load_config(environ))
 
@@ -350,17 +358,24 @@ def report(title: str, phase: str, found: Json) -> None:
     for request in requests:
         calls[request[0]].append(request)
     calls = {"all": requests, **dict(sorted(calls.items(), key=lambda item: -len(item[1])))}
-    print("\n| Call | Requests | Over 100 ms | Median | p99 | Slowest | thread | connection | db | rest | Statements |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    print(
+        "\n| Call | Requests | Over 100 ms | Median | p99 | Slowest | thread | connection | db | rest | Statements"
+        " | Longest thread | Longest connection | Longest db | Most statements |"
+    )
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for name, those in calls.items():
         ms = [request[1] for request in those]
         parts = [lane.split(request) for request in those]
         means = " | ".join(f"{sum(p[key] for p in parts) / len(parts):.1f}" for key in lane.PARTS[1:])
+        longest = " | ".join(f"{max(p[key] for p in parts):.1f}" for key in lane.PARTS[1:4])
         print(
             f"| `{name}` | {len(those)} | {sum(value > lane.BUDGET_MS for value in ms)} | {percentile(ms, 0.5):.1f}"
-            f" | {percentile(ms, 0.99):.1f} | {max(ms):.1f} | {means} | {sum(r[5] for r in those) / len(those):.1f} |"
+            f" | {percentile(ms, 0.99):.1f} | {max(ms):.1f} | {means} | {sum(r[5] for r in those) / len(those):.1f}"
+            f" | {longest} | {max(r[5] for r in those)} |"
         )
-    print("\n(thread, connection, db and rest: the mean in ms)")
+    print("\n(thread, connection, db and rest: the mean in ms. Longest thread, connection and db: the longest wait for")
+    print("a worker thread, the longest wait for a connection and the longest time in statements of one request, each")
+    print("of whichever request had it; db is the sum of the statements of a request, not one statement.)")
     tenths = [0] * 10
     for number, request in enumerate(requests):  # in the order of their ends
         tenths[number * 10 // len(requests)] += request[1] > lane.BUDGET_MS
@@ -405,9 +420,10 @@ def main() -> int:
     parser.add_argument("--seconds", type=float, default=SECONDS)
     parser.add_argument("--phases", nargs="+", default=["0", "1", "1-profile", "2"])
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--one-lane", action="store_true", help="reports and work starts share the device lane")
     options = parser.parse_args()
     if options.serve is not None:
-        return serve(json.loads(options.serve.read_text(encoding="utf-8")))
+        return serve(json.loads(options.serve.read_text(encoding="utf-8")), options.one_lane)
     from tests.platform.hub.conftest import hub_environ
 
     lane.DEVICES = DEVICES
@@ -424,7 +440,7 @@ def main() -> int:
         named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": scene.org}
         environ.write_text(json.dumps(hub_environ(database, **named)), encoding="utf-8")
         with log.open("wb") as sink:
-            command = [sys.executable, __file__, "--serve", str(environ)]
+            command = [sys.executable, __file__, "--serve", str(environ), *(["--one-lane"] * options.one_lane)]
             hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)
         assert hub.stdin is not None
         try:

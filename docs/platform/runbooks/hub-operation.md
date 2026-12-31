@@ -73,6 +73,8 @@ There
 are three hubs - DEV (`https://dev-agent.dfx.swiss`, branch `develop`), STG (`https://stg-agent.dfx.swiss`, branch
 `staging`) and production (`https://agent.dfx.swiss`, branch `main`) -, each with its own database and its own
 values; DEV and STG never get a secret, a key or data of production.
+The report token of an operations source (§2.7, [ADR-4755](../adr/4755-operations-sources-are-registered-and-report-to-the-hub.md) point 5) does not break this rule: it lies with the reporter on the host of the environment, never in the hub process of that environment or its settings (`AGENT_HUB_*`).
+It only writes the results of its own source at the hub that made it, and it reads nothing.
 An operator registers for a new environment:
 
 - What: `PUBLIC_URL`
@@ -504,6 +506,30 @@ None of them is a secret; a missing or malformed one ends the start with exit co
 - The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
 - Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
 
+### 2.7 The operations sources (ADR-4755)
+
+The page `/platform/operations/sources` shows how each registered hub environment and the live tests are doing.
+All names here are invented; the real ones are entered with the command and never into a file of the repository.
+
+1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
+   `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
+   `agent-platform platform source add --kind live_tests --name live-a`
+2. Each command prints the report token once.
+   Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
+   It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
+3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
+4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
+   - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
+   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The live tests after each run, from the place that runs them:
+     `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
+   `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
+6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
+
+A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
+The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
@@ -709,11 +735,12 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=24 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0`
+  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=28 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0 start_threads_busy=0 start_threads_queued=0`
   `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The connections have two lanes and the worker threads three: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
+  The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
   So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 6 more with one for their duty (§3.1); a mirror process opens at most 7, two of them during a release 14.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.

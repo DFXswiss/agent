@@ -12,6 +12,8 @@ contracts/changes/LISTS-BILLING.md), and the rows the billing answers share.
   credit entry, the day, the amount and the ID, or the version and place in the price list. A price list never changes,
   so its pages stay in the version the first page showed; a cursor of a version that was never in force - it has not
   begun, or a higher version with the same `valid_from` replaced it - is refused like one of an unknown version.
+  The credit entries and the days (`TIMED`) also come oldest first (`sort=oldest`, `agent_hub.events.views`,
+  contracts/changes/LISTS-VIEWS-TIMES.md); the cursor of that order is one of its own.
 
 The total and the rows of a list come from one statement and are counted under the same condition. The credit entries
 are counted up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; the other lists are grouped rows the statement
@@ -36,7 +38,7 @@ from agent_hub.billing import credit, prices
 from agent_hub.billing.outbox import NO_WG, UNATTRIBUTED
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.events.routes import parse_count
 from agent_hub.usage.budget import utc_day
 
@@ -46,6 +48,8 @@ TOTAL_MAX = 10_000
 """The most rows a total counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
 CREDITS, BY_DAY, WORKGROUPS, PEOPLE, TOKEN_PRICES = "credits", "days", "workgroups", "people", "token_prices"
 PARTS = (CREDITS, BY_DAY, WORKGROUPS, PEOPLE, TOKEN_PRICES)
+TIMED = (CREDITS, BY_DAY)
+"""The lists that stand by a time, which `sort` turns round (`agent_hub.events.views`)."""
 _EACH = {
     "tokens_usd": "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'tokens'), 0)",
     "runtime_usd": "COALESCE(sum(amount_micro_usd) FILTER (WHERE kind = 'runtime'), 0)",
@@ -74,8 +78,9 @@ _CREDITS = (
     " FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.credit_entry WHERE org_id = %(org)s"
     " ORDER BY n DESC LIMIT %(bound)s) AS c) AS t"
     f" LEFT JOIN LATERAL (SELECT e.n, {CREDIT_COLUMNS} FROM hub.credit_entry e WHERE e.org_id = %(org)s"
-    " AND (%(n)s::bigint IS NULL OR e.n < %(n)s::bigint) ORDER BY e.n DESC LIMIT %(limit)s) AS r ON true"
+    " AND (%(n)s::bigint IS NULL OR e.n {side} %(n)s::bigint) ORDER BY e.n {way} LIMIT %(limit)s) AS r ON true"
 )
+"""The total and a page of the credit entries by their number; `side` and `way` give the order."""
 _GROUPED = (
     "WITH g AS (SELECT {key} AS id, {sums} FROM hub.{table} WHERE org_id = %(org)s AND day >= %(first)s{where}"
     " GROUP BY {key}), s AS (SELECT id, tokens_usd + runtime_usd AS spent, tokens_usd, runtime_usd, tokens, runtime_ms"
@@ -146,30 +151,43 @@ def credit_entry(row: tuple[Any, ...]) -> dict[str, Any]:
 @dataclass(frozen=True)
 class Asked:
     """What a request with a parameter asks for: the rows per list (`part` None) or one page of `part`, after the
-    values of its cursor."""
+    values of its cursor, in the order of `view`."""
 
     part: str | None
     limit: int
     after: tuple[str, ...] | None = None
+    view: views.View = views.PLAIN
+
+    @property
+    def oldest(self) -> bool:
+        return self.view.sort == views.OLDEST
+
+    def cursor(self, last: str) -> str:
+        """The cursor behind the row `last`: that text itself in the list's own order, else the one of the view."""
+        return self.view.id_cursor(last) or last
 
 
-def asked(part: str | None, before: str | None, limit: str | None) -> Asked | None:
-    """The request of the parameters, None without one; `400 request_invalid` for a value of another form and for a
-    cursor without its list."""
-    if part is None and before is None and limit is None:
+def asked(part: str | None, before: str | None, limit: str | None, sort: str | None = None) -> Asked | None:
+    """The request of the parameters, None without one; `400 request_invalid` for a value of another form, for a cursor
+    without its list or of another order, and for an order of a list that stands by no time (`TIMED`)."""
+    if part is None and before is None and limit is None and sort is None:
         return None
     if part is not None and part not in PARTS:
         raise HubError("request_invalid", detail={"pointers": ["/part"]})
+    if sort is not None and part not in TIMED:
+        raise HubError("request_invalid", detail={"pointers": ["/sort"]})
+    view = views.view(sort).bound_to(part=part)
     if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
         # before the conversion, which does not convert a text of thousands of digits
         raise HubError("request_invalid")
     count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
     if before is None:
-        return Asked(part, count)
-    found = None if part is None else _CURSORS[part].fullmatch(before)
+        return Asked(part, count, view=view)
+    named = paging.decode_cursor(before, view.key(str))[1] if view.mark else before
+    found = None if part is None else _CURSORS[part].fullmatch(named)
     if found is None:
         raise _malformed()
-    return Asked(part, count, found.groups())
+    return Asked(part, count, found.groups(), view)
 
 
 def _malformed() -> HubError:
@@ -188,14 +206,17 @@ class Rows:
     next_before: str | None
 
 
-def _credits(connection: Connection, org: UUID, limit: int, after: tuple[str, ...] | None) -> Rows:
+def _credits(connection: Connection, org: UUID, wanted: Asked) -> Rows:
+    after, limit = wanted.after, wanted.limit
+    side, way = (">", "ASC") if wanted.oldest else ("<", "DESC")
     found = connection.execute(
-        _CREDITS,
+        _CREDITS.format(side=side, way=way),
         {"org": org, "n": None if after is None else int(after[0]), "limit": limit + 1, "bound": TOTAL_MAX + 1},
     ).fetchall()
-    listed = sorted((row[1:] for row in found if row[1] is not None), key=lambda row: -row[0])
+    listed = sorted((row[1:] for row in found if row[1] is not None), key=lambda row: row[0], reverse=not wanted.oldest)
     rows, more = paging.cut(listed, limit)
-    return Rows(int(found[0][0]), [credit_entry(row[1:]) for row in rows], str(rows[-1][0]) if more else None)
+    behind = wanted.cursor(str(rows[-1][0])) if more else None
+    return Rows(int(found[0][0]), [credit_entry(row[1:]) for row in rows], behind)
 
 
 def _grouped(
@@ -239,14 +260,19 @@ def _days(connection: Connection, org: UUID, now: datetime) -> list[dict[str, An
     return [{"day": day.isoformat(), **sums(tuple(row))} for day, *row in rows]
 
 
-def _newest_days(days: list[dict[str, Any]], limit: int, after: tuple[str, ...] | None) -> Rows:
+def _listed_days(days: list[dict[str, Any]], wanted: Asked) -> Rows:
+    """The page of these days, which come newest first."""
+    after = wanted.after
     if after is not None:
         try:
             date.fromisoformat(after[0])
         except ValueError:
             raise _malformed() from None
-    rows, more = paging.cut([row for row in days if after is None or row["day"] < after[0]], limit)
-    return Rows(len(days), rows, rows[-1]["day"] if more else None)
+        days_behind = [row for row in days if (row["day"] > after[0] if wanted.oldest else row["day"] < after[0])]
+    else:
+        days_behind = days
+    rows, more = paging.cut(days_behind[::-1] if wanted.oldest else days_behind, wanted.limit)
+    return Rows(len(days), rows, wanted.cursor(rows[-1]["day"]) if more else None)
 
 
 def _token_prices(version: prices.Version | None, limit: int, start: int = 0) -> tuple[dict[str, Any] | None, Rows]:
@@ -267,7 +293,7 @@ def answer(connection: Connection, org: UUID, now: datetime, wanted: Asked) -> d
     """The answer to a request with a parameter (module docstring)."""
     if wanted.part is None:
         return preview(connection, org, now, wanted.limit)
-    return page(connection, org, now, wanted.part, limit=wanted.limit, after=wanted.after)
+    return page(connection, org, now, wanted.part, wanted)
 
 
 def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dict[str, Any]:
@@ -275,8 +301,8 @@ def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dic
     version = prices.in_force(connection, now)
     course = _days(connection, org, now)
     found = {
-        CREDITS: _credits(connection, org, limit, None),
-        BY_DAY: _newest_days(course, limit, None),
+        CREDITS: _credits(connection, org, Asked(CREDITS, limit)),
+        BY_DAY: _listed_days(course, Asked(BY_DAY, limit)),
         WORKGROUPS: _grouped(connection, WORKGROUPS, org, now, limit=limit),
         PEOPLE: _grouped(connection, PEOPLE, org, now, limit=limit),
     }
@@ -303,14 +329,13 @@ def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dic
     }
 
 
-def page(
-    connection: Connection, org: UUID, now: datetime, part: str, *, limit: int, after: tuple[str, ...] | None
-) -> dict[str, Any]:
-    """One page of one list (module docstring)."""
+def page(connection: Connection, org: UUID, now: datetime, part: str, wanted: Asked) -> dict[str, Any]:
+    """One page of the list `part` (module docstring)."""
+    limit, after = wanted.limit, wanted.after
     if part == CREDITS:
-        found = _credits(connection, org, limit, after)
+        found = _credits(connection, org, wanted)
     elif part == BY_DAY:
-        found = _newest_days(_days(connection, org, now), limit, after)
+        found = _listed_days(_days(connection, org, now), wanted)
     elif part == TOKEN_PRICES and after is None:
         _customer, found = _token_prices(prices.in_force(connection, now), limit)
     elif part == TOKEN_PRICES and after is not None:

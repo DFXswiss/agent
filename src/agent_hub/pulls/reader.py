@@ -177,15 +177,6 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     return branches
 
 
-def _default_branch(repo: store.Repo, page: Page) -> str | None:
-    """The default branch a first page names, also where GitHub failed on its tip, or the stored one where GitHub
-    failed on the branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3; Review 1 of #4589):
-    an error never writes NULL over the branch the hub knows."""
-    if page.default_read or page.default_branch is not None:
-        return page.default_branch
-    return repo.default_branch
-
-
 def _production(files: Any) -> dict[int, str]:
     """The values of production beside the list files that can have them, by the place of the file."""
     return {index: spec.production for index, spec in enumerate(files) if spec.production is not None}
@@ -496,8 +487,10 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                changed, outdated = self._write_first(context, repo, page, now, ask=ask, answers=answers)
-                counting_base = derive.counting_base(repo.branches, _default_branch(repo, page))
+                changed, outdated, default_branch = self._write_first(
+                    context, repo, page, now, ask=ask, answers=answers
+                )
+                counting_base = derive.counting_base(repo.branches, default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
@@ -615,7 +608,8 @@ class Reader:
         transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
         whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
         (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
-        break is kept (`_partial`), without `default` only one of the GitHub ID (`graphql.Chain.default_read`). With
+        break is kept (`_partial`); without `default` (GitHub failed on the default branch or its tip,
+        `graphql.Chain.default_read`) only one of another GitHub ID or another branch name GitHub still gave. With
         `decide` auto-merge decides the repository again after the commit when the read
         confirmed the chain (`heads.decide_again`); whether it did is the answer."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -645,8 +639,11 @@ class Reader:
         what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
         it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
         `confirm`; follow-up of #4526, point S5). Where GitHub names an error of the default branch, of a comparison or
-        of no part, only another GitHub ID is kept as a break (`parse_chain`, follow-up of #4558); nothing is kept where
-        the ID itself failed or does not parse."""
+        of no part, a comparison with an error is no answer, and so is every comparison where the error is of the
+        default branch itself or of no part; another GitHub ID or branch name breaks the chain, and so does the asked
+        tip that a comparison without an error answers as outside; where the default branch or its tip failed, only
+        another GitHub ID or the other name GitHub still gave breaks it (`parse_chain`, follow-up of #4558 and #4589);
+        nothing is kept where the ID itself failed or does not parse."""
         chain = parse_chain(answer, bases)
         if chain is not None:
             self._chain(
@@ -670,28 +667,35 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> tuple[bool, frozenset[int]]:
+    ) -> tuple[bool, frozenset[int], str | None]:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
-        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Whether
-        an answer changed, and the open pull requests into a branch found at another head (`store.write_branch`),
-        which this reconciliation reads again."""
+        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Where
+        GitHub failed on the default branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3;
+        Review 1 of #4589) the row keeps the branch it has under its lock (`store.write_repo`): an error never writes
+        NULL over the branch the hub knows, nor a branch this read saw before over one another reader stored since
+        (follow-up of #4589). Whether an answer changed, the open pull requests into a branch found at another head
+        (`store.write_branch`), which this reconciliation reads again, and the default branch the row has now, which
+        the reconciliation counts with."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
-            changed = store.write_repo(
+            store.lock_branches(connection, repo, page.branches)
+            changed, default_branch = store.write_repo(
                 connection,
                 repo,
                 github_id=page.github_id,
                 private=page.private,
-                default_branch=_default_branch(repo, page),
+                default_branch=page.default_branch,
                 open_issues=int(page.open_issues or 0),
                 one_review_authors=page.guard,
                 now=now,
+                default_read=page.default_read,
             )
             outdated: frozenset[int] = frozenset()
+            store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
                 wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
                 changed, outdated = wrote or changed, outdated | moved
@@ -711,7 +715,7 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        return changed or seen, outdated
+        return changed or seen, outdated, default_branch
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
         """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
@@ -815,10 +819,14 @@ class Reader:
         return await self.read_pull(context, repo, item.key.number, "reconcile" in item.reasons)
 
     async def read_pull(self, context: Any, repo: store.Repo, number: int, by_reconcile: bool) -> bool:
-        """Read one pull request in full and write it; True when an answer changed."""
+        """Read one pull request in full and write it; True when an answer changed. What the hub knew of the bases is
+        read before GitHub is asked: a base that moves while the answers are under way leaves the merge state not
+        current, and it is read again (`store.Seen`)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
         now = context.clock()
+        with transaction(context.pool) as connection:
+            seen = store.seen(connection, repo, number)
         pull: Pull | None = None
         comments: list[Comment] = []
         checks: list[Check] = []
@@ -862,6 +870,7 @@ class Reader:
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
             # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
             count_contained=contained.on(context.config.features),
+            seen=seen,
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(
