@@ -3,7 +3,7 @@
 // volume user (an admin of the org) creates one through the form when the full list names none, and gives it a pull
 // request of the volume workgroup (the first row of its "Pull requests" view), the small task and one checklist item, so
 // the page of the milestone and its lists have rows.
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { orgPath, test, type VolumeUser } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -68,9 +68,36 @@ test('route:/o/:org/milestones', async ({ volume }, info) => {
     path: orgPath(volume.data, '/milestones'),
     // the card of the open milestones, shown once the overview is read (the former `milestones.overview` is gone)
     ready: (page) => page.getByTestId('milestones.open'),
-    // the search of the filters, always there; "Create" shows only where the user may create in a scope
-    primary: (page) => page.getByTestId('milestones.filter.search'),
+    // the magnifier of the filter card, always there; "Create" shows only where the user may create in a scope
+    primary: (page) => page.getByTestId('milestones.filter.toggle'),
   });
+  // the filter card at this width: closed it takes no height, and its button none of the head's
+  const page = volume.page;
+  const toggle = page.getByTestId('milestones.filter.toggle');
+  const card = page.getByTestId('milestones.filters');
+  const boxOf = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+  const gap = async () => {
+    const head = await boxOf('milestones.head');
+    return (await boxOf('milestones.tiles')).y - (head.y + head.height);
+  };
+  await expect(card).toHaveCount(0);
+  expect(await gap()).toBeCloseTo(16, 0);
+  const { width, height } = (await toggle.boundingBox())!;
+  expect([width, height]).toEqual([44, 44]);
+  const withButton = (await boxOf('milestones.head')).height;
+  await toggle.evaluate((node) => (node.style.display = 'none'));
+  expect((await boxOf('milestones.head')).height).toBe(withButton);
+  await toggle.evaluate((node) => (node.style.display = ''));
+  await toggle.click();
+  await expect(card).toBeVisible();
+  await expect(page.getByTestId('milestones.filter.search')).toBeFocused();
+  // Escape closes the card, keeps the text of the search, and the button names it
+  await page.getByTestId('milestones.filter.search').fill('volume');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+  await expect(page.getByTestId('milestones.filter.mark')).toHaveText('1');
+  expect(await gap()).toBeCloseTo(16, 0);
 });
 
 test('route:/o/:org/milestones/new', async ({ volume }, info) => {

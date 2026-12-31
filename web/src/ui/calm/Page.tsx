@@ -4,7 +4,8 @@
 // blocks of a page stand 16 px apart below `md` and 24 px from `md`. `PAGE` is the class of a page's `<main>`, `Page`
 // the element itself; `PageHead` is the design's head of a page: the 26 px bold heading at the left, its tools or its
 // primary action at the right, wrapping below the heading where the row is too narrow, 16 px above the first block;
-// a link among the tools has its label centred in its box like a button.
+// a link among the tools has its label centred in its box like a button. The magnifier of a filter card (`filter`)
+// stands between the heading and the tools, so it stays on the heading's line where the tools wrap below it.
 // The entry flow, the public offers and the error pages keep their own narrow column (06-web.md section 12.3a).
 import type { ReactNode } from 'react';
 
@@ -21,10 +22,12 @@ export interface PageHeadProps {
   readonly tools?: ReactNode;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: what the page's introduction would explain. */
   readonly info?: ReactNode;
+  /** The button that opens the page's filter card (`FilterToggle` of `calm/FilterCard.tsx`). */
+  readonly filter?: ReactNode;
   readonly testId?: string;
 }
 
-export function PageHead({ title, tools, info, testId = 'calm.page.head' }: PageHeadProps) {
+export function PageHead({ title, tools, info, filter, testId = 'calm.page.head' }: PageHeadProps) {
   const heading = (
     <h1 className={info === undefined ? `${PAGE_TITLE} mr-auto` : PAGE_TITLE} data-testid={`${testId}.title`}>
       {title}
@@ -41,6 +44,7 @@ export function PageHead({ title, tools, info, testId = 'calm.page.head' }: Page
           {info}
         </div>
       )}
+      {filter}
       {tools !== undefined && (
         // a link styled as a button (`Back to the tasks`, `All pull requests`) is a flex box here, so its label stands
         // in the middle of its touch height like a button's, not at its top
