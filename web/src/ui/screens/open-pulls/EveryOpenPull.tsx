@@ -290,9 +290,7 @@ function Work({ work }: { readonly work: OpenWork | null }) {
         </span>
       )}
       {work.place !== undefined && (
-        <span data-testid="pulls.every.work.place">
-          {t('pulls.every.work.place', { place: String(work.place) })}
-        </span>
+        <span data-testid="pulls.every.work.place">{t('pulls.every.work.place', { place: String(work.place) })}</span>
       )}
       {by !== null && by.id !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
