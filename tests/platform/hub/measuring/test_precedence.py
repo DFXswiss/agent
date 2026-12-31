@@ -128,8 +128,8 @@ def running(scene: Moves, state: str = "executing") -> str:
 
 
 def night(scene: Moves) -> list[Actor]:
-    """A run of 1,166 rows in 276 VMs under the setting of production, and the four devices it may use: two that hold
-    VMs already and two that hold none, where a VM of 8 cores leaves the free share."""
+    """A run of 1,166 rows in 276 VMs under the setting of production, and four invented devices it may use: two that
+    hold VMs already and two that hold none, where a VM of 8 cores leaves the free share."""
     devices = [scene.short, scene.room, further(scene), further(scene)]
     scene.desk.execute(
         "UPDATE hub.device SET features = %s::text[]", [place.FEATURE, ciplace.FEATURE, RUN_PLACED, WORK_PLACED]

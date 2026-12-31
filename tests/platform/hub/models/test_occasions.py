@@ -645,9 +645,8 @@ def test_a_renewed_record_locks_every_task_row_after_the_audit_lock_before_its_f
     monkeypatch.setattr(occasions, "lock_task", lock_task)
     assert sorted(_stored(keys, writer)) == sorted([one, other])
     tasks = sorted([_task_of(keys, one), _task_of(keys, other)])
-    # both task rows before the rows `renewed`, then each session's own decision with its task row first
-    decided = [_task_of(keys, session) for session in sorted([one, other])]
-    assert locked == [(tasks[0], False), (tasks[1], True), *((task, False) for task in decided)]
+    # both task rows before the rows `renewed`; each session is then looked at without a lock, and its order stays
+    assert locked == [(tasks[0], False), (tasks[1], True)]
     assert [[row["cause"] for row in _switches(keys, session)] for session in (one, other)] == [["renewed"]] * 2
 
 

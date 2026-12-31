@@ -589,8 +589,7 @@
    "limit": "external"
   },
   "src/agent_hub/cicontrol/texts.py": {
-   "DESCRIPTION_MAX": "external",
-   "DEVICES_MAX": "external"
+   "DESCRIPTION_MAX": "external"
   },
   "src/agent_hub/ciplace/store.py": {
    "DUE_MAX": "page",
@@ -725,6 +724,13 @@
   },
   "src/agent_hub/coordinator/enrol.py": {
    "LIMIT": "page"
+  },
+  "src/agent_hub/coordinator/failing.py": {
+   "LIMIT": "retry",
+   "NAME_MAX": "size"
+  },
+  "src/agent_hub/coordinator/finish.py": {
+   "RING_MAX": "answer"
   },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -1446,6 +1452,9 @@
   },
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
+  },
+  "src/agent_hub/operations/waiting.py": {
+   "WAITING_LIMIT": "time"
   },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
@@ -2203,6 +2212,7 @@
    "REPORT_MAX": "page"
   },
   "src/agent_runner/billing/meter.py": {
+   "MAX_ITEMS": "page",
    "MAX_ITEM_MS": "time"
   },
   "src/agent_runner/catchup/plan.py": {
@@ -3644,7 +3654,8 @@
    "str(text).lower()[:64]": "size"
   },
   "src/agent_hub/records/outside_write.py": {
-   "f'refused:revert_{refused.code}'[:64]": "size"
+   "f'refused:revert_{refused.code}'[:64]": "size",
+   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
@@ -6570,6 +6581,7 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_feature_difference/properties/extra/maxItems": "answer",
    "/$defs/device_feature_difference/properties/missing/maxItems": "answer",
+   "/$defs/device_operations_waiting/properties/limit_seconds/maximum": "integer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",
