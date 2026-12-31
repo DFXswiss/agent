@@ -51,6 +51,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import display
 from agent_hub.pulls import core_repos, derive, overview
 from agent_hub.pulls.core_repos import CoreRepo
 
@@ -101,6 +102,31 @@ def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[st
     ).fetchall()
     rows = [derive.CheckRow(*row) for row in found]
     return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
+
+
+END_APART = (
+    "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, completed_at = g.as_of,"
+    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s)"
+    " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
+    " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
+    " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
+    " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
+    " RETURNING k.id, g.app_id, g.app_slug, k.name"
+)
+"""End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended."""
+
+
+def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime) -> bool:
+    """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
+    (`hub.gh_check_run`), under `lock_head`; True where a row changed. GitHub's lists may leave such a run out, and its
+    start may be handed over after its end, so no answer and no delivery would end it. A run whose end proves it a
+    display of the hub (`display.shown`) is no check and loses its row."""
+    asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now}
+    ended = connection.execute(END_APART, asked).fetchall()
+    shown = [row_id for row_id, app_id, slug, name in ended if display.shown(app_id, slug, name)]
+    if shown:
+        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (shown,))
+    return bool(ended)
 
 
 def _row_key(pair: Pair) -> str:
