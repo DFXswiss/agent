@@ -1547,7 +1547,7 @@ def _take_lost(
         if reason is None and not _passes(assessment, pinned(fresh)):
             reason = policy.FACTS_PENDING if _unjudged(assessment) else _failed(assessment)
         if reason is None:
-            reason = _since_assessed(connection, fresh, assessment, now)
+            reason, _ = _since_assessed(connection, fresh, assessment, now)
         return basetake.stopped(connection, fresh, call, now) if reason is None else reason
 
 
