@@ -18,6 +18,7 @@ from uuid import UUID
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
+from agent_runner.credentials import acting
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.notices import delivery
 from agent_runner.sessions import records
@@ -274,6 +275,99 @@ def test_a_prompt_handed_before_its_jobs_were_kept_is_reported_by_its_own_id(
             await conn.execute("UPDATE runner.platform_prompt SET notice_covers = NULL")
         assert await delivery.run_once(_context()) == 1
         assert _reported(found)[-1] == ("delivered", [KEY])
+
+    _run(store_dsn, body)
+
+
+def _pending(monkeypatch: pytest.MonkeyPatch, hub: Any) -> tuple[Any, list[float]]:
+    """A prompt with two jobs whose report is lost, and then the listing of its second job alone, whose oldest one
+    ended; with the clock of the daemon's loop."""
+    clock = [1000.0]
+    monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+    later = _jobs(LATE, prompt=LATE)
+    return hub([_jobs(KEY, LATE), later, later, later], [HubRefusal(503, "unavailable"), TAKEN]), clock
+
+
+def test_a_job_waits_for_the_registered_prompt_that_holds_it(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The daemon restarts after the registration and before the session took the prompt: its second job, listed under
+    an ID of its own by now, is neither handed nor reported until the acceptance is read, and then reported."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found, _clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 1
+        assert (_reported(found), len(env.prompts)) == ([("delivered", [KEY, LATE])], 1)
+        await _ended(pool)
+        assert await delivery.run_once(restarted) == 1
+        assert _reported(found)[1:] == [("delivered", [LATE])]
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_of_a_refused_prompt_is_handed_again_at_once(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found, _clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        async with pool.connection() as conn:
+            await acting.prompt_refused(conn, MAIN, PROMPT)
+        assert await delivery.run_once(_context()) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+        assert _reported(found)[1:] == [("delivered", [LATE])]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("worked", [False, True], ids=["resting", "worked meanwhile"])
+def test_a_job_of_a_lost_prompt_is_handed_again_once_its_session_rested(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, worked: bool
+) -> None:
+    """The guest lost the prompt without a word: the job is handed again after `PENDING_S` of rest. A turn in between
+    begins that time anew, because a prompt waits at the guest for the end of the turn."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        _found, clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        clock[0] += delivery.PENDING_S
+        if worked:
+            async with pool.connection() as conn:
+                await records.update(conn, MAIN, state="working")
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == (1 if worked else 2)
+        if worked:
+            async with pool.connection() as conn:
+                await records.update(conn, MAIN, state="idle")
+            assert await delivery.run_once(ctx) == 1
+            assert len(env.prompts) == 1
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("query", ["_TAKEN", "_PENDING"])
+def test_the_prompts_of_a_job_are_read_by_an_index(store_dsn: str, query: str) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        values = {"prompt": PROMPT, "session": MAIN, "covers": [KEY]}
+        async with pool.connection() as conn, conn.transaction():
+            await conn.execute("SET LOCAL enable_seqscan = off")
+            plan = await (await conn.execute("EXPLAIN " + getattr(delivery, query), values)).fetchall()
+        assert "platform_prompt_covers" in str(plan)
+        assert "Seq Scan" not in str(plan)
 
     _run(store_dsn, body)
 

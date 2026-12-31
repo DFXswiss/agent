@@ -77,6 +77,8 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
 - No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
   Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
+  While such a prompt is registered and neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`agent_runner.notices.delivery.pending`).
+  The guest can lose a registered prompt without a word, as at a suspension, so that wait ends after 15 minutes in which the session rests (`PENDING_S`), and the job is handed again.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
 
 - A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
