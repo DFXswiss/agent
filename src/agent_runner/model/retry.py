@@ -25,8 +25,8 @@ idle until a person wrote again, although the instruction was not done.
     (`model_fallback.child_login` of the device state, `policy.child_login`; KONZEPT E-76, ADR-820 section 4): without
     that field the turn is not continued, this device has no schedule of its own. Before the first device state after a
     start the hub's order is not known: the turn is recorded `undecided` and stays open, and `run_once` schedules or
-    ends it once that state is there (`_decide`). Its continuations are counted apart
-    from those after the other errors (`login_attempts` beside `attempts`), both until the instruction's turn ends
+    ends it once that state is there (`_follow_first_state`). Its continuations are counted
+    apart from those after the other errors (`login_attempts` beside `attempts`), both until the instruction's turn ends
     normally: neither count starts again when the two kinds of error alternate. The hub also decides the access: it
     gets the `401` as an observation (`model.orders.observed`), and a wait its order names is followed (`align`).
     After the last wait the child fails as before. A **main session** is left to
@@ -393,10 +393,10 @@ async def run_once(deliverer: Any) -> None:
             if not undecided:
                 await _continue(deliverer, session_id)
             elif env.desired is not None:
-                await _decide(env, session_id)
+                await _follow_first_state(env, session_id)
 
 
-async def _decide(env: SessionEnv, session_id: str) -> None:
+async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
     """The first device state is there: the turn a refused login ended before it is scheduled as the hub orders, or
     ended (module docstring). A continuation already due by then goes with the next run, after `align` put it behind
     the wait its access order may name."""
