@@ -48,6 +48,9 @@ task - else, and for a charge without a session,
 the nil UUID `UNATTRIBUTED` -, kind; KOR-46, ADR-083 section 2: a breakdown only, the charge stays the org's; the
 bookings of a per-device DFX key name nobody and count as unattributed), and left in `hub.charge_pending` for the
 settle job, which takes it from the org's credit (`agent_hub.billing.credit`); the push never locks the org's account.
+The runtime charges of the Lima VMs are read for and written once per push, all of them together
+(`agent_hub.billing.charges`, ADR-1191); every other charge is booked by its item (`book`), and only its share of the
+person's sum, a row pushes of other devices write too, waits for the end of the push (`charges.Share`).
 A charge without a session (the share of a per-device key no session reported, ADR-081 section 7) has no workgroup,
 task or session and is summed per day under the nil workgroup ID `NO_WG`. Without a price list in force nothing is
 booked.
@@ -63,7 +66,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.agents.store import acting_user
-from agent_hub.billing import credit, fx, prices
+from agent_hub.billing import charges, credit, fx, prices
 from agent_hub.billing import mac as booked_mac
 from agent_hub.central import runs
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER
@@ -96,12 +99,6 @@ UPSERT_DAILY = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, day, wg_id, device_id, kind) DO UPDATE"
     " SET amount_micro_usd = hub.charge_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
     " quantity = hub.charge_daily.quantity + EXCLUDED.quantity"
-)
-UPSERT_PERSON = (
-    "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, day, user_id, kind) DO UPDATE"
-    " SET amount_micro_usd = hub.charge_person_daily.amount_micro_usd + EXCLUDED.amount_micro_usd,"
-    " quantity = hub.charge_person_daily.quantity + EXCLUDED.quantity"
 )
 UNATTRIBUTED = UUID(int=0)
 """The `user_id` of unattributed consumption in `hub.charge_person_daily` (a primary key holds no NULL)."""
@@ -193,7 +190,7 @@ def book(
     day_row = (org, utc_day(at), wg or NO_WG, daily_device or item.device, kind, amount, count)
     item.connection.execute(UPSERT_DAILY, day_row)
     person = UNATTRIBUTED if triggered_by is None else UUID(triggered_by)
-    item.connection.execute(UPSERT_PERSON, (org, utc_day(at), person, kind, amount, count))
+    item.together(charges.write, [charges.Share(org, utc_day(at), person, kind, amount, count)])
     credit.pend(item.connection, inserted[0], org, amount)
 
 
@@ -304,16 +301,28 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
         # its reserved capacity is still recorded by the extension `agent_hub.consumption.outbox`
         return
-    for number, priced in enumerate(prices.priced(item.connection, start, end, item.now, body.runtime_ms)):
-        _book_priced(item, ids, body, priced, 2 * number)
+    # an item that runs no statement finds the prices read with those of the push's other items (`charges.read`)
+    known = item.push.charging if item.origin_seq in item.push.quiet else None
+    if known is None:
+        parts = prices.priced_alone(item.connection, start, end, item.now, body.runtime_ms)
+    else:
+        parts = prices.priced(known.versions, start, end, item.now, body.runtime_ms)
+    for number, priced in enumerate(parts):
+        _book_priced(item, ids, body, priced, part=2 * number, known=known)
 
 
 def _book_priced(
-    item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], body: RuntimeBody, priced: prices.Priced, part: int
+    item: ItemContext,
+    ids: tuple[UUID, UUID, UUID, UUID],
+    body: RuntimeBody,
+    priced: prices.Priced,
+    *,
+    part: int,
+    known: charges.Known | None,
 ) -> None:
     """The charge of one `priced` part of a `runtime` item as the item's charge part `part`; the minimum of a Mac it
-    books is the part after it."""
-    version = priced.version
+    books is the part after it. With `known` it is left for the end of the push (`charges.write`)."""
+    version, at = priced.version, min(priced.end, item.now)
     held = prices.Held(vm_kind=body.vm_kind, size=body.size, cpus=body.cpus, memory_mib=body.memory_mib)
     charged_ms = priced.runtime_ms
     if body.vm_kind == prices.MAC and version.prices.mac_minimum_hours > 0:
@@ -321,23 +330,36 @@ def _book_priced(
         if charged_ms <= 0:
             return  # within the hours the Mac's minimum paid already
     amount = prices.runtime_charge(version.prices, held, charged_ms)
-    quantity: dict[str, Any] = {"runtime_ms": charged_ms, "vm_kind": body.vm_kind, "vm_id": body.vm_id}
+    quantity = _runtime_quantity(version, held, body.vm_id, charged_ms)
+    if known is None:
+        book(
+            item,
+            ids,
+            kind="runtime",
+            at=at,
+            amount=amount,
+            version=version.version,
+            quantity=quantity,
+            count=charged_ms,
+            part=part,
+            triggered_by=body.triggered_by,
+        )
+    else:
+        person, rate = known.person(str(ids[3]), body.triggered_by), known.rate(at)
+        charge = charges.Charge(
+            ids, item.origin_seq, part, at, amount, version.version, quantity, rate=rate, person=person
+        )
+        item.together(charges.write, [charge])
+
+
+def _runtime_quantity(version: prices.Version, held: prices.Held, vm_id: str, charged_ms: int) -> dict[str, Any]:
+    """What a runtime charge names as charged: the time and the VM, with the size or the packages it was priced by."""
+    quantity: dict[str, Any] = {"runtime_ms": charged_ms, "vm_kind": held.vm_kind, "vm_id": vm_id}
     if version.prices.per_package_hour is None:
         quantity["size"] = prices.size_of(held)  # the size form: the price key, as before
-    elif body.vm_kind != prices.MAC:
+    elif held.vm_kind != prices.MAC:
         quantity["packages"] = prices.held_packages(held)
-    book(
-        item,
-        ids,
-        kind="runtime",
-        at=min(priced.end, item.now),
-        amount=amount,
-        version=version.version,
-        quantity=quantity,
-        count=charged_ms,
-        part=part,
-        triggered_by=body.triggered_by,
-    )
+    return quantity
 
 
 MAC_REQUEST = (

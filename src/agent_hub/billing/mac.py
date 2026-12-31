@@ -157,7 +157,7 @@ def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], bo
         return False
     if runtime_ms == 0 or not billing.platform_device(item):
         return True
-    parts = prices.priced(item.connection, start, end, item.now, body.runtime_ms)
+    parts = prices.priced_alone(item.connection, start, end, item.now, body.runtime_ms)
     for number, priced in enumerate(parts):
         if (priced.begin, priced.end) != (start, end):  # a price list came into force within the item
             runtime_ms, _booking = uncovered_ms(
