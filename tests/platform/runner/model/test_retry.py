@@ -550,7 +550,7 @@ def test_an_undecided_turn_whose_session_moved_on_is_dropped(store_dsn: str, mon
         await retry.run_once(found.deliverer)
         assert await row(found, child) is None
         assert ended == []
-        await retry._decide(found.deliverer.env, child)  # no row: nothing
+        await retry._follow_first_state(found.deliverer.env, child)  # no row: nothing
         assert ended == []
 
     run(store_dsn, body)
