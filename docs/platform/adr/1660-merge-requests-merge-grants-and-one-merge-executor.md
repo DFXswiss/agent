@@ -202,7 +202,7 @@ What existed before this decision:
 
   | State | Event | The one outcome |
   | --- | --- | --- |
-  | `W`, `S`, `L`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass no lease of its base holds, `L` also without a writer (notes 1 and 12) |
+  | `W`, `S`, `L`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the first pass that reaches it (note 17), `L` also without a writer (notes 1 and 12) |
   | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
   | `S` | the wait passed without proof | `cancelled` with `cancelled` |
   | `W` | a cancel | `S`; nothing ends before the wait |
@@ -251,7 +251,7 @@ What existed before this decision:
   Note 11: corrected with Review 2 of #4452; the table said `duplicate`, the refusal of a merge request of its own, but the release approval refuses the key or the ordered request first.
   Note 12: new with the follow-up of #4452 (point 2).
   Before, `R` went back as `L` with its mark (`lease_expired`) and waited for a writer for ever, a failed read ended it `cancelled` at once without looking at the proof, and `L` with proof but without a writer stayed open; the table permitted the last.
-  Now `executor._EXPIRED` stops `R` (`merge_unconfirmed`, `unconfirmed_at`), `executor._unread` and `executor._back` look at the facts and stop a marked request instead of ending it, and every pass ends `L` `merged` from the proof (`executor._settle_tried`).
+  Now `executor._EXPIRED` stops `R` (`merge_unconfirmed`, `unconfirmed_at`), `executor._unread` and `executor._back` look at the facts and stop a marked request instead of ending it, and a pass ends `L` `merged` from the proof once its window of note 17 reaches it (`executor._settle_tried`), not always the next pass.
   `executor._unread` reads the cancel from the request as it stands after the failed read (`_fresh`), not from the claim, so a cancel that came while the read ran stops it as well.
   Note 13: new with the follow-up of #4452 (point 1), corrected with its second analysis (points 1 and 2).
   The rollout locks the live request of the pull request before it decides (`requests._LIVE_LOCK`).
@@ -276,9 +276,23 @@ What existed before this decision:
   The rows of earlier hub code may already hold two records of one merge (the defects of notes 8 and 13), and such an index would stop the migration and with it the start of the hub; a partial one over new rows alone would not hold either, since an older live request may end `merged` after a newer one.
   The rule above is the safety: one transaction decides under the pull request's advisory lock and the live request's row lock, ends that request or refuses, and reads the record a settlement committed first (`merge_request_merged_head`, an index that is not unique).
   A hub from before that rule reads without the row lock; the trigger `merge_request_one_rollout_record` (migration `20261230215100_merge_request_one_rollout_record`, follow-up of #4464) refuses its rollout record, a `merged` request of the origin `release` beside a record or a live request of the same head, so it writes no second record during a rolling start or after a way back either.
+  The two triggers (`merge_request_one_rollout_record` and `release_request_one_rollout` of note 14) take no lock of their own and do not see a row another transaction has not committed yet, so they rely on both hubs taking the pull request's advisory lock (`requests.lock_pull`, which `release.approvals` takes before `requests.insert_release`) before they write; two writes that both skipped that lock could each pass them (Review 2 of the follow-up of #4464).
+  An older hub does not expect their refusal: its write ends as the database's error (`unique_violation` or `check_violation`), which that code does not handle, so its approval fails as an error of the hub, the transaction rolls back and nothing is written.
+  Their migrations are on the base branch and are never edited; a change of either trigger is a new migration.
   Note 16: new with the second analysis of the follow-up of #4452 (point 4); before, `executor._back` put a request whose writer did not know the scope yet back without an attempt before it looked at the cancel, and the request never ended.
   Note 17: new with the second analysis of the follow-up of #4452 (point 5): the work of a pass and of an approval is bounded.
   A pass looks at `executor.TRIED_WINDOW` (200) requests with an attempt for their proof, a window that moves on from pass to pass (`_TRIED_AFTER`, index `merge_request_tried` in its order).
+  So the proof ends a request at the next pass only within these bounds (the first row of the table, note 12; Review 2 of the follow-up of #4464).
+  The executor's pass runs every 10 seconds (`merging.jobs.INTERVAL_SECONDS`) and at once when woken, `personacts.settle` every 10 seconds (`personacts.jobs.SETTLE_SECONDS`).
+  - `L`: of its window a pass ends at most `executor.BASES_PER_PASS` (20) proven requests, the oldest first (`_TRIED_PROVEN`).
+    With `N` requests with an attempt the window comes round to each after at most `ceil(N / 200)` passes, and a proven one beyond the first 20 of its window waits for the window's next round.
+    The window's place is kept in the process's memory, so a new process begins again at the oldest.
+  - `W`, `S`: a pass takes at most `executor.BASES_PER_PASS` (20) bases with a due waiting request, the base of the oldest first, and of each base its oldest one (`_WAITING_BASES`, `_OLDEST_WAITING`).
+    One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`).
+    Several waiting requests of one base end one per pass, and beyond 20 bases a base waits for the passes of the older ones.
+  - `P`, `P+c`, `Pw`: a pass of `personacts.settle` reads at most `PER_PASS` (50) waiting requests of a person's act, the lowest ID first, whether proven or not (`settle.DUE`).
+    A request beyond the first 50 is looked at only once enough of those ended, each within its own wait (10 or 30 minutes).
+  - A base with a running request takes no place for `L`, `W` and `S` (`_NOT_RUNNING`): its requests wait until that request ends or its lease runs out (120 seconds at most).
   An approval reads at most `approvals.UNPARSED_BOUND` (16) stored signatures of the key the database could not read and refuses the key `key_used` beyond them.
   The record of a merge at a head is read by `merge_request_merged_head`; `tests/platform/hub/merging/test_volume_timing.py` measures all three at volume.
 
