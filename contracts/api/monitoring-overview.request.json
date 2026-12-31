@@ -31,6 +31,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "only with `part=unassigned`, `part=device` and `part=vm`: the page's own order (`newest`, as without it) or the other way round, VMs by their creation and sessions by their last activity; a cursor of `oldest` belongs to that order and that part (LISTS-VIEWS-DEVICES)"
     }
   },
   "required": [
