@@ -326,9 +326,9 @@ def serving(
     now: datetime,
     config: HubConfig,
     verified: access.Pass,
-    seen: Seen | None = None,
     *,
     fact: datetime,
+    seen: Seen | None = None,
 ) -> list[UUID]:
     """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
     the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
@@ -339,7 +339,8 @@ def serving(
     readings arrive all the time, and a session whose order stays takes no lock. One that `seen` covers for the time
     `fact` of the readings is not looked at again: the readings of many subscriptions concern the same sessions."""
     seen = Seen() if seen is None else seen
-    found = [session for session in unserved(connection, keys, config, verified, seen) if not seen.covers(session, fact)]
+    asked = unserved(connection, keys, config, verified, seen)
+    found = [session for session in asked if not seen.covers(session, fact)]
     verified.holds.expect(found)
     changed: list[UUID] = []
     for session in found:

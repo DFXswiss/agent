@@ -20,20 +20,21 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import CAPACITY_MOVE, CODEX_RUNTIME, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.models import access, jobs, limits, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
+from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _log
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
-from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _features, _main, _review
+from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main, _review
 from tests.platform.hub.tasks.support import frames, hints
 
 NO_CHILD = {"pending": 0, "oldest_requested_at": None}
@@ -330,7 +331,7 @@ def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: p
     more = [_further(keys, keys.bill.scene.reader.id, 20) for _ in range(3)]
     looked: list[UUID] = []
     released: list[int] = []
-    real_changes, real_released = access.changes, occasions.released_in
+    real_changes, real_released = access.changes, shared.released_in
 
     def changes(connection: Any, found: UUID, *args: Any, **options: Any) -> Any:
         looked.append(found)

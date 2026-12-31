@@ -294,6 +294,7 @@ def asked(
     now: datetime,
     config: Any,
     verified: access.Pass,
+    *,
     seen: occasions.Seen | None = None,
 ) -> list[UUID]:
     """The sessions of `row` (module docstring, step 1), in the caller's transaction; `seen`: what the read of rows
@@ -305,7 +306,7 @@ def asked(
     if row.occasion == SESSION:
         return [UUID(row.subject)]
     if row.occasion == ACCESS:
-        return occasions.serving(connection, [row.subject], now, config, verified, seen, fact=row.requested_at)
+        return occasions.serving(connection, [row.subject], now, config, verified, fact=row.requested_at, seen=seen)
     return occasions.credential_sessions(
         connection,
         cast(UUID, row.user_id),
@@ -333,12 +334,12 @@ def retry_at(now: datetime, attempts: int) -> datetime:
 
 
 def _find(
-    context: Any, connection: Connection, row: Pending, now: datetime, verified: access.Pass, seen: occasions.Seen
+    context: Any, connection: Connection, row: Pending, now: datetime, verified: access.Pass, *, seen: occasions.Seen
 ) -> list[UUID] | None:
     """The sessions of `row` in a transaction of their own (`asked`); None when they could not be found (logged)."""
     try:
         with connection.transaction():
-            return asked(connection, row, now, context.config, verified, seen)
+            return asked(connection, row, now, context.config, verified, seen=seen)
     except Exception as error:
         LOG.warning(
             "access.pending_failed occasion=%s trigger=%s error=%s", row.occasion, row.trigger, type(error).__name__
@@ -347,14 +348,14 @@ def _find(
 
 
 def _stored_before(
-    context: Any, connection: Connection, child: Pending, now: datetime, verified: access.Pass, seen: occasions.Seen
+    context: Any, connection: Connection, child: Pending, now: datetime, verified: access.Pass, *, seen: occasions.Seen
 ) -> None:
     """End the blocks that the owner's logins stored before the request of `child` end (module docstring, "Two
     lanes"). Their rows stay open; the end of a block is written once, whoever comes first."""
     with connection.transaction():
         found = connection.execute(_STORED, (child.user_id, child.pos)).fetchall()
     for stored in found:
-        _find(context, connection, Pending(*stored), now, verified, seen)
+        _find(context, connection, Pending(*stored), now, verified, seen=seen)
 
 
 def decide(
@@ -367,8 +368,8 @@ def decide(
     seen = occasions.Seen() if seen is None else seen
     done: list[UUID] = []
     if row.trigger == access.CHILD:
-        _stored_before(context, connection, row, now, verified, seen)
-    asked_now = _find(context, connection, row, now, verified, seen)
+        _stored_before(context, connection, row, now, verified, seen=seen)
+    asked_now = _find(context, connection, row, now, verified, seen=seen)
     found, failed = asked_now or [], asked_now is None
     if row.occasion == CREDENTIAL:
         seen.looked.clear()  # the row itself may have ended blocks: what was seen before it no longer holds
