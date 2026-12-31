@@ -204,6 +204,9 @@ The App stays the organization's, and the provider goes on serving one organizat
   The provider looks both up in the hub's own record of the pending run, for the organization and the repository of the client (`agent_hub.dfx_app.pending`), and refuses every other pair and every client without that record (`recovery_refused`).
   The pull request must be open there and go from `measuring/results` into `develop`.
   A commit gets into that record only when the client that keeps it made it of the two lists and GitHub verified it (`ScopedClient.record`), so a commit that is finished later is verified and holds nothing else.
+  Amended on 2026-12-31 (#4652): that look authorizes the two writes once each, the branch and then the text.
+  The provider asks the record again before each of them, and a refusal, a failure, any other write of the client or the finished text ends the authorization.
+  It asks for the repository of the token's key and refuses a client that names another one by then, and the record names no refresh of a run that ended 72 hours ago or more.
 
 ### 4. Protected ref updates
 
@@ -234,7 +237,9 @@ The App stays the organization's, and the provider goes on serving one organizat
 - Every token of the installation shares one rate limit at GitHub, so the provider keeps one rate guard (the rule of ADR-1137 section 3) for every mint and for every request of its clients.
 - The merge executor's writer sends its requests with its own client and its token of exactly its scope (section 4), so the guard holds and observes only the mints of its tokens; the writer handles GitHub's rate limit itself (`rate_limited` as unclear, never repeated blindly, ADR-1660 section 4).
 - A rate-limit answer holds every operation until the time GitHub names, and the provider shows it (`quota`).
-- The provider retries nothing; the merge executor still never repeats an unclear write (ADR-1660 section 4), and a 401 drops only the token of its key.
+- The provider retries nothing but a request GitHub answers with 401; the merge executor still never repeats an unclear write (ADR-1660 section 4).
+- A 401 drops only the token of its key.
+  GitHub did nothing of that request, so the provider mints a new token and sends the same request once more, as the merge executor's writer does; a second 401 is the answer.
 - The provider is used by the hub's jobs only: no Agent API route imports it (`tests/platform/hub/dfx_app/test_config.py`), so no request and no SQL statement waits for GitHub (ADR-1191, rule E-87).
 - Its state is kept in memory and read without a statement.
 

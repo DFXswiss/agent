@@ -92,6 +92,12 @@ def governs(repo: str, base: str) -> bool:
     return repo.lower() == REPO and base.lower() == BRANCH
 
 
+def opens(repo: str, base: str, head: str) -> bool:
+    """The pull request is this release: exactly the two branches its text can name (`FIXED`), so an approval can exist.
+    Every other one into `main`, in any case of letters, stays governed (`governs`) and has nowhere to be approved."""
+    return governs(repo, base) and (base, head) == (BRANCH, HEAD_BRANCH)
+
+
 ORIGIN = "release"
 """The origin of the one merge request the release approval inserts (`merging.requests.insert_release`)."""
 

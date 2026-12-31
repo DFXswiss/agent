@@ -6,7 +6,8 @@
 // fallback beside its live frames (the open pull request overview's 20 s). With `focus` it also reads when the window
 // gets the focus again while visible (a page shown beside other windows, which changes no visibility); a browser that
 // fires both on one return to the tab (the change of visibility, then the focus) asks once, since asks of one return
-// within `SAME_RETURN_MS` count as one.
+// within `SAME_RETURN_MS` count as one. With `timed` the interval alone reads that instead, less than all, where a live
+// frame brings the news.
 import { useEffect, useRef } from 'react';
 import type { Store } from '../../core/store/store';
 import { useLiveReload } from './useLiveReload';

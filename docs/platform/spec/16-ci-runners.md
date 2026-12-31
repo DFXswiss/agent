@@ -2331,7 +2331,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
    A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
-   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); no heavy check runs here ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
    A check handed to the hub whose placement was not kept has its ticket settled at the hub (section 18.1a step 2): it starts here only when no device claimed it, and a claimed one is followed.
    Of several kept records that name the same run, VM or placement, of whatever queue, only one is taken up; the others are forgotten.
 6. **Report.**
@@ -2552,7 +2552,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The hub's job `ciplace.place` (every 2 s, at most 20 rows a round, `agent_hub.ciplace.jobs`) places it on the first eligible device with room, outside the request; when none has room it ends the request `gone` with `no_room`, and the check runs on the controller's device as before.
    The area polls the request until the hub answers and keeps no deadline of its own (E-76: a device decides nothing): the bound is the hub's.
    That the request is placed by the timer of the job, and that the area learns by the timer of its poll what became of it, is a defect against [E-105](../KONZEPT.md#e-105).
-   A request the job could not place within `UNPLACED_AFTER` (30 s, counted from the request or, for one a target refused, from its last placement) because another transaction held the placement lock for every try ends `gone` with `unplaced`; the job's step that ends it places nothing and takes no placement lock.
+   A request the job could not place within `UNPLACED_AFTER` (30 s, counted from the request or, for one a target refused, from its last placement) because other placements held the placement lock for every try ends `gone` with `unplaced`; the job's step that ends it places nothing and takes no placement lock.
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
@@ -2562,7 +2562,8 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A row a device claimed stays as it is and is followed.
    Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
    A hub that does not know this form is asked with the order again, and its row is followed.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   The job takes the global audit lock nowhere either, since a decision appends no audit row: it waits at most 50 ms in the queue of the placement lock alone (`occupancy.lock_alone`, [ADR-2964](../adr/2964-a-placement-never-waits-for-the-audit-lock.md)) and leaves a step to the next round while another placement holds that lock.
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
    The runner on that device neither downloads the archive nor keeps a spool of its own; on macOS it only passes the sealed order's link into the VM's start and relays the reports over the connection it already holds (D-2020-14: macOS gets nothing new).
@@ -2626,6 +2627,9 @@ A pass starts the runs first and records the nights afterwards, so a record that
    A check that waits on its controller's device, and the waiting start of any VM there for the CI area, holds this device.
    A work VM a session asks for while it runs a `test.run` counts too, because the hub cannot tell the two apart.
    What waits for an organization without credit holds no device.
+   The guaranteed share is the exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
+   It goes to a device nothing waits for when one has room, else to one that is waited for.
+   Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    A measuring VM that runs already is never ended for a check.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
@@ -2673,6 +2677,10 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
+   A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
+   A check without a device for a minute says why in its check run: that the devices were judged and none has room, with the reason of each device assigned to the workgroup (its ID, no name, since a check run is public); that it stands behind an earlier check; or that no device was judged for it.
+   While it goes on waiting for room, the devices in the check run are renewed at most every 10 minutes, and the text names the time they were judged, since all writes of the hub to GitHub share one budget.
+   So these words stay until the device that gets the check claims it.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).

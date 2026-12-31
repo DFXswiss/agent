@@ -634,6 +634,21 @@ def test_what_nobody_works_on_is_idle(
     assert shown(derive(Pull(HEAD), kept, None, NOW)) == ("idle", step, None, *times(since, until))
 
 
+def test_the_head_of_a_fork_shows_the_end_of_its_wait_and_then_the_person() -> None:
+    """The machine itself: until its bound the head waits for its checks, then a person acts next. It is no merge that
+    lies with the owner (`owner`), since the checks are missing."""
+    fork = cases._on_a_fork(records=True, leads=True)
+    named = cases.step(fork, State())
+    since, bound = cases.NOW, machine.LIGHT_WAIT
+    found = derive(Pull(HEAD), named.json(since), None, since)
+    assert shown(found) == ("idle", "fork_head", None, *times(since, since + bound))
+    over = cases.step(fork, named, bound * 2)
+    later = since + bound * 2
+    found = derive(Pull(HEAD), over.json(later), None, later)
+    assert shown(found) == ("idle", "person_merge", None, *times(since, None))
+    assert nextstep.actor(found.json(later), ready=False, release=False, task=True) == "person"
+
+
 @pytest.mark.parametrize("reason", ["ready_pending", "merge_pending"])
 def test_a_finished_head_names_the_time_the_hub_has_for_its_own_step(reason: str) -> None:
     """ADR-3371: `HUB_WAIT` from the finish and from the end of the newest check run, `CHECKS_WAIT` while one runs."""
@@ -1170,6 +1185,7 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
     rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
     pending = cases.facts(review1=cases.clean(1), records=True, ci="pending", wait=("checks_pending", None, ()))
     checks = cases.step(pending, State())
+    absent = replace(pending, leads=True, light_absent=True, wait=("light_missing", None, ()))
     unmerged = replace(led, carriable=frozenset({1}), review2_unread=True, mergeable="unknown", fix_open=True)
     unmerged = replace(unmerged, helpers_read=True, helper_quiet_since=at)
     ended_job = replace(
@@ -1240,6 +1256,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             State(),
             0 * minute,
             "not_tied",
+            at + machine.CHECKS_WAIT,
+        ),
+        "held checks": (
+            replace(pending, leads=True, rows_open=True, wait=("checks_held", None, ())),
+            State(),
+            0 * minute,
+            "checks_held",
+            at + machine.LIGHT_WAIT,
+        ),
+        "light checks without a run after the newest start": (
+            replace(absent, light_tried=at + 4 * minute),
+            cases.step(absent, State()),
+            5 * minute,
+            "light_missing",
+            at + 4 * minute + machine.LIGHT_WAIT,
+        ),
+        "checks after another step of the same head": (
+            replace(pending, leads=True),
+            replace(cases.step(replace(pending, leads=True), State()), step="rerun", since=at + 5 * minute),
+            10 * minute,
+            "checks_pending",
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (

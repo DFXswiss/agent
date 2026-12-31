@@ -29,19 +29,17 @@ export function useOwnPlaces(
   // the reads asked, and the one shown (as in `ReleaseReviews.tsx`)
   const asked = useRef(0);
   const shown = useRef(0);
-  // those the timer tries again, and the reads under way: it starts none beside one, so its smaller answer never takes
-  // the place of a whole one
+  // those the timer tries again: none while the newest read is under way, so its smaller answer never takes the place of
+  // a whole one; an older read that still hangs holds nothing up, since its answer counts no more
   const retry = useRef<readonly string[]>([]);
-  const running = useRef(0);
   const read = useCallback(
     async (timed: boolean) => {
-      if (orgs === null || (timed && (running.current > 0 || retry.current.length === 0))) return;
+      if (orgs === null || (timed && (shown.current < asked.current || retry.current.length === 0))) return;
       asked.current += 1;
       const mine = asked.current;
       const ids = orgs.split(' ').filter((org) => org !== '');
       const answers = new Map<string, string | null>();
       const failed: string[] = [];
-      running.current += 1;
       await Promise.all(
         (timed ? retry.current : ids).map(async (org) => {
           try {
@@ -52,7 +50,6 @@ export function useOwnPlaces(
           }
         }),
       );
-      running.current -= 1;
       // an older answer that arrives late never replaces a newer one
       if (mine <= shown.current) return;
       shown.current = mine;

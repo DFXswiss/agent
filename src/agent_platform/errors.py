@@ -185,9 +185,9 @@ NEXT: dict[str, str] = {
         "`merged` need nothing. `--anyway` sends the instruction without this check."
     ),
     "pr_state_unavailable": (
-        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps a "
-        "state row only for the core repositories of its organization, this is none of them (of a closed task's "
-        "link of another repository it reads only whether it ended); `no_row` - the hub has not read it (yet); "
+        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - this "
+        "command reads only the core repositories of the organization, and this is none of them (`agent-platform pr "
+        "show` shows the state the hub keeps of any other pull request); `no_row` - the hub has not read it (yet); "
         "`not_installed`, `forbidden` or `alias_unmapped` - the hub's GitHub App cannot read the repository. No device "
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
@@ -1141,6 +1141,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and its verdict recorded (`review.verdict` of a session), then run the command again. An admin of the "
         "organization starts the checks without it with `agent-platform pr ci-start <pull> --head <sha> "
         "--past-review`; the audit names that."
+    ),
+    ("hub_refused", "ci_start_unknown_check"): (
+        "A named check is heavy in `.agent/ci.json` on the base branch, and no heavy check runs in the CI; nothing was "
+        "started. Run the command again with `--check` for the checks of kind light only; the result of a heavy one "
+        "comes from a row of the recorded heavy runs. No repetition starts it while the base names it heavy."
     ),
     ("hub_refused", "ci_start_duplicate"): (
         "A start of this head waits for the CI controller already; nothing was started. It is taken on the "

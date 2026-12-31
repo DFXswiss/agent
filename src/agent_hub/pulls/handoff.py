@@ -45,12 +45,13 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was current is marked not current (`mergeable_current`
-  false; GitHub computes it again after a move of the base), which moves its `changed_at`. Where it was not current
-  already and the platform runs the light checks of the repository (`light.platform_runs`), `changed_at` moves alone
-  (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept facts judged
-  the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). It also keeps the
-  branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was not forced
-  and started where the one before it ended, which proves that the branch was not rewritten since.
+  false; GitHub computes it again after a move of the base), which moves its `changed_at`. Where the platform runs the
+  light checks of the repository (`light.platform_runs`), `changed_at` moves for each of them, beyond every time the
+  row knows (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept
+  facts judged the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). A push to a
+  branch that is not listed does the same to the open pull requests into it, and writes no branch (#4601). A listed
+  branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
+  not forced and started where the one before it ended, which proves that the branch was not rewritten since.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -69,8 +70,8 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
 - any other `check_run`, `check_suite` or `status`: an open pull request with that head only when its CI state changed,
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
-- `push` to a listed branch: the branch, `push`, and every open pull request into it, `base_moved`;
-- `push` to any branch: every open pull request with that head branch, `push`;
+- `push` to a listed branch: the branch, `push`;
+- `push` to any branch: every open pull request into it, `base_moved`, and every one with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
 `workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
@@ -99,7 +100,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, linked, tasks, told
+from agent_hub.pulls import derive, leftovers, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -394,16 +395,42 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
     return [dict(zip(PULL_COLUMNS, row, strict=True)) for row in rows]
 
 
-def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
+def _rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.CheckRow]:
+    """The rows of `hub.core_check` the CI rollup of a head reads."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    rows = [derive.CheckRow(*row) for row in found]
-    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
+    return [derive.CheckRow(*row) for row in found]
+
+
+def _rollup(rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows`, only the newest run of a name counted (`derive.counted_results`), the hub's own statuses
+    and those of the contexts `heavy` left out (`derive.counts_as_check`)."""
+    counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
+    return derive.rollup(derive.counted_results(counted))
+
+
+def _pull_ci(
+    connection: Any, repo_id: UUID, head_sha: str, rows: Sequence[derive.CheckRow]
+) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its `rows`: what a heavy check left there does not count
+    (`leftovers.of_head`)."""
+    asked = leftovers.possible((row.kind, row.name) for row in rows)
+    return _rollup(rows, leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset())
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its rows of `hub.core_check` (`_pull_ci`)."""
+    return _pull_ci(connection, repo_id, head_sha, _rows(connection, repo_id, head_sha))
+
+
+def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of a listed branch at `head_sha`: a branch has no base that names a heavy check, so every status counts,
+    also at a commit that is the head of a pull request, as the reader's reconciliation counts it
+    (`agent_hub.pulls.store.write_branch`)."""
+    return _rollup(_rows(connection, repo_id, head_sha))
 
 
 def _state_change(old: str | None, new: str) -> str | None:
@@ -638,13 +665,16 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
-    ADR-1191)."""
-    ci, counts = head_ci(connection, repo.id, head_sha)
+    ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
+    (`branch_ci`, `head_ci`)."""
+    rows = _rows(connection, repo.id, head_sha)
+    ci, counts = _rollup(rows)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    ci, counts = _pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
@@ -820,7 +850,7 @@ def _push(hand: Hand) -> list[Read]:
         if after is not None:
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
-            ci, counts = head_ci(connection, repo.id, after)
+            ci, counts = branch_ci(connection, repo.id, after)
             connection.execute(
                 "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s"
                 " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s"
@@ -828,14 +858,15 @@ def _push(hand: Hand) -> list[Read]:
                 (after, ci, Jsonb(counts), hand.now, repo.id, branch, after, before),
             )
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
-        judged = light.platform_runs(repo_of(hand.payload) or "")
-        for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
-            if old["mergeable_current"]:
-                values = {"mergeable_current": False}
-                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
-            elif judged:  # no column changes, but the definition of the checks may (module docstring)
-                _outdate(hand, old["number"])
-            reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
+    judged = light.platform_runs(repo_of(hand.payload) or "")
+    # the merge state and the definition are those of the base's tip, whether the hub lists the base or not
+    for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
+        if old["mergeable_current"]:
+            values = {"mergeable_current": False}
+            store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
+        if judged:  # whatever changed above: the definition of the checks may have (module docstring)
+            _outdate(hand, old["number"])
+        reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",
         (repo.id, branch),

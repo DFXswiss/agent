@@ -45,6 +45,12 @@ class Bounds:
     total_vms: int = 8
     total_cores: int = 24
 
+    @property
+    def guaranteed(self) -> int:
+        """How many measuring VMs of the organization are placed also while CI checks and test runs wait
+        (`agent_hub.measuring.place`): half of those it may have in all, rounded up, so never none."""
+        return (self.total_vms + 1) // 2
+
 
 @dataclass(frozen=True)
 class Setting:

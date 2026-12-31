@@ -2,7 +2,7 @@
 source the switch `records_decide` counts decide for the current head - the review records while it is on, the review
 comments while it is off (`agent_hub.pulls.review_source`) - in every reader of `hub.core_review` and of the review
 columns of `hub.core_pull` that decides: the coordinator's facts and its carry-over (`coordinator.store._REVIEWS`,
-`carry.OWN`), the guard's Review 2 (`openpulls.store._REVIEW2`), the start of heavy checks (`cistart.store.PULL`), the
+`carry.OWN`), the guard's Review 2 (`openpulls.store._REVIEW2`), the start of checks (`cistart.store.PULL`), the
 reader's heal of the columns (`pulls.store.stored_pulls`, `reader._differs`), the merge's words of the columns
 (`automerge.review_columns.COLUMNS`), the web's answers of the pull request's page, the list, its totals and the
 task's glance (`pulls.read.PULL`, `pulls.read.pulls`, `pulls.read.summary`, `glance.read._PULLS`:
@@ -15,7 +15,7 @@ decision in `tests/platform/hub/openpulls/test_review2_rerun.py`, the start rout
 `tests/platform/hub/cistart/test_routes.py`.
 
 Red on the old state: the coordinator counted the comments of the head while the records decided and closed the head
-without its review jobs, the start of heavy checks read the columns alone, the reader kept the columns of the
+without its review jobs, the start of checks read the columns alone, the reader kept the columns of the
 other source until the head moved, and the pages showed them as the state."""
 
 from __future__ import annotations
@@ -350,7 +350,7 @@ def test_nothing_asks_for_a_review_of_a_head_that_changed_nothing_that_counts(
 def test_a_pull_request_open_at_the_activation_with_clean_review_comments_reads_as_not_reviewed(ops: Ops) -> None:
     """The activation: two clean review comments at the current head and the columns the reader counted from them. With
     `records_decide` on every reader that decides reads the head as not reviewed - the coordinator's facts, its own
-    runs, the guard's Review 2, the start of heavy checks, the merge's words - the reader reads the pull request again
+    runs, the guard's Review 2, the start of checks, the merge's words - the reader reads the pull request again
     to write its columns from the records, and the hub's flow gives the review job of Review 1 asking for the record,
     with no closing and no Ready; the same rows read as reviewed with the switch off (before the activation)."""
     task, session, repo = _head(ops, records=False)

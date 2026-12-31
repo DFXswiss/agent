@@ -32,7 +32,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
   App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
-  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key. A token whose permissions
+  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key, and
+  the request, of which GitHub did nothing, is sent once more with a new one. A token whose permissions
   name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
   one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
   present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
@@ -60,7 +61,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`; it finishes what an
-  earlier client began only as the hub's own record names it, `ScopedClient.recover`, `recovery_refused`), refuses a
+  earlier client began only as the hub's own record names it, asked again before each of its two writes and for the
+  repository of its token's key, `ScopedClient.recover`, `recovery_refused`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
@@ -671,6 +673,20 @@ class DfxAppProvider:
         """The rate guard of the head read installation, from memory; one without a reading while none is verified."""
         head = self._head  # read once: another thread may end it meanwhile
         return RateGuard() if head is None else self.guard_of(head.installation_id)
+
+    def guards(self) -> dict[int, RateGuard]:
+        """The rate guard of every installation the provider sent a request for, its own always, from memory: what the
+        hub and the mirror process tell each other of the quota they share (`agent_hub.mirror.quota`, ADR-4716)."""
+        return {**dict(self._guards), self._app.installation_id: self.guard}
+
+    @property
+    def ledger_hold(self) -> float:
+        """Until when a rate limit answer holds the requests of the ledger (`_send`), 0 without one."""
+        return self._ledger_hold
+
+    def hold_ledger(self, until: float) -> None:
+        """Hold the ledger's requests until `until` at least: a rate limit another process of the hub was answered."""
+        self._ledger_hold = max(self._ledger_hold, until)
 
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
@@ -1853,25 +1869,37 @@ class ScopedClient:
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
-    def record(self, commit: str, keep: Callable[[], None]) -> None:
-        """Let the hub keep the commit of a refresh (`keep`) only when this client of `measuring.results` made it of the
-        two lists and GitHub verified it, so the record `recover` trusts never holds another one."""
+    def record(self, commit: str, keep: Callable[[str], None]) -> None:
+        """Let the hub keep the commit of a refresh only when this client of `measuring.results` made it of the two
+        lists and GitHub verified it, so the record `recover` trusts never holds another one: `keep` gets the very
+        commit that was checked."""
         if self.operation.name != "measuring.results" or not self._results.made(commit):
             raise DfxAppError("commit_unverified")
-        keep()
+        keep(commit)
 
     def recover(self, commit: str, number: int) -> None:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
-        the hub's own record names as pending for this client's organization and repository (`pending`). The caller's
-        word is never enough, and without a record to ask nothing is pending."""
-        pending = self._provider._pending
+        the hub's own record names as pending for the organization and the repository of this client's token
+        (`pending`). The caller's word is never enough, and without a record to ask nothing is pending. It authorizes
+        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well, also
+        that for the text of a pull request this client read."""
+        self._results.begins()
+        recovery = results.Recovery(commit, number)
+        self._check_pending(recovery)
+        self._results.recovers(recovery)
+
+    def _check_pending(self, recovery: results.Recovery) -> None:
+        """Refuse a recovery the hub's record does not name as pending right now. The record is asked for the repository
+        of the token's key, which nothing changes after the client was made, and a client that names another one by now
+        is refused, so the record, both writes and the token are of one repository."""
+        pending, key = self._provider._pending, self._key
         if (
             self.operation.name != "measuring.results"
             or pending is None
-            or not pending(self._key.tenant, self.repo, commit, number)
+            or self.repo.lower() != key.repo
+            or not pending(key.tenant, key.repo, recovery.commit, recovery.number)
         ):
             raise DfxAppError("recovery_refused")
-        self._results.recovers(commit, number)
 
     def _rest_path(self, path: str) -> str:
         if (
@@ -1946,15 +1974,22 @@ class ScopedClient:
         """One REST request below the client's repository (module docstring); `etag` makes a `GET` conditional
         (`If-None-Match`; GitHub's `304` counts against no budget)."""
         method = method.upper()
+        # any write ends the authorization to finish a refresh, whatever becomes of it (`results.Recovery`)
+        recovery = None if method == "GET" else self._results.taken()
         if method not in METHODS:
             raise DfxAppError("path_refused")
         rest = self._rest_path(path)
-        if method != "GET":
+        if recovery is not None:
+            if not recovery.fits(method, rest, json):
+                raise DfxAppError("body_refused")
+            self._check_pending(recovery)
+        elif method != "GET":
             self._check_write(method, rest, json)
-            etag = None
-        answer = self._sent(method, path, json=json, params=params, etag=etag)
+        answer = self._sent(method, path, json=json, params=params, etag=etag if method == "GET" else None)
         if self.operation.name == "measuring.results":
             self._results.took(method, rest, answer.status, answer.data)
+        if recovery is not None:
+            self._results.recovers(recovery.after(answer.status, answer.data))
         return answer
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
@@ -1987,25 +2022,31 @@ class ScopedClient:
         params: Mapping[str, str | int] | None = None,
         etag: str | None = None,
     ) -> Answer:
+        """One request with the token of the client's key. GitHub carries out nothing of a request it answers with
+        `401`: the token is dropped and the same request sent once more with a new one, as the merge writer does
+        (`agent_hub.merging.github_writer`); a second `401` is `unauthorized`."""
         provider = self._provider
-        try:
-            token = provider._token(self._key, self.repo, self.operation.permissions)
-        except DfxAppError as error:  # whatever happened to the mint, this request was not sent
-            error.unsent = True
-            raise
-        status, headers, body = provider._send(
-            method,
-            path,
-            f"Bearer {token}",
-            json=json,
-            params=params,
-            etag=etag,
-            installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
-        )
-        del token
-        if status == 401:
+        for last in (False, True):
+            try:
+                token = provider._token(self._key, self.repo, self.operation.permissions)
+            except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
+                error.unsent = True
+                raise
+            status, headers, body = provider._send(
+                method,
+                path,
+                f"Bearer {token}",
+                json=json,
+                params=params,
+                etag=etag,
+                installation=self._key.installation_id,  # the head read installation's requests count for it (ADR-1914)
+            )
+            del token
+            if status != 401:
+                break
             provider._drop(self._key)
-            raise DfxAppError("unauthorized", status)
+            if last:
+                raise DfxAppError("unauthorized", status)
         data = _json(body) if body.strip() else None
         return Answer(
             status,

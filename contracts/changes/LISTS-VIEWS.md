@@ -50,8 +50,7 @@ No parameter reaches a value the answer does not show this reader: the condition
 
 ## Not offered
 
-- The organization's audit has no order `oldest`: the walk that keeps it bounded for every filter and reader goes downwards only (`agent_hub.audit.walk`).
-  Its filters and its time window stay as they are.
+- The organization's audit got no order here: [LISTS-VIEWS-DEVICES](LISTS-VIEWS-DEVICES.md) adds `oldest`, by a walk upwards.
 - The state of an invitation is no order and no filter: it follows from three stored times and the clock.
 - The account audit has no search by action: no index holds the actions of an account, and its rows are found from index entries alone.
 

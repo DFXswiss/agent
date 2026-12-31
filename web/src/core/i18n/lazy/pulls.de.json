@@ -364,6 +364,7 @@
   "deeplink.release.search": "Organisation oder Workgroup suchen",
   "deeplink.release.sort.grant": "Wie beim Pull Request",
   "deeplink.release.sort.name": "Nach Name",
+  "deeplink.release.unread": "Gerade konnten nicht alle Organisationen durchsucht werden.",
   "deeplink.release.empty": "Es gibt keine Workgroup, in der du diesen Pull Request als Release freigeben kannst.",
   "hub.not_kept": "Der Hub führt zu diesem Repository keinen Zustand: Es ist kein Kern-Repository und gehört keinem GitHub-Inhaber mit aktivem Webhook, dessen Repositories er liest.",
   "hub.not_open": "Der Hub führt in diesem Repository keinen offenen Pull Request mit dieser Nummer.",

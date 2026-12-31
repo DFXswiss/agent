@@ -798,7 +798,8 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     assert alone == get(desk, counts_path(desk) + named, actor=desk.scene.admin)
     # every member reads the default workgroup until that access is withdrawn
     member = get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2")
-    assert (member, alone["unreadable"], alone["pending"]) == ({**alone, "unreadable": None, "pending": None}, [], [])
+    assert (alone["unreadable"], alone["pending"]) == ([], [])  # the names are the admin's alone (ADR-3765)
+    assert member == {**alone, "unreadable": None, "pending": None}
     seed.run(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
         {"wg": default, "user": desk.scene.reader.id},
