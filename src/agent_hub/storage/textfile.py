@@ -24,6 +24,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_device_prompts_waiting` | gauge | `device` (prompts over 10 s late, waiting or delivered, worst of 4 min) |
 | `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
+| `agent_hub_device_operations_waiting` | gauge | `device` (accepted over 2 min ago, no start reported) |
+| `agent_hub_device_operation_wait_seconds` | gauge | `device` (how long the oldest of them waits) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
 | `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
@@ -160,6 +162,10 @@ The alert rule `agent-hub-device-prompts-late` fires after a prompt waited longe
 device: the runner there is delayed, whatever the load of the machine. The two lines come from the memory of the
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
+
+The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
+minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
+or it does not run them. The rows of the device lists show the same count and age (`operations_waiting`).
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -427,6 +433,7 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     prompt_waits: Mapping[str, delivery.Waits] | None = None,
+    operations_waiting: Sequence[str] = (),
     budgets: Sequence[view.View] = (),
     quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
@@ -470,6 +477,7 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *delivery.lines(prompt_waits or {}),
+        *operations_waiting,
         *_budgets(budgets),
         *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
@@ -526,6 +534,7 @@ def write(
     from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
+    from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
@@ -543,6 +552,7 @@ def write(
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
             prompt_waits=delivery.STATE.worst(now),
+            operations_waiting=waiting.lines(waiting.by_device(connection, now)),
             budgets=budgets,
             quota_waits=defects.totals(
                 connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]

@@ -34,6 +34,7 @@ const RUN_REASONS: ReadonlySet<string> = new Set([
   'not_measured',
   'lists_not_read',
   'lists_moved',
+  'lists_refused',
   'nothing_changed',
 ]);
 
