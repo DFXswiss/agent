@@ -17,6 +17,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.db import migrate
 from agent_hub.measuring import plan, repositories, store
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
@@ -194,6 +195,43 @@ def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
     with pytest.raises(ListUnreadable) as refused:
         lists.parse(TIMES, text)
     assert refused.value.code == "unreadable"
+
+
+@pytest.mark.parametrize(
+    ("line", "fields", "written"),
+    [
+        ("a,,b", ("a", "", "b"), ("a", "", "b")),
+        (",a,", ("", "a", ""), ("", "a", "")),
+        ('"a, ""b""",,"5"', ('a, "b"', "", "5"), ('"a, ""b"""', "", '"5"')),
+        ('a"b,5', ('a"b', "5"), None),  # a quote no writer leaves so: readable, but its form is not compared
+        ('"a"b,5', None, None),
+        ('"a,5', None, None),
+        ("", None, None),
+        ("\ra,5", None, None),
+        ("a,5\r", None, None),
+        ("a,5\nb,6", None, None),
+        ('"a\nb",5', None, None),
+        ("a\u2028b,5", None, None),
+        ("a\tb,5", None, None),
+    ],
+)
+def test_a_single_line_is_read_as_the_file_is(
+    line: str, fields: tuple[str, ...] | None, written: tuple[str, ...] | None
+) -> None:
+    assert (lists.fields(line), lists.written(line)) == (fields, written)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["GET /a,5,2026-11-20T10:00:00Z,,900,why", '"GET /a, b",0,0,', "GET /a,x,0,", "GET /a,0,0,,1,2,3", ",0,0,"],
+)
+def test_the_row_of_a_line_is_the_one_of_the_file(line: str) -> None:
+    try:
+        [row] = lists.parse(TIMES, FULL_HEADER + line)
+    except ListUnreadable:
+        assert lists.row_of(TIMES, line) is None
+    else:
+        assert lists.row_of(TIMES, line) == row
 
 
 def test_a_long_name_holds_no_other_row_back() -> None:
@@ -593,6 +631,26 @@ def test_a_list_a_hub_with_other_columns_refused_is_read_again(held: Scene, mark
     assert _files(held)["develop", TESTS][4:] == (lists.refusal(TESTS, seen), "unreadable")
     held.run(300)
     assert held.operations().count("lists") == 2  # what this hub refused itself it does not read again
+
+
+def test_the_migration_takes_the_mark_from_the_unreadable_lists_of_response_times_alone(held: Scene) -> None:
+    held.run()
+    marks = {
+        ("develop", TIMES): "unreadable",
+        ("staging", TIMES): "too_large",
+        ("develop", TESTS): "unreadable",
+    }
+    for (branch, name), code in marks.items():
+        held.writer.execute(
+            "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE branch = %s AND list = %s",
+            (SHA, code, branch, name),
+        )
+    before = _files(held)
+    [file] = Path(migrate.__file__).with_name("migrations").glob("*_response_times_read_again.sql")
+    held.writer.execute(file.read_text(encoding="utf-8"))
+    cleared = ("develop", TIMES)
+    assert _files(held) == {**before, cleared: (*before[cleared][:4], None, None)}
+    assert [_files(held)[key][4:] for key in list(marks)[1:]] == [(SHA, "too_large"), (SHA, "unreadable")]
 
 
 def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:

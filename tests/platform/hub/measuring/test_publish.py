@@ -17,7 +17,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.pending import PENDING, SERVES, pending_of
 from agent_hub.dfx_app.results import BRANCH
-from agent_hub.measuring import publish, rules, store, writer
+from agent_hub.measuring import publish, rules, store, text, writer
 from agent_hub.pulls import lists
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
@@ -243,7 +243,10 @@ REASONED = ',900,"It waits, long."'
     ("was", "becomes", "sound"),
     [
         (REASONED, REASONED, True),
-        (",900,It waits.", ',"900","It waits."', True),  # the same values, written in another way
+        (",900,It waits.", ',"900",It waits.', False),  # the same values, but some scripts read no maximum in quotes
+        (",900,It waits.", ',900,"It waits."', False),
+        (",,", ',"",', False),
+        ("", ',"",', False),
         (",500,", ",500,", True),
         (REASONED, ',9000,"It waits, long."', False),
         (REASONED, ',900,"It waits, longer."', False),
@@ -265,6 +268,66 @@ def test_a_line_that_changes_the_maximum_a_person_set_is_not_sound(was: str, bec
     assert publish.sound(change, "pass", 11.0) == sound
     back = store.Change(TIME, "x", took("x", "0", "0") + was, took("x", REAL, "353.4") + becomes)
     assert publish.sound(back, "pass", 20.0, None, NOW + timedelta(hours=1)) == sound
+
+
+@pytest.mark.parametrize("end", ["\r", "\n", "\r\n", "\x0b", "\x0c", "\x1c", "\x85", "\u2028", "\x00"])
+@pytest.mark.parametrize("place", ["before", "within", "after"])
+def test_a_line_with_the_end_of_a_record_in_it_brings_no_maximum(end: str, place: str) -> None:
+    """Before the row it makes an empty first record, which has no maximum to compare."""
+
+    def put(line: str) -> str:
+        return {"before": end + line, "within": line.replace(",", f",{end}", 1), "after": line + end}[place]
+
+    for was, becomes in (("", REASONED), (REASONED, ',9000,"It waits, long."'), (REASONED, REASONED)):
+        old, new = took("x", OLD, "10.0") + was, took("x", AT, "11.0") + becomes
+        for change in (store.Change(TIME, "x", put(old), put(new)), store.Change(TIME, "x", old, put(new))):
+            assert not rules.replaces(change.was, change.becomes)  # the hub does not keep it
+            assert not publish.sound(change, "pass", 11.0)  # nor take one an earlier version kept
+
+
+@pytest.mark.parametrize("becomes", ["", '"x"y,11.0,', '"x,11.0,'])
+def test_a_line_without_a_readable_record_is_not_sound(becomes: str) -> None:
+    good = took("x", OLD, "10.0")
+    assert not publish.sound(store.Change(TIME, "x", good, becomes), "pass", 11.0)
+    assert not publish.sound(store.Change(TIME, "x", becomes, good), "pass", 10.0)
+
+
+def test_a_row_the_list_does_not_take_is_not_finished_and_not_entered() -> None:
+    """A line in order whose maximum may not stand there; also one an earlier run of the pull request brought."""
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
+    rows = [
+        (TIME, name, "pass", 11.0, took(name, "0", "0"), took(name, AT, "11.0"), True, *[None] * 7)
+        for name in ("GET /in", "GET /out")
+    ]
+    said = publish.facts(run, rows, 0, {(TIME, "GET /out"), (TIME, "GET /earlier")})
+    assert (said.fast, [row.entry for row in said.unfinished]) == (1, ["GET /out", "GET /earlier"])
+    body = text.body(said, []).split("\n")
+    for line in (
+        "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms",
+        "**Not finished: 2**",
+        "| `GET /out` |",
+        "| `GET /earlier` |",
+    ):
+        assert line in body
+    assert not any("Newer on develop" in line for line in body)
+
+
+def test_a_new_row_with_a_higher_maximum_stays_out_and_is_not_finished(scene: Scene) -> None:
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    held = took("GET /a", OLD, "10.0") + ",500,"
+    folder = TIMES.removesuffix(".csv")
+    scene.github.develop({**files(), TIMES: f"{header}{held}\n", f"{folder}/README.md": "What these files are."})
+    lines = {
+        name: (took(name, "0", "0") + maximum, took(name, AT, "11.0") + maximum)
+        for name, maximum in (("GET /in", ",500,"), ("GET /out", ",501,"))
+    }
+    scene.run(*((store.Report(TIME, name, "a line", "pass", 11.0), *pair) for name, pair in lines.items()))
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == f"{header}{held}\n{lines['GET /in'][1]}\n"
+    body = scene.body()
+    assert "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms" in body
+    assert {"**Not finished: 1**", "| `GET /out` |"} <= set(body)
+    assert not any("Newer on develop" in line for line in body)
 
 
 def test_a_line_that_changes_a_maximum_stays_out_and_its_row_is_not_finished(scene: Scene) -> None:
@@ -955,8 +1018,6 @@ def test_a_repository_the_hub_knows_by_its_alias_alone_is_named(scene: Scene) ->
 
 
 def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
-    assert publish.parsed(TEST, "one\ntwo") is None
-    assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
         (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 7),
