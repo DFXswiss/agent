@@ -38,7 +38,7 @@ def path(desk: Desk) -> str:
 
 def get(desk: Desk, query: str = "", status: int = 200, actor: Any = None) -> Json:
     """The answer to the present client, which names its form with a person."""
-    query += f"&form={every.FORM}" if "person=" in query else ""
+    query += f"&form={every.FORM_WG}" if "person=" in query else ""
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(path(desk) + query, extensions=extensions)
     assert response.status_code == status, response.text
