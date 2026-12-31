@@ -142,7 +142,7 @@ def test_a_session_that_moved_on_since_the_evidence_was_read_is_left_to_the_next
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`handle` reads its evidence before the locks: when the locked row shows another state by then, it ends
-    nothing; a session without a device has no evidence at all."""
+    nothing; an unknown session has no evidence at all."""
     started, first = desk.started()
     device = placed_on(desk, first)
     task = UUID(started)
@@ -657,6 +657,39 @@ def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_not
         since = now - timedelta(seconds=30)
         assert watchdog.worked_since(connection, UUID(first), "stopping", since, now) == since
         assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
+    requests_an_operation(desk, first)  # a recent one: it would move a state of the start chain or a resume
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.worked_since(connection, UUID(first), "resuming", since, now) == now
+        assert watchdog.worked_since(connection, UUID(first), "stopping", since, now) == since
+        assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
+    assert watchdog.proved_at("resuming", since, now, now) == now
+    assert watchdog.proved_at("stopping", since, now, now) == watchdog.proved_at("idle", since, now, now) == since
+    assert watchdog.proved_at("resuming", since, None, now) == since
+    assert watchdog.proved_at("resuming", since, since, now) == since
+
+
+def test_an_operation_registered_while_the_end_is_prepared_still_counts(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`handle` reads its evidence before the locks. An operation the session registers after that and before the
+    locks is seen with the locked row: the session works and is not ended."""
+    started, first = desk.started()
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    read = watchdog._evidence
+
+    def works(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        requests_an_operation(desk, first)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", works)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(started), UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "requested"
+    monkeypatch.setattr(watchdog, "_evidence", read)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert watchdog.handle(connection, UUID(started), UUID(first), desk.hub.clock(), Effects())
 
 
 def test_an_operation_of_a_clock_ahead_counts_at_the_hubs_time_at_the_latest(desk: Desk) -> None:
@@ -943,6 +976,26 @@ def test_the_guard_of_an_older_runner_ends_after_3600_s(desk: Desk) -> None:
     assert mains(desk, task)[0][1] == "resuming"
     _runs_until(desk, task, first, 300)  # 3600 s after the resume began, the runs still `ok`
     assert desk.hub.clock() >= since + timedelta(seconds=watchdog.GUARD_FACTOR * limit)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_an_operation_moves_the_limit_of_a_resume_but_never_the_bound_of_the_guard(desk: Desk) -> None:
+    """Review 2 of #4583: an operation of the session moved the moment its resume is judged from, and the guard of an
+    older runner counted its 3600 s from that moment too, so every operation renewed it. The guard counts from the
+    real beginning of the resume: once the limit after the last operation is over, the session is ended although its
+    runs still report `ok`."""
+    limit = watchdog.MAX_SECONDS["resuming"]
+    task, first, since = _resuming_monitor(desk, None)
+    _runs_until(desk, task, first, watchdog.GUARD_FACTOR * limit - 300)
+    requests_an_operation(desk, first)  # 3300 s after the resume began
+    _runs_until(desk, task, first, limit - 300)
+    keep_online(desk)
+    assert run(desk) == 0  # the guard is over, but the session worked 900 s ago
+    assert mains(desk, task)[0][1] == "resuming"
+    _runs_until(desk, task, first, 300)  # the limit after its last operation, the runs still `ok`
+    assert desk.hub.clock() < since + timedelta(seconds=2 * watchdog.GUARD_FACTOR * limit - 300)
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
