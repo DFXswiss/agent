@@ -316,9 +316,14 @@ def unnamed_branch(heads: int) -> str:
 async def measure(
     ck: Any, now: datetime, *, others: bool, explain: bool = False, branch: str = BRANCH
 ) -> tuple[set[int | None], Explaining]:
-    """`ROUNDS` calls of `pull_of_branch` (for the measured task, or with `others`), every statement timed."""
+    """`ROUNDS` calls of `pull_of_branch` (for the measured task, or with `others`), every statement timed, after one
+    call that is not timed: the first call of a case right after the seeding reads cold pages and plans (run 3 of
+    #4598: 158 ms on this branch and 105 ms on develop, each in the first call alone, every later call a few ms), which
+    the bound of a statement does not measure."""
     found: set[int | None] = set()
     explaining: Explaining | None = None
+    async with ck.contexts.sessions.transaction() as conn:
+        await store.pull_of_branch(conn, TASK, REPO, branch, at=now, others=others, head_repo=REPO, head_repo_id=UP)
     for _round in range(ROUNDS):
         async with ck.contexts.sessions.transaction() as conn:
             current = Explaining(conn, explain=explain)

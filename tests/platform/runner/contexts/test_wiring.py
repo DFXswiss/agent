@@ -417,7 +417,8 @@ def test_a_session_that_adopts_a_new_pull_request_of_its_old_number_adopts_it(ri
             assert dict(await cur.fetchall()) == {again: "done", adopted: "done"}
         wk = scope_key("wg", WG, 1)
         tag = crypto.pr_link_tag(crypto.pr_link_key(wk), "owner/repo", 7)
-        binding = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": f"device:{session_id(1)}"}
+        origin = f"device:{session_id(1)}"
+        binding: dict[str, Any] = {"wg_id": WG, "epoch": 1, "tag": tag, "task_id": TASK, "origin": origin}
         stored = ck.store.stored[(1, tag)]["sealed"]
         opened = crypto.open_pr_link_body(crypto.pr_link_body_key(wk), crypto.pr_link_key(wk), **binding, sealed=stored)
         assert opened == ("Owner/Repo", 7, True)  # sealed as adopted now

@@ -1292,7 +1292,8 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         assert (await answer("owner/case-third", "a", 5, third))[0] is None
         assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
         proof, made = await answer("owner/case-found-again", "h", 5, found_again)
-        assert proof is not None and proof[:2] == (7, tuple(sorted(made[:2])))
+        assert proof is not None
+        assert proof[:2] == (7, tuple(sorted(made[:2])))
 
     run(rig, body)
 
@@ -1363,7 +1364,8 @@ def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_
                 (y, CREATE, {"head": "a"}, {"number": 2, "id": 2002}, 7),
             ]
             found, _made = await answer("owner/case-shared-read", "a", 7, shared)
-            assert found is not None and found[0] == 2
+            assert found is not None
+            assert found[0] == 2
             return
         recovered: list[TaskStep] = [
             (y, CREATE, {"head": "h"}, {"number": 7, "id": 70}, 5),
@@ -1372,7 +1374,8 @@ def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_
             (y, "github.push", {"branch": "h"}, {"sha": "d" * 40}, 5),
         ]
         found, made = await answer("owner/case-recovered", "h", 5, recovered)
-        assert found is not None and found[:2] == (7, tuple(sorted(made[:3])))
+        assert found is not None
+        assert found[:2] == (7, tuple(sorted(made[:3])))
 
     run(rig, body)
 

@@ -224,8 +224,8 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   Likewise a newer one not known opened began after the last proof of every one before it that it follows, not only
   of the one next to it.
 - A recorded merge or closing of a creation (`runner.pr_outcome`) reaches every other group of its part that its facts
-  do not exclude: one that names its branch and no other, no other ID of a pull request, no other ID of the head's
-  repository where the creation names one, and that was not over before the creation.
+  do not exclude: one that names its branch and no other, and no other ID of a pull request and no other ID of the
+  head's repository than the creation's group names, and that was not over before the creation.
   An adoption stored without the ID of its head's repository between reads that name one makes two groups of one pull
   request; only the adoption's group knew its merge, and the reads' group took the pushes after it.
   The outcome reaches the other group as a creation that names no fact and opens nothing.

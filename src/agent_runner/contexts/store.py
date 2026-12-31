@@ -1057,14 +1057,18 @@ def _moments(rows: list[_Known]) -> list[datetime]:
 def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
     """A recorded outcome (`merged` or `closed` of `runner.pr_outcome`) of a creation reaches every other pull request
     of its part whose facts it does not exclude (follow-up of #4532): one that names its branch and no other, no other
-    ID of a pull request, no other ID of the head's repository where the creation names one, and that was not over
-    before the creation. A creation stored without the ID of its head's repository between reads that name one makes
+    ID of a pull request and no other ID of the head's repository than the creation's group names (the creation or a
+    row joined with it), and that was not over before the creation. A creation stored without the ID of its head's
+    repository between reads that name one makes
     two groups of one pull request (`_joined`), and only the creation's group knew its merge, so the other one took the
     pushes after it; no link is better than a wrong one. The outcome reaches it as a copy of the creation that names
     no fact and opens nothing (`existing`), so it proves no branch, no name and no ID there."""
     for span in spans:
+        group = [_facts(row) for row in span[3] or []]
+        pull_ids = {fact[0] for fact in group} - {None}
+        head_ids = {fact[2] for fact in group} - {None}
         for made in span[3] or []:
-            pull_id, branch, head_id = _facts(made)
+            _pull_id, branch, _head_id = _facts(made)
             if made.kind != "github.create_pull_request" or made.outcome_at is None or branch is None:
                 continue
             for place, other in enumerate(spans):
@@ -1074,9 +1078,9 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
                 if (over := ends[place]) is not None and over <= made.at:
                     continue
                 named = [_facts(row) for row in pull]
-                if {fact[1] for fact in named} - {None} != {branch} or {fact[0] for fact in named} - {None, pull_id}:
+                if {fact[1] for fact in named} - {None} != {branch} or {fact[0] for fact in named} - {None} - pull_ids:
                     continue
-                if head_id is not None and {fact[2] for fact in named} - {None, head_id}:
+                if head_ids and {fact[2] for fact in named} - {None} - head_ids:
                     continue
                 pull.append(_state_only(made))
 
