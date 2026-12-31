@@ -155,6 +155,11 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed`), with the same log line, record, counter and bound.
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
+  A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
+  It writes `runner.selfcheck restart_waits reason=<reason> for=session_start|image_build` once per wait, `restart_wait_over` when the time is up and the restart comes all the same.
+  A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
+  Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
+  A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
   The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,

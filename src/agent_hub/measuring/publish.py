@@ -20,6 +20,8 @@ A refresh that broke off is finished by a later pass, also when the conflict is 
 the new commit before the branch moves to it, and until GitHub took this text it is open. The later pass sends exactly
 that commit and that text (`writer.Repository.finish`) and reads nothing at GitHub: the head and the pull request are
 what the central synchronization read, and what changed on develop or in its lists since changes no word of the text.
+The provider looks up in the hub's record by itself that exactly this commit and this pull request are open
+(`dfx_app.pending`).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
 from agent_hub.http import maximum
@@ -67,18 +70,16 @@ _IN_CONFLICT = (
     "(p.head_sha = m.commit_sha AND p.mergeable = 'conflict' AND p.mergeable_current"
     " AND p.mergeable_head_sha = p.head_sha)"
 )
-_OPEN = "(m.text_base IS NOT NULL AND m.text_sha = m.commit_sha)"
 _CONFLICTS = (
-    f"{_RUN}, CASE WHEN {_OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
+    f"{_RUN}, CASE WHEN {OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
     " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.head_sha IN (m.commit_sha, m.follows_sha)"
-    f" AND ({_IN_CONFLICT} OR {_OPEN}) AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
-    " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
-    " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
+    f" WHERE m.state = 'done' AND m.ended_at > %s AND {OWN} AND ({_IN_CONFLICT} OR {OPEN}) AND {NEWEST}"
+    " ORDER BY m.created_at DESC, m.id DESC"
 )
-"""The newest run of each open pull request whose head is the run's commit and in conflict, or whose refresh broke off
-with a kept text (`_OPEN`); its head is then that commit or still the one before it. All of it is what the central
-synchronization read. A text of another commit than the run's is none: an earlier version of the hub keeps none."""
+"""The newest run of each open pull request from the branch into develop whose head is the run's commit and in conflict,
+or whose refresh broke off with a kept text (`OPEN`); its head is then that commit or still the one before it. All of it
+is what the central synchronization read, so a pull request somebody pointed at another branch is left alone. A text of
+another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -280,10 +281,10 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, reasons.get(why, "")))
             continue
-        if verdict == "pass":
+        now = parsed(name, becomes)
+        if _good(now):  # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
             good[name] += 1
             continue
-        now = parsed(name, becomes)
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
         if _good(develop if develop is not None and _before(develop, now) else parsed(name, was)):

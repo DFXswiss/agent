@@ -265,6 +265,13 @@ def test_the_pack_of_a_folder(tmp_path: Path) -> None:
     assert not packed.exists()
 
 
+def test_long_missing_paths_end_the_list_before_100_and_the_count_is_of_all() -> None:
+    """The list ends at 16 KiB of paths as JSON as well: 81 of 202 bytes each, quotes included."""
+    missing = [f"out/{number:03d}{'x' * 193}" for number in range(90)]
+    answer = resultfiles.Below(1, missing, None, False).answer()
+    assert answer == {"missing": missing[:81], "missing_count": 90}
+
+
 @pytest.mark.parametrize(("name", "value"), [("MAX_ENTRIES", 1), ("MAX_BYTES", 3)])
 def test_a_pack_beyond_the_limits_is_not_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: int

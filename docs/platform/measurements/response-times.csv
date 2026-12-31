@@ -1749,6 +1749,8 @@ WORK hubfacts.due_told,0,0,,500,
 
 WORK measuring.conflicts,0,0,,500,
 
+WORK measuring.pending,0,0,,500,
+
 WORK merge_owners.answer,0,0,,500,
 
 WORK merge_owners.attention_follows,0,0,,500,

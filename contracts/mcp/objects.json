@@ -2965,7 +2965,7 @@
             "minLength": 1,
             "maxLength": 4096
           },
-          "description": "of from_run only: the first paths at, below or above path that the run named or found and did not keep; missing_count is of all"
+          "description": "of from_run only: the first paths at, below or above path that the run named or found and did not keep, at most 100 and at most 16 KiB of them as JSON, whichever ends the list first; missing_count is of all"
         },
         "missing_count": {
           "$ref": "../common.json#/$defs/count"

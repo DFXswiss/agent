@@ -6,6 +6,7 @@ device failure's, a local session is never watched."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -651,6 +652,35 @@ def test_prompt_behind() -> None:
     # the prompt came during the last turn the hub knows, and a heartbeat crossed the report of its end
     assert behind(since + margin, since - margin) == lag
     assert behind(since + margin + second, since - margin) == held
+    # the report of that end was late itself: its device's time counts, at the hub's time at the latest
+    prompt, worked = since - timedelta(minutes=13), since - timedelta(minutes=11)
+    late = watchdog.Judged(since, behind=lag, worked=worked, ended=since - timedelta(minutes=38))
+    assert late.prompt_behind(prompt) == held
+    assert replace(late, ended=worked).prompt_behind(prompt) == lag
+    assert replace(late, ended=since + held, worked=since + margin + second).prompt_behind(prompt) == held
+
+
+def test_a_turn_before_the_late_report_of_the_last_one_does_not_end_the_session(desk: Desk) -> None:
+    """Review 1 of #4613: the last turn ended, the next one took the prompt and ended too, and only then the report of
+    the first end arrived. By the hub's time of that report the second turn lay before the wait, and its prompt was
+    carried out twice."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    ended = desk.hub.clock() - timedelta(minutes=25)
+    desk.hub.clock.advance(780)
+    desk.transition(first, "suspended", device=placed_on(desk, first), at=ended)
+    heartbeat_names(desk, first, "suspended")
+    named_at_work(desk, first, 660)  # two minutes after the prompt came
+    # past the limit and the measured delay of its report (`LAG_CAP_SECONDS` at most)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + watchdog.LAG_CAP_SECONDS + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert [row[0] for row in mains(desk, task)] == [first]
+    desk.hub.clock.advance(watchdog.HELD_SECONDS)  # not without a limit
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
 def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_minutes_late(desk: Desk) -> None:

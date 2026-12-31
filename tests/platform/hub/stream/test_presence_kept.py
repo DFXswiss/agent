@@ -215,6 +215,24 @@ def test_the_hub_keeps_when_a_heartbeat_last_named_a_session_at_work(hub: HubHar
     assert presence.WORKED_KEPT_SECONDS > watchdog.HELD_SECONDS + watchdog.PROMPT_SECONDS
 
 
+def test_the_times_of_sessions_at_work_are_bounded(
+    hub: HubHarness, scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4613: a device that names ever new sessions does not make the column grow; the newest stay."""
+    monkeypatch.setattr(presence, "WORKED_KEPT_SESSIONS", 3)
+    device = UUID(scene.device.id)
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    sessions = [f"01a20000-0000-7000-8000-00000000001{n}" for n in range(5)]
+    for session in sessions:
+        now = hub.clock.advance(1)
+        assert _do(hub, presence.heartbeat, device, now=now, states={session: "working"}, **beat).current
+    with hub.pool.connection() as connection:
+        row = connection.execute("SELECT worked_at FROM hub.device_presence WHERE device_id = %s", (device,)).fetchone()
+    assert row is not None
+    assert set(row[0]) == set(sessions[-3:])
+
+
 def test_a_session_works_over_a_split_heartbeat_and_a_reconnect(hub: HubHarness, scene: Scene) -> None:
     """Review 2 of #4603: the runner names the sessions before the VMs, so the last frame of a split heartbeat may name
     no session, and a new connection has said nothing before its first heartbeat. In both cases a session the device

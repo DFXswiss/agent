@@ -40,7 +40,15 @@ from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime, _at_hub, _estate, _ok, _slowest
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    SEEDED,
+    TRIES,
+    HubTime,
+    _at_hub,
+    _estate,
+    _ok,
+    _slowest,
+)
 from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
@@ -159,13 +167,17 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
         found = {**CAPACITY, "cpu_use_pct": 19, "memory_use_pct": 14, "disk_measured_s": at}
         return found if BASE else {**found, "disk_container_size_mib": SIZE}
 
-    named = {} if BASE else {"states": {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}}
+    def named() -> dict[str, Any]:
+        # other sessions each time, so the kept times reach their bound (`presence.WORKED_KEPT_SESSIONS`) as well
+        return {} if BASE else {"states": {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}}
+
+    frames = iter([named() for _ in range(TRIES)])
 
     def heartbeat() -> None:
-        now = clock.advance(1)
+        now, states = clock.advance(1), next(frames)
         with connection.transaction():
             beat = presence.heartbeat(
-                connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity(), **named
+                connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity(), **states
             )
         assert beat.current
 
