@@ -150,6 +150,21 @@ def test_the_lines_of_a_run_are_entered_by_the_repository(tmp_path: Path) -> Non
     assert (root / "times.csv").read_text(encoding="utf-8") == "head\n"  # no line of this list
 
 
+def test_a_changed_line_is_reported_with_every_column_it_has(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    held = ['"GET /a",1,x,,900,"It waits, long."', "GET /b,1,x,,500,"]
+    (root / "times.csv").write_text("\n".join(["endpoint,a,b,c,max_ms,max_reason", *held, ""]), encoding="utf-8")
+    definition = json.loads((root / ".agent/measuring.json").read_text(encoding="utf-8"))
+    definition["lists"]["response-times"]["enter"] = "cat > /dev/null; sed -i 's/1,x/2,y/' times.csv"
+    (root / ".agent/measuring.json").write_text(json.dumps(definition), encoding="utf-8")
+    results = [{"list": "response-times", "entry": "GET /a", "line": "1 took ms=2.0"}]
+    found = start(tmp_path, root, order("enter", results=results))
+    changed = [(one["entry"], one["was"], one["becomes"]) for one in found["changes"]]
+    assert changed == [
+        (name, line, line.replace("1,x", "2,y")) for name, line in zip(("GET /a", "GET /b"), held, strict=True)
+    ]
+
+
 def test_a_command_that_ends_in_order_may_leave_every_row(tmp_path: Path) -> None:
     """As for a value of production that stays."""
     found = start(tmp_path, entering(tmp_path / "repo", "cat > /dev/null"), order("enter", results=RESULTS))

@@ -412,7 +412,7 @@ from agent_runner.ci.repos import CiConfig, OrgName, Repository, org_name_of
 from agent_runner.ci.starts import WAITING
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import quota
+from agent_runner.github import migration_numbers, quota
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 
@@ -655,7 +655,11 @@ class CheckRuns(Protocol):
 
     def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]: ...
 
+    def red_runs(self, repository: Repository) -> list[tuple[str, str]]: ...
+
     def forget_run(self, repository: Repository, sha: str, context: str) -> None: ...
+
+    async def retire_run(self, repository: Repository, sha: str, context: str) -> None: ...
 
     async def tidy_runs(self, repository: Repository, shas: set[str]) -> None: ...
 
@@ -1882,6 +1886,15 @@ class Controller:
         except LinkDown:
             self.metrics.link[op] += 1
             raise
+
+    async def mirrored(self, repo: str, sha: str) -> dict[str, Any] | None:
+        """What the hub holds of the controller's own reports on a commit (op `reports`, `ci.reports`); None while the
+        runner or the hub does not say, as an older one never does: `AppGitHub` then waits."""
+        try:
+            return await self._call("reports", repo=repo, sha=sha)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.reports_unknown error={getattr(error, 'code', type(error).__name__)}")
+            return None
 
     # -- audit -----------------------------------------------------------------------------------------------------
 
@@ -5116,10 +5129,11 @@ class Controller:
         """End every check run nobody will end any more (ADR-4550), after the poll decided on every head and orphan of
         the repository: GitHub keeps an unfinished one for up to 14 days, unlike a `pending` status, which only stands
         on an old commit. That is each unfinished run of a head that is not followed any more (its pull request closed
-        or merged, its last word was dropped) or of a check its head no longer reports: `error`, so `cancelled`, with
-        `RUN_ENDED`. One another followed pull request on the commit reports is brought to what that one says
-        (`_ask_again`). A run waits while a last word goes to it (`leftovers`) or the ledger still holds its head
-        (`orphans`, an end whose retry decision waits). The rest is `AppGitHub.tidy_runs`."""
+        or merged, its last word was dropped): `error`, so `cancelled`, with `RUN_ENDED`. The newest run of a check the
+        definition no longer names becomes `neutral`, also one that ended red (`_removed`). One another followed pull
+        request on the commit reports is brought to what that one says (`_ask_again`). A run waits while a last word
+        goes to it (`leftovers`) or the ledger still holds its head (`orphans`, an end whose retry decision
+        waits). The rest is `AppGitHub.tidy_runs`."""
         if self.runs is None:
             return
         waiting = {orphan.sha for orphan in self.orphans if orphan.repo.lower() == repository.key}
@@ -5127,8 +5141,17 @@ class Controller:
             key[2] for key, found in self.ended_runs.items() if key[0] == repository.key and found[6] is not None
         }
         owed = {item.place for item in self.leftovers}
-        for sha, context, text in self.runs.open_runs(repository) if repository.as_check_runs else []:
-            if sha in waiting or (repository.key, sha, context) in owed:
+        removed = [
+            (sha, context)
+            for sha, context in [*(run[:2] for run in self.runs.open_runs(repository)), *self.runs.red_runs(repository)]
+            if sha not in waiting
+            and (repository.key, sha, context) not in owed
+            and self._removed(repository, sha, context)
+        ]
+        for sha, context in removed:
+            await self._end_run(repository, sha, context, self.runs.retire_run(repository, sha, context))
+        for sha, context, text in self.runs.open_runs(repository):
+            if sha in waiting or (repository.key, sha, context) in owed or (sha, context) in removed:
                 continue
             item = Leftover(repository, sha, context, "error", text, None, self.clock())
             reporters = self._reporters(item, 0)
@@ -5138,15 +5161,31 @@ class Controller:
                 continue
             version = version_in(text)
             word = RUN_ENDED if version is None else stamped(version, RUN_ENDED)
-            try:
-                await self.github.status(repository, sha, state="error", context=context, description=word)
-            except GitHubUnavailable as error:
-                self.metrics.github["check_run"] += 1
-                self.log(f"ci.github_failed call=check_run error={error.kind}")
-                if error.kind in PERMANENT:
-                    self.runs.forget_run(repository, sha, context)
+            report = self.github.status(repository, sha, state="error", context=context, description=word)
+            await self._end_run(repository, sha, context, report)
         shas = {pull.head_sha for pull in pulls} | waiting | {item[1] for item in owed if item[0] == repository.key}
         await self.runs.tidy_runs(repository, shas)
+
+    async def _end_run(self, repository: Repository, sha: str, context: str, end: Awaitable[None]) -> None:
+        """Send the end of a check run; one GitHub refuses for good is forgotten, any other is sent with a later
+        poll."""
+        try:
+            await end
+        except GitHubUnavailable as error:
+            self.metrics.github["check_run"] += 1
+            self.log(f"ci.github_failed call=check_run error={error.kind}")
+            if error.kind in PERMANENT and self.runs is not None:
+                self.runs.forget_run(repository, sha, context)
+
+    def _removed(self, repository: Repository, sha: str, context: str) -> bool:
+        """Whether the definition no longer names the check: a pull request on the commit is followed under a valid
+        definition, and none on it has the check. Nobody will ever report it again, so a run that ended red would hold
+        the head for good (`AppGitHub.retire_run`)."""
+        heads = [head for (key, _number), head in self.heads.items() if key == repository.key and head.sha == sha]
+        valid = bool(heads) and all(head.runs and not head.invalid for head in heads)
+        named = {run.check.context for head in heads for run in head.runs}
+        # neither the aggregate nor the check of the migrations is in any definition
+        return valid and context not in named | {aggregate.CONTEXT, migration_numbers.CONTEXT}
 
     @staticmethod
     def _reports_it(head: Head, run: Run | None, text: str) -> bool:
@@ -5533,6 +5572,7 @@ def main(  # noqa: PLR0911 - one return per command
         runs=github,
     )
     github.failed = lambda call: controller.metrics.github.update([call])
+    github.reports = controller.mirrored
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
     controller.budgets = Budgets(github, controller.link, line)
 

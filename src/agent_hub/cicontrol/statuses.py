@@ -1,6 +1,7 @@
 """What the heads the hub checks show on GitHub: `agent/<check>` for each check and their aggregate `agent/ci`, both
 under the digest of the definition, as the merge gate and the merge executor read them. They are check runs of the App
-of DFX Agent (`checkruns`, ADR-4550), written through the coordinator's operation `ci.checks`.
+of DFX Agent (`checkruns`, ADR-4550), written through the coordinator's operation `ci.checks`. A pass begins when a
+check began or ended (`agent_hub.cicontrol.jobs`); its interval is only the net.
 
 A pass compares what each name should say with what GitHub took last (`hub.ci_report`) and writes only a difference. It
 claims the head first (`post_after`), so two hub processes never write it at once; a write that failed is tried again
@@ -13,7 +14,8 @@ or from a device's controller (`_STANDING`), every later report goes there as we
 head ever gets one.
 
 **A head that is over** ends its check runs: with the words of its checks when it was pushed over or closed, and as
-replaced when it goes on under a new definition. A name that never showed anything gets nothing. An end GitHub does not
+replaced when it goes on under a new definition; a check that one no longer names ends `neutral`, also where it had
+ended red (`checkruns.retire`). A name that never showed anything gets nothing. An end GitHub does not
 take is tried for `GIVE_UP`, then every `SELDOM` until `FORGOTTEN`, when GitHub itself has ended it.
 
 **The budget** (`prflow.live`, "Pace") is shared with every other such write of the hub. Of the heads that are due those
@@ -65,7 +67,8 @@ _DUE = (
 )
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
-    " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at FROM hub.ci_check c"
+    " c.state, c.reason, c.duration_ms, c.counts, c.posted, p.state, p.created_at,"
+    " COALESCE(p.started_at, c.started_at) FROM hub.ci_check c"
     " LEFT JOIN hub.ci_placement p ON p.check_id = c.id"
     " WHERE c.head_id = ANY(%s::uuid[]) ORDER BY c.head_id, c.name, c.n DESC"
 )
@@ -77,7 +80,14 @@ _STANDING = (
     " WHERE c.head_id = ANY(%(heads)s::uuid[]) AND c.posted IS NOT NULL"
 )
 """The names under which a commit status stands on the heads: by the hub's record of GitHub's, or written by the hub."""
-STATEMENTS = (_DUE, _CHECKS, _STANDING)
+_NAMED = (
+    "SELECT o.id, array_agg(DISTINCT 'agent/' || c.name) FROM hub.ci_head o"
+    " JOIN hub.ci_head h ON h.repo_id = o.repo_id AND h.number = o.number AND h.state = 'open'"
+    " AND h.head_sha = o.head_sha AND h.invalid IS NULL JOIN hub.ci_check c ON c.head_id = h.id"
+    " WHERE o.id = ANY(%s::uuid[]) AND o.reason = 'definition' GROUP BY o.id"
+)
+"""The checks the new definition names for each head that goes on under one; no row while it has not begun."""
+STATEMENTS = (_DUE, _CHECKS, _STANDING, _NAMED)
 
 
 @dataclass(frozen=True)
@@ -111,6 +121,7 @@ class Check:
     posted: str | None
     placement: str | None
     asked_at: datetime | None
+    started_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -141,23 +152,24 @@ def _waits(check: Check, now: datetime) -> str:
 def entries(head: Head, checks: Sequence[Check], now: datetime, *, records: bool) -> list[Entry]:
     """What the head should say now, the aggregate last."""
 
-    def entry(context: str, state: str, text: str, check: UUID | None = None) -> Entry:
-        return Entry(context, state, texts.stamped(head.digest, text), check)
+    def entry(context: str, said: tuple[str, str], of: Sequence[Check] = (), check: UUID | None = None) -> Entry:
+        starts = tuple(one.started_at for one in of if one.started_at is not None)
+        return Entry(context, said[0], texts.stamped(head.digest, said[1]), starts, check)
 
     if head.reason == "definition":
         return []  # the head goes on under the new definition
     if head.invalid is not None:
-        return [entry(texts.AGGREGATE, "error", head.invalid)]
+        return [entry(texts.AGGREGATE, ("error", head.invalid))]
     ordered = sorted(checks, key=lambda check: check.place)
     if not ordered:
         return []
-    found = [entry(f"agent/{check.name}", *_of_check(head, check, now, records), check.id) for check in ordered]
+    found = [entry(f"agent/{check.name}", _of_check(head, check, now, records), [check], check.id) for check in ordered]
     if head.reason == "superseded" and any(check.state == "cancelled" for check in ordered):
         total = ("error", texts.SUPERSEDED)
     else:
         states = [(check.name, check.state) for check in ordered]
         total = texts.aggregate(states, held=any(check.held for check in ordered), records=records)
-    return [*found, entry(texts.AGGREGATE, *total)]
+    return [*found, entry(texts.AGGREGATE, total, ordered)]
 
 
 class ReportWriter(CheckWriter, Access):
@@ -194,6 +206,20 @@ class Turn:
     standing: frozenset[str]
     late: bool
     """The head is over for longer than `GIVE_UP`: only what does not end by itself is still tried."""
+    named: frozenset[str] | None = None
+    """What the definition the head goes on under names (`_NAMED`)."""
+
+    @property
+    def gone(self) -> list[Run]:
+        """The newest check run of each name the new definition no longer has, unless it says so already or passed."""
+        if self.named is None or self.late:
+            return []
+        return [
+            found[0]
+            for name, found in self.runs.items()
+            if name != texts.AGGREGATE and name not in self.named
+            if found and (found[0].owed or found[0].said.partition(" ")[0] in ("error", "failure"))
+        ]
 
     def of(self, name: str) -> tuple[Run, ...]:
         return self.runs.get(name, ())
@@ -218,7 +244,7 @@ class Turn:
     def rank(self) -> int | None:
         """The place of the head in the pass (module docstring), None for one that says what it should."""
         if not self.entries:
-            return REPLACED if self.owed else None
+            return REPLACED if self.owed or self.gone else None
         found = [place for entry in self.entries if (place := self.ahead(entry)) is not None]
         found += [2 for entry in self.entries if self.stale(entry)]
         return min(found, default=None)
@@ -246,6 +272,7 @@ def _due(
         runs[row[0]][run.name] = (*runs[row[0]].get(run.name, ()), run)
     for ident, name in connection.execute(_STANDING, {"heads": ids}).fetchall():
         standing[ident].add(name)
+    named = {row[0]: frozenset(row[1]) for row in connection.execute(_NAMED, (ids,)).fetchall()}
     found: list[tuple[Head, Turn | None, int | None]] = []
     for head in heads:
         try:
@@ -256,6 +283,7 @@ def _due(
                 runs[head.id],
                 frozenset(standing[head.id]),
                 head.ended_at is not None and head.ended_at <= now - GIVE_UP,
+                named.get(head.id),
             )
             found.append((head, turn, turn.rank))
         except Exception:
@@ -326,9 +354,11 @@ def _say(writes: Writes, turn: Turn, target: Target) -> None:
                 if error.code == RATE_LIMITED:
                     raise
                 refused = error
-    named = {entry.context for entry in turn.entries}
+    named, gone = {entry.context for entry in turn.entries}, turn.gone
+    for run in gone:
+        checkruns.retire(writes, target, run)
     for run in turn.owed:
-        if run.name not in named:
+        if run.name not in named and run not in gone:
             checkruns.end(writes, target, run)
     if refused is not None:
         raise refused
@@ -355,18 +385,25 @@ def _write(context: Any, turn: Turn, writes: Writes) -> None:
     _move(context, head, claim, now)  # a head that ended meanwhile keeps its own time
 
 
+def _awaits(turn: Turn, now: datetime) -> bool:
+    """The head goes on under a new definition that has not begun yet, so what it no longer names is not known."""
+    ended = turn.head.ended_at
+    return turn.head.reason == "definition" and turn.named is None and ended is not None and ended > now - AGAIN
+
+
 def write(context: Any, *, led: bool = True) -> int:
     """One pass (module docstring); the number of writes GitHub took. `led`: the hub leads, so it also ends what nobody
     else does (`checkruns.close`)."""
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
-    writes = Writes(context, WRITER[0], live.PACE[0])
     owing: list[tuple[int, Turn]] = []
-    for head, turn, rank in _every_due(context, now, records):
+    due = _every_due(context, now, records)
+    writes = Writes(context, WRITER[0], live.PACE[0])  # after the read: no start it saw is later than the pass's time
+    for head, turn, rank in due:
         if turn is None:
             _move(context, head, head.post_after, now + AGAIN)
         elif rank is not None and (head.ended_at is None or head.ended_at > now - FORGOTTEN):
             owing.append((rank, turn))
-        elif head.state == "ended":
+        elif head.state == "ended" and not _awaits(turn, now):
             _settle(context, head)
     try:
         for _rank, one in sorted(owing, key=lambda each: each[0]):

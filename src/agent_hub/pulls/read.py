@@ -18,8 +18,9 @@ formats what it read: the hub answers from no copy in memory, and the client com
   lists exactly the open pull requests of one repository that a count of the overview page of a GitHub owner counts
   (`agent_hub.pulls.owner`, ADR-2895).
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
-  head and its A38 review comments; while the switches `pull_decision_read` and `e93_agent_db_authority` are both on
-  also its stored decision (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
+  head, the hub's judgement of its migrations (`MIGRATIONS`) and its A38 review comments; while the switches
+  `pull_decision_read` and `e93_agent_db_authority` are both on also its stored decision (`hub.core_pull_decision`,
+  ADR-1869 part 1), joined by its key into the same statement.
 - `changes`: the change feed of `hub.core_pull_change` of the organization, oldest first by time and ID, at most
   `CHANGES_MAX` per page, after a time (`since`) or after a change (`after`, its exact time and ID).
 
@@ -203,6 +204,19 @@ SUMMARY: LiteralString = (
 ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull request or the feed below (each reads
 `r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
 
+MIGRATIONS: LiteralString = (
+    "(SELECT CASE WHEN f.facts ->> 'migrations' = 'failure' THEN 'failed'"
+    " WHEN f.facts ->> 'migrations' = 'pending' THEN 'pending'"
+    " WHEN f.facts ->> 'migration_files' = 'true' THEN"
+    " CASE f.facts ->> 'migrations' WHEN 'success' THEN 'passed' WHEN 'missing' THEN 'pending' END END"
+    " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha"
+    " AND NOT f.facts ? 'migrations_unread')"
+)
+"""The hub's judgement of the migrations of the head (`agent_hub.automerge.rules.migrations`), from the kept facts by
+their key, as the merge takes it: `failed`, `pending` also while a head with a migration has no judgement, `passed` only
+for a head that changes a migration, else null - no declared series, no migration, or no facts of this head. Anybody who
+may write to the repository can post a check of that name; no client judges whose it is, and no foreign one gives a
+`passed` (ADR-4550)."""
 PULL_SELECT: LiteralString = (
     "SELECT "
     + PULL_COLUMNS
@@ -216,6 +230,8 @@ PULL_SELECT: LiteralString = (
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
     " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.comment_id IS NOT NULL), "
     + IGNORED
+    + ", "
+    + MIGRATIONS
 )
 """`reviews` holds the review comments only (rows with a comment ID): a row with a review record as its source
 (`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`).
@@ -693,7 +709,7 @@ def pull(
     if row is None:
         raise HubError("not_found")
     item = _pull(row, _ci_counts([row])[0])
-    item["ignored"] = row[PULL_WIDTH + 2]
+    item["ignored"], item["migrations"] = row[PULL_WIDTH + 2 : PULL_WIDTH + 4]
     item["checks"] = [
         {
             **check,
@@ -705,7 +721,7 @@ def pull(
         {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
     ]
     if decision:
-        item["decision"] = _decision(row[PULL_WIDTH + 3 :], item["head_sha"], blockers)
+        item["decision"] = _decision(row[PULL_WIDTH + 4 :], item["head_sha"], blockers)
     return item
 
 

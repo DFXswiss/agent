@@ -2443,6 +2443,7 @@ class WorkVms:
         credentials: Callable[[], bool] = lambda: False,
         placed_as: str | None = None,
         placed_unnamed: bool = False,
+        volume_later: bool = False,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
@@ -2454,7 +2455,8 @@ class WorkVms:
         what the order of a VM the hub placed here says it is for (`work_cap.placed_scope`), held to its checks
         (`placed_within`) at every try of the admission and right before the boot, and named in its samples from its
         first row on (`placed_scopes`). `placed_unnamed`: the order named no scope, so its samples name no purpose
-        (`placed_unnamed`)."""
+        (`placed_unnamed`). `volume_later`: the caller opens the task volume itself and keeps the VM when it does not
+        open, so that its session, on another device, hears why (`placed_target`, `runplace.target`)."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2488,7 +2490,7 @@ class WorkVms:
             if asks:
                 await self._ended_elsewhere(session, scope, workvm_id)
             vm = await start(image)
-        if credentials() and not self.credentials_allowed(vm):
+        if volume_later or (credentials() and not self.credentials_allowed(vm)):
             return vm
         async with self._handed_over(vm):
             try:
@@ -2526,20 +2528,20 @@ class WorkVms:
                 await self._end_placed(vm.id, self.deps.placed.end_unowned(self, vm))
             raise
 
-    async def open_volume(self, vm: WorkVm, task_id: str) -> None:
+    async def open_volume(self, vm: WorkVm, task_id: str, *, timeout: float = CRYPT_TIMEOUT) -> None:
         """Open the task volume of the VM before the task writes there (ADR-776 section 4, `workvm-job crypt`): the
         workspace, temporary files, homes, container layers and the jobs lie on a dm-crypt device under a key of the VM
         derived from the task's key (`taskwipe.folders.volume_key`), which the task's wipe destroys. Idempotent in the
         VM, so it runs for every call that writes and after a restart of the VM opens the volume again. A VM of no task
         (a login) and a VM whose helper has no `crypt` (an older work image: logged once per VM) are used as before;
-        a refusal, or no answer of the VM, is `VolumeFailed` - nothing is written unencrypted then."""
+        a refusal, or no answer of the VM within `timeout`, is `VolumeFailed` - nothing is written unencrypted then."""
         if task_id == NO_ID or vm.id in self.volumes.plain:
             return
         key = await operation_records.task_key(task_id)
         assert key is not None  # made on its first use
         shell = self.deps.shell_for(vm)
         result = await shell(
-            jobs.crypt_argv(vm.disk_gib), stdin=folders.volume_key(key, vm.id), timeout=CRYPT_TIMEOUT, limit=4096
+            jobs.crypt_argv(vm.disk_gib), stdin=folders.volume_key(key, vm.id), timeout=timeout, limit=4096
         )
         if result.returncode == jobs.UNKNOWN_COMMAND:
             self.volumes.plain.add(vm.id)
@@ -2554,12 +2556,12 @@ class WorkVms:
             raise VolumeFailed(result.returncode, f"the work VM {vm.id} on {device}")
         self.volumes.opened.add(vm.id)
 
-    async def volume_ready(self, vm: WorkVm, task_id: str) -> None:
+    async def volume_ready(self, vm: WorkVm, task_id: str, *, timeout: float = CRYPT_TIMEOUT) -> None:
         """The task volume of a VM that reads what the task wrote (`workvm_output`, `workvm_kill`, `workvm_status`, the
         other tools): opened unless this process opened it since the VM's last start (`TaskVolumes.opened`) - after a
         stop and resume the bind mounts are gone and the image's empty directories would answer."""
         if vm.id not in self.volumes.opened:
-            await self.open_volume(vm, task_id)
+            await self.open_volume(vm, task_id, timeout=timeout)
 
     async def _volume_for_call(self, vm: WorkVm, task_id: str, tool: str) -> None:
         """The task volume before a tool call: opened again before every tool that writes (`VOLUME_TOOLS`), else once
@@ -7853,9 +7855,10 @@ class WorkVms:
     async def _status(self, session: LocalSession) -> dict[str, Any]:
         """The session's VM and its jobs; an implicit start in flight is reported `starting` before its row exists,
         with `started_at` and `queue_position` for a guest from `START_ANSWER` (an older one refuses fields its
-        contracts do not know). It looks where the session's tool calls look (`_own_scope`). The jobs of a VM on another
-        device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest, and a VM
-        that ended there ends here, as for every other tool (`_placed_call`)."""
+        contracts do not know). It looks where the session's tool calls look (`_own_scope`). A task volume that does
+        not open is answered as for every other tool (`_volume_for_call`), never as an empty list. The jobs of a VM on
+        another device that could not be read are the tool error `unavailable` (`JOBS_UNREAD`), in time for the guest,
+        and a VM that ended there ends here, as for every other tool (`_placed_call`)."""
         begun = time.monotonic()
         vm = await self._scoped_vm(session, self._own_scope(session))
         start = self._in_flight(session, vm)
@@ -7866,8 +7869,8 @@ class WorkVms:
         found: list[dict[str, Any]] = []
         if vm.state == "running":
             async with self._placed_call(vm, "workvm_status", {}, begun):
+                await self._volume_for_call(vm, session.task_id, "workvm_status")  # the jobs lie on the task volume
                 try:
-                    await self.volume_ready(vm, session.task_id)  # the jobs lie on the task volume
                     found = [{**job, "started_at": _time(job["started_at"])} for job in await self._jobs(vm)]
                 except WorkVmError:
                     if vm.remote_placement is not None:
