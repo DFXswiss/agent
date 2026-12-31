@@ -1,5 +1,5 @@
-"""The renewal of the rows of develop that are about to be too old (ADR-2852 point 21): the job `measuring.renew` starts
-a measuring run of these rows alone, so that no row turns develop red only because time passed.
+"""The renewal of the rows of develop that are about to be too old (ADR-2852, "The renewal between the nights"): the job
+`measuring.renew` starts a measuring run of these rows alone, so that none turns develop red only because time passed.
 
 - A row is too old at `owner.MAX_AGE` after its run, an ignored one only once its ignore ends as well (`_ENDS`). A run
   starts when a row that is in order is that far within the lead time of the organization (`Setting.renew_hours`), also

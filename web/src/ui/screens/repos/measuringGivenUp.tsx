@@ -1,5 +1,5 @@
-// The rows of develop the hub starts no further measuring run for (ADR-2852 point 21), as the card of
-// `MeasuringScreen.tsx` shows them: they are about to be too old or are already, and every try to renew them failed. The
+// The rows of develop the hub starts no further measuring run for (ADR-2852, "The renewal between the nights"), as the
+// card of `MeasuringScreen.tsx` shows them: they are about to be too old or are already, and every try to renew them failed. The
 // hub counts the tries and names the reason of the last one; the page only says it in a sentence.
 import '../../../core/i18n/lazy/measuring';
 import { formatNumber } from '../../../core/i18n';

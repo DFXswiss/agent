@@ -16,6 +16,7 @@ Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): th
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
+Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -64,7 +65,7 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
    A repository has one branch for it, `measuring/results`, and at most one open pull request.
-   While one is open, the next run writes a new commit to it that merges develop, never by force, and it then holds the newest result per row of its last five runs.
+   While one is open, the next run writes a new commit to it that merges develop, never by force, and it then holds the newest result per row of its last five runs, beside which the renewals between the nights do not count.
 8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
@@ -230,6 +231,29 @@ Of a repository they missed later it keeps the time of the first pass that did s
   A repository whose every pass was lost before its first row begins with the night after, and a night closed too early by the hub before `left_at` keeps its reason once its window has passed.
 - More than 31 nights are kept: the log names what was seen of the oldest one, which then ends as after the end of the process.
 
+### The renewal between the nights
+
+A row of develop turns the branch red 72 hours after its run, although nothing changed (amendment of 2026-12-31, [#4851](https://github.com/DFXswiss/agent/pull/4851)).
+On 2026-12-31 the row `repository/contracts` was too old at 01:20 in Zurich, 40 minutes before the window of the night opened, and no part of the hub looked at the age of a row to start a run.
+The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renewal`), because no event says that time passed ([E-105](../KONZEPT.md#e-105)).
+
+- The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
+  It has neither a night nor a person, by which the hub and the pages know it, and only the hub of production starts it, as it does the nights.
+- It starts when a row in order would be too old within the lead time, and takes along the rows that follow within 6 hours, so that rows of the same night give one run.
+  The hub takes the maximum age from the rule of the branch (`agent_hub.pulls.owner.MAX_AGE`), and an ignored row is due only once its ignore ends as well.
+  A red row, one nobody measured and one the hub cannot read stay with the night: they are not red for their age.
+- The lead time is a number of the setting, `renew_hours`, from 4 to 48 and 12 at first, the same 12 hours from which the pages mark a row as soon too old.
+  A small run and its pull request take about 2 hours, and the other 10 are the night of the person who merges it.
+- Nothing starts for a row that is renewed already: while a run of the repository is under way, while the run of an open window is still to start, while its fresh result stands in an open pull request of a run or in one merged within the last hour, and while an open pull request is named as its repair.
+  A row that would have at least the lead time less 2 hours left when the next window opens is left to the night.
+- A row gets at most three runs per expiry, each at the earliest one hour after the last one ended.
+  The hub counts them from the runs it keeps, those of this job that measured the row and began after the result develop still has, so no counter can be lost and a new result begins a new count.
+  After the third, or when a person stopped one, no further run starts for the row by itself, and the page and `measure list` name it with the reason of the last one (`given_up`).
+  A start that cannot begin, because no task is set or the hub does not hold the lists, costs no try.
+- One transaction per repository takes the lock of its starts first and then reads, starts and plans, and writes the audit row `measuring_run.start` with the reason `renewal`.
+  So two hubs at once start one run, and a hub that ends in between leaves a planned run with its audit row or nothing.
+- The pull request of the branch `measuring/results` still holds the newest results of its last five whole runs, and the renewals since then beside them: a run of a few rows pushes no row of a night out.
+
 ## Consequences
 
 - A night adds one row per test run and endpoint of every repository, about 1,900 at the five repositories of today; no row is deleted (E-66).
@@ -275,10 +299,16 @@ Of a repository they missed later it keeps the time of the first pass that did s
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
   A repeated VM waits again, so this holds for it as well.
+- A renewal that is still under way when the window opens holds the night back like a run by hand (point 2): when it has not ended by 05:00, that night has no run and is named with `run_under_way`.
+  The 2 hours a row may lack at the start of the night keep a renewal from starting just before it.
+- Develop stays green only when a person merges the pull request of a renewal in time; the hub merges none (point 16).
 
 ## Alternatives considered
 
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
+- **An earlier or a second night**: rows get old at every hour, because pull requests renew them all day, and a night that fails would still leave them to turn red.
+- **A table with the tries of each row**: a second record of what the runs already say, which could differ from them.
+- **A whole run instead of the due rows**: hours of test VMs for a handful of rows, by day beside the work of people.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
 - **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.

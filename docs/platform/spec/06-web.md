@@ -3983,6 +3983,8 @@ Beside the repositories, on the phone below them, stand the three newest nights 
 "Show all nights without a run" leads to their list page `/o/:org/repos/measuring/nights/all`, with the search and the filters repository and reason over the nights read so far.
 Its orders are the newest first and the oldest first, both the hub's over every night, and each brings its own further pages (`nights_sort`, 03-api.md §4.22); a hub from before the second one offers none to choose.
 The page states no number of the nights, because the hub names none ([E-101](../KONZEPT.md#e-101)).
+Below them stand the values of develop the hub no longer renews by itself (`given_up`), only while there are some: the five that are too old first, each with its list, its repository, the time from which it is too old, the number of tries and why the last one failed; a line names how many more there are, from the total of the hub.
+A run of the hub between the nights says that it renews values soon too old, and the line of the setting names how many hours before that the hub measures a value again.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
