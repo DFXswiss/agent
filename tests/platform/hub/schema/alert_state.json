@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["rule", "text"],
+    ["labels", "jsonb"],
+    ["state", "text"],
+    ["rank", "smallint"],
+    ["listed", "boolean"],
+    ["since", "timestamp with time zone"],
+    ["value", "double precision"],
+    ["reason", "text"],
+    ["evaluated_at", "timestamp with time zone"],
+    ["stale_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["rule", "labels"],
+  "indexes": ["(rank, rule, labels) WHERE listed"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": ["the states of the platform's alert rules, computed by the job alerts.evaluate (ADR-4754)"]
+  }
+}

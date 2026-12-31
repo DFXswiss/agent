@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["metric", "text"],
+    ["at", "timestamp with time zone"],
+    ["labels", "jsonb"],
+    ["value", "double precision"]
+  ],
+  "primary_key": ["metric", "at", "labels"],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": ["the measured values the windows of the alert rules read, kept by the job alerts.evaluate (ADR-4754)"]
+  }
+}

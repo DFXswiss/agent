@@ -463,8 +463,14 @@ def render(
     return "\n".join(lines) + "\n"
 
 
+LATEST: dict[str, str] = {}
+"""The body measured last (`text`), kept before it is written, so a full disk still reaches the hub's own evaluation of
+the alert rules (ADR-4754, `agent_hub.alerts.inputs`): the figures are measured once for both readers."""
+
+
 def write_atomic(directory: Path, text: str) -> Path:
     """Write `text` to `<directory>/agent_hub.prom` atomically (module docstring); returns the target path."""
+    LATEST["text"] = text
     target = directory / FILE_NAME
     descriptor, temporary = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=directory)
     data = text.encode("utf-8")

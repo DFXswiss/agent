@@ -1,0 +1,20 @@
+{
+  "alerts": [
+    {
+      "rule": "agent-runner-session-oom",
+      "title": "Agent session OOM kill",
+      "severity": "warning",
+      "component": "agent-platform",
+      "operator": "gt",
+      "threshold": 0,
+      "for_seconds": 0,
+      "labels": {},
+      "device_name": null,
+      "state": "ok",
+      "since": "2026-12-31T09:00:00.000Z",
+      "value": 0,
+      "reason": null,
+      "evaluated_at": "2026-12-31T12:00:00.000Z"
+    }
+  ]
+}

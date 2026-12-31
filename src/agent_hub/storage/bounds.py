@@ -489,6 +489,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
             " 20261230190000_subscription_overview)",
         ),
+        "alert_state": (
+            "latest",
+            "one row per alert rule and per series of a rule that was ever not in order: its newest state (ADR-4754)",
+        ),
+        "alert_input": (
+            "retention",
+            "the past values the alert rules compare with; the job alerts.evaluate removes those older than the longest"
+            " window of their metric, at most 26 hours (ADR-4754)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
