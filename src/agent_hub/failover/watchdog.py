@@ -34,9 +34,9 @@ every hub process) ends a session that stays longer:
   `failed`/`capacity_exhausted`, also while no other device has room, and the attempt of a refusal follows
   (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`; for a main session without a prompt, which such an
   attempt needs, `agent_hub.sessions.recovery` with the same reason): it goes to a device with room or waits in the
-  queue of the scheduler, bound to no device. One in `vm_assigning` is judged as any start that gets no VM: its device took it
-  up and would have refused it for want of room, so what hangs there is the device, and the room it lacks may be what
-  the session's own VM takes.
+  queue of the scheduler, bound to no device. One in `vm_assigning` is judged as any start that gets no VM: its device
+  took it up and would have refused it for want of room, so what hangs there is the device, and the room it lacks may be
+  what the session's own VM takes.
 - **A subagent whose start does not end** - in any state of the start chain, before it ever worked - ends
   `failed`/`stalled` too, and `agent_hub.sessions.child_retry` creates its next attempt with the request it was
   created for, as after a refusal. Every attempt leaves the device out while another one is eligible
