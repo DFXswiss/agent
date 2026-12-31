@@ -1105,8 +1105,8 @@ def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
     """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. It ages
     the stored views first (`age`), whose failure never stops the decisions. Every pull request is decided through
     `decide_switched`, those an event named first (`again`), then those whose view aged beside newer facts or whose
-    facts can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`). Without
-    `batch` neither the batch follows nor, unless an event named an ended pull request, the end of the ended ones."""
+    facts can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`).
+    Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended ones."""
     named, look = _asked()
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
