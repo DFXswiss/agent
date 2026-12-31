@@ -7,9 +7,10 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
-from tests.platform.trial.github import GitHub
+from tests.platform.trial.github import OUTSIDE, GitHub
 from tests.platform.trial.process import HubProcess
 
 
@@ -55,6 +56,16 @@ def waits(works: Sequence[Work]) -> dict[str, float]:
     return {reason: round(seconds / 60, 1) for reason, seconds in total.most_common()}
 
 
+def repeated(works: Sequence[Work]) -> list[str]:
+    """The jobs a session got more than once for one head: right after a lost session, else a job too many."""
+    return [
+        f"{work.name} #{work.number}: {kind} for {head[:8]} {count} times"
+        for work in works
+        for (kind, head), count in work.given.items()
+        if count > 1
+    ]
+
+
 def doubled(github: GitHub) -> list[str]:
     """The writes GitHub took that changed nothing: each says what is there already."""
     return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in github.writes if not w.effect]
@@ -70,8 +81,22 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     order = sorted(jobs, key=lambda name: -float(jobs[name].get("max", 0)))
     published = max(1, len(crew.works))
     requests = crew.github.requests
+    statements = timing.TIMINGS.snapshot().statements
+    counted: Counter[str] = Counter()
+    for one in statements:
+        counted[one.owner] += one.count
+    for name in order:
+        jobs[name]["statements_per_pass"] = round(counted[f"job {name}"] / jobs[name].get("count", 1), 1)
+    longest = sorted(statements, key=lambda one: -one.largest)[:8]
+    held = process.audit_lock.seconds
     return {
         "job_pass_ms": {name: jobs[name] for name in order},
+        "passes_at_once": driver.most_at_once,
+        "longest_statements_ms": [f"{one.largest * 1000:.1f} {one.owner}: {one.shape.text}" for one in longest],
+        "audit_lock_held_ms": spread(s * 1000 for taken in held.values() for s in taken),
+        "audit_lock_longest_ms": dict(
+            sorted(((name, round(max(taken) * 1000, 1)) for name, taken in held.items()), key=lambda one: -one[1])[:8]
+        ),
         # the first call of a route in a fresh process loads what the later ones find: it stands apart
         "routes_ms": {name: spread(s * 1000 for s in taken[1:]) for name, taken in crew.routes.items()},
         "routes_first_ms": {name: round(taken[0] * 1000, 1) for name, taken in crew.routes.items()},
@@ -100,13 +125,19 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "minutes": times(works),
         "waits_minutes": waits(works),
         "longest_unnamed_minutes": round(max((work.longest_unnamed for work in works), default=0) / 60, 1),
-        "in_parallel": {"most": max(crew.samples, default=0)},
+        "in_parallel": {
+            "most": max(crew.samples, default=0),
+            "most_of_one_task": max((task.most_active for task in tasks), default=0),
+        },
         "jobs": dict(sum((work.orders for work in works), Counter())),
+        "jobs_given_again": repeated(works),
         "jobs_refused": dict(crew.refused),
         "other_notices": dict(crew.other_notices),
         "main_turns_per_pull": round(sum(task.turns for task in tasks) / count, 2),
         "sessions_per_pull": round(sum(task.helpers + task.sessions for task in tasks) / count, 2),
         "restarts": process.restarts,
+        "deaths_inside_a_pass": driver.deaths,
+        "writes_outside": [f"{w.kind} {w.target}" for w in crew.github.writes if w.target.startswith(OUTSIDE)],
         "writes": dict(Counter(write.kind for write in crew.github.writes)),
         "doubled_writes": doubled(crew.github),
         "unknown_routes": dict(Counter(crew.github.unknown)),

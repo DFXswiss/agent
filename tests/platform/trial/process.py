@@ -77,6 +77,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.trial.clock import VirtualClock
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import GitHub
+from tests.platform.trial.load import AuditLock
 
 ORIGIN = "https://agent.dfx.swiss"
 AREAS = (
@@ -197,10 +198,14 @@ class Notes(logging.Handler):
 class HubProcess:
     """The app, its database and the scene (module docstring)."""
 
-    def __init__(self, clock: VirtualClock, github: GitHub, driver: Driver) -> None:
+    def __init__(self, clock: VirtualClock, github: GitHub, driver: Driver, *, leads: bool = True) -> None:
+        """`leads`: the hub leads the pull requests of the scene's workgroup, the setting under trial."""
         self.clock = clock
         self.github = github
         self.driver = driver
+        self.leads = leads
+        self.audit_lock = AuditLock(timing.statement_done)
+        driver.on_death = self.restart
         self.notes = Notes(clock)
         self.published = publish.MemoryPublisher()
         self.restarts = 0
@@ -232,7 +237,7 @@ class HubProcess:
             admin.execute(sql.SQL(DATABASE_CLOCK).format(**names))
         self.clock.moved = lambda now: self.execute("UPDATE trial.moment SET at = %s", now)
         self.config = load_config(hub_environ(found, AGENT_HUB_PUBLIC_URL=ORIGIN))
-        self.pool = db_pool.open_pool(parse_connection_string(found.writer_url), min_size=2, max_size=12)
+        self.pool = db_pool.open_pool(parse_connection_string(found.writer_url), min_size=2, max_size=20)
         self._ends.append(self.pool.close)
         self._start()  # the first hub knows no core organization: the scene makes it
         self._scene()
@@ -241,9 +246,12 @@ class HubProcess:
         self.config = dataclasses.replace(self.config, core_repos_org=self.desk.org, dfx_app=delivery)
         self._start()
         self._rebind()
+        # the figures of the statements begin with the hub under trial, without what built the scene
+        self._patch.setattr(timing, "TIMINGS", timing.Timings())
+        self._patch.setattr(timing, "statement_done", self.audit_lock.done)
 
     def close(self) -> None:
-        self.driver.stop_jobs()
+        self.driver.close()
         self._stop()
         shared.configure(None)
         self.clock.moved = None
@@ -345,7 +353,7 @@ class HubProcess:
         self.desk = Desk.build(world)
         self.fleet = Fleet(world)
         self.ops = Ops(Outbox(self.desk, self.fleet), self.fleet)
-        lead(self.desk)
+        lead(self.desk, enabled=self.leads)
         # the hub merges by itself only what an admin's task published, with the workgroup's merge account and within
         # its merge constraints (`agent_hub.automerge.admins`, `agent_hub.coordinator.finish`)
         self.desk.execute(

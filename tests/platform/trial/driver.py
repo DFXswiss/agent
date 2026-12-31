@@ -1,21 +1,28 @@
 """The driver of a trial: one heap of events in virtual time and the hub's jobs at their own intervals.
 
-`Driver.run` takes the earliest event, moves the clock to it and runs it, so nothing waits in real time and one seed
-gives one order. A job begins as in the hub's runner (`agent_hub.jobs.runner`): after its initial delay and its start
-offset, then its interval after each pass; a wakeable job also at once after `agent_hub.jobs.wake`, and a wake while it
-runs brings the next pass right after it. A pass takes no virtual time; its real duration is measured.
+`Driver.run` takes the earliest event, moves the clock to it and runs it, so nothing waits in real time. A job begins as
+in the hub's runner (`agent_hub.jobs.runner`): after its initial delay and its start offset, then its interval after
+each pass; a wakeable job also at once after `agent_hub.jobs.wake`, and a wake while it runs brings the next pass right
+after it. A pass takes no virtual time; its real duration is measured.
 
-This version runs one event after another. What only two passes at once can show it does not show.
+With more than one worker the passes due within `TOGETHER` run at once on so many threads, as the hub's runner runs
+them, never two of one job; the devices' calls due in that span run beside them. The actors' own events still run one
+after another. With one worker everything does, and one seed gives exactly one order.
+
+`die` ends the hub's process inside a pass: the pass stops where it stands and `on_death` starts the hub again.
 """
 
 from __future__ import annotations
 
+import contextvars
 import heapq
 import itertools
+import threading
 import time
 import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,7 +32,17 @@ from tests.platform.trial.clock import VirtualClock
 
 WOKEN_AGAIN = 0.05
 """The virtual seconds between a pass and the one a wake during it brings, so that the clock moves on."""
+TOGETHER = 1.0
+"""The virtual seconds within which the passes due run at once: passes of the hub take up to about that long."""
+JOB = "job "
+BESIDE = frozenset({"poll", "hinted"})
+"""The events of the devices that run beside the passes (module docstring)."""
 KEPT_ERRORS = 20
+IN_PASS: contextvars.ContextVar[bool] = contextvars.ContextVar("trial_in_pass", default=False)
+
+
+class Died(BaseException):
+    """The hub's process ended here; no handler of `Exception` in the hub sees it, as none sees the end of a process."""
 
 
 @dataclass
@@ -72,22 +89,30 @@ class _EventLoop:
 class Driver:
     """The heap and the jobs (module docstring)."""
 
-    def __init__(self, clock: VirtualClock) -> None:
+    def __init__(self, clock: VirtualClock, workers: int = 1) -> None:
         self.clock = clock
+        self.workers = workers
         self.passes: dict[str, Passes] = {}
         self.errors: list[str] = []
         self.failures: Counter[str] = Counter()
         self.events = 0
+        self.most_at_once = 0
+        self.deaths = 0
+        self.on_death: Callable[[], object] = lambda: None
+        self._dead = False
         self._heap: list[tuple[float, int, str, Callable[[], object]]] = []
         self._order = itertools.count()
         self._loops: dict[str, _Loop] = {}
         self._run: Callable[[Job], object] = lambda job: job.run(None)
+        self._lock = threading.RLock()
+        self._pool = ThreadPoolExecutor(workers, thread_name_prefix="trial-job") if workers > 1 else None
 
     # --- events ---
 
     def at(self, elapsed: float, label: str, work: Callable[[], object]) -> None:
-        """Run `work` at `elapsed` virtual seconds after the start, never before now."""
-        heapq.heappush(self._heap, (max(elapsed, self.clock.elapsed()), next(self._order), label, work))
+        """Run `work` at `elapsed` virtual seconds after the start, never before now; on any thread."""
+        with self._lock:
+            heapq.heappush(self._heap, (max(elapsed, self.clock.elapsed()), next(self._order), label, work))
 
     def after(self, seconds: float, label: str, work: Callable[[], object]) -> None:
         self.at(self.clock.elapsed() + seconds, label, work)
@@ -96,30 +121,69 @@ class Driver:
         """Run `work` every `seconds`, the first time after `first`."""
 
         def again() -> None:
-            work()
-            self.after(seconds, label, again)
+            try:
+                work()
+            finally:
+                self.after(seconds, label, again)
 
         self.after(first, label, again)
 
     def run(self, until: float, done: Callable[[], bool]) -> bool:
         """Run events until `done` or the virtual time `until`; whether `done` held."""
         while self._heap and self._heap[0][0] <= until:
-            when, _, label, work = heapq.heappop(self._heap)
-            self.clock.move_to(when)
-            self.events += 1
-            try:
-                work()
-            except Exception:  # an actor's or a job's failure is a finding of the trial, and the trial goes on
-                self.failed(label)
+            found = self._next(until)
+            self.clock.move_to(found[-1][0])
+            self.events += len(found)
+            waiting: list[Future[None]] = []
+            for _when, _place, label, work in found:
+                if self._pool is not None and label.startswith(JOB):
+                    waiting.append(self._pool.submit(self._one, label, work))
+            for _when, _place, label, work in found:
+                if self._pool is None or not label.startswith(JOB):
+                    self._one(label, work)
+            for one in waiting:
+                one.result()
+            self.most_at_once = max(self.most_at_once, len(waiting))
+            if self._dead:
+                self._dead = False
+                self.deaths += 1
+                self._one("death", self.on_death)
             if done():
                 return True
         return done()
 
+    def _next(self, until: float) -> list[tuple[float, int, str, Callable[[], object]]]:
+        """The earliest event, and with it - when it is a pass and there are threads - those that run beside it."""
+        with self._lock:
+            found = [heapq.heappop(self._heap)]
+            if self._pool is None or not found[0][2].startswith(JOB):
+                return found
+            end = min(until, found[0][0] + TOGETHER)
+            while self._heap and self._heap[0][0] <= end:
+                label = self._heap[0][2]
+                if not label.startswith(JOB) and label not in BESIDE:
+                    break
+                found.append(heapq.heappop(self._heap))
+            return found
+
+    def _one(self, label: str, work: Callable[[], object]) -> None:
+        try:
+            work()
+        except Exception:  # an actor's or a job's failure is a finding of the trial, and the trial goes on
+            self.failed(label)
+
     def failed(self, label: str) -> None:
         """Keep the exception that is handled now under `label`."""
-        self.failures[label] += 1
-        if len(self.errors) < KEPT_ERRORS:
-            self.errors.append(f"{self.clock.elapsed():.0f}s {label}: {traceback.format_exc(limit=-6)}")
+        with self._lock:
+            self.failures[label] += 1
+            if len(self.errors) < KEPT_ERRORS:
+                self.errors.append(f"{self.clock.elapsed():.0f}s {label}: {traceback.format_exc(limit=-6)}")
+
+    def die(self) -> None:
+        """End the hub's process here, inside a pass (`IN_PASS`); outside of one nothing happens."""
+        if IN_PASS.get():
+            self._dead = True
+            raise Died
 
     # --- jobs ---
 
@@ -146,37 +210,51 @@ class Driver:
                 job_runner._LOOPS.pop(name, None)
         self._loops = {}
 
+    def close(self) -> None:
+        """End the loops and the threads."""
+        self.stop_jobs()
+        if self._pool is not None:
+            self._pool.shutdown()
+
     def woken(self, name: str) -> None:
         """A wake of the job `name`: its next pass begins now, or right after the one that runs."""
-        loop = self._loops.get(name)
-        if loop is None:
-            return
-        self.passes[name].woken += 1
-        if loop.running:
-            loop.again = True
-        else:
-            self._due(name, 0.0)
+        with self._lock:
+            loop = self._loops.get(name)
+            if loop is None:
+                return
+            self.passes[name].woken += 1
+            if loop.running:
+                loop.again = True
+            else:
+                self._due(name, 0.0)
 
     def _due(self, name: str, seconds: float) -> None:
         """The next pass of the job is due in `seconds`; an earlier appointment of it no longer counts."""
-        loop = self._loops[name]
-        loop.token += 1
-        token = loop.token
-        self.after(seconds, f"job {name}", lambda: self._pass(loop, token))
+        with self._lock:
+            loop = self._loops[name]
+            loop.token += 1
+            token = loop.token
+            self.after(seconds, f"{JOB}{name}", lambda: self._pass(loop, token))
 
     def _pass(self, loop: _Loop, token: int) -> None:
         name = loop.job.name
-        if loop.token != token or self._loops.get(name) is not loop:
-            return
-        loop.running, loop.again = True, False
+        with self._lock:
+            if loop.token != token or loop.running or self._loops.get(name) is not loop:
+                return
+            loop.running, loop.again = True, False
+        mark = IN_PASS.set(True)
         began = time.perf_counter()
         try:
             self._run(loop.job)
+        except Died:
+            pass  # `run` starts the hub again
         except Exception:
             self.passes[name].failed += 1
-            self.failed(f"job {name}")
+            self.failed(f"{JOB}{name}")
         finally:
+            IN_PASS.reset(mark)
             self.passes[name].seconds.append(time.perf_counter() - began)
-            loop.running = False
-            if self._loops.get(name) is loop:  # a restart inside the pass ended this loop
-                self._due(name, WOKEN_AGAIN if loop.again else loop.job.interval_seconds)
+            with self._lock:
+                loop.running = False
+                if self._loops.get(name) is loop:  # a restart inside the pass ended this loop
+                    self._due(name, WOKEN_AGAIN if loop.again else loop.job.interval_seconds)

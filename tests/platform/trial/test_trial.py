@@ -4,11 +4,14 @@ GitHub, the order of its driver, its figures and its limits (`scripts/coordinato
 from __future__ import annotations
 
 import json
+import threading
+from collections import Counter
 from typing import Any
 
 import httpx
 import pytest
 
+from agent_hub.audit import chain
 from agent_hub.jobs import Job, runner
 from tests.platform.hub.dfx_app.support import INSTALLATION
 from tests.platform.trial import disturbances, figures, invariants
@@ -16,6 +19,7 @@ from tests.platform.trial.actors import Plan, Work
 from tests.platform.trial.clock import START, VirtualClock
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import BOT, DEFAULT, REPO, GitHub, Repo, UnknownRoute
+from tests.platform.trial.load import AuditLock
 
 TREE = {"README.md": "start\n", "src/trial/shared.py": "SHARED = 0\n"}
 
@@ -125,6 +129,74 @@ def test_a_job_runs_at_its_interval_and_at_once_when_woken() -> None:
     driver.stop_jobs()
     assert ran == [10.0, 50.0, 50.05, 150.05, 250.05]
     assert not runner.wake("trial.job")
+
+
+def test_passes_due_together_run_at_once_and_never_two_of_one_job() -> None:
+    driver = Driver(VirtualClock(), workers=2)
+    both = threading.Barrier(2, timeout=10)
+    running: Counter[str] = Counter()
+    seen: list[int] = []
+
+    def pass_(job: Job) -> None:
+        running[job.name] += 1
+        seen.append(running[job.name])
+        both.wait()  # passes only while the other job's pass runs as well
+        runner.wake(job.name)
+        running[job.name] -= 1
+
+    jobs = [Job(f"trial.{name}", 100.0, lambda _context: None, wakeable=True) for name in ("one", "two")]
+    driver.start_jobs(jobs, pass_, {"trial.one": 1.0, "trial.two": 1.5})
+    driver.run(1.6, lambda: False)
+    driver.close()
+    assert (driver.most_at_once, set(seen), dict(driver.failures)) == (2, {1}, {})
+
+
+def test_the_hub_dies_only_inside_a_pass_and_starts_again() -> None:
+    driver = Driver(VirtualClock())
+    seen: list[str] = []
+
+    def pass_(_job: Job) -> None:
+        try:
+            driver.die()
+        except Exception:  # the hub's own handlers do not see the end of their process
+            seen.append("handled")
+        seen.append("went on")
+
+    def restart() -> None:
+        seen.append("restart")
+        driver.stop_jobs()
+
+    driver.on_death = restart
+    driver.die()
+    driver.start_jobs([Job("trial.job", 100.0, lambda _context: None)], pass_, {"trial.job": 0.0})
+    driver.run(300, lambda: False)
+    assert (seen, driver.deaths, dict(driver.failures)) == (["restart"], 1, {})
+
+
+def test_the_hold_of_the_audit_lock_ends_with_its_transaction() -> None:
+    told: list[object] = []
+    lock = AuditLock(lambda query, _seconds, *, command, fixed: told.append(query))
+    lock.done("SELECT 1", 0.0)
+    lock.done("COMMIT", 0.0, command=True)
+    assert lock.seconds == {}
+    lock.done(chain.WAIT_AUDIT_LOCK, 0.0)
+    lock.done("RELEASE trial", 0.0, command=True)
+    assert lock.seconds == {}
+    lock.done("COMMIT", 0.0, command=True)
+    assert [len(held) for held in lock.seconds.values()] == [1]
+    assert len(told) == 5
+
+
+def test_a_review_of_one_head_that_began_twice_and_a_job_given_twice_are_named() -> None:
+    work, repo = _merged([(1, "clean"), (2, "clean")])
+    work.doubled.append("Review 1 of abc began while one of the same head ran")
+    work.given[("review_1", "a" * 40)] = 2
+    empty = {"doubled_writes": [], "unknown_routes": {}, "failures": {}}
+    load = {"statements_over_100_ms": 0, "routes_ms": {}}
+    work.ended = 1.0
+    [line] = invariants.broken({**empty, "load": load}, [work], repo)
+    assert line.startswith("doubled step: t1p1")
+    assert figures.repeated([work]) == [f"t1p1 #{work.number}: review_1 for aaaaaaaa 2 times"]
 
 
 def test_the_clock_tells_each_new_time_once() -> None:

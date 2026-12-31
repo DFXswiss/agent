@@ -59,6 +59,7 @@ def broken(result: Mapping[str, Any], works: Sequence[Work], repo: Repo) -> list
         for (_run, _head), count in Counter((one[1], one[2]) for one in work.reviewed if one[3] == "clean").items():
             if count > 1:
                 found.append(f"doubled step: {name}: a clean Review {_run} of one head was given {count} times")
+        found += [f"doubled step: {name}: {line}" for line in work.doubled]
     found += [f"doubled write: {line}" for line in result["doubled_writes"]]
     found += [f"unknown route: {name}" for name in result["unknown_routes"]]
     found += [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]

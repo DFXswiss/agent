@@ -8,26 +8,34 @@ target or list of test runs starts it.
 
     python scripts/coordinator_trial.py --profile fast --tasks 5 --pulls 10 --seed 1 --out trial.json
 
-The result is one JSON file and a short table. One seed gives one schedule of the actors' events.
+`--serial` runs one pass after another, so one seed gives exactly one order; otherwise the passes due together run at
+once, and one seed gives the same plans and durations. `--shards N` splits the tasks over N processes, each with a hub
+and a database of its own: that shows more pull requests in less time, not the load of all of them on one hub.
+`--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only.
+
+The result is one JSON file and a short table.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-from tests.platform.trial import disturbances, figures, invariants  # noqa: E402
-from tests.platform.trial.actors import Crew, Times  # noqa: E402
+from agent_hub.jobs.runner import job_workers  # noqa: E402
+from tests.platform.trial import disturbances, figures, invariants, selfled  # noqa: E402
+from tests.platform.trial.actors import Crew, Times, Work  # noqa: E402
 from tests.platform.trial.clock import VirtualClock  # noqa: E402
 from tests.platform.trial.driver import Driver  # noqa: E402
-from tests.platform.trial.github import GitHub, base_tree  # noqa: E402
+from tests.platform.trial.github import OUTSIDE, GitHub, base_tree  # noqa: E402
 from tests.platform.trial.process import HubProcess  # noqa: E402
 
 HISTORIES = 6
@@ -39,18 +47,21 @@ def author(tree: dict[str, str]) -> str:
     return str(json.loads(tree[".github/pr-guard.json"])["one_review_authors"][0])
 
 
-def trial(options: argparse.Namespace) -> dict[str, Any]:
-    """One trial and its result."""
+def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
+    """One trial: its result and its pull requests."""
     clock = VirtualClock()
     tree = base_tree(ROOT)
-    driver = Driver(clock)
-    github = GitHub(clock, tree)
-    process = HubProcess(clock, github, driver)
+    driver = Driver(clock, 1 if options.serial else job_workers())
+    outside = (OUTSIDE,) if "outside" in disturbances.PROFILES[options.profile] else ()
+    github = GitHub(clock, tree, outside)
+    process = HubProcess(clock, github, driver, leads=not options.without)
     began = time.perf_counter()
     try:
         process.open()
         ready = time.perf_counter()
-        crew = Crew(options.seed, driver, github, process, times=Times(), author=author(tree))
+        crew = (selfled.SelfLed if options.without else Crew)(
+            options.seed, driver, github, process, times=Times(), author=author(tree)
+        )
         crew.begin(disturbances.plans(options.profile, options.tasks, options.pulls))
         disturbances.begin(options.profile, crew)
         process.start_jobs()
@@ -67,10 +78,14 @@ def trial(options: argparse.Namespace) -> dict[str, Any]:
         found = figures.result(driver, process, crew)
         found["cut_by_real_time"] = time.perf_counter() > limit
         broken = invariants.broken(found, crew.planned, crew.repo)
+        if options.without:
+            found["simplified"] += list(selfled.ASSUMED)
         found |= {
             "seed": options.seed,
             "profile": options.profile,
+            "led_by": "the sessions" if options.without else "the hub",
             "tasks": options.tasks,
+            "job_threads": driver.workers,
             "setup_seconds": round(ready - began, 1),
             "real_seconds": round(real, 1),
             "real_seconds_per_pull": round(real / max(1, len(crew.planned)), 2),
@@ -79,7 +94,7 @@ def trial(options: argparse.Namespace) -> dict[str, Any]:
             "histories": {work.name: work.history for work in crew.planned},
             "open_states": _open(crew, process),
         }
-        return found
+        return found, crew.planned
     finally:
         process.close()
 
@@ -102,30 +117,71 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
     return found
 
 
+def shards(options: argparse.Namespace) -> dict[str, Any]:
+    """The tasks split over processes; the times and the waits of all pull requests together, the rest per shard."""
+    size, more = divmod(options.tasks, options.shards)
+    sizes = [size + (place < more) for place in range(options.shards)]
+    each = [
+        argparse.Namespace(**{**vars(options), "tasks": tasks, "seed": options.seed + 1000 * place})
+        for place, tasks in enumerate(sizes)
+        if tasks
+    ]
+    with ProcessPoolExecutor(len(each), mp_context=multiprocessing.get_context("spawn")) as pool:
+        results = list(pool.map(trial, each))
+    works = [work for _found, own in results for work in own]
+    parts = [found for found, _own in results]
+    real = max(part["real_seconds"] for part in parts)
+    return {
+        **{name: getattr(options, name) for name in ("seed", "profile", "tasks")},
+        "led_by": parts[0]["led_by"],
+        "pulls": {"planned": len(works)},
+        "minutes": figures.times(works),
+        "waits_minutes": figures.waits(works),
+        "real_seconds": real,
+        "real_seconds_per_pull": round(real / max(1, len(works)), 2),
+        "verdict": "fail" if any(part["broken"] for part in parts) else "pass",
+        "broken": [f"seed {part['seed']}: {line}" for part in parts for line in part["broken"]],
+        "shards": parts,
+    }
+
+
 def table(found: dict[str, Any]) -> str:
     """The short text of a result."""
+    if "shards" in found:
+        head = (
+            f"all shards profile={found['profile']} seed={found['seed']} tasks={found['tasks']} pulls={found['pulls']}"
+            f"\nverdict: {found['verdict']}   {found['real_seconds']} s, {found['real_seconds_per_pull']} s per pull"
+            f" request\n  waits (minutes): {found['waits_minutes']}"
+        )
+        times = "\n".join(f"  {name}: {value}" for name, value in found["minutes"].items())
+        return "\n\n".join([*(table(part) for part in found["shards"]), f"{head}\n{times}"])
     load = found["load"]
     lines = [
-        f"trial profile={found['profile']} seed={found['seed']} tasks={found['tasks']} pulls={found['pulls']}",
+        f"trial profile={found['profile']} seed={found['seed']} tasks={found['tasks']} pulls={found['pulls']}"
+        f" led by {found['led_by']}, {found['job_threads']} job threads",
         f"verdict: {found['verdict']}   virtual {found['virtual_hours']} h in {found['real_seconds']} s,"
         f" {found['real_seconds_per_pull']} s per pull request, setup {found['setup_seconds']} s,"
-        f" cut by real time: {found['cut_by_real_time']}",
+        f" cut by real time: {found['cut_by_real_time']}, restarts {found['restarts']}"
+        f" ({found['deaths_inside_a_pass']} inside a pass)",
         *(f"  {name}: {value}" for name, value in found["minutes"].items()),
         f"  waits (minutes): {found['waits_minutes']}",
-        f"  longest unnamed: {found['longest_unnamed_minutes']} min; most in parallel: {found['in_parallel']['most']}",
+        f"  longest unnamed: {found['longest_unnamed_minutes']} min; in parallel: {found['in_parallel']}",
         f"  jobs: {found['jobs']}; refused: {found['jobs_refused']}; other notices: {found['other_notices']}",
+        f"  jobs given again: {found['jobs_given_again'][:12]}",
         f"  per pull request: {found['main_turns_per_pull']} turns of the main session,"
         f" {found['sessions_per_pull']} sessions, {load['github_requests_per_pull']} requests to GitHub",
-        f"  writes: {found['writes']}",
+        f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]}",
         f"  routes (ms): {load['routes_ms']}; the first call of each: {load['routes_first_ms']}",
-        f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}",
+        f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
+        f"  longest statements (ms): {load['longest_statements_ms'][:4]}",
+        f"  audit lock held (ms): {load['audit_lock_held_ms']}, longest by {load['audit_lock_longest_ms']}",
         f"broken limits: {len(found['broken'])}",
         *(f"  {line[:300]}" for line in found["broken"][:40]),
     ]
     lines += [f"error: {line[-1500:]}" for line in found["errors"][:6]]
     lines += [f"logged {one['count']}x: {one['first'][:300]}" for one in list(found["logged"].values())[:20]]
     named = [name for name in found["histories"] if any(f" {name} " in f" {line} " for line in found["broken"])]
-    for name in (named + [name for name in found["histories"] if name not in named])[:HISTORIES]:
+    for name in (named or list(found["histories"])[:1])[:HISTORIES]:
         lines.append(f"{name}: " + "; ".join(found["histories"][name][-30:]))
     for name, held in list(found["open_states"].items())[:2]:
         lines.append(f"open {name}: {json.dumps(held, default=str)[:3000]}")
@@ -140,9 +196,12 @@ def main() -> int:
     parser.add_argument("--pulls", type=int, default=10, help="pull requests per task")
     parser.add_argument("--hours", type=float, default=24, help="the end in virtual time")
     parser.add_argument("--minutes", type=float, default=60, help="the end in real time")
+    parser.add_argument("--serial", action="store_true", help="one pass after another")
+    parser.add_argument("--shards", type=int, default=1, help="the processes the tasks are split over")
+    parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")
     parser.add_argument("--out", type=Path, help="the file of the JSON result")
     options = parser.parse_args()
-    found = trial(options)
+    found = shards(options) if options.shards > 1 else trial(options)[0]
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=1, default=str) + "\n", encoding="utf-8")
     print(table(found))

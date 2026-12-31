@@ -47,7 +47,15 @@ JOBS: Mapping[str, tuple[str, ...]] = {
     "platform-static.yml": ("static",),
 }
 """The jobs of each light workflow, the names of their check runs."""
-KEPT_FILES = ("CONTRIBUTING.md", "REVIEW.md", "docs/a38.md")
+OUTSIDE = f"{LOGIN}/outside"
+"""An invented repository of the installation that is no core repository of the hub."""
+KEPT_FILES = (
+    "CONTRIBUTING.md",
+    "REVIEW.md",
+    "docs/a38.md",
+    ".agent/migrations.json",
+    ".agent/migration-ids.json",
+)
 CONTEXT_LINES = 3
 
 
@@ -536,6 +544,21 @@ class GitHub:
             check = Check(self.next_id(), run.sha, name, ACTIONS, run.suite, self.clock(), "in_progress", run=run.id)
             repo.checks.setdefault(run.sha, []).append(check)
             run.checks.append(check.id)
+
+    def rerun(self, repo: Repo, run: Run) -> None:
+        """The next attempt of an ended run."""
+        with self.lock:
+            run.status, run.conclusion, run.attempt = "in_progress", None, run.attempt + 1
+            self._jobs(repo, run)
+            self.changed_head(repo, run.sha, "check")
+            if self.on_run is not None:
+                self.on_run(repo, run)
+
+    def edit(self, repo: Repo, pull: Pull, body: str) -> None:
+        """An author changes the text of a pull request."""
+        with self.lock:
+            pull.body, pull.updated = body, self.clock()
+            self.changed(repo, pull.number, "pull_request")
 
     def end_run(self, repo: Repo, run: Run, conclusion: str, failed: str | None = None) -> None:
         """End a run; `failed` names the job a failure is of (default the last)."""
@@ -1406,11 +1429,7 @@ def _post_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     if effect and verb == "cancel":
         github.end_run(repo, run, "cancelled")
     elif effect:
-        run.status, run.conclusion, run.attempt = "in_progress", None, run.attempt + 1
-        github._jobs(repo, run)
-        github.changed_head(repo, run.sha, "check")
-        if github.on_run is not None:
-            github.on_run(repo, run)
+        github.rerun(repo, run)
     github._wrote(f"run_{verb}", f"{repo.name}@{run.sha}", f"{run.id}:{run.attempt}", effect)
     return (202 if verb == "cancel" else 201) if effect else 409, {}
 
