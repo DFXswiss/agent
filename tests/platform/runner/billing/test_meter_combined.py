@@ -143,7 +143,7 @@ def test_sixty_sessions_send_less_than_a_tenth_of_the_items(rig: Rig, monkeypatc
             most = max(most, await device.tick(start + step * TICK))
         during = len(device.sent.items)
         await device.stop(start + 121 * TICK)
-        print(f"items in 10 minutes: {len(device.before)} before, {during} after, {len(device.sent.items)} with the end")
+        print(f"items: {len(device.before)} before, {during} after, {len(device.sent.items)} with the end")
         assert len(device.before) == 7200
         assert len(device.sent.items) <= 720
         assert most <= meter.MAX_ITEMS
