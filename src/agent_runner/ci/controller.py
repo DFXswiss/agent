@@ -4498,7 +4498,7 @@ class Controller:
           it orders alone (`Head.passed`), so a Review 1 that comes later counts for the gate and every other check.
         - Every other head asks the runner's `review` first, every time; its answer alone names the rule
           (docs/platform/pull-request-records.md, switch `records_decide`), and no earlier answer or switch is reused.
-          Only an answer that came too late for its question is given to the next one (`ci.beside`, 30 s at most).
+          Only a clean record whose answer came too late is given to the next question (`ci.beside`, 30 s at most).
         - `records` true: only the hub's clean Review 1 record counts - no record, a record that no longer counts or an
           answer the hub could not read holds, with the reason logged.
         - `records` false or absent in an answer, and the refusal `unknown_op` of an older runner: the comment rule

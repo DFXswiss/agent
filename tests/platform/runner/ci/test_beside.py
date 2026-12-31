@@ -190,6 +190,77 @@ def test_what_is_no_answer_of_now_is_never_kept(path: Path, why: str) -> None:
     asyncio.run(main())
 
 
+OWNER = {"org_id": "o", "wg_id": "w", "task_id": "t", "session_id": "s"}
+
+
+@pytest.mark.parametrize("late", ["kept", "joined"])
+@pytest.mark.parametrize(
+    ("op", "answer", "number"),
+    [
+        ("review", {"first": True}, 2),  # the comment rule: the hub may ask for records by now
+        ("review", {"first": False, "records": True}, 2),
+        ("pull", {"owner": None}, 2),  # the link may be registered by now, and the controller refuses for good
+        ("pull", {"owner": OWNER}, 1),
+    ],
+)
+def test_only_an_answer_that_still_holds_is_given_to_a_later_question(
+    path: Path, late: str, op: str, answer: dict[str, Any], number: int
+) -> None:
+    slow = Slow(0.1, **answer)
+
+    async def main() -> None:
+        async with _serving(path, own=_own(**{op: slow})):
+            with pytest.raises(LinkTimeout):
+                await RunnerLink(path, timeout=0.03).call(op, number=7)
+            if late == "kept":
+                await asyncio.sleep(0.3)
+            assert (await RunnerLink(path).call(op, number=7))["number"] == number
+
+    asyncio.run(main())
+
+
+def test_an_answer_given_again_is_kept_no_longer(path: Path) -> None:
+    slow, now, body = Slow(0.01), [0.0], {"sha": HEAD}
+
+    async def main() -> None:
+        async with _serving(path, own=_own(review=slow)) as found:
+            found.clock = lambda: now[0]
+            loop = found.loop
+            assert loop is not None
+
+            async def lost() -> Any:
+                answer = await found.handle("review", body)
+                found._told("review", body, answer, False)
+                return answer["number"]
+
+            async def ask() -> Any:
+                return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(lost(), loop))
+
+            assert await ask() == 1
+            now[0] = beside.LATE_KEEP_S - 1
+            assert await ask() == 1
+            now[0] = beside.LATE_KEEP_S
+            assert await ask() == 2
+
+    asyncio.run(main())
+
+
+def test_a_thread_that_fails_after_it_listened_is_told_in_the_main_loop(path: Path) -> None:
+    failures: list[Any] = []
+
+    @asynccontextmanager
+    async def own(_on_main: beside.OnMain) -> AsyncIterator[Mapping[str, Near]]:
+        yield {}
+        raise RuntimeError("the thread's own state")
+
+    async def main() -> None:
+        async with _serving(path, own=own, failures=failures):
+            pass
+
+    asyncio.run(main())
+    assert failures == [("link", "RuntimeError", threading.get_ident())]
+
+
 def test_a_socket_that_cannot_be_opened_is_told_to_the_task(path: Path) -> None:
     async def main() -> None:
         with pytest.raises(FileNotFoundError):
@@ -222,7 +293,8 @@ def test_a_start_that_is_cancelled_before_the_thread_runs_ends_the_thread(
         while not begun:
             await asyncio.sleep(0.01)
         starting.cancel()
-        while not begun[0].closing:
+        ends = time.monotonic() + 5
+        while not begun[0].closing and time.monotonic() < ends:
             await asyncio.sleep(0.01)
         gate.set()
         await asyncio.wait({starting}, timeout=5)

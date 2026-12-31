@@ -13,8 +13,13 @@ loop of its own (`Beside`):
 - **A late answer is not lost** (`LATE`: `review`, `pull` and `starts`). A question that is asked again while the first
   one still runs joins it, and an answer that came after everybody who asked had gone is kept for its time (`LATE`) and
   given to the next identical question, once. So a hub or a main loop slower than the controller's bound delays the
-  answer to the next question instead of starting it from the beginning each time. A refusal, a failure and an answer
-  whose read of the hub failed (`unread`) are never kept, nor is one to a question with `fresh`.
+  answer to the next question instead of starting it from the beginning each time. Giving an answer again never
+  lengthens its time.
+- **Only an answer that still holds is given to a later question** (`_stands`): a clean Review 1 record of the head, an
+  owner, a list of starts. A "no" may be over by then - the record was made, the link was registered -, and the
+  controller refuses a head for good on it; the device's record of a comment counts only while the hub says so. After
+  such an answer the later question is read anew. A refusal, a failure and an answer whose read of the hub failed
+  (`unread`) are never kept, nor is one to a question with `fresh`.
 - **A late list of starts says nothing untrue.** The end of a start (`start_end`) drops every list whose read began
   before it: such a list still names the start, and the controller, which forgets a start once its end is confirmed,
   would take it a second time. And the controller counts the age of an admin's start past the review rule from the
@@ -66,6 +71,8 @@ class Found(dict[str, Any]):
         super().__init__(answer)
         self.read = answer
         self.began = began
+        self.until: float | None = None
+        """Until when it is kept, once it was given to a later question."""
 
     def later(self, now: float) -> Found:
         """The answer for one who asked after its reading began (module docstring)."""
@@ -77,6 +84,13 @@ class Found(dict[str, Any]):
                 for start in past
             ]
         return found
+
+
+def _stands(op: str, answer: Answer) -> bool:
+    """Whether an answer also holds for one who asked after its reading began (module docstring)."""
+    if op == "review":
+        return answer.get("records") is True and answer.get("first") is True and answer.get("unread") is None
+    return op != "pull" or isinstance(answer.get("owner"), Mapping)
 
 
 def answers(area: Area, context: Any) -> Own:
@@ -240,12 +254,18 @@ class Beside:
         key = _key(op, body)
         kept = self.unheard.pop(key, None)
         if kept is not None and self.clock() < kept[1]:
-            return kept[0].later(self.clock())
+            again = kept[0].later(self.clock())
+            again.until = kept[1]
+            return again
         task = self.asking.get(key)
         if task is not None:
-            return (await asyncio.shield(task)).later(self.clock())
-        task = self.asking[key] = asyncio.create_task(self._read(op, body))
-        task.add_done_callback(functools.partial(self._asked, key))
+            found = await asyncio.shield(task)
+            if _stands(op, found):
+                return found.later(self.clock())
+            task = self.asking.get(key)  # one that began after this question, by another who waited as well
+        if task is None:
+            task = self.asking[key] = asyncio.create_task(self._read(op, body))
+            task.add_done_callback(functools.partial(self._asked, key))
         return await asyncio.shield(task)
 
     async def _read(self, op: str, body: Answer) -> Found:
@@ -273,8 +293,8 @@ class Beside:
         if op == "starts" and answer.began <= self.ended_at:
             return
         self.unheard = {other: kept for other, kept in self.unheard.items() if now < kept[1] and other != key}
-        if not heard and answer.get("unread") is None:
-            self.unheard[key] = (answer, now + LATE[op])
+        if not heard and _stands(op, answer):
+            self.unheard[key] = (answer, now + LATE[op] if answer.until is None else answer.until)
 
 
 def _key(op: str, body: Answer) -> tuple[str, str]:
