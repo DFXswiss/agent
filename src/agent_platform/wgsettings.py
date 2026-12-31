@@ -155,9 +155,9 @@ def signed_in_time(ts: object, received_at: object) -> bool:
 
 def current(account: Account, wg: str) -> dict[str, Any]:
     """`{status: none|set|invalid, seq, event_id, ts, settings, author}` of the newest readable verified settings event
-    signed in time (module docstring), and `newest_ts`, the latest signed time of every such event, also of one sealed under
-    an epoch this user holds no key of: a new event is signed after it. `unverified` counts the events left out, also
-    those signed out of time."""
+    signed in time (module docstring), and `newest_ts`, the latest signed time of every such event, also of one sealed
+    under an epoch this user holds no key of: a new event is signed after it. `unverified` counts the events left out,
+    also those signed out of time."""
     org = _place(account, wg)
     items, _last = pull(account, wg, {"kinds": KIND})
     received = {item.get("scope_seq"): item.get("received_at") for item in items if isinstance(item, dict)}
@@ -578,7 +578,7 @@ def register(tree: Tree) -> None:
         "show or set the workgroup settings, or publish their merge constraints to the hub again",
         writes=True,
         example="agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]",
-        words="geschützt zweig entwurf einstellungen arbeitsgruppe protected branch draft configure publish constraints",
+        words="geschützt zweig entwurf einstellungen arbeitsgruppe protected branch draft configure publish",
     )
     sub.add_argument(
         "step",
