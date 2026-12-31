@@ -1316,7 +1316,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: task:read
   - Request → Response: → task + sessions (tree) + usage per session + latest transitions + `attention` (the task's `attention_row`, §4.6.0, or null before the backfill derived one; the state of its agent on the web client's tab "Details", 06-web.md §5.2b) + `model_switch` (the task's newest model switch, null without one;
     §4.6 "Facts of tasks and sessions") + `usage`: the task totals of the chat's usage strip (`task_usage` `{input_tokens, output_tokens, cache_tokens, value_micro_usd, value_bases, context_share|null, updated_at|null}` over every session of the task, computed by the hub - the same function fills the summary of §4.11;
-    `updated_at` is the task's newest counter, null before the first one) + `reader`, the caller's `task_reader` of the task, only while the feature `work_management` is on (see `GET /v1/workgroups/{wg}/tasks`)
+    `updated_at` is the task's newest counter, null before the first one) + `reader`, the caller's `task_reader` of the task, only while the feature `work_management` is on (see `GET /v1/workgroups/{wg}/tasks`).
+    The response also carries `retry_at`: the earliest future time at which the runner continues a live session of the task by itself after a model error, null without one; by the hub's clock, over every session of the task and whichever attention record wins (ADR-4581 section 2, contracts/changes/TASK-WORKS.md).
 - Endpoint: `POST /v1/tasks/{task}/prompts`
   - Right: task:write
   - Request → Response: `{event, running_only?}` (kind `prompt`) → `{scope_seq,session_id}` (resumes or restarts the main session, §4.6.3;
@@ -2714,13 +2715,14 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
   So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
   The same delay moves the 5 min a prompt may wait undelivered for an `idle` or `suspended` main session (`watchdog.lost_prompt`), because the report of `working` that shows the delivery is a transition of the device as well.
-  **The heartbeat counts before late reports (2026-12-31):** the state the device's last heartbeat frame that named the session gave, for 45 s (`device_presence.reported_states`, `watchdog.judged`), does not pass the device's outbox.
+  **The heartbeat counts before late reports (2026-12-31):** the state the device's last heartbeat frame that named the session gave (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
   A session it names `working` is not ended, except in `stopping`; one it names in another state than the hub reads has moved on, and its time runs out 60 min later at the earliest (`HELD_SECONDS`); one it names in the state the hub reads is judged as above.
   The 5 min of an undelivered prompt run out 60 min later as well when a heartbeat named the waiting session `working` after the prompt came and more than 10 s after its last known turn ended by the device's clock (`device_presence.worked_at`): its turn took the prompt and ended again before the reports of it arrived.
-  While a connected device sent no frame for 30 s (`presence.SILENT_SECONDS`), no session of it is ended except in `stopping`, and its last frame stays its word for up to 60 min.
-  A session no frame named within 45 s (`HEARD_SECONDS`) is not ended either while a frame named it `working` within that time or the first frame after such a silence came within it: a heartbeat may be split into several frames, and each names a part of the sessions.
-  What a silence protects ends once the device's contact was unsteady for 60 min: since a connect or a frame after a silence, until its frames come for 45 s without one; a device without contact for 5 min was away, and its next connect begins that time anew (`presence.UNSTEADY`).
-  One last named over an earlier connection of the device is not ended until the new connection names it or that word is too old.
+  A heartbeat may be split into several frames, each naming a part of the sessions, and break off with its connection: it is complete once a frame at least 10 s after its first one came over the same connection (`presence.APART_SECONDS`).
+  That word holds until the newest complete heartbeat is 30 s younger than its frame (`presence.NAMED_KEPT_SECONDS`), 45 s after the frame in a steady contact, and no connect ends or renews it.
+  The time of a session no frame names runs out later by the age of the newest complete heartbeat, and while the device sent none yet the session is not ended, except in `stopping` (`Heard.late`).
+  When no heartbeat was complete for 60 min, the newest frame counts instead; a device without contact for 5 min was away, and its next connect begins that time anew (`presence.UNSTEADY`).
+  One last named over an earlier connection of the device is not ended until the new connection names it or that word is gone.
   The watchdog waits at most 80 ms for the audit lock and leaves the rest to its next pass.
   **A start that only waits for room (ADR-4588):** when a session is still `requested` after 2 min and its device has no room for its VM now, it is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, also without another device with room.
   Its attempt goes to a device with room or waits in the queue; this holds also for a main session without a prompt.
@@ -6161,12 +6163,15 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - The request works none of these four fields out: it reads the one row the job `pulls.covered_repos` stored in its newest pass (`hub.covered_cursor`, at most 60 seconds old; ADR-1191).
     Before the first pass of an organization the numbers are 0 and the lists empty.
     `unreadable` names the first 500 and `pending` the first 1,000 by name, the bounds of the contract, while the two numbers count all of them.
+  - An open pull request the platform created counts in every repository ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md), contracts/changes/PULLS-CREATED-EVERYWHERE.md).
+    That holds without an owner webhook, where the hub cannot read the repository, and before its first reading.
+    Its repository is then an entry of `repos` after the others and none of `uncounted`; `open` is null where a webhook covers it and its reading is not current, while its pull requests of the platform count in `total` and `figures`.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
   - Query: `repo` (`owner/name` of a repository of `open-counts`, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
   - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next, counted_at}` (read resource `org.pull_open_list`; histogram label `open_list`)
   - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
-  - `open` is that count, null while it is null in `open-counts`, and then `pulls` is empty.
+  - `open` is that count, null while it is null in `open-counts`, and then `pulls` is empty, or holds the ones the platform created outside the core repositories (ADR-4675).
   - A repository `open-counts` does not list is `404 not_found`, also one it counts as unreadable; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
@@ -6182,7 +6187,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
       That `work` itself follows the timer of the job and not the event is a defect against [E-105](../KONZEPT.md#e-105).
       A pull request without a first answer is in no list and in no figure yet; `work` is null only from a hub before #4386.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
-    - Of a pull request of a covered repository (ADR-4518) it is always the step `not_core`: the platform shows it and starts nothing on it.
+    - Of a pull request of a covered repository (ADR-4518) it is the step `not_core`: the platform shows it and starts nothing on it.
+      One the platform created has the step `not_read_yet`, `read_throttled` or `read_failed` instead while its row is not GitHub's present answer (ADR-4675).
       The same job works such a row out when the pull request changed or its answer is older than a minute, at most 500 rows in a pass.
   - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
@@ -6240,6 +6246,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repos` stands on the first page alone and is empty on every later one: each of these repositories with `display_only`, the reader's state (`ok`, `throttled`, `not_configured`, `failing`), its `read_error` and the time of its newest read.
     `failing` is a covered repository whose newest read failed for another reason than GitHub's rate limit: its rows are those of the read before.
     A covered repository the hub cannot read (`not_installed`, `forbidden`) is in `repos` for an admin of the organization only (ADR-3765), and its pull requests are in no page.
+    The exception is an open pull request the platform created ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): it is in a page in every repository, also in one that is archived, unreadable, without an owner webhook or not read yet.
+    Its repository is then in `repos` for every member, with the reader `failing` for an archived one.
+    Until GitHub answered for it, `read_at` is null, `title` says that it is not read yet, `author`, `base` and `head` are `unknown`, and `head_sha` is the registered head or 40 zeros.
     `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.
     Every member gets the two numbers, only an admin the names, an archived repository among them.
@@ -8063,11 +8072,11 @@ re-opened an order to fix a merge conflict for a session of the device: read `GE
 placement's calls stream; join the target's end of the phase `calls` now).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
-The hub keeps what the frames name of each session for 45 s, for its watchdog alone (`device_presence.reported_states`, §4.6.3), with the time it last named each one `working` (`worked_at`); the states it shows come from the transitions.
+The hub keeps what the frames name of each session until complete heartbeats left it out, for its watchdog alone (`device_presence.reported_states`, §4.6.3), with the time it last named each one `working` (`worked_at`); the states it shows come from the transitions.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
 When the hub knows the address of its relay process and both devices announced `run.relay` on their present connection, it answers an admitted `run.open` with `run.relay {placement,phase,role,url,ticket}` instead, and the end's fragments and credit pass over a WebSocket connection of its own to `url` with `Authorization: Bearer <ticket>` (ADR-4674, `agent_hub.relay`).
-On that way the device sends the hub only `run.renew {placement,phase,role}` for a fresh ticket of its open end every minute, answered by `run.relay` or `run.closed {reason: not_found}`, and as the source `run.ended {placement,phase,role,reason,seconds,bytes}`.
+On that way the device sends the hub only `run.renew {placement,phase,role}` for a fresh ticket of its open end every minute, answered by `run.relay` or `run.closed {reason: not_found}`, and as the source `run.began {placement,phase,role}` once the relay paired the stream and `run.ended {placement,phase,role,reason,seconds,bytes}` when it ended.
 A ticket lets a stream run for five minutes and each renewal is admitted like an opening (a result still for an hour after it could last be opened), so the hourly check and the hour of a transfer below do not apply there; with the switch `work_vm_anywhere` off a renewal of the phase `calls` is answered `not_found` and the socket stays.
 When a device is decertified, connected or not, or when its heartbeat or its connection finds that it may no longer be used, the hub sends the other end of each of its relayed streams `run.closed {reason: not_found}`.
 The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints; a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).

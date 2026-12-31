@@ -602,9 +602,9 @@ def test_every_renumbered_migration_names_a_file_of_the_package() -> None:
         assert today in stems
         assert old not in stems
         assert old.split("_", 1)[1] == today.split("_", 1)[1]
-        head, rest = (files / f"{today}.sql").read_text(encoding="utf-8").split("\n", 1)
-        applied = "\n".join((head.replace(today, old), rest))
-        assert hashlib.sha256(applied.encode()).hexdigest() == checksum
+        head, rest = (files / f"{today}.sql").read_bytes().split(b"\n", 1)
+        applied = b"\n".join((head.replace(today.encode(), old.encode()), rest))
+        assert hashlib.sha256(applied).hexdigest() == checksum
 
 
 def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(

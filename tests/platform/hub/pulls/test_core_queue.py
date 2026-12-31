@@ -136,6 +136,25 @@ def test_a_delay_makes_a_key_due_later_and_an_earlier_enqueue_wins(clock: Clock,
     assert dirty.take() == [Item(key, frozenset({"mergeable", "check"}))]
 
 
+def test_an_item_says_from_when_on_a_read_answers_its_reasons(clock: Clock, dirty: DirtyQueue) -> None:
+    """The newest enqueue counts, also one that came during the read, not its delay (ADR-4716); only the merge state
+    waits for the end of its delay, which gives GitHub time to compute."""
+    key, late = Key.pull(REPO, 1), Key.pull(REPO, 2)
+    dirty.enqueue(key, "check", delay=2.0)
+    clock.now += 1.0
+    dirty.enqueue(key, "comment")
+    dirty.enqueue(late, "reconcile", delay=2.0)
+    clock.now += 2.0
+    first, second = dirty.take()
+    assert (dirty.age(first), dirty.age(second)) == (2.0, 2.0)
+    dirty.enqueue(key, "mergeable", delay=8.0)
+    dirty.done(key)
+    assert dirty.take() == []
+    clock.now += 8.0
+    [again] = dirty.take()
+    assert dirty.age(again) == 0.0
+
+
 def test_take_hands_the_earliest_first_up_to_the_limit(clock: Clock, dirty: DirtyQueue) -> None:
     first, second, third = Key.pull(REPO, 1), Key.pull(REPO, 2), Key.repo(REPO)
     dirty.enqueue(third, "issues", delay=1.0)

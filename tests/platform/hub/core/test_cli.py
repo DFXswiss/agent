@@ -22,6 +22,8 @@ from agent_hub import app as app_module
 from agent_hub import cli
 from agent_hub.config import load_config
 from agent_hub.http import timing
+from agent_hub.mirror import duty
+from agent_hub.mirror import server as mirror_server
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import TEST_HUB_SEED, HubDatabase, hub_environ
 
@@ -87,6 +89,12 @@ def test_the_log_configuration_adds_the_placement_log_to_uvicorns() -> None:
     assert settings["loggers"]["uvicorn.error"] == uvicorn.config.LOGGING_CONFIG["loggers"]["uvicorn.error"]
     assert settings["disable_existing_loggers"] is False
     assert cli.PLACEMENT_LOGGER not in uvicorn.config.LOGGING_CONFIG["loggers"]
+
+
+def test_the_log_configuration_shows_which_process_takes_the_jobs_of_the_mirror() -> None:
+    """ADR-4716 section 3: the hub and the mirror process write each takeover at INFO, under the name they log with."""
+    assert cli.log_config()["loggers"][cli.MIRROR_LOGGER] == {"handlers": ["default"], "level": "INFO"}
+    assert cli.MIRROR_LOGGER == duty.LOG.name == mirror_server.LOG.name
 
 
 def test_no_line_of_the_server_names_the_query_of_a_request() -> None:
