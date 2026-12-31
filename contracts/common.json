@@ -862,6 +862,36 @@
       ],
       "additionalProperties": false
     },
+    "device_operations_waiting": {
+      "type": "object",
+      "description": "Task 01a2cba7: the operations the hub accepted for the device more than limit_seconds ago whose start the device has not reported (count), and how long the oldest of them waits (oldest_seconds, null without one). Judged by the hub; an older hub does not send it.",
+      "properties": {
+        "count": {
+          "$ref": "#/$defs/count"
+        },
+        "oldest_seconds": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "count",
+        "oldest_seconds",
+        "limit_seconds"
+      ],
+      "additionalProperties": false
+    },
     "device_start_failures": {
       "type": "object",
       "description": "Rule E-78 point 6, task 01a29cae: the starts that failed on the device in the hub's window (count: sessions whose start failed, also without a model access because of the device, and work VM starts; window_seconds the window) and whether the hub takes the device out of the placement of new sessions for them (failing: at least threshold failures; the hub then places a new session there only while every other eligible device fails as well). Judged by the hub; an older hub does not send it.",

@@ -30,6 +30,18 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Amended on 2026-12-30 (#4580, migration `20261230223000_pull_decision_shown`): the row also keeps the outcomes of the rules on the newest facts of exactly this head whatever their age (`shown_rules`) and the time of these facts (`shown_facts_built_at`).
    A decision without fresh facts stays `unknown` with the blocker `facts`; before, it overwrote the outcomes as well, and the card of the merge conditions showed almost nothing for 59 of 80 open pull requests.
    Only that card reads the two columns, marked as being read again and never as met (`contracts/changes/HUB-MERGE-REQUESTS.md`); no merge, no Ready and no other decision does.
+   Amended on 2026-12-31 (#4664, [E-101](../KONZEPT.md#e-101)): `shown_rules` holds the finished view of that card, made with the decision (`decide.view_of`): the outcomes with their head and base, the flag `refreshing` that the hub reads the facts again, and with that flag every outcome that held as `held` or `unasked`, so the card shows it as running and never as met.
+   A decision without fresh facts reads the view stored before by its key and keeps it for the same head and base; a head without any facts gets what its branches and the approval policy answer alone.
+   The end of a pull request stores its view as being read again (`decide.end`), so one opened again at the same head never shows old outcomes as current; while it is not open, the request selects the form from before the last reading (`before_refresh`; `ended` in the views #4580 stored).
+   The view also holds the entries of Review 1, Review 2 and the reviews of a release, combined by the background from the review columns while `records_decide` is on, with the time it read them (`tree.reviewed`); the request combines no reviews.
+   A review record therefore wakes the job after its commit (`decide.again`): the next pass decides its pull request first, and for one that is not open any more writes these entries alone.
+   `rules` names the base it judged, so the card counts neither the rules nor the stage of a decision for another base; the merge itself reads none of this.
+   With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
+   The request only reads these and compares no age or time for them, so the card may name facts as current for up to one cycle of the job after they grew too old, while every merge still refuses them at once.
+   The card always shows the stored time of these facts.
+   What the request still puts together from the hub's rows of now, such as the groups, the pull request's own row, the reviews, the checks, the workgroup's constraints and a link's conditions, is listed in `contracts/changes/HUB-MERGE-REQUESTS.md`.
+   An error while the view is built costs only the view (`decide.page_view`): the decision is stored unchanged, the view of before stays as being read again, and the error is logged.
+   A row the hub before wrote has no flag and counts as no view until its next decision, so no migration changes it.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;
