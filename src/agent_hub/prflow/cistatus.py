@@ -703,8 +703,6 @@ def _over(head: Head, now: datetime) -> bool:
     passed = now - start.ran_at
     if start.repeats:
         return passed > plan.UNSENT_WAIT_MAX + SPARE
-    if light.manual_retry(head.repo):  # no recovery follows: only a run that may still come is waited for
-        return passed > NO_RUN or start.ran_nothing(len(head.workflows))
     return passed > timedelta(seconds=plan.CI_WAIT_SECONDS) + SPARE  # the recovery is a start of its own by then
 
 

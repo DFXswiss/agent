@@ -62,6 +62,7 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 
 if TYPE_CHECKING:
     from agent_hub.coordinator.machine import Order
+    from agent_hub.coordinator.store import Once
     from agent_hub.scheduler.core import Decision
 
 Connection = psycopg.Connection[Any]
@@ -165,6 +166,7 @@ def able(
     bound: timedelta,
     online_seconds: int,
     leads: bool,
+    once: Once,
 ) -> Order:
     """The job after this pass (module docstring), with `Order.able_since`: since when the resting session `main` could
     have taken it without a break, at most `DELIVERY_BOUND` before the end of `bound`; None while something keeps the
@@ -183,7 +185,7 @@ def able(
         due = _due(connection, main, order.at, bound)
         if due is None or now <= due - DELIVERY_BOUND:
             return unable
-    held = _held(connection, task, main, order, now, online_seconds=online_seconds, leads=leads)
+    held = _held(connection, task, main, order, now, online_seconds=online_seconds, leads=leads, once=once)
     if held is not None:
         return replace(unable, held=held if leads else None)
     watched = _watched(connection, order, device, now, online_seconds)
@@ -199,6 +201,7 @@ def _held(
     *,
     online_seconds: int,
     leads: bool,
+    once: Once,
 ) -> str | None:
     """What keeps the job from the session `main` besides its device's connection (one of `machine.TAKE_HOLDS`); None
     when nothing does. An operation of its own does so for at most `machine.CHECKS_WAIT` after the order: one that never
@@ -208,7 +211,7 @@ def _held(
 
     session, _state, device, _changed = main
     if not leads:
-        if store.operating(connection, task.id) or store.helpers_of(connection, task.id)[0] is not None:
+        if once(store.operating, connection, task.id) or once(store.helpers_of, connection, task.id)[0] is not None:
             return machine.SESSION_BUSY
     elif now - (order.offered or order.at) <= machine.CHECKS_WAIT:
         [works] = cast(tuple[bool], connection.execute(_OWN_WORK, (task.id, session)).fetchone())
@@ -230,6 +233,17 @@ def _steady(connection: Connection, device: UUID, since: datetime, now: datetime
         return True
     row = connection.execute(_CONTACT, (load.online_after(now, online_seconds), device)).fetchone()
     return row is not None and bool(row[0] and row[2] <= now - DELIVERY_BOUND)
+
+
+def ripe(
+    connection: Connection, main: tuple[Any, ...], order: Order, now: datetime, *, bound: timedelta, online_seconds: int
+) -> bool:
+    """The resting session `main` did not take the job `order` within `bound`, though it could for `DELIVERY_BOUND`
+    (`order.able_since`, this pass's): it is to be replaced (`replaced`). Read without a lock."""
+    since, due = order.able_since, _due(connection, main, order.at, bound)
+    if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
+        return False
+    return _steady(connection, main[2], since, now, online_seconds)
 
 
 def _in_place(connection: Connection, task: TaskRow, device: UUID, now: datetime, online_seconds: int) -> Decision:
@@ -272,9 +286,9 @@ def replaced(
     hung: bool = False,
 ) -> UUID | str | None:
     """The main session started in place of the resting one `main` (`store.Newest`) that did not take the job `order`
-    within `bound`, though it could for `DELIVERY_BOUND` (`order.able_since`, this pass's), or at once in place of one
-    whose turn hangs (`hung`, read under the caller's locks); what keeps the hub from the start of one that is due
-    (`machine.NO_DEVICE`, only while the hub `leads`), None while it stays (module docstring)."""
+    (`ripe`), or at once in place of one whose turn hangs (`hung`), either asked once more under the caller's locks;
+    what keeps the hub from the start of one that is due (`machine.NO_DEVICE`, only while the hub `leads`), None while
+    it stays (module docstring)."""
     from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
     from agent_hub.failover import sweep  # noqa: PLC0415 - the failover area imports the scheduler and the sessions
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - it imports the coordinator
@@ -282,12 +296,13 @@ def replaced(
     from agent_hub.sessions import prompts, recovery  # noqa: PLC0415 - as above
 
     session, state, device, _changed = main
-    if not hung:
-        since, due = order.able_since, _due(connection, main, order.at, bound)
-        if since is None or due is None or now <= due or now < since + DELIVERY_BOUND:
-            return None
-        if not _steady(connection, device, since, now, online_seconds):
-            return None
+    due = (
+        store.hung(connection, main, now)
+        if hung
+        else ripe(connection, main, order, now, bound=bound, online_seconds=online_seconds)
+    )
+    if not due:
+        return None
     live = sweep._live(connection, task.id)  # locked; None while another writer holds one of them
     if live is None or (session, state) not in [(item.id, item.state) for item in live]:
         return None  # the session changed since `main` was read

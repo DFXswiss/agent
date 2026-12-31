@@ -181,6 +181,7 @@ def test_a_finished_draft_is_taken_out_of_draft(checkpoints: Checkpoints, record
         ("failed", 1, True),
         ("stale", 2, True),
         ("refused:unsent_timeout", 0, True),  # it never left the hub: no attempt
+        ("refused:github_502", 0, True),  # GitHub failed in passing: no attempt either
         ("failed", readying.MAX_ATTEMPTS, False),
         (None, 1, False),
     ],
