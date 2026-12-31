@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
@@ -18,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import signals
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -48,6 +50,8 @@ def first_pass() -> Iterator[None]:
 def _restart() -> None:
     jobs._after[0] = delivered.FIRST
     jobs._HOURLY.began = None
+    jobs._ENDED.clear()
+    jobs._DELIVERED.clear()
     looks.CLOSES.clear()
     looks.TODOS.clear()
 
@@ -1071,6 +1075,31 @@ def test_a_pass_looks_at_its_limit_and_goes_on_and_a_restart_begins_again(
     assert _pass(ops) == 1  # the next pass goes on after it
     assert _closed(ops, finished[0])
     assert _state(ops, held[0])[0] == "idle"
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_a_pass_waits_for_a_held_lock_only_a_moment_and_takes_the_task_again(
+    ops: Ops, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture, merged: bool
+) -> None:
+    """Red before: the step waited for the global audit lock as long as another transaction held it, with a thread of
+    the job runner and a connection of the pool."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    with owner.transaction():
+        wait_audit_lock(owner)
+        began = perf_counter()
+        assert _pass(ops) == 0
+        assert perf_counter() - began < 5  # it would never end otherwise
+    assert UUID(task) in {**jobs._ENDED.left(), **jobs._DELIVERED.left()}
+    assert not [line for line in caplog.messages if "failed" in line]  # a refused step is no failure
+    assert _state(ops, task)[0] == "idle"
+    _wait(ops, delivered.RECENT.total_seconds() + 60)  # nothing but the place it kept names it any more
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert {**jobs._ENDED.left(), **jobs._DELIVERED.left()} == {}
 
 
 def test_a_failing_task_does_not_stop_the_pass(

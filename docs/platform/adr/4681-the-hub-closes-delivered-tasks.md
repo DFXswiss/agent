@@ -5,7 +5,7 @@ It extends [ADR-387](387-tasks-the-system-books-as-completed.md) section 1: the 
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): a merge whose clean reviews the hub read itself waits for no device.
 It extends [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md): its wakes also serve open to-dos.
 
-- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-106](../KONZEPT.md#e-106)
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-105](../KONZEPT.md#e-105), [E-106](../KONZEPT.md#e-106)
 - Deviates from DESIGN.md: no
 - Summary: A finished task needs no person to close it.
   The hub closes a task once its result is delivered and nothing of it is open, with or without a pull request.
@@ -97,6 +97,7 @@ Both jobs run every minute, and each reads its candidates with one statement ove
   What that look alone finds is logged as an error, because the event that should have shown it was lost ([E-105](../KONZEPT.md#e-105)).
   The first hour of a hub process is excepted, since it makes up for the time no hub ran.
 - A look that decides nothing only reads: it takes no lock.
+- A step that writes waits for a lock only for a moment; a refused one is rolled back and repeated soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
 - No position a restart could lose decides when a task is looked at.
 
 ### 5. No setting and no mode is needed
