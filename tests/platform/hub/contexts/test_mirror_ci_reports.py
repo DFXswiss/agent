@@ -172,6 +172,9 @@ def test_a_repository_the_hub_does_not_keep_for_the_device(scene: Reports, monke
     assert scene.ask() == kept
     scene.repository(unlisted_at=None)
     assert scene.current()
+    scene.repository(coordinated=False)  # read for the overview alone
+    assert scene.ask() == kept
+    scene.repository(coordinated=True)
     # the repository of an organization the device works for no workgroup of
     scene.write("UPDATE hub.core_repo SET org_id = gen_random_uuid() WHERE id = %s", scene.repo_id)
     assert scene.ask() == kept

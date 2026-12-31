@@ -6,8 +6,9 @@ for the statuses that stand beside its check runs (`agent_runner.ci.github`). It
 
 `GET /v1/device/github-mirror/{owner}/{name}/ci-reports?head_sha=<sha>` answers in one statement, so in one snapshot:
 
-- `kept` false: the hub does not mirror the checks of the repository, or it is none of an organization whose workgroups
-  the device is assigned to. The controller goes by its own file then.
+- `kept` false: the hub does not mirror the checks of the repository, reads it only for the overview (`coordinated`
+  false), or it is none of an organization whose workgroups the device is assigned to. The controller goes by its own
+  file then.
 - `kept` true: `check_runs` (`id`, `name`, `status`, `conclusion` and `as_of`, GitHub's time of that fact), newest first
   and at most `RUNS_MAX`, and the newest state of each context (`statuses`), at most `STATUSES_MAX`. Only what the App
   itself wrote: a check run by the App's ID, a status by its account. What is named here GitHub has.
@@ -65,7 +66,7 @@ READ = (
     " FROM hub.core_repo r JOIN hub.gh_repo g ON g.full_name = r.full_name AND g.owner = %(owner)s AND NOT g.deleted"
     " CROSS JOIN hub.gh_position p"
     " WHERE r.full_name = %(repo)s AND r.org_id = ANY(%(orgs)s::uuid[]) AND r.unlisted_at IS NULL"
-    " AND p.name = 'projector' ORDER BY g.as_of DESC LIMIT 1"
+    " AND r.coordinated AND p.name = 'projector' ORDER BY g.as_of DESC LIMIT 1"
 )
 """Whether the mirror is current for the commit, the App's check runs and its statuses there, by the indexes
 `gh_check_run_head`, `gh_status_sha`, `gh_sync_reason_head` and `gh_delivery_gap_lost`."""

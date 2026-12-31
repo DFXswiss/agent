@@ -189,6 +189,44 @@ def test_a_head_whose_checks_all_ran_between_two_passes_is_shown_running(scene: 
     assert scene.write(AGAIN_S) == 0
 
 
+def test_checks_that_began_while_a_pass_wrote_that_they_wait_are_shown_running(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checks begin after the read of the pass that says `queued` and before its creations, and end before the next
+    pass. Red on the old state: the aggregate took the start as shown, as it lay before its own creation."""
+    scene.review()
+    real = statuses._every_due
+    starts: list[str] = []
+    orders: list[dict[str, Any]] = []
+
+    def read(*args: Any) -> Any:
+        found = real(*args)
+        orders.extend(scene.orders())
+        for order in orders:
+            scene.report(order, "running")
+            starts.append(checkrun.stamp(scene.hub.clock()))
+        scene.hub.clock.advance(1)
+        return found
+
+    jobs.plan(scene.context)
+    places.run(scene.context)
+    jobs.links(scene.context)
+    with monkeypatch.context() as patch:
+        patch.setattr(statuses, "_every_due", read)
+        scene.write()
+    assert len(starts) == 2
+    assert [run.status for run in scene.github.named()] == ["queued"]
+    before = len(statuses.WRITER[0].app.requests)
+    for order in orders:
+        scene.report(order, "ended")
+    scene.write()
+    assert written("agent/ci", before) == [
+        ("POST", "in_progress", None, starts[0]),
+        ("PATCH", "completed", "success", None),
+        ("PATCH", "completed", "cancelled", None),
+    ]
+
+
 def test_without_room_the_start_goes_first_and_the_end_follows(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """The budget has room for one write: GitHub shows the check running until the next one, never the end alone."""
     orders = reviewed(scene)

@@ -238,10 +238,11 @@ def _says(newest: Run | None, phase: str, words: Words) -> bool:
 def unseen(words: Words, newest: Run | None) -> datetime | None:
     """The start no check run of the name shows yet (module docstring), None where there is none.
 
-    A check run of a check shows the start before its own creation, one that says the check waits shows none. The
-    aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows every start, and
-    one that ended every start up to its end."""
-    if newest is None or newest.ident is None:
+    A check run of a check shows the start before its own creation, one that says the check waits shows none. Nor does
+    the first one of the aggregate while it waits: a check may have begun between the read of the pass that made it and
+    its creation. The aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows
+    every start, and one that ended every start up to its end."""
+    if newest is None or newest.ident is None or (newest.phase == QUEUED and newest.n == 1):
         return min(words.starts, default=None)
     since = newest.asked_at
     if words.context == texts.AGGREGATE:
