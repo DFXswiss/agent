@@ -136,7 +136,7 @@ def expired(ops: Ops, operation: str, limit: timedelta = jobs.EXECUTING_LIMIT) -
 
 
 def real_end(ops: Ops, operation: str, state: str) -> tuple[str, str]:
-    """The runner reports the end of an operation the hub ended already: the status of the report and the result's ID."""
+    """The runner reports the end of an operation the hub ended already; the report's status and the result's ID."""
     event = ops.scene.wg_event(ops.device, "operation.result", ref=operation)
     result = str(event["header"]["id"])
     ops.outbox.ok(ops.outbox.event(ops.outbox.position() + 1, event))
@@ -956,9 +956,11 @@ def test_the_wait_for_the_wake_has_its_cause_and_beginning_and_notifies_nobody(
     device = UUID(ops.device.id)
     later(ops, 30, online=False)
     ops.desk.offline(ops.device)
+    ops.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", ops.hub.clock(), ops.device.id)
     assert follow_device(context(ops), device) == 1
     assert (record(ops, task), since(ops, task)) == (("blocked", "wake_unknown"), began)
     later(ops, 30)
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
     assert follow_device(context(ops), device) == 1
     assert (record(ops, task), since(ops, task)) == (("blocked", "wake_pending"), began)
     assert occasions == []

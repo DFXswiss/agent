@@ -111,7 +111,7 @@ What the platform does after a refusal (unchanged by this decision):
 - The statement reads the sessions of the task by the indexes of `hub.session` that lead with `task_id`, their transitions by the primary key from the newest, and the running operations by the partial index `operation_task_running`.
 - The subscriber of the device signals runs on the notification worker, outside every request: one statement reads the tasks from the running operations to their sessions, and they are settled ten per transaction under the audit lock.
 - The job's search for lagging tasks is one statement per pass outside every request: it starts from the running operations (`operation_task_running`) and evaluates the derivation once per task that has one.
-- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685, not for a task whose working mode has a driver of its own).
+- An operation that stays `executing` on a device that is online but never reports its end keeps the task `working` until the session ends or the hub ends the operation, 4 hours after its start, 10 hours for a test run and 24 hours for the types that wait for a subagent, a person or an ordered machine (ADR-4685, not for a task whose working mode has a driver of its own).
 
 ## Rollout
 

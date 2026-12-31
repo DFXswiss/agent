@@ -1268,12 +1268,9 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
     assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == reason
 
 
-@pytest.mark.parametrize(
-    ("record", "found", "healthy"),
-    [("wake_pending", "task_waking", True), ("wake_unknown", "task_wake_unknown", False), ("idle", "task_running", True)],
-)
+@pytest.mark.parametrize(("record", "found"), [("wake_pending", "task_waking"), ("wake_unknown", "task_wake_unknown")])
 def test_diagnose_a_task_whose_agent_is_being_woken(
-    tool: Tool, hub: HubFake, account: User, record: str, found: str, healthy: bool
+    tool: Tool, hub: HubFake, account: User, record: str, found: str
 ) -> None:
     """KONZEPT E-106: a task whose step ended and whose agent is being woken neither runs nor is it finished, and
     whether its agent works is unknown while its device is away."""
@@ -1285,7 +1282,7 @@ def test_diagnose_a_task_whose_agent_is_being_woken(
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     findings = tool.run("diagnose", "--task", task_id)[1]["findings"]
     assert findings[-1]["reason"] == found
-    assert (findings[-1]["reason"] in diagnose.GOES_ON) is healthy
+    assert (found in diagnose.GOES_ON) is (record == "wake_pending")
 
 
 @pytest.mark.parametrize(

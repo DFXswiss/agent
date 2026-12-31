@@ -11,8 +11,8 @@ current state again changes nothing (a retry with another `origin_seq`); every o
 final state - is `400 request_invalid`, with one exception (`_expired_by_hub`, ADR-4685): the hub itself ended the
 operation `expired` with `timeout` because nobody reported its end in time, and the executor reports the real end after
 all. `succeeded` or `failed` then replaces the assumption, with the reported error code, and the task is told once more.
-Not for `mac.request`, whose booking the hub voided with the expiry. A `result_event_id` must name the device's `operation.result` event of this
-operation (`ref` = operation), which the runner sends earlier in the outbox.
+Not for `mac.request`, whose booking the hub voided with the expiry. A `result_event_id` must name the device's
+`operation.result` event of this operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,

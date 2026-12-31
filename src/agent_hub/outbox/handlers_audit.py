@@ -12,9 +12,10 @@ session must run on the device (`device:session`; a `task_id` given as well must
 durable `session_ping` row of the session delivered (an unknown ping or one of another session or kind is
 `404 not_found`; a ping delivered before keeps its first time). So does the ping of an ended step (`subagent.finished`,
 `operation.finished`) the hub wrote (`agent_hub.notifications.steps`, ADR-4685), whose delivery the hub then follows no
-further; the attention record of a task whose main session rests is refreshed, since it no longer waits for it. One the runner made alone has no `session_ping` row: its delivery is audited without marking anything, unless
-the ID is a hub ping of that session of another kind (`404 not_found`; other sessions' pings are not looked at, so a
-device learns nothing about them). The device is trusted for its own sessions here as for every runner-side audit row.
+further; the attention record of a task whose main session rests is refreshed, since it no longer waits for it. One
+the runner made alone has no `session_ping` row: its delivery is audited without marking anything, unless the ID
+is a hub ping of that session of another kind (`404 not_found`; other sessions' pings are not looked at, so a device
+learns nothing about them). The device is trusted for its own sessions here as for every runner-side audit row.
 
 A read row (`read.*`, a session's read of the platform such as `read.session.get_operation`) goes through the read
 windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window

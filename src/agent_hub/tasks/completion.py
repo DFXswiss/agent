@@ -517,8 +517,8 @@ _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
     f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_OLD_QUESTION})"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); not one whose
-agent is being woken."""
+"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); not one
+whose agent is being woken."""
 _RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
 """The tasks with a session in a running state (`_busy_all`)."""
 _PULLS = (

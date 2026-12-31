@@ -25,10 +25,11 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581), and of `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
-   (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last state change. The
-   `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
-   step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last
+   state change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that
+   is derived again and a step that was closed and opened again keep the step's age. `need` is what the
+   agent on an open step waits for (rule 1a); it is never served, and its start counts as an occasion (`seq` +1,
+   `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area

@@ -448,7 +448,8 @@ the GitHub quota, or its helpers work), `result` (the agent ended its turn), `qu
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
 computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, the urgency rule holds it, or its agent is being woken for the end of a step), `closed` and `none` (nobody started an agent on it).
+ended at a known time, the urgency rule holds it, or its agent is being woken for the end of a step),
+`closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {

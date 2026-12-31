@@ -50,7 +50,8 @@ _OPERATIONS = (
     " decided_at)"
     # an ID of version 7: the audit row of the wake names the ended step (ADR-4685)
     " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, %(task)s, %(session)s, %(org)s,"
-    " %(wg)s, %(owner)s, %(owner)s, 'github.comment', %(state)s, %(at)s - make_interval(secs => n), %(at)s - make_interval(secs => n)"
+    " %(wg)s, %(owner)s, %(owner)s, 'github.comment', %(state)s, %(at)s - make_interval(secs => n),"
+    " %(at)s - make_interval(secs => n)"
     " FROM generate_series(1, %(rows)s) AS n"
 )
 
