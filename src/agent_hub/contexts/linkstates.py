@@ -115,9 +115,10 @@ with it, the walk of the next one works out.
 rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one with a decision
 (`agent_hub.automerge.hubdecide`, a device's report `POST /v1/device/pr-watch`) wakes the pass with each
 organization and the workgroup of the link (`wake_to_tell`), and the pass that begins after it sends the frame `pulls`
-of the organization once, after the rows of the workgroup are stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
-is left to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no
-frame, and the first pass that stores the rows sends one.
+of the organization once, after the rows of the workgroup are stored. A pass that fails or gets no lock leaves all of
+them to the next, and a workgroup that fails, or of which a link is left to the next pass, leaves its own: they wait
+for the next pass without waking one, so a lasting error sends no frame, and the first pass that stores the rows sends
+one.
 That list is memory of the process, so the stored row is the lasting mark beside it: a pass that writes a row with
 another auto-merge state or reason than the row had (`_reason_shown`) tells the pages of its organization in the same
 frame, whoever changed it. So a restart loses no reason, and of two processes the one that stores the rows tells its
