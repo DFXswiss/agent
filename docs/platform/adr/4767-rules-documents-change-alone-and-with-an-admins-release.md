@@ -20,7 +20,7 @@ A reader of a large change easily misses the changed rule, and nobody with a say
 ## The rule
 
 It holds for every repository, and no organization, repository or person can set it differently.
-Its text is [docs/a38.md, "Rules documents"](../../a38.md#rules-documents) ([E-108](../KONZEPT.md#e-108)); this record says how the hub enforces it.
+Its text is `docs/a38.md`, "Rules documents", which [E-108](../KONZEPT.md#e-108) links; this record says how the hub enforces it.
 
 1. The rules documents are every file below the top-level directory `rules/` and the root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`, and nothing else.
 2. A pull request changes rules documents alone, or it changes none.
