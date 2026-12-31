@@ -1,12 +1,12 @@
 // The state of a pull request as the hub keeps it (ADR-1137, ADR-1316 work package P2): the hub's row as far as the
 // view reads it, and that row in the view's form - the merge state only while the hub holds it as current.
 import { describe, expect, it } from 'vitest';
-import { fromHub, type HubPull, isHubPull, migrationStatus } from '../../../src/core/pulls/checks';
+import { fromHub, type HubPull, isHubPull } from '../../../src/core/pulls/checks';
 
 const SHA = 'a'.repeat(40);
 const REF = { repo: 'Octo/Repo', number: 5 };
 
-const row = (extra: Partial<Record<keyof HubPull | 'extra', unknown>> = {}): Record<string, unknown> => ({
+const row = (extra: Partial<Record<keyof HubPull | 'checks' | 'extra', unknown>> = {}): Record<string, unknown> => ({
   repo: 'octo/repo',
   number: 5,
   title: 'Add the login',
@@ -27,6 +27,7 @@ describe('isHubPull', () => {
     expect(isHubPull(row())).toBe(true);
     expect(isHubPull(row({ mergeable: null, state: 'merged', extra: 'kept' }))).toBe(true);
     expect(isHubPull(row({ mergeable: 'clean', state: 'closed', head_sha: 'b'.repeat(64) }))).toBe(true);
+    for (const migrations of ['passed', 'failed', 'pending', null]) expect(isHubPull(row({ migrations }))).toBe(true);
   });
 
   it('refuses a row of another form', () => {
@@ -44,6 +45,8 @@ describe('isHubPull', () => {
       { mergeable: 'dirty' },
       { mergeable_current: null },
       { updated_at: '' },
+      { migrations: 'success' },
+      { migrations: true },
     ])
       expect(isHubPull(row(bad as Partial<Record<keyof HubPull, unknown>>))).toBe(false);
     expect(isHubPull('row')).toBe(false);
@@ -95,77 +98,30 @@ describe('fromHub', () => {
     expect(fromHub(REF, row({ author: 'not a login' }) as unknown as HubPull)).toMatchObject({ opened_by: null });
   });
 
-  it('takes the commit status agent/migrations of the head from the hub row (ADR-386, ADR-1316)', () => {
-    const status = (conclusion: string | null, status = 'completed', kind = 'status', name = 'agent/migrations') => ({
-      kind,
-      name,
-      status,
-      conclusion,
-    });
-    expect(migrationStatus(undefined)).toBeUndefined();
-    expect(migrationStatus([])).toBeUndefined();
-    expect(
-      migrationStatus([
-        'x',
-        status('success', 'completed', 'check_run'),
-        status('success', 'completed', 'status', 'lint'),
-      ]),
-    ).toBeUndefined();
-    expect(migrationStatus([status('success')])).toBe('passed');
-    expect(migrationStatus([status('failure')])).toBe('failed');
-    expect(migrationStatus([status('error')])).toBe('failed');
-    expect(migrationStatus([status(null, 'pending')])).toBe('pending');
-    expect(fromHub(REF, row({ checks: [status('failure')] }) as unknown as HubPull)).toMatchObject({
-      migrations: 'failed',
-    });
-    expect(fromHub(REF, row({ checks: [] }) as unknown as HubPull)).not.toHaveProperty('migrations');
-    expect(isHubPull(row({ checks: [status('success')] }))).toBe(true);
-    expect(isHubPull(row({ checks: 'x' }))).toBe(false);
+  it("shows the hub's judgement of the migrations and none for a head without one (ADR-386, ADR-4550)", () => {
+    for (const migrations of ['passed', 'failed', 'pending'])
+      expect(fromHub(REF, row({ migrations }) as unknown as HubPull)).toMatchObject({ migrations });
+    // null: no migration; absent: a hub from before the field
+    for (const none of [{ migrations: null }, {}])
+      expect(fromHub(REF, row(none) as unknown as HubPull)).not.toHaveProperty('migrations');
   });
 
-  it('takes the check run of the CI controller as well, and the worse of it and the status (ADR-871)', () => {
-    const entry = (kind: string, conclusion: string | null, workflow = '') => ({
-      kind,
-      name: 'agent/migrations',
-      workflow,
-      status: conclusion === null ? 'in_progress' : 'completed',
-      conclusion,
-    });
-    expect(migrationStatus([{ ...entry('check_run', null), status: 'queued' }])).toBe('pending');
-    expect(migrationStatus([entry('check_run', null)])).toBe('pending');
-    expect(migrationStatus([entry('check_run', 'success')])).toBe('passed');
-    for (const conclusion of ['failure', 'timed_out', 'cancelled'])
-      expect(migrationStatus([entry('check_run', conclusion)])).toBe('failed');
-    // both stand: neither hides a failed or unfinished other one
-    expect(migrationStatus([entry('status', 'success'), entry('check_run', 'success')])).toBe('passed');
-    expect(migrationStatus([entry('status', 'success'), entry('check_run', null)])).toBe('pending');
-    expect(migrationStatus([entry('status', null), entry('check_run', 'success')])).toBe('pending');
-    expect(migrationStatus([entry('status', 'success'), entry('check_run', 'failure')])).toBe('failed');
-    expect(migrationStatus([entry('status', 'failure'), entry('check_run', null)])).toBe('failed');
-    // a job of a GitHub workflow of that name is not the migration check
-    expect(migrationStatus([entry('check_run', 'failure', 'CI')])).toBeUndefined();
-  });
-
-  it('passes over an unfinished check run a clearly newer green status outlived, never a failed one (ADR-4550)', () => {
-    const entry = (kind: string, conclusion: string | null, started_at: string | null) => ({
+  it('takes nothing from a check of the name agent/migrations: anybody may post one, another App as well', () => {
+    const check = (kind: string, conclusion: string, started_at: string) => ({
       kind,
       name: 'agent/migrations',
       workflow: '',
-      status: conclusion === null ? 'in_progress' : 'completed',
+      status: 'completed',
       conclusion,
       started_at,
     });
-    const run = (conclusion: string | null, at: string | null) => entry('check_run', conclusion, at);
-    const status = (conclusion: string, at: string | null) => entry('status', conclusion, at);
-    const began = '2026-12-30T10:00:00.000Z';
-    expect(migrationStatus([run(null, began), status('success', '2026-12-30T10:01:01.000Z')])).toBe('passed');
-    // within a minute, older, or without a time on either side the unfinished run counts
-    expect(migrationStatus([run(null, began), status('success', '2026-12-30T10:01:00.000Z')])).toBe('pending');
-    expect(migrationStatus([run(null, began), status('success', '2026-12-30T09:00:00.000Z')])).toBe('pending');
-    expect(migrationStatus([run(null, null), status('success', '2026-12-30T10:05:00.000Z')])).toBe('pending');
-    expect(migrationStatus([run(null, began), status('success', null)])).toBe('pending');
-    // what failed is never lifted
-    expect(migrationStatus([run('failure', began), status('success', '2026-12-30T10:05:00.000Z')])).toBe('failed');
-    expect(migrationStatus([run(null, began), status('failure', '2026-12-30T10:05:00.000Z')])).toBe('failed');
+    const green = [
+      check('check_run', 'success', '2026-12-30T12:00:00.000Z'),
+      check('status', 'success', '2026-12-30T12:00:00.000Z'),
+    ];
+    expect(fromHub(REF, row({ checks: green }) as unknown as HubPull)).not.toHaveProperty('migrations');
+    expect(fromHub(REF, row({ checks: green, migrations: 'failed' }) as unknown as HubPull).migrations).toBe('failed');
+    const red = [check('check_run', 'failure', '2026-12-30T12:00:00.000Z')];
+    expect(fromHub(REF, row({ checks: red, migrations: 'passed' }) as unknown as HubPull).migrations).toBe('passed');
   });
 });

@@ -7,6 +7,11 @@ a new check run: one that ended never goes back, and GitHub sends no delivery fo
 "running" is created `in_progress`. The one before it is ended right after, as `cancelled` with the words that the newer
 one counts, so the newest check run of a name always says what holds. Every reader takes the newest one by its ID.
 
+**Every check that ran was shown running** (`unseen`, KONZEPT E-105). The start of a check wakes the pass that writes it
+(`agent_hub.cicontrol.jobs`). Where a check began and ended before a pass wrote its start - it was that short, or the
+budget had no room - the pass still creates its check run `in_progress`, with the time the check really began, and then
+ends it: two writes in this order, never the end alone. Until the budget has room GitHub shows what stood before.
+
 **Nothing is made twice.** `hub.ci_report` holds a row for each check run, stored before the request goes out
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
 GitHub's deliveries (`_ADOPT`) and sent again only when none arrived within `SETTLED`.
@@ -14,8 +19,12 @@ GitHub's deliveries (`_ADOPT`) and sent again only when none arrived within `SET
 **No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the
 head is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the
 check runs a device's controller left when it stopped, and one whose creation was answered so late that the hub had
-made another. It works only while the hub leads (`lead`), so it never ends what a device's controller still reports. On
-a head the hub checks, it waits until the hub's own check runs stand there.
+made another. One of `agent/migrations`, which the hub reports as a commit status, ends `neutral`: that status says
+alone what holds. It works only while the hub leads (`lead`), so it never ends what a device's controller still reports.
+On a head the hub checks, it waits until the hub's own check runs stand there.
+
+**A check the definition no longer names holds no head** (`retire`). Its newest check run would stay red or `cancelled`
+for good, since no newer one ever comes. It ends `neutral` instead, which every reader of the head leaves aside.
 
 Each write takes its room from the one budget the hub's writes to GitHub share (`prflow.live`, "Pace")."""
 
@@ -29,7 +38,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.cicontrol import lead, texts
-from agent_hub.cicontrol.texts import CANCELLED, COMPLETED, IN_PROGRESS
+from agent_hub.cicontrol.texts import CANCELLED, COMPLETED, IN_PROGRESS, NEUTRAL, QUEUED
 from agent_hub.coordinator import light
 from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.crypto.ids import uuid7
@@ -53,9 +62,9 @@ PAGE = 100
 _TRIED: dict[int, datetime] = {}
 """The check runs this process closed, until when they are left alone. No fact: after a restart one is closed again."""
 RUNS = (
-    "SELECT r.head_id, r.id, r.name, r.n, r.check_run_id, r.phase, r.said, r.asked_at, r.failure FROM hub.ci_report r"
-    " WHERE r.head_id = ANY(%s::uuid[]) AND (r.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.ci_report l"
-    " WHERE l.head_id = r.head_id AND l.name = r.name AND l.n > r.n)) ORDER BY r.head_id, r.name, r.n DESC"
+    "SELECT r.head_id, r.id, r.name, r.n, r.check_run_id, r.phase, r.said, r.asked_at, r.failure, r.ended_at"
+    " FROM hub.ci_report r WHERE r.head_id = ANY(%s::uuid[])"
+    " AND (r.ended_at IS NULL OR NOT EXISTS (SELECT 1 FROM hub.ci_report l WHERE l.head_id = r.head_id AND l.name = r.name AND l.n > r.n)) ORDER BY r.head_id, r.name, r.n DESC"
 )
 """The newest check run of each name on the heads, and every other one that has not ended."""
 _ASK = (
@@ -138,6 +147,8 @@ class Words:
     context: str
     state: str
     description: str
+    starts: tuple[datetime, ...] = ()
+    """When the check began, or for the aggregate when each of its checks did; none for one that never ran."""
 
     @property
     def text(self) -> str:
@@ -156,6 +167,7 @@ class Run:
     said: str
     asked_at: datetime
     failure: str | None
+    ended_at: datetime | None = None
 
     @property
     def lost(self) -> bool:
@@ -206,16 +218,46 @@ class Writes:
 def ahead(words: Words, runs: Sequence[Run]) -> int | None:
     """What the name still owes GitHub, by its place in a pass: 0 an end, 1 a new phase, 2 other words; None nothing."""
     newest = runs[0] if runs else None
-    phase, _ = texts.phase(words.context, words.state, words.description, _phase_of(newest))
-    if newest is not None and newest.ident is not None and (newest.phase, newest.said) == (phase, words.text):
+    phase, _, began = _due(words, newest)
+    if began is None and _says(newest, phase, words):
         return 0 if any(run.owed for run in runs[1:]) else None
     if phase == COMPLETED:
         return 0
-    return 2 if newest is not None and newest.open and newest.phase == phase else 1
+    return 2 if began is None and newest is not None and newest.open and newest.phase == phase else 1
 
 
 def _phase_of(newest: Run | None) -> str | None:
     return None if newest is None or newest.ident is None else newest.phase
+
+
+def _says(newest: Run | None, phase: str, words: Words) -> bool:
+    return newest is not None and newest.ident is not None and (newest.phase, newest.said) == (phase, words.text)
+
+
+def unseen(words: Words, newest: Run | None) -> datetime | None:
+    """The start no check run of the name shows yet (module docstring), None where there is none.
+
+    A check run of a check shows the start before its own creation, one that says the check waits shows none. The
+    aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows every start, and
+    one that ended every start up to its end."""
+    if newest is None or newest.ident is None:
+        return min(words.starts, default=None)
+    since = newest.asked_at
+    if words.context == texts.AGGREGATE:
+        if newest.phase == IN_PROGRESS or (newest.phase == COMPLETED and newest.said == words.text):
+            return None
+        since = newest.ended_at or since
+    elif newest.phase == QUEUED:
+        return min(words.starts, default=None)
+    return min((start for start in words.starts if start > since), default=None)
+
+
+def _due(words: Words, newest: Run | None) -> tuple[str, str | None, datetime | None]:
+    """Phase and conclusion the name should show, and the start that has to be shown for it first."""
+    began = unseen(words, newest)
+    before = _phase_of(newest) if began is None else IN_PROGRESS
+    phase, conclusion = texts.phase(words.context, words.state, words.description, before)
+    return phase, conclusion, None if phase == QUEUED else began
 
 
 def _body(
@@ -258,28 +300,37 @@ def _change(writes: Writes, target: Target, run: Run, words: Words, phase: str, 
 
 
 def _create(
-    writes: Writes, target: Target, words: Words, phase: str, *, conclusion: str | None, newest: Run | None
-) -> None:
-    """Ask GitHub for a check run that says `words`; its row is stored before the request."""
+    writes: Writes,
+    target: Target,
+    words: Words,
+    phase: str,
+    *,
+    conclusion: str | None,
+    newest: Run | None,
+    began: datetime | None,
+) -> Run:
+    """Ask GitHub for a check run that says `words`; its row is stored before the request. `began`: the start it
+    shows."""
     writes.room()
     again = newest is not None and newest.ident is None
     ident = newest.id if newest is not None and again else UUID(uuid7(int(writes.now.timestamp() * 1000)))
     count = 1 if newest is None else newest.n + (0 if again else 1)
-    run = Run(ident, words.context, count, None, phase, words.text, writes.now, SENDING)
+    asked = writes.now if began is None else max(writes.now, began)  # `unseen` compares the two
+    run = Run(ident, words.context, count, None, phase, words.text, asked, SENDING)
     row = {"id": run.id, "head": target.id, "org": target.org, "name": run.name, "n": run.n, "phase": phase}
-    row |= {"said": run.said, "now": writes.now, "failure": SENDING}
+    row |= {"said": run.said, "now": asked, "failure": SENDING}
     with transaction(writes.pool) as connection:
         if connection.execute(_ASK_AGAIN if again else _ASK, row).fetchone() is None:
             raise NotShown("held:another_pass")
     body = _body(run.name, words.description, phase, conclusion, now=writes.now, target=target)
     body["head_sha"] = target.sha
     if phase == IN_PROGRESS:
-        body["started_at"] = stamp(writes.now)
+        body["started_at"] = stamp(writes.now if began is None else began)
     outcome, made = writes.send(target.org, target.repo, None, body)
     if outcome != DONE:
         _keep(writes, run, failure=outcome)
         raise NotShown(outcome)
-    _keep(writes, replace(run, ident=made))
+    return _keep(writes, replace(run, ident=made))
 
 
 def _found(writes: Writes, target: Target, run: Run) -> Run:
@@ -298,15 +349,20 @@ def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, c
     """Bring the check runs of a name on the head (`runs`, newest first) to `words` and end every older one. Without
     `create` the head is over, and only what stands there is ended."""
     current = _found(writes, target, runs[0]) if runs and runs[0].lost else (runs[0] if runs else None)
-    before = _phase_of(current)
-    phase, conclusion = texts.phase(words.context, words.state, words.description, before)
+    phase, conclusion, began = _due(words, current)
+    began = began if create else None
     older = [run for run in runs[1:] if run.owed]
-    shown = before is not None and current is not None and (current.phase, current.said) == (phase, words.text)
-    if not shown and current is not None and current.open and phase in (current.phase, COMPLETED):
+    shown = began is None and _says(current, phase, words)
+    if not shown and began is None and current is not None and current.open and phase in (current.phase, COMPLETED):
         shown = _change(writes, target, current, words, phase, conclusion=conclusion)
         current = current if shown else replace(current, phase=COMPLETED)
     if not shown and create:
-        _create(writes, target, words, phase, conclusion=conclusion, newest=current)
+        if began is not None and phase == COMPLETED:  # it ended before its start was written: first the start
+            start = Words(words.context, "pending", texts.stamped(target.digest, "running"))
+            made = _create(writes, target, start, IN_PROGRESS, conclusion=None, newest=current, began=began)
+            _change(writes, target, made, words, phase, conclusion=conclusion)
+        else:
+            _create(writes, target, words, phase, conclusion=conclusion, newest=current, began=began)
         older = [current, *older] if current is not None and current.open else older
     elif not shown and current is not None and current.ident is None:
         _keep(writes, replace(current, phase=COMPLETED))
@@ -325,6 +381,21 @@ def end(writes: Writes, target: Target, run: Run) -> None:
         _change(writes, target, run, words, COMPLETED, conclusion=CANCELLED)
 
 
+def retire(writes: Writes, target: Target, run: Run) -> None:
+    """Say that the definition no longer names the check of `run`, the newest one of its name: `neutral`, which passes
+    no gate and holds no head. One that ended red or without a result gets a newer one, since GitHub takes no end
+    back."""
+    words = Words(run.name, NEUTRAL, texts.stamped(target.digest, texts.REMOVED))
+    if run.lost:
+        run = _found(writes, target, run)
+    if run.ident is None:
+        _keep(writes, replace(run, phase=COMPLETED))
+    elif run.open:
+        _change(writes, target, run, words, COMPLETED, conclusion=NEUTRAL)
+    else:
+        _create(writes, target, words, COMPLETED, conclusion=NEUTRAL, newest=run, began=None)
+
+
 def close(writes: Writes) -> None:
     """End the check runs nobody ends any more (module docstring), while the hub leads."""
     now = writes.now
@@ -332,7 +403,7 @@ def close(writes: Writes) -> None:
         del _TRIED[ident]
     asked = {
         "app": display.app()[0],
-        "others": [*ci_checks.OTHERS, "agent/approval"],
+        "others": [*(ci_checks.OTHERS - {ci_checks.MIGRATIONS}), "agent/approval"],
         "repos": list(light.PLATFORM),
         "silent": now - lead.SILENT,
         "patient": now - PATIENCE,
@@ -342,10 +413,12 @@ def close(writes: Writes) -> None:
     with transaction(writes.pool) as connection:
         rows = connection.execute(_LEFT, asked).fetchall()
     for ident, org, repo, sha, name in rows:
-        if not ci_checks.reports(name):
+        if not ci_checks.reports(name) and name != ci_checks.MIGRATIONS:
             continue
         writes.room()
-        body = _body(name, texts.LEFT, COMPLETED, CANCELLED, now=now, target=None)
+        # the hub reports the migrations as a commit status, so no newer check run would ever replace a `cancelled` one
+        end = NEUTRAL if name == ci_checks.MIGRATIONS else CANCELLED
+        body = _body(name, texts.LEFT, COMPLETED, end, now=now, target=None)
         try:
             outcome, _ = writes.send(org, repo, int(ident), body)
         except Exception:  # one check run's failure is logged and never stops the others' ends

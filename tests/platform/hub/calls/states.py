@@ -160,6 +160,7 @@ def mirrored_checks(stage: Stage) -> None:
     owner, name = mirror_read.NAME.split("/")
     values = {
         "number": str(mirror_read.NUMBER),
+        "head": mirror_read.HEAD,
         "session": found.session,
         "operation": found.asking["checks"],
         "listing": found.asking["runs"],

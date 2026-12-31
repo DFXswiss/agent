@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.cicontrol import checkruns, jobs, lead, statuses, texts
+from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
+from agent_hub.ciplace import jobs as places
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, document, github, scene
@@ -126,6 +127,156 @@ def test_what_the_real_writer_sends_for_a_creation_a_change_and_an_end(scene: Sc
         ("PATCH", f"{runs}/{aggregate.id}", said, "in_progress", None),
         ("PATCH", f"{runs}/{aggregate.id}", ended, "completed", "success"),
     ]
+
+
+# -- every check that ran was shown running ----------------------------------------------------------------------------
+
+
+def written(name: str, since: int = 0) -> list[tuple[str, str, str | None, str | None]]:
+    """The writes about the name as they left the hub: the method, the phase, the conclusion and the start."""
+    return [
+        (method, body["status"], body.get("conclusion"), body.get("started_at"))
+        for method, _path, body in statuses.WRITER[0].app.requests[since:]
+        if body["name"] == name
+    ]
+
+
+def reviewed(scene: Scene) -> dict[str, dict[str, Any]]:
+    """Both checks wait on the device, and GitHub shows them `queued`; the orders by the name of their check."""
+    scene.review()
+    scene.turn()
+    return {str(order["check"]["name"]): order for order in scene.orders()}
+
+
+def short(scene: Scene, order: dict[str, Any], **result: Any) -> str:
+    """The check begins and ends with no pass between the two; its start as GitHub writes a time."""
+    scene.report(order, "running")
+    start = checkrun.stamp(scene.hub.clock())
+    scene.hub.clock.advance(3)
+    scene.report(order, "ended", **result)
+    return start
+
+
+def test_a_check_shorter_than_a_pass_is_shown_running_and_then_ended(scene: Scene) -> None:
+    """Red on the old state: the pass found it ended and wrote the end alone, so nobody ever saw it run."""
+    orders = reviewed(scene)
+    before = len(statuses.WRITER[0].app.requests)
+    start = short(scene, orders["checks"])
+    scene.write()
+    assert written("agent/checks", before) == [
+        ("POST", "in_progress", None, start),
+        ("PATCH", "completed", "success", None),
+        ("PATCH", "completed", "cancelled", None),  # the one that waited
+    ]
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+    assert written("agent/ci", before)[0] == ("POST", "in_progress", None, start)
+    assert scene.github.last() == ("pending", "0 of 2 running, 1 queued, 1 passed")
+    assert scene.write(AGAIN_S) == 0  # and nothing is written twice
+
+
+def test_a_head_whose_checks_all_ran_between_two_passes_is_shown_running(scene: Scene) -> None:
+    orders = reviewed(scene)
+    before = len(statuses.WRITER[0].app.requests)
+    start = short(scene, orders["checks"])
+    short(scene, orders["format"], state="failed", exit_code=1)
+    scene.write()
+    assert written("agent/ci", before) == [
+        ("POST", "in_progress", None, start),
+        ("PATCH", "completed", "failure", None),
+        ("PATCH", "completed", "cancelled", None),
+    ]
+    assert scene.github.unfinished() == []
+    assert scene.write(AGAIN_S) == 0
+
+
+def test_without_room_the_start_goes_first_and_the_end_follows(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The budget has room for one write: GitHub shows the check running until the next one, never the end alone."""
+    orders = reviewed(scene)
+    before = len(statuses.WRITER[0].app.requests)
+    start = short(scene, orders["checks"])
+    paced(monkeypatch, 1)
+    assert scene.write() == 1
+    [first] = [body["name"] for _method, _path, body in statuses.WRITER[0].app.requests[before:]]
+    for _ in range(12):
+        scene.write(int(live.PACE_SECONDS))
+    assert first in ("agent/checks", "agent/ci")
+    assert [step[:3] for step in written("agent/checks", before)] == [
+        ("POST", "in_progress", None),
+        ("PATCH", "completed", "success"),
+        ("PATCH", "completed", "cancelled"),
+    ]
+    assert written("agent/checks", before)[0][3] == start
+    assert set(scene.github.unfinished()) == {("agent/format", HEAD), ("agent/ci", HEAD)}
+
+
+def test_with_the_budget_used_up_github_keeps_what_it_showed(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    orders = reviewed(scene)
+    short(scene, orders["checks"])
+    paced(monkeypatch, 0)
+    assert scene.write() == 0
+    assert scene.github.last("agent/checks") == ("pending", "queued")
+
+
+def test_a_quick_rerun_of_an_ended_check_is_shown_running_as_well(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    scene.carry(state="failed", exit_code=1)
+    scene.turn()
+    scene.start("checks", rerun=True)
+    jobs.plan(scene.context)
+    places.run(scene.context)
+    jobs.links(scene.context)
+    before = len(statuses.WRITER[0].app.requests)
+    [order] = scene.orders()
+    start = short(scene, order)
+    scene.write()
+    assert written("agent/checks", before) == [
+        ("POST", "in_progress", None, start),
+        ("PATCH", "completed", "success", None),
+    ]
+
+
+def test_the_report_of_a_device_begins_the_pass_and_needs_no_plan(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: the start is written when it happens; the pass every five seconds is only the net."""
+    orders = reviewed(scene)
+    woken: list[str] = []
+    monkeypatch.setattr("agent_hub.ciplace.routes.wake", woken.append)
+    scene.report(orders["checks"], "running")
+    assert woken == [STATUSES_JOB]
+    scene.write()
+    assert scene.github.named("agent/checks")[-1].status == "in_progress"
+    scene.report(orders["checks"], "ended")
+    assert woken == [STATUSES_JOB] * 2
+    scene.write()
+    assert scene.github.last("agent/checks") == ("success", "passed in 1m01s: 3 passed")
+
+
+def test_a_pass_beside_a_plan_looks_again_right_after(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The other pass holds the heads: the reports go on, and the state of the device is taken a moment later."""
+    orders = reviewed(scene)
+    scene.report(orders["checks"], "running")
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append((name, after)))
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "locked", lambda _connection: False)
+        scene.write()
+        assert woken == [(STATUSES_JOB, jobs.TAKEN_S)]
+        assert scene.github.named("agent/checks")[-1].status == "queued"
+    scene.write()
+    assert scene.github.named("agent/checks")[-1].status == "in_progress"
+    assert len(woken) == 1
+
+
+def test_a_plan_that_changed_something_wakes_the_reports(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(jobs, "wake", woken.append)
+    jobs.plan(scene.context)
+    assert woken == [STATUSES_JOB]
+    jobs.plan(scene.context)
+    assert woken == [STATUSES_JOB]
+    assert {job.name for job in jobs.JOBS if job.wakeable} == {PLAN_JOB, STATUSES_JOB}
 
 
 # -- one head's failure ------------------------------------------------------------------------------------------------
@@ -273,11 +424,51 @@ def test_a_new_definition_starts_new_check_runs_and_ends_those_of_the_one_before
     old = max(scene.github.runs)
     scene.github.raw = document([{"name": "checks", "kind": "light", "command": "make other", "cpus": 1}])
     scene.turn()
-    assert scene.github.named("agent/format")[-1].shown == REPLACED
+    assert scene.github.named("agent/format")[-1].shown == ("neutral", texts.REMOVED)
     for name in ("agent/checks", "agent/ci"):
         *before, newest = scene.github.named(name)
         assert (newest.id > old, newest.status) == (True, "queued")
         assert {run.status for run in before} == {"completed"}
+
+
+ONE = [{"name": "checks", "kind": "light", "command": "make checks", "cpus": 1}]
+
+
+@pytest.mark.parametrize("result", [{"state": "failed", "exit_code": 1}, {"state": "error", "reason": "vm_lost"}])
+def test_a_check_the_definition_no_longer_names_holds_no_head(scene: Scene, result: dict[str, Any]) -> None:
+    """Its newest check run said `failure` or `cancelled`, and no newer one would ever come. One that passed stays."""
+    orders = running(scene)
+    scene.report(orders["checks"], "ended")
+    scene.report(orders["format"], "ended", **{"exit_code": None, **result})
+    scene.turn()
+    assert scene.github.last("agent/format")[0] != "neutral"  # type: ignore[index]
+    scene.github.raw = document(ONE)
+    scene.turn()
+    scene.turn()
+    assert scene.github.last("agent/format") == ("neutral", texts.REMOVED)
+    assert "neutral" not in {run.conclusion for run in scene.github.named("agent/checks")}
+    assert "neutral" not in {run.conclusion for run in scene.github.named()}
+    sent = len(scene.github.sent)
+    for _ in range(3):
+        scene.turn()
+    assert len(scene.github.sent) == sent  # said once
+    scene.github.raw = document()  # it comes back: a newer check run of the name counts
+    scene.turn()
+    assert scene.github.named("agent/format")[-1].status == "queued"
+
+
+def test_a_removed_check_is_told_once_the_new_definition_has_begun(scene: Scene) -> None:
+    """A pass between the end of the head and its new beginning settles nothing."""
+    running(scene)
+    scene.desk.execute(
+        "UPDATE hub.ci_head SET state = 'ended', reason = 'definition', ended_at = %s", scene.hub.clock()
+    )
+    scene.write()
+    assert scene.github.named("agent/format")[-1].shown == REPLACED  # nobody knows yet
+    assert scene.desk.rows("SELECT settled_at FROM hub.ci_head") == [(None,)]
+    scene.github.raw = document(ONE)
+    scene.turn()
+    assert scene.github.named("agent/format")[-1].shown == ("neutral", texts.REMOVED)
 
 
 # -- nothing is made twice ---------------------------------------------------------------------------------------------
@@ -396,7 +587,14 @@ def test_on_an_open_head_the_hub_does_not_check_they_end_after_its_patience(scen
     assert left.shown == ("error", texts.LEFT)
 
 
-@pytest.mark.parametrize("name", ["agent/light-checks", "agent/migrations", "agent/hub", "agent/approval", "test"])
+def test_a_left_check_run_of_the_migrations_ends_without_a_verdict(scene: Scene) -> None:
+    """The hub reports them as a commit status, so no newer check run would ever replace a `cancelled` one."""
+    left = scene.left("agent/migrations", ident=1, sha=OVER, ago=SILENT_S)
+    assert scene.write() == 1
+    assert left.shown == ("neutral", texts.LEFT)
+
+
+@pytest.mark.parametrize("name", ["agent/light-checks", "agent/hub", "agent/approval", "test"])
 def test_the_hub_ends_no_check_run_it_does_not_report(scene: Scene, name: str) -> None:
     left = scene.left(name, ident=1, sha=OVER, ago=10 * SILENT_S)
     assert scene.write() == 0

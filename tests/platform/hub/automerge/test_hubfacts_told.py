@@ -237,13 +237,14 @@ def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(mon
     ]
     handoff.enqueue(pulls, DirtyQueue())
     assert set(TOLD.known()) == {(repo, 1)}
-    assert woken == ["pulls.ready"]
+    both = ["pulls.ready", "cicontrol.plan"]  # the build, and the pass that plans the checks of a new head
+    assert woken == both
     handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
-    assert woken == ["pulls.ready"]
+    assert woken == both
     queue = DirtyQueue()
     assert handoff.enqueue(handoff.Reads(unread=[(repo, 3)]), queue) == 0  # a check ended, the CI state stayed
     assert set(TOLD.known()) == {(repo, 1), (repo, 3)}
-    assert woken == ["pulls.ready"] * 2
+    assert woken == both * 2
 
 
 def test_a_build_asked_for_once_more_wakes_the_job_when_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:

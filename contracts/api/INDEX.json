@@ -8466,6 +8466,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/ci-reports",
+      "name": "device-github-mirror-ci-reports",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-ci-reports.request.json",
+      "response": "api/device-github-mirror-ci-reports.response.json",
+      "read_resource": "device.github_mirror_checks",
+      "streaming": false,
+      "owner": "ADR-4550"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
       "name": "device-github-mirror-runs",
       "section": "6.1",

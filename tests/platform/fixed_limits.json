@@ -3949,6 +3949,11 @@
    "/properties/statuses/maxItems": "answer",
    "/properties/through/maximum": "integer"
   },
+  "contracts/api/device-github-mirror-ci-reports.response.json": {
+   "/properties/check_runs/items/properties/id/maximum": "integer",
+   "/properties/check_runs/maxItems": "answer",
+   "/properties/statuses/maxItems": "answer"
+  },
   "contracts/api/device-github-mirror-comments.response.json": {
    "/properties/comments/items/properties/id/maximum": "integer",
    "/properties/comments/maxItems": "answer",

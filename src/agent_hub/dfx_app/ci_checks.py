@@ -9,6 +9,9 @@ run names it again: GitHub would rename the check run of another verdict, and ne
 
 A check run that passes or fails says under which definition it did (`external_id`, its digest). Only the end of a check
 run that has no result, `cancelled`, may leave the digest out: the check run then keeps its own.
+
+Of `agent/migrations` it sends one thing only: the end of a check run a device's controller left unfinished, as
+`neutral`, no verdict at all, so the hub's commit status of that name says alone what holds.
 """
 
 from __future__ import annotations
@@ -22,10 +25,13 @@ from agent_hub.pulls.derive import HUB_STATUS, LIGHT_STATUS
 
 NAME_RE = re.compile(r"agent/[a-z0-9][a-z0-9_-]{0,39}")
 """`agent/ci` and `agent/<check>`, the name of a check as `.agent/ci.json` may give it (`automerge.rules.gate.NAME`)."""
-OTHERS = frozenset({HUB_STATUS, LIGHT_STATUS, "agent/migrations"})
+MIGRATIONS = "agent/migrations"
+OTHERS = frozenset({HUB_STATUS, LIGHT_STATUS, MIGRATIONS})
 """The names of that form another writer of the hub reports."""
-CONCLUSIONS = frozenset({"success", "failure", "cancelled"})
-"""How the CI controller ends a check run."""
+CONCLUSIONS = frozenset({"success", "failure", "cancelled", "neutral"})
+"""How the CI controller ends a check run. `neutral` says that the definition no longer names the check, so it is no
+check of the head any more; the aggregate is one always, and never ends so (`refusal`)."""
+AGGREGATE = "agent/ci"
 DIGEST_RE = re.compile(r"[0-9a-f]{12}")
 _KEYS = frozenset({"name", "status", "output"})
 _CREATED = frozenset({"head_sha", "details_url", "external_id"})
@@ -46,12 +52,17 @@ def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None
     name = body["name"]
     if name.strip().lower() in approval_names:
         return "approval_forgery"
-    if not reports(name):
+    left = method == "PATCH" and (body.get("status"), body.get("conclusion")) == ("completed", "neutral")
+    if not reports(name) and not (name == MIGRATIONS and left):
         return "verdict_forgery"
     created = method == "POST"
     required = _KEYS | _CREATED if created else _KEYS
     if not required <= set(body) <= required | _OPTIONAL or not display.form_holds(created, body):
         return "body_refused"
     conclusion, digest = body.get("conclusion"), body.get("external_id")
-    named = conclusion == "cancelled" if digest is None else DIGEST_RE.fullmatch(digest) is not None
+    if conclusion == "neutral" and name == AGGREGATE:
+        return "body_refused"
+    named = (
+        conclusion == "cancelled" or name == MIGRATIONS if digest is None else DIGEST_RE.fullmatch(digest) is not None
+    )
     return None if named and conclusion in (None, *CONCLUSIONS) else "body_refused"
