@@ -9,6 +9,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): the pull request also carries a line that gives a row nobody measured its value of production back (points 8 and 18), and a refresh of the open pull request that broke off is finished later (point 15).
 Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is left alone (point 15), and the text counts an entered response time by its duration.
+Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row stays out (point 8).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -60,6 +61,8 @@ Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): th
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
+   So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two and judges nothing by them.
+   A row that gets its first line in the file may have the default maximum of its repository there, but no reason.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.

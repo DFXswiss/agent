@@ -43,6 +43,22 @@ def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
     assert (carried.text, carried.newer) == (text.replace(held, f"{renewed.becomes}\n{new.becomes}"), ())
 
 
+def test_a_new_line_brings_no_reason_for_a_maximum() -> None:
+    """The VM says itself what a row without a line in the file was, so a reason there is one no person gave."""
+    text = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,x,,500,\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,,9000,It waits.", "GET /b,7,y,,9000,It waits.")
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer) == (text, ("GET /b",))
+
+
+@pytest.mark.parametrize("was", ["GET /a,9,x,", "GET /b,0,0,"])
+def test_a_line_with_more_columns_than_the_header_stays_out(was: str) -> None:
+    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n"
+    entry = was.split(",")[0]
+    carried = carry(text, [Change("response-times", entry, was, f"{entry},7,y,,,")], entries=True)
+    assert (carried.text, carried.newer) == (text, (entry,))
+
+
 def test_a_line_that_is_no_csv_names_no_row() -> None:
     odd = "x\ry,1\n"
     new = Change("test-results", "d", "d,0,0,", "d,1,2,pass")

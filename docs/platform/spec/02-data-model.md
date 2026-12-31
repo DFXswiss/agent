@@ -2546,12 +2546,12 @@ The backup exports none of them: a restored hub projects its audit again.
     `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
 - Table: `core_list` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id` → `core_repo`, `branch` (`develop`, `staging`), `list` (`test-results`, `response-times`), `path`, `seen_sha` NULL (the blob ID GitHub named last; NULL for a branch without the file), `seen_at` NULL (when it was named first; NULL while GitHub never answered this file), `failed_at` NULL (since when GitHub fails on this file; NULL while it answers),
-    `blob_sha` NULL and `written_at` NULL (both or neither: the file whose rows `core_list_row` holds, and when they were written), `refused_sha` NULL and `refused` NULL (both or neither: a file the hub did not take over, `unreadable` or `too_large`; it says something about the file on the branch only while `refused_sha` = `seen_sha`),
+    `blob_sha` NULL and `written_at` NULL (both or neither: the file whose rows `core_list_row` holds, and when they were written), `refused_sha` NULL and `refused` NULL (both or neither: a file the hub did not take over, `unreadable` or `too_large`; `refused_sha` is a mark made of the ID and the columns of the hub that refused it, and says something about the file on the branch only while it is the mark of `seen_sha`, `agent_hub.pulls.lists.refusal`),
     `asked_at` NULL (when the hub last asked GitHub for the content of lists of the repository, the same on all of its files)
   - Keys: PK (`repo_id`, `branch`, `list`)
   - Notes: one list of a core repository on one branch (hub migration `20261226090000_core_lists`), written by the job `pulls.read` (`agent_hub.pulls.lists`) only when something changed; when GitHub was asked last is `core_repo.read_at`.
     The hub migration `20261231035700_response_times_read_again` cleared the `refused_sha` of every list of response times refused as `unreadable`, so that the job reads it again.
-    For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and `refused_sha`, and for the `production-values.csv` beside it where there is one (ADR-3245).
+    For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and the mark `refused_sha`, and for the `production-values.csv` beside it where there is one (ADR-3245).
     The rows are current exactly while `blob_sha` = `seen_sha` and `failed_at` is NULL, and only of a repository and a branch that are still listed; every overwrite is kept by `hub.keep_row()` (bump column `asked_at`).
 - Table: `core_list_row` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id`, `branch`, `list`, `entry` (the name of the test run or endpoint, at most 1,024 bytes), `state` (`run`, `never`, `unreadable`),

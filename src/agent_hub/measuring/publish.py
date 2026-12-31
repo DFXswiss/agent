@@ -217,6 +217,19 @@ def returned(
     return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
 
 
+def _fixed(name: str, line: str) -> list[str]:
+    """The columns of a readable line that only a person sets (`Form.fixed`), none for a line without them."""
+    fields = next(csv.reader(io.StringIO(line, newline=""), strict=True))
+    return fields[len(lists.FORMS[name].header) :]
+
+
+def _as_set(change: store.Change) -> bool:
+    """Whether the line keeps the maximum of its row and its reason as a person set them: no measuring run changes,
+    adds or drops one. A line from before these columns may get them empty, as a script writes them that knows them."""
+    before, after = _fixed(change.list, change.was), _fixed(change.list, change.becomes)
+    return before == after or not (before or any(after))
+
+
 def sound(
     change: store.Change,
     verdict: str | None,
@@ -224,12 +237,15 @@ def sound(
     develop: lists.Row | None = None,
     begun: datetime | None = None,
 ) -> bool:
-    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported
-    and the ignore that follows from it and from `develop`, the row of develop's list: another VM enters the lines, and
-    the pull request takes no line that says anything else but a value of production the row takes back (`returned`,
-    for the run that began at `begun`). An endpoint without a reported duration is compared by its verdict."""
+    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported,
+    the maximum it had (`_as_set`) and the ignore that follows from it and from `develop`, the row of develop's list:
+    another VM enters the lines, and the pull request takes no line that says anything else but a value of production
+    the row takes back (`returned`, for the run that began at `begun`). An endpoint without a reported duration is
+    compared by its verdict."""
     before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
+        return False
+    if not _as_set(change):
         return False
     if change.list == lists.TESTS:
         same = after.result == verdict

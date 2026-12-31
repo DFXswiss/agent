@@ -538,8 +538,8 @@ def test_a_refused_list_keeps_the_last_rows_with_its_reason(held: Scene) -> None
     github.truncated.add(blob_id(long))
     held.run(300)
     files = _files(held)
-    assert files[("develop", TESTS)][4:] == (blob_id(wrong), "unreadable")
-    assert files[("develop", TIMES)][4:] == (blob_id(long), "too_large")
+    assert files[("develop", TESTS)][4:] == (lists.refusal(TESTS, blob_id(wrong)), "unreadable")
+    assert files[("develop", TIMES)][4:] == (lists.refusal(TIMES, blob_id(long)), "too_large")
     assert files[("develop", TESTS)][2] == good[("develop", TESTS)][2]
     assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
     held.run(300)
@@ -572,23 +572,27 @@ def test_a_measuring_run_of_a_repository_with_the_maxima_is_planned(
     assert planned == [(TIMES, "GET /a"), (TIMES, "GET /b"), (TESTS, "a"), (TESTS, "b")]
 
 
-def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
+@pytest.mark.parametrize("marks", [False, True], ids=["the ID alone", "its columns"])
+def test_a_list_a_hub_with_other_columns_refused_is_read_again(held: Scene, marks: bool) -> None:
+    """Also after a rollback and the way forward again, where no migration runs a second time. The hub before `refusal`
+    kept the ID of the file alone; one with it marks its own columns."""
     files = held.github.repos[NAME].files
     files["develop", TIME_PATH], files["develop", TEST_PATH] = FULL_HEADER + "GET /a,0,0,,500,\n", "no list\n"
     with pytest.MonkeyPatch.context() as before:  # the reader of that hub knew the four columns alone
         before.setattr(lists, "HEADERS", {**lists.HEADERS, TIMES: list_entries.TIMES.header})
+        if not marks:
+            before.setattr(lists, "refusal", lambda _name, sha: sha)
         held.run()
-    assert [_files(held)["develop", name][5] for name in (TIMES, TESTS)] == ["unreadable"] * 2
-    held.run(300)
-    assert _files(held)["develop", TIMES][5] == "unreadable"  # the new reader alone does not ask for it again
-    name = "20261231035700_response_times_read_again.sql"
-    text = (ROOT / "src/agent_hub/db/migrations" / name).read_text(encoding="utf-8")
-    [statement] = re.findall(r"^UPDATE .*;$", text, re.MULTILINE)
-    held.writer.execute(statement)
+        held.run(300)
+        assert held.operations().count("lists") == 1
+        assert [_files(held)["develop", name][5] for name in (TIMES, TESTS)] == ["unreadable"] * 2
     held.run(300)
     seen, _, written, _, _, refused = _files(held)["develop", TIMES]
     assert (written, refused) == (seen, None)
-    assert _files(held)["develop", TESTS][5] == "unreadable"
+    seen = _files(held)["develop", TESTS][0]
+    assert _files(held)["develop", TESTS][4:] == (lists.refusal(TESTS, seen), "unreadable")
+    held.run(300)
+    assert held.operations().count("lists") == 2  # what this hub refused itself it does not read again
 
 
 def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
@@ -596,7 +600,7 @@ def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
     binary = blob_id(github.files[("develop", TEST_PATH)])
     github.binary.add(binary)
     held.run()
-    assert _files(held)[("develop", TESTS)][2:] == (None, None, binary, "unreadable")
+    assert _files(held)[("develop", TESTS)][2:] == (None, None, lists.refusal(TESTS, binary), "unreadable")
     assert _files(held)[("develop", TIMES)][5] is None  # the other files of the query are taken over
 
 

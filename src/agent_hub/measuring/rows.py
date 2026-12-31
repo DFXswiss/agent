@@ -16,12 +16,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from agent_hub.measuring.store import Change
-from agent_hub.pulls.lists import TIMES
+from agent_hub.pulls.lists import FORMS, TIMES
 
 
 @dataclass(frozen=True)
 class Carried:
-    """The text of the list with the changes, and the entries whose line is another one by now."""
+    """The text of the list with the changes, and the entries whose line is another one by now or does not fit there
+    (`_fits`)."""
 
     text: str
     newer: tuple[str, ...]
@@ -33,9 +34,12 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
     places = {line: at for at, line in enumerate(lines)}
     newer = []
     added = []
+    columns = len(_fields(lines[0]))
     for change in changes:
         at = places.get(change.was)
-        if entries and at is None and _fields(change.was)[1:3] == ["0", "0"] and not _named(lines, change.entry):
+        if not _fits(change, columns, new=at is None):
+            newer.append(change.entry)
+        elif entries and at is None and _fields(change.was)[1:3] == ["0", "0"] and not _named(lines, change.entry):
             added.append(change)
         elif at is None:
             newer.append(change.entry)
@@ -51,6 +55,15 @@ def _fields(line: str) -> list[str]:
         return next(csv.reader([line]), [])
     except csv.Error:
         return []
+
+
+def _fits(change: Change, columns: int, *, new: bool) -> bool:
+    """Whether the line may stand below a header of so many `columns`, as the only one of its row when it is `new`: a
+    maximum stands only below a header with it. A new line may have the default one its script gives, but no reason: a
+    person gives that one, and each repository's check is red for a higher maximum without it."""
+    width = len(FORMS[change.list].header)
+    fields = _fields(change.becomes)
+    return len(fields) <= max(columns, width) and not (new and any(fields[width + 1 :]))
 
 
 def _named(lines: Iterable[str], entry: str) -> bool:

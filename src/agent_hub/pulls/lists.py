@@ -170,6 +170,13 @@ def identity(blob: str | None, tree: str | None, production: str | None = None) 
     return hashlib.sha1(named.encode(), usedforsecurity=False).hexdigest()
 
 
+def refusal(name: str, sha: str) -> str:
+    """What `hub.core_list.refused_sha` keeps of a refused file of the list `name` with the ID `sha`: that ID together
+    with the columns this hub reads. A hub that reads other columns, a later one or the one before after a rollback,
+    knows the mark as none of its own and reads the file once more."""
+    return hashlib.sha1(f"{sha} {','.join(HEADERS[name])}".encode(), usedforsecurity=False).hexdigest()
+
+
 def texts(name: str, text: str, entries: Mapping[str, str], production: str = "") -> str:
     """The text of the file of the list `name` with its entries, by the text of its values of production (module
     docstring)."""
@@ -304,7 +311,7 @@ def see(
                 (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, seen_at if same else now),
             )
             changed = True
-        if sha is not None and sha not in (blob, refused):
+        if sha is not None and sha != blob and refusal(spec.list, sha) != refused:
             wanted.append(Wanted(spec, sha))
     return changed, tuple(wanted)
 
@@ -393,8 +400,9 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
 
 
 def refuse(connection: Any, repo: Any, wanted: Wanted, code: str) -> None:
-    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); its ID is not read again."""
+    """Keep that the file `wanted` was not taken over, and why (`REFUSALS`); a hub that reads the same columns does not
+    read its ID again (`refusal`)."""
     connection.execute(
         "UPDATE hub.core_list SET refused_sha = %s, refused = %s WHERE repo_id = %s AND branch = %s AND list = %s",
-        (wanted.sha, code, repo.id, wanted.spec.branch, wanted.spec.list),
+        (refusal(wanted.spec.list, wanted.sha), code, repo.id, wanted.spec.branch, wanted.spec.list),
     )

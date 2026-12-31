@@ -233,6 +233,54 @@ def test_a_line_of_a_list_with_the_maxima_is_carried_with_them(scene: Scene) -> 
     assert "- Not finished: 0" in scene.body()
 
 
+REASONED = ',900,"It waits, long."'
+
+
+@pytest.mark.parametrize(
+    ("was", "becomes", "sound"),
+    [
+        (REASONED, REASONED, True),
+        (",900,It waits.", ',"900","It waits."', True),  # the same values, written in another way
+        (",500,", ",500,", True),
+        (REASONED, ',9000,"It waits, long."', False),
+        (REASONED, ',900,"It waits, longer."', False),
+        (REASONED, ",900,", False),
+        (REASONED, ",,", False),
+        (REASONED, "", False),  # six columns become four
+        (",,", "", False),
+        ("", "", True),  # a row without a maximum
+        ("", ",,", True),
+        (",,", ",,", True),
+        ("", ",500,", False),
+        (",,", ",500,", False),
+        (",,", REASONED, False),
+    ],
+)
+def test_a_line_that_changes_the_maximum_a_person_set_is_not_sound(was: str, becomes: str, sound: bool) -> None:
+    """The measurement is the one the VM reported in every case."""
+    change = store.Change(TIME, "x", took("x", OLD, "10.0") + was, took("x", AT, "11.0") + becomes)
+    assert publish.sound(change, "pass", 11.0) == sound
+    back = store.Change(TIME, "x", took("x", "0", "0") + was, took("x", REAL, "353.4") + becomes)
+    assert publish.sound(back, "pass", 20.0, None, NOW + timedelta(hours=1)) == sound
+
+
+def test_a_line_that_changes_a_maximum_stays_out_and_its_row_is_not_finished(scene: Scene) -> None:
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    was = [took(name, OLD, "10.0") + REASONED for name in ("GET /a", "GET /b", "GET /c")]
+    kept, raised, dropped = (took(name, AT, "11.0") for name in ("GET /a", "GET /b", "GET /c"))
+    becomes = [kept + REASONED, raised + REASONED.replace("900", "9000"), dropped]
+    scene.github.develop({**files(), TIMES: header + "\n".join([*was, ""])})
+    scene.run(
+        *(
+            (store.Report(TIME, line.split(",")[0], "a line", "pass", 11.0), line, new)
+            for line, new in zip(was, becomes, strict=True)
+        )
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == header + "\n".join([becomes[0], *was[1:], ""])
+    assert {"**Not finished: 2**", "| `GET /b` |", "| `GET /c` |"} <= set(scene.body())
+
+
 def test_an_entered_response_time_counts_by_its_duration_whatever_its_verdict_says(scene: Scene) -> None:
     scene.run(duration("GET /a", "10.0", "130.0", "pass"), duration("GET /b", "20.0", "11.0", "fail"))
     assert scene.publish() == 1
