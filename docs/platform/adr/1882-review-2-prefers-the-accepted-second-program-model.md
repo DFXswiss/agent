@@ -542,7 +542,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Amended on 2026-12-27: a lone primary record is judged by the same rule, and all records of all served organizations stand in one ranking.
    Each record is judged by its own limits, its own newest reading and its own need of a login; the marks under the organization's family key count for the primary one alone.
    A record that needs a login is refused, as an owner's own refused login is.
-   Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest selection figure wins, then the fewest placements, then the ID (`access.order_key`).
+   Among the free ones the session keeps the one it runs on, unless it waits on it or got a `429` there; else the highest rank wins (ADR-818 §3 and §4), then the fewest placements, then the ID (`access.order_key`).
    A record that is deferred, on probation or refused this session lately is passed over while another one is free; while none is, the session waits for the earliest release among them.
    A record the session's device does not hold the organization's key of, or whose signature does not verify, is not eligible and names no time to wait for: without another access the session ends `combination_unavailable`.
    The two locks of the first program's choice are taken before the placements are counted, and the decision log names every record with its reason, a record that refuses the session's model with `refuses_model` as the first program's.

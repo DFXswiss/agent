@@ -555,9 +555,10 @@ def test_a_model_refused_at_the_start_of_a_session_is_judged_within_the_grace(
             _now(keys),
             _now(keys) - timedelta(seconds=5),
         )
-        assert limits._judge(seen, connection) == (limits.GRACED, None)
+        assert limits._judge(seen, connection, _now(keys)) == (limits.GRACED, None)
         first = dataclasses.replace(seen, before=False)
-        assert limits._judge(first, connection) == (limits.REFUSED_MODEL, _now(keys) + limits.REFUSED_MODEL_TIME)
+        refused = limits._judge(first, connection, _now(keys))
+        assert refused == (limits.REFUSED_MODEL, _now(keys) + limits.REFUSED_MODEL_TIME)
 
 
 @kinds.both

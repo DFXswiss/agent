@@ -100,7 +100,7 @@ def _observe(keys: Keys, session: str, key: str, status: str, **fields: Any) -> 
         **fields,
     )
     with keys.hub.pool.connection() as connection, connection.transaction():
-        return limits.observe(connection, seen, now)
+        return [kind for kind in limits.observe(connection, seen, now) if kind != limits.RATE_LIMITED]
 
 
 def _version(keys: Keys, record: str, version: int) -> datetime:

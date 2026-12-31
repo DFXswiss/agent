@@ -38,9 +38,11 @@ which subscription a session runs on is the access decision's, made anew for eve
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
-  decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
-  (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
-  to one of the organization only when that has the higher figure (`access.outranks`) and the owner allows the crossing
+  decision judges it. The free one that has the most left for one more session wins (its selection figure shared with
+  the sessions its reading does not show yet, `access.rank_of`), then the fewest placements, then the ID
+  (`access.choose`); one without a reading comes after every measured one, one close to its limit after all of them,
+  whatever its program. An own free one yields to one of the organization only when that goes before it
+  (`access.outranks`) and the owner allows the crossing
   (`fallback_own_to_dfx`, `access.barred`): without it the organization's subscriptions do not serve an owner who has an
   own subscription, opened by a device or not; one its provider refused or that needs a login is none they have, also
   where no device opens it. A further record of the own sessions is an own one only on a device that takes such records
@@ -66,7 +68,7 @@ which subscription a session runs on is the access decision's, made anew for eve
   choices one after the other. It misses only a creation that chose and did not store its task yet, so at worst equal
   accesses get their tasks unevenly.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
-- **A tie favours no program**: equal figures, release times or numbers of sessions go to the fewest placements, then to
+- **A tie favours no program**: equal ranks, release times or numbers of sessions go to the fewest placements, then to
   the smallest ID of the record, which names no program.
 - **A program counts only where it can run**: an access of the second program takes part only while a device of the
   workgroup runs that program and opens the record (`_devices`, `credentials.eligibility.owners_by_device`): an online
@@ -165,7 +167,8 @@ OWN_LIVE = (
     + " WHERE s.state NOT IN ('stopped', 'failed') AND s.owner_id = %(user)s AND a.applied AND a.key IS NULL GROUP BY 1"
 )
 """The live sessions of an owner on each own access, by the key of its limits (`limits.LIMIT_KEY`): the order of an own
-access names no key, so `access.placements` counts none of them."""
+access names no key, so `access.placements` counts none of them (`_api_key`; the own subscriptions:
+`access.OWN_PLACED`)."""
 CHOICE_LOCK = 742180114
 """The advisory lock a creation that starts its task holds from its choice to its commit (module docstring). It is taken
 before every lock of `append_events` and before the audit lock, and by nobody who holds one of them."""
@@ -698,8 +701,8 @@ def _in_turn(connection: Connection, asked: Asked) -> None:
 
 def _pending(connection: Connection, keys: Sequence[str]) -> dict[str, int]:
     """How many tasks wait for their first placement whose program the hub chose for each of the accesses `keys`
-    (module docstring). Read after every read of the placements (`access.placements`, `access.counted`, `_own_live`): a
-    task placed between the two is in neither, never in both."""
+    (module docstring). Read after every read of the placements (`access.placements`, `access.counted`,
+    `access.own_placed`, `_own_live`): a task placed between the two is in neither, never in both."""
     return {row[0]: int(row[1]) for row in connection.execute(PENDING, (list(keys),)).fetchall()}
 
 
@@ -870,7 +873,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
         logins = [item for item in given.logins if there.on(item)]
         theirs = _organization(connection, asked, Shared(logins, there), models)
     other = _best(theirs)
-    keeps = best is not None and (other is None or not access.outranks(other.item.rank, best.item.rank))
+    keeps = best is not None and (other is None or not access.outranks(other.item, best.item))
     won = best if keeps else other
     if won is not None:
         needs = {str(item.record): item.needs for item in (held if keeps else given.logins)}.get(won.item.key)
@@ -1002,19 +1005,25 @@ def _ranked(
     connection: Connection, asked: Asked, drafts: Sequence[Draft], models: Mapping[str, str | None]
 ) -> list[Judged]:
     """The candidates of the choice with their programs (`access._ranked_steps`): a free one on probation waits for the
-    next try, every other free one has its selection figure for the model of `models` and its placements with the
-    choices that wait for one (`_pending`); each under what a tie goes by."""
+    next try, every other free one has its selection figure for the model of `models`, whether it is close to its limit,
+    and its placements with the choices that wait for one (`_pending`), which count like those no reading shows yet."""
     if not drafts:
         return []
     now, keys = asked.now, [draft.key for draft in drafts]
+    fable = {program for program, model in models.items() if model and quotas.model_family(model) == quotas.FABLE}
     unproven = limits.probation(connection, keys, now)
     live = access.placements(connection, NOBODY, keys, unproven)
-    mine = _own_live(connection, asked.user) if any(draft.source == access.OWN for draft in drafts) else {}
+    # the order of a marked record names no key (`access.OWN_PLACED`), every other one names its record's ID
+    marked = {
+        draft.key: None if access.product(draft.windows, now, fable=draft.program in fable) is None else draft.read_at
+        for draft in drafts
+        if draft.key != draft.name
+    }
+    mine = access.own_placed(connection, NOBODY, asked.user, marked)
     # for each draft both times its placements may count from: which one is known only after the waiting tasks are read
     wanted = [(draft.key, at) for draft in drafts for at in (None, draft.read_at)]
     counts = access.counted(connection, NOBODY, live, wanted)
     pending = _pending(connection, keys)
-    fable = {program for program, model in models.items() if model and quotas.model_family(model) == quotas.FABLE}
     judged = []
     for draft in drafts:
         reason, until, tried = draft.reason, draft.until, live[draft.key].tried
@@ -1034,10 +1043,9 @@ def _ranked(
                 reason,
                 free,
                 at,
-                # the order of a marked record names no key (`OWN_LIVE`), every other one names its record's ID
-                (counts[(draft.key, at)] if draft.key == draft.name else mine.get(draft.key, 0))
-                + pending.get(draft.key, 0),
+                (counts[(draft.key, at)] if draft.key == draft.name else mine[draft.key]) + pending.get(draft.key, 0),
                 until,
+                reason is None and access.close_to_limit(draft.windows, now, fable=draft.program in fable),
             ),
             draft.devices,
         )

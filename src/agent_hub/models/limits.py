@@ -25,7 +25,10 @@ of it as `effect`):
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
   none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
   holds for a `model_not_in_plan` of such a session (`FIRST_PLACEMENT_FACTS`, amendment of 2026-12-28): a model the
-  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs;
+  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs; and for a
+  `429` of such a session with a wait longer than `STREAK_WINDOW` (amendment of 2026-12-31). Such a `429` of a session
+  that ran on another access before marks nothing within `GRACE`, but the session itself leaves the access
+  (`COUNTS_FOR_SESSION`);
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
@@ -48,7 +51,10 @@ of it as `effect`):
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
   away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
-  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`) until its version changes (a new login)
+  within `ONE_ACT` is ignored (`limited`). A `429` of a subscription that is marked used up already is `counted` and no
+  act (amendment of 2026-12-31): it takes nothing from the pool. Before, every session of a wave spent its act on the
+  first subscription although one refusal made the mark, so on the next one nobody could make a mark for `ONE_ACT`.
+  The bound stays: one session makes the mark of at most one subscription within `ONE_ACT`. A `401`/`403` blocks it (`blocked`) until its version changes (a new login)
   or until its current version is shown to work after the block ("A record that works again" below). A `401`/`403` of a
   record is judged by the record version it names (`record_version`, the version the session's gateway was provisioned
   from, `_replaced`): one that names another version than the record's current one is nothing (`none`) - an older one is
@@ -472,11 +478,14 @@ RATE_LIMITED = "rate_limited"
 """The reason a candidate is excluded for one session only after the session's own `429` on it (`rate_limited`)."""
 COUNTS_FOR_SESSION = (DEFERRED, COUNTED, IGNORED)
 """The effects of a `429` that exclude its access for the session that got it (`rate_limited`): every judged one - a
-deferral, a counted one and one the limit of the untrusted guest ignored for everybody else -, never one within
-`GRACE` (the request may have carried the access before) or one that is no fact about the record of now (`none`)."""
+deferral, a counted one and one the limit of the untrusted guest ignored for everybody else -, never one that is no fact
+about the record of now (`none`). One within `GRACE` (the request may have carried the access before) counts only with
+a wait longer than `STREAK_WINDOW` (`_long`): it ends the session's turn for that time, so the session leaves the access
+rather than wait for hours on what may be the refusal of another one."""
 _RATE_LIMITED = (
     "SELECT access_key, max(at) FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
-    " AND access_key = ANY(%(keys)b) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
+    " AND access_key = ANY(%(keys)b) AND status = '429'"
+    " AND (effect = ANY(%(effects)s) OR (effect = 'grace' AND retry_after > %(long)s)) GROUP BY access_key"
 )
 """The session's own judged `429` of `keys` within `DEFER` (index `access_observation_session`)."""
 
@@ -502,7 +511,13 @@ def rate_limited_sent(
     wanted = sorted(set(keys))
     if not wanted:
         return dict
-    values = {"session": session, "since": now - DEFER, "keys": wanted, "effects": list(COUNTS_FOR_SESSION)}
+    values = {
+        "session": session,
+        "since": now - DEFER,
+        "keys": wanted,
+        "effects": list(COUNTS_FOR_SESSION),
+        "long": int(STREAK_WINDOW.total_seconds()),
+    }
     answer = connection.execute(_RATE_LIMITED, values)
     return lambda: {str(key): at + DEFER for key, at in answer.fetchall()}
 
@@ -684,17 +699,25 @@ def _replaced(connection: Connection, seen: Observed, key: str) -> bool | None:
     return None if row is None else int(row[0]) != seen.record_version
 
 
-def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, datetime | None]:
+def _long(seen: Observed) -> bool:
+    """A `429` whose provider asks for a wait longer than `STREAK_WINDOW` (module docstring)."""
+    return seen.status == "429" and seen.retry_after is not None and seen.retry_after > STREAK_WINDOW.total_seconds()
+
+
+def _pool(connection: Connection, seen: Observed, key: str, now: datetime) -> tuple[str, datetime | None]:
     """A `401`, `403` or `429` of a subscription of the organization: the effect and the end of the limit it makes
     (module docstring: the limit of the untrusted guest). A refusal that names another version than the record's
     current one, a refusal of the current version of a record written within `REACH` before it or after it, and a
     refusal without a version of a record written within `GRACE` before it or after it, make nothing and are no act
-    of the session."""
+    of the session. Neither is a `429` of one that is marked used up already: it takes nothing away from the pool, so
+    the session that only confirmed a mark can still make the next one."""
     if seen.status != "429":
         replaced = _replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
         if replaced or _renewed_since(connection, key, seen.at - guard):
             return NONE, None
+    elif _marked(connection, key, seen.at, now):
+        return COUNTED, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
         if acted is None:
@@ -703,19 +726,19 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
     return (BLOCKED if acted is None else IGNORED), None
 
 
-def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None]:
+def _judge(seen: Observed, connection: Connection, now: datetime) -> tuple[str, datetime | None]:
     """The effect of an observation (module docstring) and, for an effect that is a limit's kind, its end."""
     key = seen.key
     if key is None or key.startswith(OPERATOR):
         return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
-    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in FIRST_PLACEMENT_FACTS):
+    if seen.at - seen.provisioned < GRACE and (seen.before or not (seen.status in FIRST_PLACEMENT_FACTS or _long(seen))):
         return GRACED, None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
-    return _subscription(connection, seen, key)
+    return _subscription(connection, seen, key, now)
 
 
-def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str, datetime | None]:
+def _subscription(connection: Connection, seen: Observed, key: str, now: datetime) -> tuple[str, datetime | None]:
     """`_judge` for an observation of a subscription that counts."""
     if seen.status == MODEL_NOT_IN_PLAN:
         return REFUSED_MODEL, seen.at + REFUSED_MODEL_TIME
@@ -731,7 +754,7 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
         if replaced or _renewed_since(connection, key, seen.at - guard):
             return NONE, None
         return (COUNTED if seen.status == "429" else BLOCKED), None
-    return _pool(connection, seen, key)
+    return _pool(connection, seen, key, now)
 
 
 _OWN_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
@@ -837,34 +860,47 @@ def _limit(
     connection.execute(_LIMITED, values)
 
 
-def _marked(connection: Connection, key: str, at: datetime) -> bool:
-    """The access is marked used up already at `at`."""
-    return any(limit.kind == EXHAUSTED for limit in active(connection, [key], at).get(key, []))
+def _marked(connection: Connection, key: str, at: datetime, now: datetime) -> bool:
+    """The access is marked used up already at the observation's time `at`, or by now: of the refusals of one moment the
+    hub gets first whichever comes first, so the mark may carry a later time than the next one."""
+    return any(
+        limit.kind == EXHAUSTED
+        for moment in dict.fromkeys((now, at))
+        for limit in active(connection, [key], moment).get(key, [])
+    )
 
 
-def _streak(connection: Connection, seen: Observed) -> bool:
+def _streak(connection: Connection, seen: Observed, now: datetime) -> bool:
     """The counted `429` of the access make a streak (module docstring) and it is not marked used up already."""
     key = seen.key
     assert key is not None  # only an access with a key counts
     row = connection.execute(_STREAK, {"key": key, "since": seen.at - STREAK_WINDOW}).fetchone()
     assert row is not None  # an aggregate
-    return int(row[0]) >= STREAK and not _marked(connection, key, seen.at)
+    return int(row[0]) >= STREAK and not _marked(connection, key, seen.at, now)
 
 
-def _long_wait(connection: Connection, seen: Observed) -> datetime | None:
+def _long_wait(connection: Connection, seen: Observed, now: datetime) -> datetime | None:
     """The end of the provider's wait of a counted `429` when it is longer than the streak window and the access is
     not marked used up already (module docstring), else None."""
     key = seen.key
     assert key is not None  # only an access with a key counts
-    wait = None if seen.retry_after is None else timedelta(seconds=seen.retry_after)
-    if wait is None or wait <= STREAK_WINDOW or _marked(connection, key, seen.at):
+    if seen.retry_after is None or not _long(seen) or _marked(connection, key, seen.at, now):
         return None
-    return seen.at + min(wait, LONGEST_WAIT)
+    return seen.at + min(timedelta(seconds=seen.retry_after), LONGEST_WAIT)
+
+
+def leaves(seen: Observed, effect: str) -> bool:
+    """The refused session itself leaves the access, whatever the observation means for the others (`rate_limited`): a
+    `429` of a subscription known by its record's ID that counts for the session (`COUNTS_FOR_SESSION`)."""
+    if seen.status != "429" or seen.key is None or not RECORD_RE.fullmatch(seen.key):
+        return False
+    return effect in COUNTS_FOR_SESSION or (effect == GRACED and _long(seen))
 
 
 def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
-    """Keep one observation and the limits it makes (module docstring); the kinds of those limits."""
-    effect, until = _judge(seen, connection)
+    """Keep one observation and the limits it makes (module docstring); the kinds of those limits, and `RATE_LIMITED`
+    when the refused session itself leaves the access (`leaves`)."""
+    effect, until = _judge(seen, connection, now)
     values = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "session": seen.session,
@@ -884,13 +920,15 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
     made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
+    if leaves(seen, effect):
+        made.append(RATE_LIMITED)
     if effect not in (DEFERRED, COUNTED):
         return made
-    ends = _long_wait(connection, seen)
+    ends = _long_wait(connection, seen, now)
     if ends is not None:
         _limit(connection, seen, EXHAUSTED, ends, now, reason=RETRY_AFTER)
         made.append(EXHAUSTED)
-    elif _streak(connection, seen):
+    elif _streak(connection, seen, now):
         _limit(connection, seen, EXHAUSTED, seen.at + PROBE, now)
         made.append(EXHAUSTED)
     return made

@@ -19,17 +19,18 @@ is the one the decision was made with and logged.
   excluded it as refused (`blocked`) or needing a login (`token`), or - eligible, with its selection figure - when it
   competed with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
 - `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
-  no eligible candidate ranked before it: it had the highest selection figure of the subscriptions the session may
+  no eligible candidate ranked before it: it had the most left for one more session of the subscriptions the session may
   use. False for a session that keeps the subscription it runs on while another one has become freer (ADR-818
   section 6: it is moved only when its access must change, no running work is interrupted), for a session that waits
   on a subscription that is used up or refuses its model (the one with the earliest release, not the freest), for a
   chosen one without a figure and without a chosen one. The hub says it, so no client compares figures (E-58);
-- `in_flight`: kept for decisions logged before the amendment of 2026-12-16 of ADR-818, when a penalty per placement
-  could put a freer candidate behind the chosen one; since then no placement outweighs a higher figure, so it is
-  false for every new decision;
+- `in_flight`: the chosen one ranked first although an eligible one that is not close to its limit had more free quota:
+  the sessions placed there that its reading does not show yet put it behind (ADR-818 section 4, amendment of
+  2026-12-31; so did the penalty per placement before the amendment of 2026-12-16). Always false for a decision logged
+  between the two amendments;
 - `candidates`: every other subscription the decision looked at, the eligible ones first in the order of the choice
-  (`agent_hub.models.access.order_key`: the figure descending, at an equal figure the fewest placements, then the
-  key; then those without a figure), then the excluded ones.
+  (`agent_hub.models.access.order_key`: the rank descending, then those without a figure, then those close to their
+  limit; at an equal place the fewest placements, then the key), then the excluded ones.
 
 A subscription is `{source, provider, subscription_id | label, eligible, reason, free_percent, measured_at,
 placements, rank, until}`: `provider` is its provider family as every list of subscriptions names it (ADR-1882 as
@@ -39,7 +40,8 @@ selection figure at the decision - the share left of its 5-hour window times the
 unrounded (`agent_hub.models.access.product`, the tighter week of Fable for a Fable session, a window the reading
 does not report whole; null only without a reading or when the reading reports neither the 5-hour
 window nor the week) -, `measured_at` the time of the reading behind it, `placements` the sessions the hub had placed
-on it since that reading (a tie breaker only), `rank` the same figure the choice compares, `reason` why it was excluded
+on it that this reading does not show yet, `rank` what the choice compares: the figure shared with those sessions and one
+more (`agent_hub.models.access.rank_of`), `reason` why it was excluded
 (null: eligible) and `until` the release of a used-up one.
 
 **What a reader may see by name** (ADR-703, ADR-788; ADR-081 section 6). The names are what the pages already show
@@ -171,16 +173,26 @@ def _candidate(item: Mapping[str, Any], names: Shown) -> dict[str, Any]:
 
 def _order(item: Mapping[str, Any]) -> tuple[int, int, float, float, str]:
     """Eligible before excluded; within each exactly the order of the choice (`access.order_key`, the one
-    implementation): with a figure by the figure descending, at an equal figure by the fewest placements, then by
-    key; then those without one by the fewest placements and the key."""
+    implementation) by the logged rank, whichever rule it was made with."""
     rank = item["rank"]
-    chosen = order_key(None if rank is None else float(rank), int(item["placements"]), str(item["key"]))
+    chosen = order_key(
+        None if rank is None else float(rank), int(item["placements"]), str(item["key"]), close=_close(item)
+    )
     return (0 if item["eligible"] else 1, *chosen)
 
 
+def _close(item: Mapping[str, Any]) -> bool:
+    """The decision ranked the candidate as close to its limit (`access.close_to_limit`); a decision logged before the
+    amendment of 2026-12-31 knew no such rule."""
+    return bool(item.get("close"))
+
+
 def _freer(item: Mapping[str, Any], than: Mapping[str, Any]) -> bool:
-    """An eligible candidate whose logged free figure is above the one of `than`."""
-    return bool(item["eligible"]) and item["free"] is not None and float(item["free"]) > float(than["free"])
+    """An eligible candidate whose logged free figure is above the one of `than`, and that its limit did not put
+    behind (`_close`)."""
+    if not item["eligible"] or item["free"] is None or _close(item):
+        return False
+    return float(item["free"]) > float(than["free"])
 
 
 def _unlisted(key: str, source: str) -> dict[str, Any]:

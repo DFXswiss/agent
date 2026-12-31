@@ -129,7 +129,8 @@ its reading, on any device; `LIVE_SHARE` is dropped, and an entry without a read
 Amended again by ADR-818 §6, 2026-12-16: the highest product of the share left of the 5-hour window and of the week
 wins, unrounded, across the owner's own subscription and the organization's further subscriptions (until 2026-12-27 also the operator's token files);
 the sessions placed since a reading only break a tie.
-Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole.)
+Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole.
+Amended again by ADR-818 §4 and §6, 2026-12-31: the product is divided by one plus the sessions placed there that the reading does not show yet, and one with less than 10 % left of either window comes last.)
 
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:

@@ -2,8 +2,9 @@
 ended sessions, and give the same answers as the read of every order ever placed and its counting in Python
 (`agent_hub.models.access.placements`, `counted`, `_on_probation`, ADR-818 section 4, ADR-1191 section 4).
 
-`OLD_PLACED`, `_old_count` and `_old_on_probation` are the read and the two counts of the decision before the change,
-word for word: the reference. A fixed scene of orders of every kind - live sessions that run on a subscription or wait
+`OLD_PLACED`, `_old_count` and `_old_on_probation` are the read and the two counts of the decision before the change:
+the reference. With a reading it counts by the rule of the amendment of 2026-12-31: from
+`access.PLACED_BEFORE_READING` before it on, and only orders that do not wait. A fixed scene of orders of every kind - live sessions that run on a subscription or wait
 for it, ended ones placed before, at and after a reading, orders not carried out, the session's own order and an order
 whose session the hub does not hold - and seeded random scenes on a coarse grid of times (so reading times, probation
 starts and placements fall together often) are counted both ways for every reading time, none included, and every
@@ -32,10 +33,11 @@ OLD_PLACED = (
 """The read before the change (the reference): every order ever placed on the subscriptions, ended ones included."""
 
 
-def _old_count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
+def _old_count(placed: Sequence[tuple[datetime, bool, bool]], measured_at: datetime | None) -> int:
     if measured_at is None:
-        return sum(1 for _at, live in placed if live)
-    return sum(1 for at, _live in placed if at > measured_at)
+        return sum(1 for _at, live, _runs in placed if live)
+    since = measured_at - access.PLACED_BEFORE_READING
+    return sum(1 for at, _live, runs in placed if runs and at > since)
 
 
 def _old_on_probation(since: datetime | None, placed: Sequence[tuple[datetime, bool]]) -> datetime | None:
@@ -50,10 +52,10 @@ def old_answers(
 ) -> tuple[dict[tuple[str, datetime | None], int], dict[tuple[str, datetime | None], datetime | None]]:
     """The counts and probations of the decision before the change (the reference), for every key and reading time
     and every key and probation start; shared with the timing test."""
-    placed: dict[str, list[tuple[datetime, bool]]] = {}
+    placed: dict[str, list[tuple[datetime, bool, bool]]] = {}
     running: dict[str, list[tuple[datetime, bool]]] = {}
     for key, at, live, runs, since in connection.execute(OLD_PLACED, (keys, session)).fetchall():
-        placed.setdefault(key, []).append((at, bool(live)))
+        placed.setdefault(key, []).append((at, bool(live), bool(runs)))
         if runs:
             running.setdefault(key, []).append((since, bool(live)))
     counts = {(key, at): _old_count(placed.get(key, ()), at) for key in keys for at in times}
@@ -132,8 +134,10 @@ def _scene(keys: Keys) -> tuple[str, list[str]]:
     return asking, [first, second, third]
 
 
-TIMES = [None, _minutes(-2880), _minutes(-1440), _minutes(-11), T0, _minutes(2), _minutes(3), _minutes(60)]
-"""Reading times: none, before everything, equal to placements' times, between them and after all of them."""
+COUNTED = [_minutes(-2880), _minutes(-1440), _minutes(-11), T0, _minutes(2), _minutes(3), _minutes(60)]
+TIMES = [None, *(at + access.PLACED_BEFORE_READING for at in COUNTED)]
+"""Reading times: none, and those whose placements count from the times `COUNTED` on - before everything, equal to
+placements' times, between them and after all of them."""
 SINCE = [None, _minutes(-1440), T0, _minutes(1), _minutes(5), _minutes(6)]
 """Times since when a record is on probation."""
 
@@ -145,10 +149,11 @@ def test_the_database_counts_every_placement_the_full_read_counts(keys: Keys) ->
         after, tried_after = new_answers(connection, asking, wanted_keys, TIMES, SINCE)
     first, second, third = wanted_keys
     # the scene counts what it should: ended sessions after the reading, strictly after it, never the own order,
-    # an order not carried out or one without a session
-    assert (before[(first, None)], before[(first, T0)], before[(first, _minutes(3))]) == (3, 4, 2)
-    assert (before[(second, None)], before[(second, T0)], before[(second, _minutes(-11))]) == (1, 3, 4)
-    assert before[(first, _minutes(-2880))] == 6
+    # an order not carried out, one that waits or one without a session
+    since = {at: at + access.PLACED_BEFORE_READING for at in COUNTED}
+    assert (before[(first, None)], before[(first, since[T0])], before[(first, since[_minutes(3)])]) == (3, 3, 2)
+    assert (before[(second, None)], before[(second, since[T0])], before[(second, since[_minutes(-11)])]) == (1, 3, 4)
+    assert before[(first, since[_minutes(-2880)])] == 5
     assert all(before[(third, at)] == 0 for at in TIMES)
     assert tried_before[(first, T0)] == _minutes(5) + limits.PROBATION_SPACING
     assert after == before

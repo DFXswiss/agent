@@ -209,9 +209,9 @@ def test_simultaneous_starts_on_two_devices_both_get_the_highest_figure_through_
     go.set()
     for thread in threads:
         thread.join(30)
-    # each runner is ordered the higher figure: the second start counted the first, which outweighs nothing
+    # each runner is ordered what had the most left: the second start counted the first, so 80 / 2 lost to 75
     orders = [_listed(keys, device)[session] for device, session in zip(devices, sessions, strict=True)]
-    assert [None if order is None else order["subscription_id"] for order in orders] == [first, first]
+    assert [None if order is None else order["subscription_id"] for order in orders] == [first, second]
     assert [_current(keys, session)[6] for session in sessions] == [True, True]
     assert _candidates(keys, sessions[1])[first]["placements"] == 1
     assert _candidates(keys, sessions[1])[second]["rank"] == 75.0
@@ -233,7 +233,7 @@ def test_an_order_counts_only_for_a_runner_that_obeys(keys: Keys, caplog: pytest
     assert (_current(keys, other)[6], _log(keys, other)[0][7]) == (True, True)
     with caplog.at_level("INFO", logger="agent_hub.scheduler"):
         third, order = _placed(keys, keys.issuer)
-    assert order == Order("subscription", SHARED, first)  # the higher figure, whatever the placements
+    assert order == Order("subscription", SHARED, second)  # 80 / 2 against 75
     assert _candidates(keys, third)[first]["placements"] == 1  # the applied order counts, the other one does not
     assert f"session={third}" in caplog.text
     assert "applied=yes" in caplog.text
@@ -286,8 +286,8 @@ def test_a_runner_that_announces_the_feature_gets_orders_that_count(
         {"trigger": "runner", "reason": None},
         True,
     )
-    # the session without an order is decided for the first time: the higher figure, 80 against 75
-    assert _current(keys, undecided)[:4] == (1, "subscription", SHARED, first)
+    # the session without an order is decided for the first time, and counts the adopted one: 80 / 2 against 75
+    assert _current(keys, undecided)[:4] == (1, "subscription", SHARED, second)
     assert _candidates(keys, undecided)[second]["rank"] == 75.0
     assert _current(keys, undecided)[6] is True
     assert _current(keys, nothing)[0] == 1
@@ -377,9 +377,9 @@ def test_an_adopted_session_keeps_what_its_runner_put_it_on_not_the_guess_of_the
     # a token file is no access any more: the session cannot stay there and gets the highest figure, `first` (80)
     assert _current(keys, on_file)[1:4] == ("subscription", SHARED, first)
     assert _current(keys, on_platform)[1:4] == ("platform", None, None)
-    # the next start counts the session placed just now on `first`, which outweighs nothing: `first` again
+    # the next start counts the session placed just now on `first` and not the one that is on `second` for an hour
     later = _session(keys)
-    assert _decide(keys, later, _now(keys), applied=True) == Order("subscription", SHARED, first)
+    assert _decide(keys, later, _now(keys), applied=True) == Order("subscription", SHARED, second)
     assert _candidates(keys, later)[first]["placements"] == 1
 
 

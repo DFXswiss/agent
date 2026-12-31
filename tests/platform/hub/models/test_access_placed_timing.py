@@ -206,7 +206,7 @@ def _statements(session: str, records: list[str], now: datetime) -> dict[str, tu
         "after: access.PLACED": (access.PLACED, (records, [probation.get(key) for key in records], records, session)),
         "after: access.PLACED_SINCE": (
             access.PLACED_SINCE,
-            ([key for key, _at in since], [at for _key, at in since], session),
+            ([key for key, _at in since], [at - access.PLACED_BEFORE_READING for _key, at in since], session),
         ),
     }
 

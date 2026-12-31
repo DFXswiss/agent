@@ -206,6 +206,9 @@ Changed:
   subscription, also in place for a main session) releases it - never the same, an older or an unknown order -, so the continuation
   is due at its own time on the new access and its new time goes to the hub (`model.retry.align`, called for
   subagents and for main sessions whose order the gateway takes in place).
+  Amended 2026-12-31 (ADR-818 §6, pull request #4704): a newer order that waits releases it too, to that order's own wait.
+  A refusal under an order the runner did not know takes the first order it learns of as its own, so the next newer one releases it.
+  A suspended session with a waiting continuation is aligned as well.
 - **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is
   continued like any other turn: the test `test_a_platform_prompt_that_hits_the_rate_limit_again_is_continued_as_well`
   feeds that order.

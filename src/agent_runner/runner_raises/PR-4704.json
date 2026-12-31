@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner keeps the turn of a suspended session, and of one whose newer order waits, until the end of the used-up window of its former subscription"}

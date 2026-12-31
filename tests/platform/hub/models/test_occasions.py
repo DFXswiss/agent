@@ -486,6 +486,7 @@ REFUSED_OWN = {
     "placements": 0,
     "rank": None,
     "until": None,
+    "close": False,
 }
 """The owner's own subscription in the decision log while its provider refuses it (`access.Reader.logged`)."""
 

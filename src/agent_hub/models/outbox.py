@@ -11,7 +11,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
-  (not for a deferral, which holds for new placements only). A refusal of a session that ran on no other access
+  (not for a deferral, which holds for new placements only), and after a `429` of a subscription of the organization for
+  the refused session itself, which leaves it (`limits.leaves`). A refusal of a session that ran on no other access
   before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
   refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
@@ -321,10 +322,13 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
-    # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
-    # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
-    if key is not None and set(made) - {limits.DEFERRED}:
-        _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
+    # a deferral holds for new placements only: the other sessions on the access stay, the refused session itself leaves
+    # it (`limits.rate_limited`, `access.RATE_LIMITED`)
+    concerned = {session} if limits.RATE_LIMITED in made else set()
+    if key is not None and set(made) - {limits.DEFERRED, limits.RATE_LIMITED}:
+        concerned |= set(limits.sessions_on(item.connection, [key]))
+    if concerned:
+        _again(item, access.OBSERVATION, sorted(concerned))
 
 
 LOGS_READ = "logs_read"

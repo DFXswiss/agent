@@ -36,6 +36,9 @@ between the access kinds and looks for no other access. The occasion to act is t
    pending (`billing.pause.deferred`);
 5. **no access** - nothing is done here: the renewal withdraws the access (`model.gateways`).
 
+A session that is `suspended` without a pause of this step while a continuation of its turn is due (`model.retry`) only
+has the time of that continuation aligned with its order, like a subagent's (`_align`): the retry resumes it.
+
 A session without an order - a hub that sends none (`subscriptions.api` below 6, ADR-818 section 7) or a session the
 device state does not list - is left as it is: it keeps what its gateway holds.
 
@@ -233,6 +236,15 @@ def _order(env: SessionEnv, session: LocalSession) -> orders.Order | None:
     return ordered.current(env, desired_of(env, session))
 
 
+async def _align(env: SessionEnv, session: LocalSession) -> None:
+    """The due continuation of the session's turn follows its order (`retry.align`)."""
+    order = _order(env, session)
+    async with env.transaction() as conn:
+        await retry.align(
+            env, conn, session.id, None if order is None else order.until, None if order is None else order.seq
+        )
+
+
 async def check(deliverer: Any, session: LocalSession) -> bool:
     """A running session without a pause (module docstring); True when it now holds its prompts. The occasion is the
     session's order and nothing this device knows (ADR-818 section 6): an order that names something its gateway
@@ -243,10 +255,7 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     if session.depth > 0:
         # a subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
         # before the end of the wait its order names
-        async with env.transaction() as conn:
-            await retry.align(
-                env, conn, session.id, None if order is None else order.until, None if order is None else order.seq
-            )
+        await _align(env, session)
         return False
     if order is None or not ordered.away(env, session.model_access, wanted):
         if order is not None:
@@ -529,6 +538,7 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
     async with env.transaction() as conn:
         local = await records.listed(conn)
         open_pauses = {pause.session_id: pause for pause in await pauses.open_pauses(conn)}
+        due = await retry.due_sessions(conn)
     state = pauses.state_of(context)
     before = set(state.sessions)
     was_held = before | state.pending | state.refused
@@ -549,6 +559,10 @@ async def _run(deliverer: Any, env: SessionEnv, context: Any) -> None:
                 held = await check(deliverer, session)
             else:
                 held = False
+                if session.state == "suspended" and session.id in due:
+                    # suspended by the idle timer or a credit pause: its turn is continued by `model.retry` as well, so
+                    # its time follows the order like a running session's
+                    await _align(env, session)
         except Exception as exc:
             _line(env, f"model_fallback_failed session_id={session.id} error={type(exc).__name__}")
             held = session.id in before  # unknown: as before

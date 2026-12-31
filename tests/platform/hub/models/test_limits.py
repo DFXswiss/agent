@@ -153,13 +153,13 @@ def test_a_streak_uses_a_subscription_up_and_a_central_decision_moves_its_sessio
 ) -> None:
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
+    first = _further(keys, writer, 20)  # 80 free
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
     assert order == placed == Order("subscription", SHARED, first)
+    second = _further(keys, writer, 25)  # 75 free
     _wait(keys, 60)
     # one `429` defers the subscription for new placements for 300 s; the other session on it stays, and the refused
-    # session itself leaves it for the next by the figure at the periodic review (P1 of 2026-12-22,
-    # `limits.rate_limited`)
+    # session itself leaves it for the next by the figure (P1 of 2026-12-22, `limits.rate_limited`)
     assert _observe(keys, session, "429") == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
     assert occasions.review(keys.hub) >= 1
@@ -236,12 +236,13 @@ def test_a_long_retry_after_uses_the_subscription_up_at_once_and_moves_its_sessi
     the hub decides again for its session; a short wait only counts towards the streak, as before."""
     keys.kind = subscription_kind
     writer = keys.bill.scene.writer.id
-    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    first = _further(keys, writer, 20)
     (session, order), (stayer, placed) = _placed(keys), _placed(keys)
     assert order == placed == Order("subscription", SHARED, first)
+    second = _further(keys, writer, 25)
     _wait(keys, 60)
     # a short wait (within the streak window): only the deferral, as for a 429 without a wait - the other session
-    # stays, the refused one itself takes the next at the periodic review (P1 of 2026-12-22, `limits.rate_limited`)
+    # stays, the refused one itself takes the next (P1 of 2026-12-22, `limits.rate_limited`)
     assert _observe(keys, session, "429", retry_after=37) == ("ok", None)
     deferred = _now(keys) + timedelta(seconds=300)
     assert occasions.review(keys.hub) >= 1

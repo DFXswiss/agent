@@ -12,8 +12,9 @@ task, the same for both:
   no device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
   with a platform device, as the walk takes it. A record its owner logged out of takes no part (`records.LOGGED_IN`).
-- The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
-  then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
+- The free subscription with the most left for one more session wins (`access.choose`: the selection figure shared with
+  the sessions its reading does not show yet, one close to its limit last, then the fewest placements, then the smallest
+  ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
@@ -296,7 +297,8 @@ def _second(connection: Connection, org: UUID, devices: Sequence[Device], platfo
 
 def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> list[tuple[str, access.Candidate]]:
     """Each subscription as the access decision judges it (`access.candidates`), with its program: refused, used up,
-    deferred or on probation, else free with its selection figure and its placements."""
+    deferred or on probation, else free with its selection figure, its placements and whether it is close to its
+    limit."""
     keys = [item.key for item in items]
     held = limits.active(connection, [key for item in items for key in (item.key, *item.marks)], now)
     stale = access.needing_login(connection, [item.record for item in items])
@@ -311,11 +313,12 @@ def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> l
             reason, until = limits.DEFERRED, tried + limits.PROBATION_SPACING
         windows, read_at = _measured(item.reading)
         free = None if reason is not None else access.product(windows, now)
-        judged.append((item, reason, until, free, None if free is None else read_at))
-    counts = access.counted(connection, NOBODY, live, [(item.key, at) for item, _reason, _until, _free, at in judged])
+        close = reason is None and access.close_to_limit(windows, now)
+        judged.append((item, reason, until, free, None if free is None else read_at, close))
+    count = access.counted(connection, NOBODY, live, [(row[0].key, row[4]) for row in judged])
     return [
-        (item.program, access.Candidate(item.key, access.SHARED, reason, free, at, counts[(item.key, at)], until))
-        for item, reason, until, free, at in judged
+        (item.program, access.Candidate(item.key, access.SHARED, reason, free, at, count[(item.key, at)], until, close))
+        for item, reason, until, free, at, close in judged
     ]
 
 

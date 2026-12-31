@@ -6,10 +6,10 @@ while its five-hour window was at 68 to 79 %. A `429` of a subscription of the o
 placements and keeps every session on it (`access.KEPT`), and the answered requests of the other sessions on it end
 every streak (`limits._OPEN`), so nothing moved a refused session: the runner continued its turn on the same
 subscription, was refused again, and the task stood until a person wrote. Now the refused session itself leaves the
-subscription for `limits.DEFER` (`limits.rate_limited`, `access.RATE_LIMITED`): at the hub's next periodic review
-(`occasions.review`, every `occasions.REVIEW_SECONDS`) it takes the next eligible candidate by the selection figure,
-and with none it waits until that mark ends, staggered by its own offset (`access.spread`), and is placed again
-without a person. The ranking itself is unchanged, and no other session moves."""
+subscription for `limits.DEFER` (`limits.rate_limited`, `access.RATE_LIMITED`): with the push of the refusal (amendment
+of 2026-12-31; before, at the hub's next periodic review) it takes the next eligible candidate by its rank, and with
+none it waits until that mark ends, staggered by its own offset (`access.spread`), and is placed again without a
+person. No other session moves."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.access import SHARED, Order
+from agent_hub.notifications import signals
 from agent_hub.scheduler import settings
 from tests.platform.hub.models import programs
+from tests.platform.hub.models.pending_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _candidates, _current, _decide, _further, _settings, _task
 from tests.platform.hub.models.test_deferral import _now, _placed
@@ -37,11 +39,13 @@ def bound(keys: Keys) -> Iterator[None]:
 
 def _refused(keys: Keys, session: str, *, review: bool = True) -> datetime:
     """The session's gateway observed a `429` on its current order now; the push is answered (the push itself takes
-    the hub's clock on, `Outbox.push`) and, with `review`, the hub's periodic review runs (`occasions.review`, every
-    `occasions.REVIEW_SECONDS`), which moves the refused session. The time it was observed."""
+    the hub's clock on, `Outbox.push`), the decision it leaves is made and, with `review`, the hub's periodic review
+    runs (`occasions.review`, every `occasions.REVIEW_SECONDS`). The time it was observed."""
     seq, at = _current(keys, session)[0], _now(keys)
     body = {"session_id": session, "seq": seq, "status": "429", "at": format_time(at)}
     assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    signals.wait()
+    drained(keys)
     if review:
         assert occasions.review(keys.hub) >= 1
     return at
@@ -66,35 +70,33 @@ def _on(keys: Keys, session: str) -> tuple[str, str, str | None, object]:
 def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     keys: Keys, program: programs.Program
 ) -> None:
-    """Fails before the fix: every session lands on the subscription with the highest figure, and the refused one
-    stays there."""
+    """Fails before the fix of 2026-12-22: the refused session stays on the subscription."""
     _settings(keys, "subscription")
-    best, next_, third = program.shared(keys, 10, 0), program.shared(keys, 20, 0), program.shared(keys, 30, 0)
+    best = program.shared(keys, 10, 0)
     sessions = [_started(keys, program)[0] for _ in range(4)]
-    # the owner's ranking (ADR-818 amendment 2026-12-16): all of them on the highest figure, placements break ties only
     assert {_on(keys, session) for session in sessions} == {("subscription", SHARED, best, None)}
+    next_, third = program.shared(keys, 20, 0), program.shared(keys, 30, 0)
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement
     refused, other = sessions[0], sessions[1:]
-    # the push itself decides nobody again (it stays as fast as before, ADR-1191) ...
+    # the push leaves the decision for the refused session, made at once (amendment of 2026-12-31): it takes the next
+    # one by the figure - not the third, not waiting
     at = _refused(keys, refused, review=False)
-    assert _on(keys, refused) == ("subscription", SHARED, best, None)
-    # ... the next periodic review moves the refused session to the next one by the figure - not to the third, not
-    # waiting
-    assert occasions.review(keys.hub) >= 1
     assert _on(keys, refused) == ("subscription", SHARED, next_, None)
     found = _candidates(keys, refused)
     assert (found[best]["reason"], found[best]["eligible"]) == (access.RATE_LIMITED, False)
     assert found[best]["until"] == format_time(at + limits.DEFER)
     assert (found[next_]["reason"], found[third]["reason"]) == (None, None)
-    # nobody else moves: the deferral of a `429` still holds for new placements only
+    # nobody else moves, with the periodic review neither: the deferral of a `429` still holds for new placements only
+    assert occasions.review(keys.hub) >= 1
     assert {_on(keys, session) for session in other} == {("subscription", SHARED, best, None)}
     # a refusal on the next subscription moves it on again, although it acted on the first within `limits.ONE_ACT`
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
     _refused(keys, refused)
     assert _on(keys, refused) == ("subscription", SHARED, third, None)
-    # once the mark has passed, its next choice is the highest figure again (the ranking is unchanged)
+    # once the mark has passed the subscription is a choice again: a start takes the highest rank, which the three
+    # sessions still on `best` share there (90 / 4), as the refused one does on the third (70 / 2)
     keys.hub.clock.advance(limits.DEFER.total_seconds() + 1)
-    assert _started(keys, program)[1] == Order("subscription", SHARED, best)
+    assert _started(keys, program)[1] == Order("subscription", SHARED, next_)
     looked = occasions.review(keys.hub)
     assert looked >= 1
     assert _on(keys, refused)[2] == third  # a running session keeps what it runs on while it stays eligible

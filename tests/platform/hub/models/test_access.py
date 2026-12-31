@@ -1,8 +1,8 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
-kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the
-highest product of its 5-hour and week share (ADR-818 amendment 2026-12-16; the sessions placed on it since its
-reading, on any device, only break a tie) - keeps the order per session and logs every decision with all candidates.
-Nothing is deleted."""
+kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the most
+left for one more session: the product of its 5-hour and week share, shared with the sessions placed on it, on any
+device, that its reading does not show yet (ADR-818 amendment of 2026-12-31) - keeps the order per session and logs
+every decision with all candidates. Nothing is deleted."""
 
 from __future__ import annotations
 
@@ -303,14 +303,15 @@ def test_the_choice_among_candidates() -> None:
 
     assert access.choose([]) is None
     assert access.choose([candidate("a", 99.0, reason=USED_UP)]) is None
-    # the highest selection figure wins; no placement since the reading outweighs a higher figure (2026-12-16)
+    # the selection figure is shared with the sessions placed there that no reading shows yet, and one more (2026-12-31)
     assert access.choose([candidate("a", 60.0), candidate("b", 70.0)]) == candidate("b", 70.0)
-    assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 2)]) == candidate("b", 70.0, 2)
-    assert access.choose([candidate("a", 69.99, 0), candidate("b", 70.0, 40)]) == candidate("b", 70.0, 40)
-    assert candidate("b", 70.0, 2).rank == 70.0
+    assert access.choose([candidate("a", 60.0), candidate("b", 70.0, 1)]) == candidate("a", 60.0)
+    assert access.choose([candidate("a", 60.0, 2), candidate("b", 70.0, 2)]) == candidate("b", 70.0, 2)
+    assert access.choose([candidate("a", 10.0), candidate("b", 90.0, 7)]) == candidate("b", 90.0, 7)
+    assert candidate("b", 60.0, 2).rank == 20.0
     assert candidate("b", None, 2).rank is None
-    # only at an equal figure: the fewest placements, then the key
-    assert access.choose([candidate("a", 60.0, 1), candidate("b", 60.0)]) == candidate("b", 60.0)
+    # only at an equal rank: the fewest placements, then the key
+    assert access.choose([candidate("a", 60.0, 1), candidate("b", 30.0)]) == candidate("b", 30.0)
     assert access.choose([candidate("b", 60.0, 1), candidate("a", 60.0, 1)]) == candidate("a", 60.0, 1)
     # one without a figure after every one with a figure, however little that one has; among them the fewest live
     # placements first, then the key
@@ -319,13 +320,37 @@ def test_the_choice_among_candidates() -> None:
     assert access.choose([candidate("u", None, 2), candidate("v", None, 1)]) == candidate("v", None, 1)
     assert access.choose([candidate("v", None, 1), candidate("u", None, 1)]) == candidate("u", None, 1)
     assert access.order_key(36.0, 9, "z") < access.order_key(32.0, 0, "a") < access.order_key(None, 0, "a")
+    # one close to its limit after every other one, also after one without a figure, and still before nothing
+    close = access.Candidate("c", SHARED, None, 9.0, T0, close=True)
+    assert access.choose([close, candidate("a", 0.0001, 3)]) == candidate("a", 0.0001, 3)
+    assert access.choose([close, candidate("u", None, 3)]) == candidate("u", None, 3)
+    assert access.choose([close, access.Candidate("d", SHARED, None, 8.0, T0, close=True)]) == close
+    assert (close.as_json()["close"], candidate("a", 9.0).as_json()["close"]) == (True, False)
+
+
+def test_a_subscription_is_close_to_its_limit_below_a_tenth_of_either_window() -> None:
+    later = format_time(LATER)
+
+    def close(*used: tuple[str, float], fable: bool = False, resets: str = later) -> bool:
+        return access.close_to_limit([window(name, value, resets) for name, value in used], T0, fable=fable)
+
+    assert not close(("five_hour", 90), ("seven_day", 90))  # exactly a tenth
+    assert close(("five_hour", 90.1), ("seven_day", 0))
+    assert close(("five_hour", 0), ("seven_day", 91))
+    assert not close(("five_hour", 99), ("seven_day", 0), resets=format_time(T0 - timedelta(seconds=1)))  # whole again
+    # the week of Fable binds a session of that model alone
+    assert close(("seven_day", 50), ("weekly:Fable", 95), fable=True)
+    assert not close(("seven_day", 50), ("weekly:Fable", 95))
+    # nothing measured is close to nothing
+    assert not access.close_to_limit(None, T0)
+    assert not access.close_to_limit([], T0)
 
 
 def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_serve() -> None:
-    """`_higher_pool`: the own free subscription gives way to a higher figure of the organization's subscriptions only
+    """`_higher_pool`: the own free subscription gives way to a better ranked one of the organization only
     when the preference walks them, their catalog serves the session and the crossing rules allow them."""
-    own = Step(FREE, rank=32.0)
-    pool = Step(FREE, SHARED, "record", offered=True, rank=36.0)
+    own = Step(FREE, free=32.0)
+    pool = Step(FREE, SHARED, "record", offered=True, free=36.0)
     steps = {**STEPS, "subscription": own, OPERATOR: pool}
     assert _walk(steps, own_to_dfx=True).found == (OPERATOR, pool)
     # the pool's catalog does not serve the session: the own one stays, the pool is not even read
@@ -337,7 +362,7 @@ def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_ser
     # the preference does not walk the pool
     assert access.plan("subscription", "openrouter") == ("platform",)
     # an equal or unmeasured pool does not beat it; a measured one beats an unmeasured own one
-    assert _walk({**steps, OPERATOR: Step(FREE, SHARED, "record", rank=32.0)}, own_to_dfx=True).found == (
+    assert _walk({**steps, OPERATOR: Step(FREE, SHARED, "record", free=32.0)}, own_to_dfx=True).found == (
         "subscription",
         own,
     )
@@ -345,8 +370,15 @@ def test_the_own_subscription_competes_with_the_pool_only_where_the_pool_may_ser
     unmeasured = {**steps, "subscription": Step(FREE)}
     assert _walk(unmeasured, own_to_dfx=True).found == (OPERATOR, pool)
     # a used-up pool does not beat it
-    used = Step(USED_UP, SHARED, "record", LATER, rank=99.0)
+    used = Step(USED_UP, SHARED, "record", LATER, free=99.0)
     assert _walk({**steps, OPERATOR: used}, own_to_dfx=True).found == ("subscription", own)
+    # the sessions placed on either count, and one close to its limit gives way
+    placed = Step(FREE, SHARED, "record", offered=True, free=36.0, placements=1)
+    assert _walk({**steps, OPERATOR: placed}, own_to_dfx=True).found == ("subscription", own)
+    crowded = Step(FREE, free=32.0, placements=1)
+    assert _walk({**steps, "subscription": crowded, OPERATOR: placed}, own_to_dfx=True).found == (OPERATOR, placed)
+    close = Step(FREE, SHARED, "record", offered=True, free=36.0, close=True)
+    assert _walk({**steps, OPERATOR: close}, own_to_dfx=True).found == ("subscription", own)
 
 
 def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() -> None:
@@ -357,9 +389,12 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     def figure(*used: tuple[str, float], fable: bool = False, resets: str = later) -> float | None:
         return access.product([window(name, value, resets) for name, value in used], T0, fable=fable)
 
+    def outranks(one: float | None, than: float | None) -> bool:
+        return access.outranks(Step(FREE, free=one), Step(FREE, free=than))
+
     assert figure(("five_hour", 20), ("seven_day", 60)) == pytest.approx(32.0)
     assert figure(("five_hour", 40), ("seven_day", 40)) == pytest.approx(36.0)
-    assert access.outranks(figure(("five_hour", 40), ("seven_day", 40)), figure(("five_hour", 20), ("seven_day", 60)))
+    assert outranks(figure(("five_hour", 40), ("seven_day", 40)), figure(("five_hour", 20), ("seven_day", 60)))
     # unrounded: two figures that round to the same percent still order
     close, closer = figure(("five_hour", 33.3), ("seven_day", 0)), figure(("five_hour", 33.31), ("seven_day", 0))
     assert close is not None
@@ -374,7 +409,7 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     assert figure(("seven_day", 0)) == pytest.approx(100.0)
     assert figure(("seven_day", 10)) == pytest.approx(90.0)
     assert figure(("five_hour", 10)) == pytest.approx(90.0)
-    assert access.outranks(figure(("seven_day", 0)), figure(("five_hour", 40), ("seven_day", 40)))
+    assert outranks(figure(("seven_day", 0)), figure(("five_hour", 40), ("seven_day", 40)))
     rows = [summary.Window("seven_day", 10.0, summary.ms(later))]
     assert figure(("seven_day", 10)) == pytest.approx(summary.window_product(rows, summary.ms_of(T0)))
     # without a reading or without any reported window nothing is measured
@@ -399,10 +434,10 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50), fable=True) == pytest.approx(50.0)
     assert figure(("five_hour", 0), ("seven_day", 20), ("weekly:Fable", 50)) == pytest.approx(80.0)
     # equal figures do not outrank each other; a measured one outranks one without a figure
-    assert not access.outranks(36.0, 36.0)
-    assert access.outranks(0.0, None)
-    assert not access.outranks(None, 0.0)
-    assert not access.outranks(None, None)
+    assert not outranks(36.0, 36.0)
+    assert outranks(0.0, None)
+    assert not outranks(None, 0.0)
+    assert not outranks(None, None)
 
 
 # --- the decision with the database ---
@@ -777,6 +812,7 @@ def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pyte
         "placements": 0,
         "rank": pytest.approx(40.0),
         "until": None,
+        "close": False,
     }
     assert (found[high]["free"], found[tie]["rank"]) == (pytest.approx(90.0), pytest.approx(90.0))
     assert (found[never]["free"], found[never]["measured_at"], found[never]["rank"]) == (None, None, None)
@@ -789,9 +825,9 @@ def test_the_subscription_with_the_most_free_quota_wins(keys: Keys, caplog: pyte
     )
 
 
-def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys) -> None:
-    """The owner's rule of 2026-12-16: every start in flight takes the subscription with the highest figure; the
-    sessions placed on it since its reading are counted and logged, and decide only between equal figures."""
+def test_the_sessions_no_reading_shows_yet_share_the_figure(keys: Keys) -> None:
+    """ADR-818 amendment of 2026-12-31: every start in flight, on any device, sees those before it, so the starts
+    between two readings spread; those from `access.PLACED_BEFORE_READING` before a reading on still count after it."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)  # 80 and 75 free
 
@@ -804,38 +840,34 @@ def test_placements_since_the_reading_never_outweigh_a_higher_figure(keys: Keys)
     one, key = start(1)
     assert key == first
     assert _current(keys, one)[6] is True
-    # starts in flight on any device: the higher figure wins every time, the placements only grow
-    for n, device in ((2, keys.issuer), (3, None), (4, keys.issuer)):
-        assert start(n, device)[1] == first
+    # 40 against 75, 40 against 37.5, 26.7 against 37.5, 26.7 against 25
+    for n, device, taken in ((2, keys.issuer, second), (3, None, first), (4, keys.issuer, second)):
+        assert start(n, device)[1] == taken
     last, key = start(5, keys.issuer)
     assert key == first
     found = _candidates(keys, last)
-    assert (found[first]["placements"], found[first]["free"], found[first]["rank"]) == (4, 80.0, 80.0)
-    assert (found[second]["placements"], found[second]["rank"]) == (0, 75.0)
+    assert (found[first]["placements"], found[first]["free"]) == (2, 80.0)
+    assert found[first]["rank"] == pytest.approx(80 / 3)
+    assert (found[second]["placements"], found[second]["rank"]) == (2, 25.0)
     # a session does not count itself when the hub decides for it again
     assert _decide(keys, one, T0 + timedelta(seconds=7), applied=True) == Order("subscription", SHARED, first)
-    assert _candidates(keys, one)[first]["placements"] == 4
-    # a new reading changes the figure: the other subscription is higher now and takes the next start
-    _read(
-        keys,
-        first,
-        writer,
-        [window("five_hour", 30, format_time(LATER)), window("seven_day", 0, format_time(LATER))],
-        T0 + timedelta(minutes=10),
-    )
+    assert _candidates(keys, one)[first]["placements"] == 2
+
+    def read(used: float, minutes: int) -> None:
+        later = format_time(LATER)
+        windows = [window("five_hour", used, later), window("seven_day", 0, later)]
+        _read(keys, first, writer, windows, T0 + timedelta(minutes=minutes))
+
+    # a reading soon after a placement does not show what that session is about to use: it still counts
+    read(30, 10)
     session, key = start(660)
-    assert key == second
+    assert key == second  # 70 / 4 against 75 / 3
+    assert _candidates(keys, session)[first]["placements"] == 3
+    # a later one shows it: the figure is that of the reading again
+    read(30, 20)
+    session, key = start(1260)
+    assert key == first
     assert (_candidates(keys, session)[first]["placements"], _candidates(keys, session)[first]["rank"]) == (0, 70.0)
-    # at an equal figure the fewer placements decide, then the key
-    _read(
-        keys,
-        second,
-        writer,
-        [window("five_hour", 30, format_time(LATER)), window("seven_day", 0, format_time(LATER))],
-        T0 + timedelta(seconds=630),
-    )
-    assert start(661)[1] == first  # 70 each: the first has no placement since its reading, the second one
-    assert start(662)[1] == min(first, second)  # one each: by key
 
 
 def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> None:
@@ -855,10 +887,14 @@ def test_a_burst_onto_subscriptions_without_a_reading_spreads(keys: Keys) -> Non
     keys.execute("UPDATE hub.session SET state = 'failed' WHERE id = ANY(%s::uuid[])", [sessions[1], sessions[3]])
     assert start(6) == second
     assert _candidates(keys, sessions[-1])[first]["placements"] == 3
-    # a subscription with a figure ranks before every one without, however little is left of it
-    measured = _further(keys, writer, 99)
+    # a subscription with a figure ranks before every one without, unless it is close to its limit
+    measured = _further(keys, writer, 90)
     assert start(7) == measured
     assert start(8) == measured
+    close = _further(keys, writer, 91)
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", measured)
+    assert start(9) in (first, second)
+    assert _candidates(keys, sessions[-1])[close]["close"] is True
 
 
 def test_a_token_file_is_no_candidate_and_an_order_on_one_is_decided_again(keys: Keys) -> None:
@@ -939,8 +975,8 @@ def test_two_simultaneous_starts_on_different_devices_see_each_other(keys: Keys)
     go.set()
     for thread in threads:
         thread.join(30)
-    # ... and then counts it - which decides nothing against a higher figure: 80 against 75 (2026-12-16)
-    assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, first)}
+    # ... and then counts it: 80 / 2 against 75
+    assert orders == {0: Order("subscription", SHARED, first), 1: Order("subscription", SHARED, second)}
     assert _candidates(keys, sessions[1])[first]["placements"] == 1
     assert _candidates(keys, sessions[1])[second]["rank"] == 75.0
 

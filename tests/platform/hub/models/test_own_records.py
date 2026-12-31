@@ -256,12 +256,14 @@ def test_every_relay_executor_must_know_the_use(keys: Keys) -> None:
 
 def test_which_own_subscription_comes_first() -> None:
     """`best_own` over the steps alone."""
-    first, second = Step(FREE, rank=0.4), Step(FREE, SHARED, "b", rank=0.6)
+    first, second = Step(FREE, free=0.4), Step(FREE, SHARED, "b", free=0.6)
     assert access.best_own(first, second) is second
     assert access.best_own(second, first) is second
-    assert access.best_own(Step(FREE, rank=0.6), second).key is None  # a tie goes to the marked one
+    assert access.best_own(Step(FREE, free=0.6), second).key is None  # a tie goes to the marked one
+    assert access.best_own(first, replace(second, placements=1)) is first  # 0.6 / 2 against 0.4
+    assert access.best_own(first, replace(second, close=True)) is first
     assert access.best_own(first, second, on_marked=True) is first
-    lower = Step(FREE, SHARED, "b", rank=0.1)
+    lower = Step(FREE, SHARED, "b", free=0.1)
     assert access.best_own(first, lower, keep="b") is lower
     assert access.best_own(first, lower, keep="c") is first
     soon, late = Step(USED_UP, SHARED, "b", until=T0), Step(USED_UP, until=LATER)
