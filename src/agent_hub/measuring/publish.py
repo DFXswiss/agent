@@ -449,7 +449,7 @@ def publish_waiting(context: Any) -> int:
             now = context.clock()
             with transaction(context.pool) as connection:
                 count += store.published(
-                    connection, run.id, written.commit, written.number, written.text, now, now + AGAIN
+                    connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue

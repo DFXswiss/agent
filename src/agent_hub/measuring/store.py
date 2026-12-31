@@ -397,7 +397,7 @@ def wrote(connection: Connection, run_id: UUID, commit_sha: str) -> None:
 
 
 def published(
-    connection: Connection, run_id: UUID, commit_sha: str, number: int, text: str, now: datetime, again: datetime
+    connection: Connection, run_id: UUID, commit_sha: str, number: int, now: datetime, *, text: str, again: datetime
 ) -> bool:
     """The hub wrote the commit and the pull request of the run; False when the run does not wait for them. The `text`
     of the pull request is kept to be sent once more from `again` on (`told`)."""

@@ -396,9 +396,7 @@ def test_a_recovery_ends_the_permission_a_read_of_the_pull_request_gave(key: rsa
 
 
 @pytest.mark.parametrize("outcome", ["refused", "begun", "finished"])
-def test_the_client_that_made_the_commit_keeps_no_write_beside_a_recovery(
-    key: rsa.RSAPrivateKey, outcome: str
-) -> None:
+def test_the_client_that_made_the_commit_keeps_no_write_beside_a_recovery(key: rsa.RSAPrivateKey, outcome: str) -> None:
     """The very client that read the heads and the open pull request and made the commit: after a refused or a finished
     recovery, or one another write ended, it can neither move the branch nor write a text, a tree or a commit, until it
     begins anew with its reads."""

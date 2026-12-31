@@ -777,8 +777,8 @@ def test_an_older_text_that_arrives_last_is_replaced_by_the_newest_one(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, dies: bool
 ) -> None:
     """The overtaken pass asked the record right before the other one, so its request leaves and arrives after the
-    newest text was taken; also when it ends there and never learns of it. The pull request is clean, and still the hub writes
-    the newest text again, once, and reads nothing at GitHub for it."""
+    newest text was taken; also when it ends there and never learns of it. The pull request is clean, and still the hub
+    writes the newest text again, once, and reads nothing at GitHub for it."""
     run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"), result("open", "fail", "pass"))
     assert scene.publish() == 1
     scene.renewed()
