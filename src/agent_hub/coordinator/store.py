@@ -536,14 +536,16 @@ class Once:
 
 Newest = tuple[Any, ...] | None
 """The task's newest main session as ADR-1517's guard reads it (`openpulls.store._NEWEST`): its ID, state, device and
-the time of its newest transition; None without one."""
+the time of its newest transition; None without one. What the guard reads behind these four is its own: the coordinator
+judges the waits of a session itself (`untaken`)."""
 
 
 def newest_main(connection: Connection, task_id: UUID) -> Newest:
     """The task's newest main session (`Newest`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - the contexts area imports the pull request areas
 
-    return cast(Newest, connection.execute(openpulls._NEWEST, (task_id,)).fetchone())
+    row = connection.execute(openpulls._NEWEST, (task_id,)).fetchone()
+    return None if row is None else tuple(row[:4])
 
 
 def gone(newest: Newest, now: datetime) -> bool:
