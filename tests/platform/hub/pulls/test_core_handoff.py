@@ -920,8 +920,8 @@ def test_an_old_row_github_leaves_out_hides_no_failure_beside_a_run_apart(
 def test_every_run_github_names_counts_whatever_stands_beside(
     writer: Connection, kind: str, beside: str, passed_in: str
 ) -> None:
-    """Review 1 of #4628: GitHub names the failure of 40 without a workflow and the pass of 41 in `CI`, or two Apps' runs
-    of one name without one; an unrelated run that stood apart or came after the request let the pass hide the
+    """Review 1 of #4628: GitHub names the failure of 40 without a workflow and the pass of 41 in `CI`, or two Apps'
+    runs of one name without one; an unrelated run that stood apart or came after the request let the pass hide the
     failure."""
     repo = listed(writer)
     opened(writer)
@@ -1252,8 +1252,8 @@ def test_a_listed_branch_at_the_head_of_a_pull_request_counts_what_the_reader_co
 
 
 def test_a_read_from_the_rows_leaves_out_what_a_heavy_check_left(writer: Connection) -> None:
-    """Beside a run that stands apart and that GitHub leaves out the reader counts the statuses of its answer, for a pull
-    request without the leftovers and for a branch with them."""
+    """Beside a run that stands apart and that GitHub leaves out the reader counts the statuses of its answer, for a
+    pull request without the leftovers and for a branch with them."""
     repo = listed(writer)
     opened(writer)
     writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
