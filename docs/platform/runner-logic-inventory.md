@@ -4439,6 +4439,7 @@ covers that.
     `src/agent_runner/metrics/tasks.py` `one_round` (132), `run` (162), `_paused` (186), `ROUND_LIMIT_S` (56), `CANCEL_GRACE_S` (58), `STALL_THRESHOLD` (60)
   - Decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row, 2026-12-11); at most three times an hour.
     A device-process necessity of ADR-820 section 3.1: only the process sees its own limits and hangs.
+    Also when a restart the hub's decisions or class call for comes: not while a session starts or an image is built on the device, at most `PLANNED_WAIT_S`; only the process sees both at the moment it would end.
   - Package: -
 - ID: MI-43
   - Risk: low
@@ -6860,6 +6861,8 @@ covers that.
   - Items: none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound
 - Module: `src/agent_runner/vm/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/vm/building.py`
+  - Items: none - a lock file that says whether an image is being built beside the daemon
 - Module: `src/agent_runner/vm/capacity.py`
   - Items: VM-01, VM-02, VM-03, VM-06
 - Module: `src/agent_runner/vm/claims.py`
