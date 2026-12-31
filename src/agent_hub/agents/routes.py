@@ -56,7 +56,6 @@ from agent_hub.agents import accounts, hosted, listing, orchestrator, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
-from agent_hub.agents.scope import steps_confirmable
 from agent_hub.auth.fields import B64u16Id, B64u32, BundleCt, Empty, Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
@@ -454,10 +453,10 @@ async def request_orchestrator(
 
 def _view(context: HubContext, principal: Principal, session_id: UUID) -> dict[str, Any]:
     """The read of the person: their browser session, and their agent with full access as they themselves
-    (`scope.steps_confirmable`: a local agent or the hosted orchestrator); the agent of a session is refused."""
-    user, browser = _person(principal)
-    person = browser or steps_confirmable(principal)
+    (`store.full_access`: a local agent or the hosted orchestrator); the agent of a session is refused."""
+    user = _session_user(principal)
     with context.pool.connection() as connection:
+        person = store.full_access(connection, principal)
         return orchestrator.view(connection, user, session_id, context.clock(), person=person)
 
 

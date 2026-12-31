@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/session-orchestrator-get.response.json",
   "title": "GET /v1/sessions/{session}/orchestrator response",
-  "description": "Body of a successful response to GET /v1/sessions/{session}/orchestrator (11-agent-access.md section 11, ADR-082 section 6.3): for the task owner only.",
+  "description": "Body of a successful response to GET /v1/sessions/{session}/orchestrator (11-agent-access.md section 11, ADR-082 section 6.3): for the task owner and the task owner's agent with full access (a locally connected one or the hosted orchestrator), not for the agent of a session.",
   "type": "object",
   "properties": {
     "session_id": {

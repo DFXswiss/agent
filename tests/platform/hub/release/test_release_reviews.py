@@ -28,7 +28,7 @@ from agent_hub.handling import settings as handling_settings
 from agent_hub.release import review_close, review_page, review_runs
 from agent_hub.release.jobs import JOBS
 from agent_hub.sessions.effects import Effects
-from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.agents.support import agent_client, revoke_after_gate
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import (
@@ -1023,6 +1023,18 @@ def test_a_revoked_agent_of_the_person_starts_no_review(page: Page) -> None:
     agent = agent_client(page.desk.hub, UUID(page.writer.id), state="revoked")
     status, body = page.refused(page.body(page.asked()), agent)
     assert (status, body["error"]) == (401, "key_revoked")
+
+
+@FULL_ACCESS
+def test_an_agent_revoked_after_its_admission_starts_no_review(
+    page: Page, client: Callable[[Checkpoints, str], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start asks the database in its own transaction whether the agent still has full access. Red on the state
+    before: a review ran for an agent whose person had just revoked it."""
+    agent, body = client(page.checkpoints, page.writer.id), page.body(page.asked())
+    revoked = revoke_after_gate(monkeypatch)
+    status, answer = page.refused(body, agent)
+    assert (status, answer["error"], len(revoked)) == (401, "key_revoked", 1)
 
 
 def test_a_member_without_the_workgroup_sees_the_state_but_no_task(page: Page) -> None:

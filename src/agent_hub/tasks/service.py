@@ -86,6 +86,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.agents import combinations, defaults, hosted, orchestrator, pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.keys import key_id_of
+from agent_hub.agents.store import full_access
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT, AuditRow
@@ -108,7 +109,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_catalog_model
 from agent_hub.models.allowed import check_task as check_model
-from agent_hub.modes.choice import choose, session_agent
+from agent_hub.modes.choice import choose
 from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -592,7 +593,7 @@ def _canary_of(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or session_agent(connection, principal):
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
@@ -627,7 +628,7 @@ def _check_review(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or session_agent(connection, principal):
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
 
 

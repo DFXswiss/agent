@@ -33,6 +33,7 @@ from tests.platform.hub.agents.support import (
     gesture_client,
     handover,
     new_agent,
+    revoke_after_gate,
     rows,
     stored_agent,
 )
@@ -374,6 +375,18 @@ def test_other_agents_do_not_read_the_state(scene: Scene, world: World) -> None:
         *(scene.draft.id, reader.id),
     )
     refused(agent_client(scene.hub, uuid.UUID(reader.id)).get(scene.path), 403, "forbidden")
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["local", "hosted"])
+def test_an_agent_revoked_after_its_admission_does_not_read_the_state(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, hosted: bool
+) -> None:
+    """The read asks the database in its own transaction whether the agent still has full access. Red on the state
+    before: the answer followed the mark the resolver had read earlier."""
+    agent = hosted_agent(scene) if hosted else agent_client(scene.hub, scene.user_id)
+    revoked = revoke_after_gate(monkeypatch)
+    refused(agent.get(scene.path), 401, "key_revoked")
+    assert len(revoked) == 1
 
 
 def test_a_session_outside_the_rule_is_refused(world: World, fleet: Fleet) -> None:

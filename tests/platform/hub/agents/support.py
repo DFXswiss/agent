@@ -17,11 +17,12 @@ import pytest
 
 from agent_hub import features
 from agent_hub.agents.keys import key_id_of
-from agent_hub.auth.keys import Principal
+from agent_hub.auth.keys import KeyContext, Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity
 from agent_hub.features import Switches
+from agent_hub.http import pipeline
 from tests.platform.hub.conftest import HubHarness, SignedClient, SigningKey, uuid7
 from tests.platform.hub.seeding import storing
 
@@ -126,6 +127,23 @@ def stored_agent(
 def agent_client(hub: HubHarness, user_id: uuid.UUID | None = None, *, state: str = "active") -> SignedClient:
     """A client of an agent in `state` (default `active`) of a (new) user."""
     return stored_agent(hub, user_id, state=state).client(hub)
+
+
+def revoke_after_gate(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
+    """Every agent is revoked between its admission and its act: the gate resolved and verified the request while the
+    agent was active, and the row is revoked before the handler opens its transaction. The agents revoked so."""
+    revoked: list[uuid.UUID] = []
+
+    def touch(context: KeyContext, agent_id: uuid.UUID) -> None:
+        revoked.append(agent_id)
+        with storing(context.pool) as connection:
+            connection.execute(
+                "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, bundle_ct = NULL WHERE id = %s",
+                (context.clock(), agent_id),
+            )
+
+    monkeypatch.setattr(pipeline, "touch", touch)
+    return revoked
 
 
 def b64(raw: bytes) -> str:

@@ -144,7 +144,7 @@ person's computer, and the tool refuses `--click` and `--from-kas` to every agen
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
 ORIGIN_PREDICATE = re.compile(
-    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|require_personal)\("
+    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_personal)\("
     r"|attributes\.get\(\"(in_session|orchestrator)\"\)"
     r"|hub\.agent\b[^\"\n]*\bsession_id\b|\bsession_id\b[^\"\n]*hub\.agent\b"
 )
@@ -164,10 +164,15 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " next main session of the task and the deletion of a withdrawn one on its device, ADR-940 section 7)",
     ),
     "agents/store.py": (
+        2,
+        "out of scope: the claim of a pairing (ADR-1750 section 2); and the definition of `full_access`, which like"
+        " `person_of` and `person_ids` (ADR-4749) reads the session of an agent over several lines, which this net does"
+        " not count: a session rule (E-72), a local agent and the hosted orchestrator are their user alike",
+    ),
+    "agents/routes.py": (
         1,
-        "out of scope: the claim of a pairing (ADR-1750 section 2); `person_of` and `person_ids` (ADR-4749) read the"
-        " session of an agent over several lines, which this net does not count: a session rule (E-72), a local agent"
-        " and the hosted orchestrator are their user alike",
+        "a session rule (E-72): the agent of a session does not read whether a session can be made an orchestrator; the"
+        " hosted orchestrator is its user, like a local agent (ADR-4749)",
     ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),

@@ -53,6 +53,7 @@ import psycopg.errors
 from agent_hub.agents import hosted, orchestrator
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
@@ -601,6 +602,23 @@ _FULL_ACCESS = (
 )
 """The agent `a` has full access: its user connected it, or it is the hosted orchestrator (the resolver's rule,
 `agents.keys.resolve_agent`; the parameter is `ORCHESTRATOR`). Every other agent acts as its session (E-72)."""
+
+
+def full_access(connection: Connection, principal: Principal) -> bool:
+    """Whether the caller acts as its person now: the person's browser session, or the person's agent with full access;
+    False for the agent of a session. Read in the transaction of the act, never taken from the request's principal:
+    the resolver read the agent before it, and an agent revoked since then takes no step any more (`401
+    key_revoked`). Without a lock, so it waits for no transition that holds the audit lock."""
+    if principal.kind != "agent":
+        return True
+    found = connection.execute(
+        "SELECT a.state = 'active' AND NOT EXISTS (SELECT 1 FROM hub.principal u WHERE u.id = a.user_id"
+        f" AND u.disabled_at IS NOT NULL), {_FULL_ACCESS} FROM hub.agent a WHERE a.id = %s",
+        (ORCHESTRATOR, principal.attributes.get("agent_id")),
+    ).fetchone()
+    if found is None or not found[0]:
+        raise HubError("key_revoked")
+    return bool(found[1])
 
 
 def person_of(connection: Connection, agent: UUID) -> UUID | None:
