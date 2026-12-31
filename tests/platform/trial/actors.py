@@ -31,7 +31,7 @@ from agent_hub.coordinator import failing, machine
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.queue import QUEUE, Key
-from agent_hub.sessions.derive import DEVICE_FAILED
+from agent_hub.sessions.derive import DEVICE_FAILED, ENDING
 from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import uuid7
@@ -90,6 +90,8 @@ CHECKED = frozenset({machine.CHECKS_PENDING, machine.RERUN_PENDING})
 """The hub's reasons that say a run of the head is on its way."""
 NO_RUN = " (no run of its head is open)"
 """Behind a reason of `CHECKED` while GitHub has none: the hub missed an event, or a start that never came."""
+ENDED_CHECKS = f"wait: {machine.CHECKS_PENDING}{NO_RUN}"
+"""The hub waits for checks that had ended; for a rerun it may wait itself (`machine.RERUN_WAIT`)."""
 PAUSES = (15 * 60.0, 30 * 60.0, 60 * 60.0, 120 * 60.0)
 """The seconds the hub must leave a delivered question alone before it asks again, growing with each time it asked
 (`agent_hub.coordinator.machine`, "A job nobody works on"); written here on their own, so that a hub that asks sooner
@@ -113,9 +115,11 @@ TRIES = 5
 """How often a reviewer gives a record again, and a device reports a delivery again: longer than the hub waits for its
 own read of a head, three minutes, and than any lock of it may be held."""
 KEPT = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
-NEWEST_MAIN = (
-    "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1"
+FOLLOWED = (
+    "SELECT s.state, s.id <> (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FROM hub.session s WHERE s.id = %s"
 )
+"""The hub's state of a main session, and whether its task has a newer one."""
 MOVED = (
     "SELECT s.state_reason, EXISTS (SELECT 1 FROM hub.session n WHERE n.failover_of = s.id AND n.depth = 0)"
     " FROM hub.session s WHERE s.id = %s"
@@ -239,8 +243,11 @@ class Work:
     longest_idle: float = 0
     """Virtual seconds the hub named work nobody did (`WORKED`) or a run nobody had open (`CHECKED`), in one stretch no
     disturbance explains (`Crew.idles`)."""
+    missed: float = 0
+    longest_missed: float = 0
+    """The part of `idle` in one stretch in which the hub waited for checks that had ended (`checks_pending`)."""
     began: dict[str, float] = field(default_factory=dict)
-    """When the longest stretch `unnamed` and `idle` began, and the first `doubled` step was seen."""
+    """When the longest stretch `unnamed`, `idle` and `missed` began, and the first `doubled` step was seen."""
     seen: bool = False
     """The hub kept a state of it at some time."""
 
@@ -254,6 +261,9 @@ class Work:
         self.idle = self.idle + span if idle else 0
         if self.idle > self.longest_idle:
             self.longest_idle, self.began["idle"] = self.idle, now - self.idle
+        self.missed = self.missed + span if idle and reason == ENDED_CHECKS else 0
+        if self.missed > self.longest_missed:
+            self.longest_missed, self.began["missed"] = self.missed, now - self.missed
         self.unnamed = self.unnamed + span if reason is None else 0
         if self.unnamed > self.longest_unnamed:
             self.longest_unnamed, self.began["unnamed"] = self.unnamed, now - self.unnamed
@@ -833,13 +843,14 @@ class Crew:
             self.refuse(f"delivery {answer.status_code} {answer.text[:200]}")
 
     def _taken_back(self, session: Session, notice: Mapping[str, Any]) -> bool:
-        """Whether the hub has none of the jobs for the session any more: it keeps none of them, or the task has a newer
-        main session, which gets them instead (`agent_hub.notices.coordinator.outcome`)."""
+        """Whether the hub has none of the jobs for the session any more: it keeps none of them, or it ended the session
+        and a newer one gets them (`agent_hub.notices.coordinator.outcome`). A newer one beside a session that still
+        lives is a second main session of the task and excuses nothing."""
         kept = self._kept_jobs(session.task)[session.task]
         if not any(str(ident) in kept for ident in notice["covers"]):
             return True
-        rows = self.process.rows(NEWEST_MAIN, session.task)
-        return bool(rows and rows[0][0] != session.id)
+        rows = self.process.rows(FOLLOWED, session.id)
+        return bool(rows and rows[0][0] in ENDING and rows[0][1])
 
     def _begin_jobs(self, session: Session, orders: list[Handed]) -> None:
         """The hub knows of the delivery: the turn begins, and the session reads each job."""
@@ -1253,7 +1264,7 @@ class Crew:
             now = self.driver.clock.elapsed()
             if any(first <= now < last + READ_AGAIN for first, last in self.hub_refused):
                 return False
-            if machine.CHECKS_PENDING in reason:
+            if reason == ENDED_CHECKS:
                 return True
         elif not reason.endswith(IDLE):
             return False
