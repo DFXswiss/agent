@@ -1,10 +1,10 @@
 """The hub process of a trial: the real app on one database, which a restart ends and builds again.
 
 `HubProcess.open` migrates a database, builds the scene (an organization, a workgroup the hub leads, two devices) on a
-first hub, and starts the hub of the trial: the app with the production environment's switches (its public address is the
-production one, `ORIGIN`), its GitHub App provider built by the hub's own job `dfx_app.verify`, and every request to
-GitHub answered by the stand-in. `restart` ends that app, clears what a process keeps in memory (`MEMORY` and the holders
-beside it) and starts it anew on the same database.
+first hub, and starts the hub of the trial: the app with the production environment's switches (its public address is
+the production one, `ORIGIN`), its GitHub App provider built by the hub's own job `dfx_app.verify`, and every request
+to GitHub answered by the stand-in. `restart` ends that app, clears what a process keeps in memory (`MEMORY` and the
+holders beside it) and starts it anew on the same database.
 
 No request leaves the process: the transports of `httpx` that reach a network raise while a trial runs.
 """
@@ -275,7 +275,8 @@ class HubProcess:
         live.PACE[0] = live.Pace()
         github_echo.ECHO.switch(False)
         shared.configure(None)
-        for held in (pull_queue.QUEUE._waiting, pull_queue.QUEUE._reading):
+        queue = pull_queue.QUEUE
+        for held in (queue._waiting, queue._reading, queue._last_read):
             held.clear()
 
     def restart(self) -> None:

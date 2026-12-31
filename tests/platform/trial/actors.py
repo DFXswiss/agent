@@ -6,9 +6,9 @@ delivered, and the session does what the job's text says: with several open pull
 a session of its own and merges the base itself (`agent_hub.coordinator.texts`). A review ends in a review record
 (`review.verdict`), a fix in a push.
 
-Simplifications, each named in the result (`SIMPLIFIED`): a change on GitHub reaches the hub as an entry in the reader's
-queue, without the stored delivery of the webhook relay; sessions run no program, only their transitions and what they do
-at GitHub and at the hub exist; how long each step takes is a range of `Times`, no measurement.
+Simplifications, each named in the result (`SIMPLIFIED`): a change on GitHub reaches the hub as an entry in the
+reader's queue, without the stored delivery of the webhook relay; sessions run no program, only their transitions and
+what they do at GitHub and at the hub exist; how long each step takes is a range of `Times`, no measurement.
 """
 
 from __future__ import annotations
@@ -177,7 +177,7 @@ class Crew:
     """Every actor of a trial (module docstring)."""
 
     def __init__(
-        self, seed: int, driver: Driver, github: GitHub, process: HubProcess, times: Times, author: str
+        self, seed: int, driver: Driver, github: GitHub, process: HubProcess, *, times: Times, author: str
     ) -> None:
         self.seed = seed
         self.driver = driver

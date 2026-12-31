@@ -50,7 +50,7 @@ def trial(options: argparse.Namespace) -> dict[str, Any]:
     try:
         process.open()
         ready = time.perf_counter()
-        crew = Crew(options.seed, driver, github, process, Times(), author(tree))
+        crew = Crew(options.seed, driver, github, process, times=Times(), author=author(tree))
         crew.begin(disturbances.plans(options.profile, options.tasks, options.pulls))
         disturbances.begin(options.profile, crew)
         process.start_jobs()
@@ -94,7 +94,7 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
         pull = process.rows("SELECT row_to_json(p) FROM hub.core_pull p WHERE number = %s", work.number)
         facts = process.rows("SELECT row_to_json(f) FROM hub.core_pull_facts f WHERE number = %s", work.number)
         found[work.name] = {
-            "state": None if state is None else state.json(),
+            "state": None if state is None else state.json(crew.driver.clock()),
             "pull": pull[0][0] if pull else None,
             "facts": facts[0][0] if facts else None,
         }

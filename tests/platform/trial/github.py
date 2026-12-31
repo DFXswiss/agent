@@ -1,15 +1,15 @@
-"""The stand-in of GitHub of a trial: one state of repositories, branches, commits, pull requests, checks and runs behind
-`httpx.MockTransport` (`GitHub.handle`), in GitHub's current forms of REST and GraphQL.
+"""The stand-in of GitHub of a trial: one state of repositories, branches, commits, pull requests, checks and runs
+behind `httpx.MockTransport` (`GitHub.handle`), in GitHub's current forms of REST and GraphQL.
 
 A commit holds the whole map of its text files, so a comparison, a merge and a conflict follow from the commits and are
 never set by hand. Two sides conflict when both changed one file since their merge base and not to the same text (Git
 decides by lines; a trial that wants no conflict lets two pull requests touch different files).
 
 Every request needs a live installation token of `POST /app/installations/{id}/access_tokens`; an expired one answers
-401 as GitHub does. `fault` may answer a request before the state sees it (GitHub down, a rate limit), `after_write` runs
-after GitHub took a write and before the hub gets the answer. A request no rule here answers raises `UnknownRoute` and is
-kept in `unknown`: a trial with one is no result. Every write is kept in `writes` with whether it changed anything, the
-base of the count of doubled writes. Every name of a person here is invented.
+401 as GitHub does. `fault` may answer a request before the state sees it (GitHub down, a rate limit), `after_write`
+runs after GitHub took a write and before the hub gets the answer. A request no rule here answers raises `UnknownRoute`
+and is kept in `unknown`: a trial with one is no result. Every write is kept in `writes` with whether it changed
+anything, the base of the count of doubled writes. Every name of a person here is invented.
 """
 
 from __future__ import annotations
@@ -464,7 +464,8 @@ class GitHub:
 
     # --- what actors do on GitHub ---
 
-    def open_pull(self, repo: Repo, branch: str, title: str, body: str, author: str, base: str = DEFAULT) -> Pull:
+    def open_pull(self, repo: Repo, branch: str, title: str, body: str, author: str) -> Pull:
+        base = DEFAULT
         with self.lock:
             number = 5000 + len(repo.pulls) + 1
             now = self.clock()
@@ -539,10 +540,11 @@ class GitHub:
                     check.conclusion = conclusion if conclusion != "failure" or check.name in blamed else "success"
             if run.file == "platform-pr-check.yml" and conclusion in ("success", "failure"):
                 context = "platform-static / static (workflow_dispatch)"
-                self.status(repo, run.sha, context, conclusion, "the static checks", "github-actions[bot]")
+                creator = "github-actions[bot]"
+                self.status(repo, run.sha, context, conclusion, "the static checks", creator=creator)
             self.changed_head(repo, run.sha, "check")
 
-    def status(self, repo: Repo, sha: str, context: str, state: str, description: str, creator: str) -> Status:
+    def status(self, repo: Repo, sha: str, context: str, state: str, description: str, *, creator: str) -> Status:
         made = Status(self.next_id(), sha, context, state, description, creator, self.clock())
         repo.statuses.setdefault(sha, []).append(made)
         self.changed_head(repo, sha, "check")
@@ -1294,7 +1296,7 @@ def _post_status(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked)
     text = str(body.get("description") or "")
     held = [status for status in repo.newest_statuses(sha) if status.context == body["context"]]
     effect = not held or (held[0].state, held[0].description) != (body["state"], text)
-    made = github.status(repo, sha, body["context"], body["state"], text, BOT)
+    made = github.status(repo, sha, body["context"], body["state"], text, creator=BOT)
     detail = f"{sha}:{body['context']}:{body['state']}:{sha_of(text)}"
     github._wrote("status", f"{repo.name}@{sha}", detail, effect)
     return 201, _rest_status(made)

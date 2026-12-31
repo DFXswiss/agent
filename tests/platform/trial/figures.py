@@ -63,7 +63,7 @@ def doubled(github: GitHub) -> list[str]:
 def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     """What the hub's work cost in real time."""
     jobs = {
-        name: {**(spread((s * 1000 for s in one.seconds)) or {}), "failed": one.failed, "woken": one.woken}
+        name: {**(spread(s * 1000 for s in one.seconds) or {}), "failed": one.failed, "woken": one.woken}
         for name, one in driver.passes.items()
         if one.seconds
     }
