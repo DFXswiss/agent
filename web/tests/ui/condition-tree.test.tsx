@@ -86,13 +86,15 @@ describe('the tree of the merge conditions', () => {
   });
 
   it('always says when the data shown was read, whether the hub reads it again or not', () => {
-    const { unmount } = show(metPoints());
+    const readAt = '2026-12-18T17:00:00.000Z';
+    const time = () => screen.getByTestId('merge.conditions.facts_at').querySelector('time');
+    const { unmount } = show(metPoints(), '/', { facts_built_at: readAt });
     expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent('State read by the hub:');
-    const time = screen.getByTestId('merge.conditions.facts_at').outerHTML;
+    expect(time()).toHaveAttribute('datetime', readAt);
     unmount();
-    show(metPoints(), '/', { facts_outdated: true });
+    show(metPoints(), '/', { facts_built_at: readAt, facts_outdated: true });
     expect(screen.getByTestId('merge.conditions.facts')).toHaveTextContent('Shown is the last state it read:');
-    expect(screen.getByTestId('merge.conditions.facts_at').outerHTML).toBe(time);
+    expect(time()).toHaveAttribute('datetime', readAt);
   });
 
   it('says what the hub reads again by the stored flag, with its time, and counts none of it', () => {
