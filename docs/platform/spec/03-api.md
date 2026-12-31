@@ -1915,7 +1915,10 @@ Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states).
 `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+subagents_active,updated_at,wait_until?,hub_next,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+`hub_next` (ADR-4783) says what the hub does next with the task: `works`, `continues`, `person`, `merges`, `watches_pull`, `nothing` or `unknown`, null for a closed task.
+It is derived with the record and stored in it, never while a request is answered.
+Inside `working` it decides the word of a record that waits: `github_wait` and `model_retry` are `agent_state` `paused` while nothing of the task works (`continues`), with `since` the beginning of that wait, and `working` while a turn runs meanwhile (`works`).
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's
 owner (`agent_hub.attention.derive.served`, contracts/changes/ATTENTION-STATE.md; nothing of them is
@@ -1934,7 +1937,8 @@ the record depends on the chosen device since rule E-78).
 Task rows of a `scheduling` task carry
 `waiting_action` (`assign` for `no_device`, `automatic` for `placement_full` and `placement_offline` - no longer
 given, kept for tasks stored with them; absent otherwise): the step of the countdown panel (06-web.md §4.4).
-`wait_until` (time or null) only on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
+`wait_until` stands on every record that stores a time (ADR-4783), and also, null when the time is unknown, on `working/model_retry` and the records named here.
+`wait_until` (time or null) on the records `working/github_wait` (HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21), `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2
 (normative).
