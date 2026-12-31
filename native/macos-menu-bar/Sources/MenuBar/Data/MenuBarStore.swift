@@ -214,10 +214,7 @@ final class MenuBarStore: ObservableObject {
             // The pairing of the last read, also of the one before a restart.
             let known = agent ?? notifier?.pairing
             let check = Task { await checkPairing() }
-            await withTaskCancellationHandler {
-                if let known, await read(of: known, check) { return }
-                if let agent = await check.value, agent != known { _ = await read(of: agent, check) }
-            } onCancel: { check.cancel() }
+            await withTaskCancellationHandler { await read(beside: check, of: known) } onCancel: { check.cancel() }
         }
         refresh = job
         await job.value
@@ -226,12 +223,11 @@ final class MenuBarStore: ObservableObject {
         schedule()
     }
 
-    /// Reads with a pairing, beside the check whether it is still this one. Nothing is shown before that check has
-    /// answered; when it names another pairing or fails, the reads end and their answers are dropped.
-    private func read(of known: String, _ check: Task<String?, Never>) async -> Bool {
-        async let summary: Void = updateSummary(of: known, check)
-        async let counts: Void = updateCounts(of: known, check)
-        guard await check.value == known else { return false }
+    /// Reads the summary and the counts beside the check of the pairing (`answer`), and the open pages after it.
+    private func read(beside check: Task<String?, Never>, of known: String?) async {
+        async let summary: Void = updateSummary(beside: check, of: known)
+        async let counts: Void = updateCounts(beside: check, of: known)
+        guard await check.value != nil, !Task.isCancelled else { return }
         if !unpaired {
             if visiblePeople != nil, peopleJob == nil { requestPeople() }
             if visibleTasks != nil, tasksJob == nil { requestTasks() }
@@ -239,7 +235,6 @@ final class MenuBarStore: ObservableObject {
         _ = await (summary, counts)
         if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
         notify()
-        return true
     }
 
     /// Every refresh asks whose pairing it reads with: the tool can have been paired anew since the last read, without
@@ -288,30 +283,46 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
-    /// An answer beside the check of the pairing, none when that names another one or fails. The pairing can also end
-    /// while the answer waits for the check: then it is one to an earlier pairing as well.
-    private func result<Value>(_ read: () async throws -> Value, of known: String,
-                               _ check: Task<String?, Never>) async -> Result<Value, Error>? {
-        let asked = pairing
-        let result = await result(read)
-        guard await check.value == known, !Task.isCancelled else { return nil }
-        return asked == pairing ? result : .failure(ReadError.unpaired)
+    /// What counts of a read beside the check of the pairing, decided here alone; none leaves the last answer as it is.
+    ///
+    /// | The check | The early answer |
+    /// | --- | --- |
+    /// | names another agent | is one to the former pairing: read again |
+    /// | names the known agent | counts |
+    /// | fails | does not count |
+    /// | ends with a stopped refresh | does not count, and nothing is read again |
+    ///
+    /// That the pairing of the last read here ended counts always, whoever found it, also after a stop.
+    private func answer<Value>(_ read: () async throws -> Value, beside check: Task<String?, Never>,
+                               of known: String?) async -> Result<Value, Error>? {
+        var asked = pairing
+        // Without a known pairing there is nothing to compare the check with, so nothing is read before it.
+        var last = known == nil ? nil : await result(read)
+        let agent = await check.value
+        if let agent, agent != known {
+            guard !Task.isCancelled else { return nil }
+            asked = pairing
+            last = await result(read)
+        }
+        if asked != pairing { return .failure(ReadError.unpaired) }
+        if case .failure(let error)? = last, case ReadError.unpaired = error { return last }
+        return agent == nil || Task.isCancelled ? nil : last
     }
 
     private func note(_ error: Error) {
         if case ReadError.unpaired = error { endPairing() }
     }
 
-    private func updateSummary(of known: String, _ check: Task<String?, Never>) async {
-        guard let result = await result(client.fetchSummary, of: known, check) else { return }
+    private func updateSummary(beside check: Task<String?, Never>, of known: String?) async {
+        guard let result = await answer(client.fetchSummary, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
         // The hub names the days of the chart in this answer.
         if visiblePeople != nil, !unpaired { requestTokenUse() }
     }
 
-    private func updateCounts(of known: String, _ check: Task<String?, Never>) async {
-        guard let result = await result(client.fetchCounts, of: known, check) else { return }
+    private func updateCounts(beside check: Task<String?, Never>, of known: String?) async {
+        guard let result = await answer(client.fetchCounts, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
