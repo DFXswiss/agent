@@ -9,7 +9,9 @@ counted `error` and never stops the comparison).
 
 1. **Unrecorded asks first.** An ask is counted before its request leaves and its answer recorded after; a pass that
    ended between the two leaves the ask pending, and the next pass records it `unrecorded` (`askstore.recover_pending`).
-   The gaps whose asks a version before step 7 spent are made due for step 7 here (`askstore.arm_spent`).
+   The gaps whose asks a version before step 7 spent are made due for step 7 before the asks (`askstore.arm_spent`).
+   This version leaves none, so once a pass armed fewer than `store.BATCH` the process never looks for them again for
+   that hook (`ARMED`); a restart of the hub looks once more.
 2. **Only where the webhook posts to this hub.** The App's webhook's address is read at most once in
    `ADDRESS_SECONDS` (`GET /app/hook/config`, under the App's budget like every request of the ledger) and compared
    with this hub's public webhook address; a webhook that posts elsewhere is `foreign_address` on the hook's row and
@@ -63,10 +65,13 @@ counted `error` and never stops the comparison).
    route or closes the gap for what GitHub answered; its docstring says what proves such a delivery. A read is due in
    the order of step 5 and bounded like an ask: the same address, deadline and budget floor, the same hook's hold
    (`HOOK_OUTCOMES` hold it, and the pass ends), and one of the identity's `PER_PASS` and `PER_HOUR`, counted before
-   its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the gap's asks. Whatever keeps
-   it from an answer (`no_answer`, `not_sent`, an answer of the hook) leaves the gap due again `CONTENT_AGAIN_SECONDS`
-   later, until it expires with GitHub's three days, so a gap costs at most about 60 reads. An answer the client cannot
-   read (`invalid_answer`, above all one larger than it takes) is one without content.
+   its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the gap's asks. A read
+   without a usable answer (`no_answer`, an answer of the hook) leaves the gap due again `CONTENT_AGAIN_SECONDS` later,
+   until it expires with GitHub's three days, so a gap costs at most about 60 reads. `no_answer` is also an answer that
+   cannot be read (`invalid_answer`: not GitHub's form, larger than the client takes, or a status that says nothing of
+   the delivery, such as `422`): only GitHub's clear word that it has the delivery no more (`CONTENT_GONE`, or a
+   well-formed answer without a payload) gives it up. A read that did not leave (`not_sent`) is taken back as an ask is
+   in step 6: the gap is due again at once, the identity's hour keeps the count, and the pass asks nothing more.
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
@@ -125,10 +130,14 @@ CONTENT_SECONDS = 900
 list what the ask brought (`ledger.LATE_SECONDS`)."""
 CONTENT_AGAIN_SECONDS = 3600
 """How long after a read of its content that brought no answer a gap is due for the next one."""
+CONTENT_GONE = (404, 410)
+"""GitHub's statuses to a read that say it has the delivery no more (module docstring, step 7)."""
 CONTENT_OUTCOMES = (*contents.OUTCOMES, *HOOK_OUTCOMES, "no_answer", "not_sent")
 """Every outcome the textfile counts for a read of a lost delivery's content, from zero on."""
 SPENT_ROWS = 2000
 """The oldest open gaps of each reason a pass looks through for spent asks (`askstore.arm_spent`)."""
+ARMED: set[str] = set()
+"""The hooks for which this process found no more gaps of the version before step 7 (module docstring, step 1)."""
 OURS, FOREIGN = "ours", "foreign_address"
 
 
@@ -284,16 +293,28 @@ def _may_ask(run: Any, claimed: store.Claimed, address: str | None) -> datetime 
     return _ours_until(run, claimed, address)
 
 
+def _arm_spent(run: Any) -> None:
+    """Step 1: make the gaps whose asks the version before step 7 spent due for step 7, until a pass of this process
+    armed fewer than `store.BATCH` of the hook; from then on it costs no statement."""
+    if run.hook in ARMED:
+        return
+    with run.write() as connection:
+        armed = askstore.arm_spent(connection, run.hook, run.now_of(), wait=CONTENT_SECONDS, most=SPENT_ROWS)
+    if armed < store.BATCH:
+        ARMED.add(run.hook)
+
+
 def ask(run: Any, claimed: store.Claimed, *, address: str | None, spent: Spent) -> None:
-    """Step 5 of a pass (module docstring) for the pass `run` of `ledger.pass_hook`, which started from `claimed`."""
+    """Step 5 of a pass (module docstring) for the pass `run` of `ledger.pass_hook`, which started from `claimed`. The
+    gaps of the version before step 7 are looked for only until none is left (`_arm_spent`), once more after a
+    restart."""
     until = _may_ask(run, claimed, address)
     if until is None:
         return
     accepted = _later(claimed.accepted_at, run.accepted_at)
     if accepted is not None:
         _arm(run, claimed, accepted)
-    with run.write() as connection:
-        askstore.arm_spent(connection, run.hook, run.now_of(), wait=CONTENT_SECONDS, most=SPENT_ROWS)
+    _arm_spent(run)
     _asks(run, claimed, spent, until)
 
 
@@ -312,21 +333,38 @@ def _ended(run: Any, until: datetime) -> str | None:
     return "address_expired" if run.now_of() >= until else None
 
 
+def _said(answer: listing.Answered, body: bytes) -> tuple[str, listing.Content | None]:
+    """What GitHub's answer to a read says (step 7): an outcome of `HOOK_OUTCOMES`, or `answered` with the content, None
+    where GitHub has it no more; `listing.Failed` (`invalid_answer`) for an answer that says neither."""
+    outcome = listing.asked(answer)
+    if outcome in HOOK_OUTCOMES:
+        return outcome, None
+    if answer.status in CONTENT_GONE:
+        return "answered", None
+    if outcome != "asked":
+        raise listing.Failed("invalid_answer")
+    return "answered", listing.content_of(body)
+
+
 def _fetch(run: Any, gap: askstore.Due) -> tuple[listing.Answered | None, str, listing.Content | None]:
     """The request of one read of a gap's content (step 7): GitHub's answer, its outcome - `answered` with or without a
-    content, an outcome of `HOOK_OUTCOMES`, `no_answer` or `not_sent` - and the content."""
+    content, an outcome of `HOOK_OUTCOMES`, `no_answer` (also an answer that cannot be read) or `not_sent` - and the
+    content."""
     run.sending()
     try:
         answer, body = run.source.content(gap.attempt_id)
+        outcome, content = _said(answer, body)
     except listing.Failed as failure:
-        if failure.code == "invalid_answer":
-            return None, "answered", None  # GitHub answered what the client cannot read
         LOG.warning("deliveryledger.compare hook=%s content not read (%s)", run.hook, failure.code)
         return None, "no_answer" if failure.code in SENT_CODES else "not_sent", None
-    outcome = listing.asked(answer)
-    if outcome in HOOK_OUTCOMES:
-        return answer, outcome, None
-    return answer, "answered", listing.content_of(body) if outcome == "asked" else None
+    return answer, outcome, content
+
+
+def _read_back(run: Any, gap: askstore.Due) -> None:
+    """Take back a counted read that did not leave, as `_record` takes back an ask (step 7)."""
+    with run.write() as connection:
+        askstore.content_back(connection, run.hook, gap, run.now_of())
+    run.count("contents", "not_sent")
 
 
 def _read(run: Any, gap: askstore.Due, *, holds: int) -> int | None:
@@ -336,6 +374,9 @@ def _read(run: Any, gap: askstore.Due, *, holds: int) -> int | None:
     if outcome == "answered":
         run.count("contents", contents.take_in(run, gap, content))
         return 0  # an answer ends the holds in a row
+    if outcome == "not_sent":
+        _read_back(run, gap)
+        return None
     run.count("contents", outcome)
     if outcome in HOOK_OUTCOMES:
         now = run.now_of()
@@ -382,10 +423,11 @@ def _redeliver(run: Any, gap: askstore.Due, *, holds: int, sent_at: datetime) ->
 
 
 def _unsent(run: Any, gap: askstore.Due, ended: str, *, holds: int, now: datetime) -> None:
-    """A counted request that may no longer leave (`_ended`): an ask is given back, and the read of a content is due
-    again later (step 7)."""
+    """A counted request that may no longer leave (`_ended`) is taken back: an ask (`_record`) or the read of a content
+    (`_read_back`); both are due again at once and keep their count in the identity's hour."""
     if gap.asks >= askstore.MAX_ASKS:
-        run.count("contents", "not_sent")
+        LOG.warning("deliveryledger.compare hook=%s content not read (%s)", run.hook, ended)
+        _read_back(run, gap)
         return
     LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
     _record(run, gap, None, "not_sent", holds=holds, sent_at=now)

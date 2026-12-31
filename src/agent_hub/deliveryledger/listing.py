@@ -27,7 +27,8 @@ permission "Webhooks", the credential of an exception from E-62 and KM-36 that i
   An attempt whose fields are not GitHub's forms is left out; a field that is no event or action name is None.
 - `content_of`: the content of one attempt (`GET /app/hook/deliveries/{id}`, `delivery_path`, with the App's JWT; the
   amendment of ADR-2032 of 2026-12-31): the delivery ID (`guid`), the headers GitHub sent and the payload, which GitHub
-  answers as parsed JSON and not as the bytes it signed; None when the answer holds no payload.
+  answers as parsed JSON and not as the bytes it signed; None when GitHub's well-formed answer holds no payload, and
+  `Failed` (`invalid_answer`) when the answer is not GitHub's form.
 - `answered`: GitHub's answer to a redelivery as the ledger needs it (`Answered`): the status, when GitHub says to try
   again (`Retry-After` in seconds, or the reset of a limit whose `x-ratelimit-remaining` is 0) and whether it is a rate
   limit (every `429`, and a `403` naming a wait or no points left; the header names are lower case).
@@ -103,15 +104,20 @@ class Content:
 
 
 def content_of(body: bytes) -> Content | None:
-    """The content of GitHub's answer to the read of one attempt, None when it holds none (module docstring)."""
+    """The content of GitHub's answer to the read of one attempt, None when it holds none, `Failed` when it cannot be
+    read (module docstring)."""
     try:
         found = json.loads(body)
     except (ValueError, RecursionError):
-        return None
+        raise Failed("invalid_answer") from None
     request = found.get("request") if isinstance(found, dict) else None
-    headers, payload = (request.get("headers"), request.get("payload")) if isinstance(request, dict) else (None, None)
-    if not isinstance(headers, dict) or not isinstance(payload, dict) or not isinstance(found.get("guid"), str):
+    if not isinstance(request, dict) or not isinstance(found.get("guid"), str):
+        raise Failed("invalid_answer")
+    headers, payload = request.get("headers"), request.get("payload")
+    if payload is None:
         return None
+    if not isinstance(headers, dict) or not isinstance(payload, dict):
+        raise Failed("invalid_answer")
     sent = {name.lower(): value for name, value in headers.items() if isinstance(value, str)}
     return Content(found["guid"], sent, payload)
 

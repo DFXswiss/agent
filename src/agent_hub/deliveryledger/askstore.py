@@ -25,9 +25,10 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   and the hook's hold set or cleared.
 - The read of a lost delivery's content (`contents`, ADR-2032, amendment of 2026-12-31): `arm_spent` makes the gaps due
   whose asks an earlier version of the hub spent and left due for nothing, `take_content` counts the read before its
-  request as `take` counts an ask, `hub_hook` finds the hub's hook the delivery belongs to, `close_content` closes the
-  gap by what the read brought, `note_hold` holds the hook after an answer that is the hook's, and `repositories` names
-  the core repositories to read again where GitHub has no content.
+  request as `take` counts an ask, `content_back` makes the gap of a read that did not leave due again, `app_hook` names
+  the hub's `app` hook of the App whose webhook the gap belongs to, `close_content` closes the gap by what the read
+  brought, `note_hold` holds the hook after an answer that is the hook's, and `repositories` names the core repositories
+  to read again where GitHub has no content.
 - `note_address`: where the App's webhook posts, read at a time; None when that read failed.
 - `budgets`: what the operator's route shows of the asks per identity.
 """
@@ -105,10 +106,12 @@ class Due:
     reason: str
     repository_id: int | None = None
     """The repository GitHub's list names for it, None when it named none."""
+    event: str | None = None
+    """The event GitHub's list names for it, None when it named none."""
 
 
 DUE = (
-    "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id FROM hub.gh_delivery_gap"
+    "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id, event FROM hub.gh_delivery_gap"
     " WHERE hook = %(hook)s AND closed_at IS NULL AND ask_at IS NOT NULL AND ask_at <= %(now)s"
     " ORDER BY ask_at, id LIMIT %(n)s"
 )
@@ -117,7 +120,7 @@ DUE = (
 def due(connection: Any, hook: str, now: datetime, limit: int) -> list[Due]:
     """The open gaps of the hook due at `now`, in the order they became due, at most `limit`."""
     rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit}).fetchall()
-    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5]) for r in rows]
+    return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5], r[6]) for r in rows]
 
 
 ARM_SPENT = (
@@ -239,6 +242,12 @@ def take_content(
     return True
 
 
+def content_back(connection: Any, hook: str, gap: Due, now: datetime) -> None:
+    """Take back the read of the content of `gap` that did not leave, as `answered` does for an ask (`back`): the gap
+    is due again at once, and the identity's hour keeps the count."""
+    connection.execute(TAKE_CONTENT, {"hook": hook, "delivery": gap.delivery_id, "next": now})
+
+
 CLOSE_CONTENT = (
     "UPDATE hub.gh_delivery_gap g SET reason = COALESCE(%(reason)s, g.reason), closed_at = %(now)s,"
     " closed_by = %(by)s FROM (SELECT id, reason AS was FROM hub.gh_delivery_gap WHERE hook = %(hook)s"
@@ -255,28 +264,17 @@ def close_content(
     return [str(row[0]) for row in connection.execute(CLOSE_CONTENT, params).fetchall()]
 
 
-HOOK_ROWS = 200
-"""The newest stored deliveries `HUB_HOOK` looks through."""
-_ACTIVE = "(h.retired_at IS NULL OR h.retired_at > %(now)s)"
-HUB_HOOK = (
-    "SELECT h.id, h.owner, h.kind, h.app_id FROM (SELECT seq, hook_id, headers FROM hub.github_delivery_raw"
-    " ORDER BY seq DESC LIMIT %(n)s) r JOIN hub.github_hook h ON h.id = r.hook_id"
-    f" WHERE r.headers->>'x-github-hook-id' = %(named)s AND {_ACTIVE} ORDER BY r.seq DESC LIMIT 1"
-)
 APP_HOOK = (
     "SELECT h.id, h.owner, h.kind, h.app_id FROM hub.github_hook h WHERE h.kind = 'app' AND h.app_id = %(app)s"
-    f" AND {_ACTIVE} ORDER BY h.created_at DESC, h.id DESC LIMIT 1"
+    " AND (h.retired_at IS NULL OR h.retired_at > %(now)s) ORDER BY h.created_at DESC, h.id DESC LIMIT 1"
 )
 
 
-def hub_hook(connection: Any, named: str | None, app_id: int, now: datetime) -> webhooks.Hook | None:
-    """The hub's active hook that a delivery of GitHub's webhook `named` (its header `X-GitHub-Hook-ID`) comes through:
-    the one whose secret verified the newest stored delivery of that webhook, else the `app` hook of the App `app_id`;
-    None when neither is known, since the hub's hooks do not keep GitHub's ID. Without its secret, which no read of a
-    content needs."""
-    params = {"named": named, "app": app_id, "now": now, "n": HOOK_ROWS}
-    row = None if named is None else connection.execute(HUB_HOOK, params).fetchone()
-    row = row or connection.execute(APP_HOOK, params).fetchone()
+def app_hook(connection: Any, app_id: int, now: datetime) -> webhooks.Hook | None:
+    """The hub's newest active `app` hook of the App `app_id`, None without one. A content is read from that App's own
+    list, so this hook alone may speak for it; the hook is never derived from a stored delivery, whose headers lie
+    outside its signature. Without its secret, which no read of a content needs."""
+    row = connection.execute(APP_HOOK, {"app": app_id, "now": now}).fetchone()
     if row is None:
         return None
     return webhooks.Hook(row[0], str(row[1]), b"", str(row[2]), None if row[3] is None else int(row[3]))

@@ -397,7 +397,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `hook`, `outcome`
 - Metric: `agent_hub_github_delivery_contents_total` (reads of the content of a delivery its five redeliveries did not bring, ADR-2032 as amended by #4715, by outcome);
-  the outcomes: `taken` (stored), `held` (stored meanwhile), `refused` (settled), `gone` and `mismatch` (expired, the repository read once more), `no_hook` (the hub knows no hook of it, the gap stays open), the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer` and `not_sent`;
+  the outcomes: `taken` (stored), `held` (stored meanwhile), `refused` (settled), `gone` (GitHub has it no more) and `mismatch` (the answer names another delivery or event; both expired, the repository read once more), `no_hook` (the hub has no active `app` hook of the App, the gap stays open), the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer` (none, or one that cannot be read: read again after an hour) and `not_sent`;
   kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
   - Type: counter
   - Labels: `hook`, `outcome`

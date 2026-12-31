@@ -20,8 +20,9 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_hub.automerge import mirrored
-from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery
+from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, store
 from agent_hub.pulls import queue
+from agent_hub.webhooks import intake
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_delivery_ledger import ADDRESS, APP_ID, HOOK, SHA, Scene
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -42,8 +43,9 @@ DAY = 86_400
 
 
 @pytest.fixture
-def stats() -> Iterator[ledger.Stats]:
-    """The process's counts, fresh for each test."""
+def stats(monkeypatch: pytest.MonkeyPatch) -> Iterator[ledger.Stats]:
+    """The process's counts and what it knows of the gaps of the version before, fresh for each test."""
+    monkeypatch.setattr(redelivery, "ARMED", set())
     previous = ledger.STATS
     ledger.STATS = ledger.Stats()
     yield ledger.STATS
@@ -52,10 +54,21 @@ def stats() -> Iterator[ledger.Stats]:
 
 @pytest.fixture
 def scene(watch: Watch, stats: ledger.Stats) -> Scene:
+    """The App's webhook signed with the `owner` hook's secret, beside the App's `app` hook, which judges a content.
+    The passes run with `github_hook_kinds` off, so it speaks for the account it names; with the switch on it is in
+    `test_a_content_of_an_app_hook_needs_a_bound_installation`."""
     del stats
-    found = Scene(watch, secret_of(create(admin(watch), "DFX-Org")))
+    operator = admin(watch)
+    found = Scene(watch, secret_of(create(operator, "DFX-Org")))
+    own = {"owner": "DFX-Org", "kind": "app", "app_id": APP_ID}
+    assert operator.browser.post("/v1/platform/github-hooks", json=own).status_code == 200
     found.redeliver = True
     return found
+
+
+def app_hook_id(scene: Scene) -> UUID:
+    [[found]] = scene.watch.desk.rows("SELECT id FROM hub.github_hook WHERE kind = 'app'")
+    return UUID(str(found))
 
 
 class Queue:
@@ -179,6 +192,26 @@ def test_a_gap_whose_asks_were_spent_before_closes_settled_without_anybody(scene
     assert scene.stored() == 1
 
 
+def test_the_gaps_of_the_version_before_are_looked_for_only_until_none_is_left(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spend(scene, *(scene.push(drop=True, after=f"{index:040x}") for index in range(1, 3)))
+    armed: list[int] = []
+    original = askstore.arm_spent
+
+    def seen(*args: Any, **values: Any) -> int:
+        armed.append(original(*args, **values))
+        return armed[-1]
+
+    monkeypatch.setattr(askstore, "arm_spent", seen)
+    monkeypatch.setattr(store, "BATCH", 1)
+    scene.run()
+    for _ in range(4):
+        scene.later()
+    assert armed == [1, 1, 0]  # a full batch asks for another look, the first one below it ends them
+    assert {row[3] for row in scene.gaps()} == {"stored"}
+
+
 def test_a_refusal_the_route_may_lift_keeps_the_gap_open(scene: Scene) -> None:
     """A later attempt refused for the secret (`401`) or not answered settles nothing."""
     lost = scene.push(drop=True)
@@ -228,7 +261,8 @@ def test_the_content_is_read_after_the_last_ask_and_stored_through_the_route_s_c
         "SELECT hook_id, delivery_id, event, owner, repository, headers, body, size, digest = sha256(body)"
         " FROM hub.github_delivery_raw ORDER BY seq"
     )
-    assert second[:5] == (first[0], lost.delivery.delivery_id, "push", "dfx-org", "dfx-org/agent")
+    assert first[0] != app_hook_id(scene)
+    assert second[:5] == (app_hook_id(scene), lost.delivery.delivery_id, "push", "dfx-org", "dfx-org/agent")
     assert second[6:] == (lost.delivery.body, len(lost.delivery.body), True)
     assert "x-hub-signature-256" in first[5]
     assert "x-hub-signature-256" not in second[5]  # GitHub's answer proved it, no signature
@@ -264,6 +298,45 @@ def test_a_content_of_an_app_hook_needs_a_bound_installation(watch: Watch, stats
     ]
     assert stats.contents == {(HOOK, contents.TAKEN): 1, (HOOK, contents.REFUSED): 1}
     assert counts(watch)[("refused", "installation")] == 1
+    assert scene.health()["open_failed"] == 0
+    assert scene.stored() == 1
+
+
+def test_a_foreign_hook_that_names_the_app_s_webhook_never_judges_the_content(scene: Scene) -> None:
+    """The holder of another owner's secret posts a valid delivery of their own owner with the `X-GitHub-Hook-ID` of the
+    App's webhook, which no signature covers: the lost delivery is still judged by the App's own hook."""
+    lost = lost_one(scene)
+    other = secret_of(create(admin(scene.watch), "Other-Org"))
+    named = gh.deliver("push", gh.push(repo("Other-Org"), "refs/heads/main", "0" * 40, SHA, 1000), other)
+    assert named.headers["X-GitHub-Hook-ID"] == lost.delivery.headers["X-GitHub-Hook-ID"]
+    assert scene.sink("", named.headers, named.body) == 200
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
+    assert ledger.STATS.contents == {(HOOK, contents.TAKEN): 1}
+    [[hook]] = scene.watch.desk.rows(
+        "SELECT hook_id FROM hub.github_delivery_raw WHERE delivery_id = %s", lost.delivery.delivery_id
+    )
+    assert hook == app_hook_id(scene)
+
+
+def test_the_delivery_is_stored_after_the_gap_s_own_writes(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The store takes the lock every post to the route waits for, so nothing of the gap is written behind it."""
+    lost_one(scene)
+    seen: list[tuple[Any, ...]] = []
+    original = intake.keep
+
+    def keep(connection: Any, checked: intake.Checked, now: Any) -> int | str | None:
+        seen.extend(
+            connection.execute(
+                "SELECT g.closed_by, h.open_failed FROM hub.gh_delivery_gap g JOIN hub.gh_hook_health h USING (hook)"
+            ).fetchall()
+        )
+        return original(connection, checked, now)
+
+    monkeypatch.setattr(intake, "keep", keep)
+    scene.run()
+    assert [tuple(row) for row in seen] == [("stored", 0)]
+    assert scene.stored() == 2
 
 
 # --- the content refused, held or of another delivery ---
@@ -313,10 +386,19 @@ def test_a_delivery_that_arrives_during_the_read_is_not_stored_twice(scene: Scen
     assert counts(scene.watch)[("refused", "replay")] == 1
 
 
-def test_a_content_of_another_delivery_is_never_taken_in(scene: Scene, reader: Queue) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda answer: {**answer, "guid": "another-delivery"},
+        lambda answer: _header(answer, "X-GitHub-Delivery", "another-delivery"),
+        lambda answer: _header(answer, "X-GitHub-Event", "pull_request"),
+    ],
+    ids=["guid", "delivery", "event"],
+)
+def test_a_content_of_another_delivery_or_event_is_never_taken_in(scene: Scene, reader: Queue, change: Any) -> None:
     found = listed(scene)
     lost = lost_one(scene)
-    scene.source.content_change = lambda answer: {**answer, "guid": "another-delivery"}
+    scene.source.content_change = change
     scene.run()
     assert scene.gaps()[-1] == (lost.delivery.delivery_id, "failed", 0, "expired")
     assert scene.stored() == 1
@@ -324,19 +406,32 @@ def test_a_content_of_another_delivery_is_never_taken_in(scene: Scene, reader: Q
     assert reader.keys == [(queue.Key.repo(found), "reconcile")]
 
 
-def test_a_content_whose_headers_name_another_delivery_is_never_stored_as_it(scene: Scene) -> None:
+def test_of_a_gap_whose_event_github_did_not_name_only_the_delivery_is_compared(scene: Scene) -> None:
     lost = lost_one(scene)
-    scene.source.content_change = lambda answer: _header(answer, "X-GitHub-Delivery", "another-delivery")
+    scene.watch.desk.execute(
+        "UPDATE hub.gh_delivery_gap SET event = NULL WHERE delivery_id = %s", lost.delivery.delivery_id
+    )
     scene.run()
-    ids = {str(row[0]) for row in scene.watch.desk.rows("SELECT delivery_id FROM hub.github_delivery_raw")}
-    assert "another-delivery" not in ids
-    assert scene.gaps()[-1][0] == lost.delivery.delivery_id
+    assert scene.gaps()[-1] == (lost.delivery.delivery_id, "failed", 0, "stored")
 
 
 # --- no content ---
 
 
-@pytest.mark.parametrize("answer", [404, 410, 422, "payload", "headers", "text"])
+def answers(scene: Scene, answer: int | str) -> None:
+    """GitHub answers every read of a content with the status `answer`, with a text, with more than the client takes,
+    or without the part `answer` of the request."""
+    if isinstance(answer, int):
+        scene.source.content_status = answer
+    elif answer == "large":
+        scene.source.content_failure = "invalid_answer"
+    elif answer == "text":
+        scene.source.content_change = lambda _: "no delivery"
+    else:
+        scene.source.content_change = lambda told: {**told, "request": {**told["request"], answer: None}}
+
+
+@pytest.mark.parametrize("answer", [404, 410, "payload"])
 def test_without_a_content_the_repository_is_read_once_and_the_gap_expires(
     scene: Scene, reader: Queue, answer: int | str
 ) -> None:
@@ -344,12 +439,7 @@ def test_without_a_content_the_repository_is_read_once_and_the_gap_expires(
     found = listed(scene)
     listed(scene, FOREIGN)
     lost = lost_one(scene)
-    if isinstance(answer, int):
-        scene.source.content_status = answer
-    elif answer == "text":
-        scene.source.content_change = lambda _: "no delivery"
-    else:
-        scene.source.content_change = lambda told: {**told, "request": {**told["request"], answer: None}}
+    answers(scene, answer)
     scene.run()
     assert scene.gaps()[-1] == (lost.delivery.delivery_id, "failed", 0, "expired")
     assert reader.keys == [(queue.Key.repo(found), "reconcile")]
@@ -358,6 +448,24 @@ def test_without_a_content_the_repository_is_read_once_and_the_gap_expires(
     for _ in range(3):
         scene.later(redelivery.CONTENT_AGAIN_SECONDS)
     assert len(scene.source.reads) == len(reader.keys) == 1
+
+
+@pytest.mark.parametrize("answer", [400, 422, "headers", "text", "large"])
+def test_an_answer_that_cannot_be_read_gives_nothing_up_and_is_asked_again(
+    scene: Scene, reader: Queue, answer: int | str
+) -> None:
+    """Only GitHub's clear word that it has the delivery no more closes the gap `expired`."""
+    listed(scene)
+    lost = lost_one(scene)
+    answers(scene, answer)
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
+    assert reader.keys == []
+    assert ledger.STATS.contents == {(HOOK, "no_answer"): 1}
+    assert due_at(scene, lost) == scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS)
+    scene.source.content_status = scene.source.content_failure = scene.source.content_change = None
+    scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
 
 
 def test_an_attempt_github_cannot_send_again_has_its_repository_read_once(scene: Scene, reader: Queue) -> None:
@@ -381,15 +489,15 @@ def test_a_gap_without_a_repository_leaves_it_to_the_regular_reconciliation(scen
     assert reader.keys == []
 
 
-def test_without_a_known_hook_the_gap_stays_open_and_is_read_again(scene: Scene) -> None:
-    """No delivery was ever stored, so the hub cannot tell whose the delivery is; once one is, the next read can."""
-    lost = scene.push(drop=True)
-    spend(scene, lost)
+def test_without_an_app_hook_the_gap_stays_open_and_is_read_again(scene: Scene) -> None:
+    """The `owner` hook whose secret verified the App webhook's other deliveries does not speak for the content."""
+    lost = lost_one(scene)
+    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = created_at WHERE kind = 'app'")
     scene.run()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
     assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
     assert due_at(scene, lost) == scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS)
-    scene.push(after="b" * 40)
+    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = NULL WHERE kind = 'app'")
     scene.later(redelivery.CONTENT_AGAIN_SECONDS)
     assert {row[3] for row in scene.gaps()} == {"stored"}
 
@@ -439,35 +547,33 @@ def test_an_answer_of_the_hook_holds_the_hook_and_ends_the_pass(scene: Scene) ->
     assert len(lost) == 2
 
 
-@pytest.mark.parametrize(("code", "outcome", "reads"), [("timeout", "no_answer", 2), ("provider_busy", "not_sent", 1)])
-def test_a_read_without_an_answer_is_due_again_later(scene: Scene, code: str, outcome: str, reads: int) -> None:
-    """One that may have reached GitHub lets the pass go on, one that did not leave ends it."""
+@pytest.mark.parametrize(
+    ("code", "outcome", "reads", "wait"),
+    [("timeout", "no_answer", 2, redelivery.CONTENT_AGAIN_SECONDS), ("provider_busy", "not_sent", 1, 0)],
+)
+def test_a_read_without_an_answer_is_due_again(scene: Scene, code: str, outcome: str, reads: int, wait: int) -> None:
+    """One that may have reached GitHub is due again later and lets the pass go on; one that did not leave is taken back
+    as an ask is: due again at once, counted in the identity's hour, and the pass ends."""
     lost = _lost(scene, 2)
     scene.source.content_failure = code
     scene.run()
     assert len(scene.source.reads) == reads
     assert ledger.STATS.contents == {(HOOK, outcome): reads}
     assert scene.health()["open_failed"] == len(lost)
+    assert {due_at(scene, item) for item in lost} == {scene.watch.hub.clock() + timedelta(seconds=wait)}
+    assert scene.watch.desk.rows("SELECT this_hour FROM hub.gh_redelivery_budget")[0][0] == reads
     scene.source.content_failure = None
-    scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    scene.later(max(wait, ledger.PASS_SECONDS))
     assert {row[3] for row in scene.gaps()} == {"stored"}
 
 
-def test_an_answer_too_large_to_read_is_one_without_a_content(scene: Scene, reader: Queue) -> None:
-    listed(scene)
-    lost_one(scene)
-    scene.source.content_failure = "invalid_answer"
-    scene.run()
-    assert scene.gaps()[-1][3] == "expired"
-    assert len(reader.keys) == 1
-
-
 def test_no_read_leaves_after_the_pass_s_deadline(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    lost_one(scene)
+    lost = lost_one(scene)
     monkeypatch.setattr(redelivery, "_ended", lambda run, until: "deadline")
     scene.run()
     assert scene.source.reads == []
     assert ledger.STATS.contents == {(HOOK, "not_sent"): 1}
+    assert due_at(scene, lost) == scene.watch.hub.clock()  # taken back: the next pass may read it
     assert scene.gaps()[-1][3] is None
 
 
@@ -500,5 +606,8 @@ def test_the_body_of_a_payload_is_utf_8_and_never_fails() -> None:
 def test_the_content_of_an_answer() -> None:
     answer = {"guid": "g", "request": {"headers": {"X-GitHub-Event": "push", "X-Odd": 1}, "payload": {"a": 1}}}
     assert listing.content_of(json.dumps(answer).encode()) == listing.Content("g", {"x-github-event": "push"}, {"a": 1})
-    for body in (b"{no json", b"[]", b"{}", b"[" * 100_000, json.dumps({**answer, "guid": 5}).encode()):
-        assert listing.content_of(body) is None
+    assert listing.content_of(b'{"guid": "g", "request": {"headers": null, "payload": null}}') is None
+    odd = [{**answer, "guid": 5}, {"guid": "g", "request": {"headers": {}, "payload": "text"}}]
+    for body in (b"{no json", b"[]", b"{}", b"[" * 100_000, *(json.dumps(item).encode() for item in odd)):
+        with pytest.raises(listing.Failed, match="invalid_answer"):
+            listing.content_of(body)

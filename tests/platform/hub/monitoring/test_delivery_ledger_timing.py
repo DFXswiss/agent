@@ -491,13 +491,6 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
     assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
     # it enters the key at the hook's cursor, the value bound as `after` (a small one is shown with quotes and its type)
     assert re.fullmatch(rf"\(seq > '?{stored_params['after']}'?(::\w+)?\)", raw[0][2]), raw
-    hook = _scans(
-        connection,
-        askstore.HUB_HOOK,
-        {"named": "1", "app": 1, "now": now, "n": askstore.HOOK_ROWS},
-        "github_delivery_raw",
-    )
-    assert [(kind, found) for kind, found, _ in hook] == [("Index Scan", "github_delivery_raw_pkey")], hook
     settled = _scans(connection, store.SETTLE_LISTED, plans["SETTLE_LISTED"][1], "github_delivery_raw")
     assert all("Index" in kind for kind, _, _ in settled), settled
     newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
@@ -555,7 +548,7 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         ),
         "take_content (TAKE_CONTENT, BUDGET_ROW, TAKE_BUDGET)": took_content,
         "close_content (CLOSE_CONTENT)": closed_content,
-        "hub_hook (HUB_HOOK without a match, APP_HOOK)": lambda c: askstore.hub_hook(c, "1", 1, now),
+        "app_hook (APP_HOOK)": lambda c: askstore.app_hook(c, 1, now),
         "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
         "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
     }

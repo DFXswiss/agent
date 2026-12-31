@@ -10,15 +10,26 @@ and gives it to this module, which closes the gap:
   replay guard. The relay and the projector then hand it on like any other stored delivery. One the hub stored
   meanwhile (`held`) closes the gap the same way.
 - **Refused** (`settled`): a refusal the route would repeat (`store.SETTLED`), counted as the route counts it.
-- **No content** (`expired`): GitHub does not know the attempt any more (`404`, `410`, `422`), answers without a
-  payload or with more than the client reads, or names another delivery than the gap's (`mismatch`). What it said is
-  then read at GitHub: the pull reader reads the repository the gap names once more as a whole (`read_again`, its
+- **No content** (`expired`): GitHub does not know the attempt any more (`404`, `410`) or answers without a payload
+  (`gone`), or the answer or its headers name another delivery or event than the gap's (`mismatch`). An answer that
+  cannot be read never comes here: it is asked again (`redelivery`, step 7). What the delivery said is then read at
+  GitHub: the pull reader reads the repository the gap names once more as a whole (`read_again`, its
   reconciliation: pull requests, branches, checks and reviews). GitHub's list names neither the pull request nor the
   commit of a delivery, so the repository is the closest there is; a gap that names none leaves it to the regular
   reconciliation of every repository. The gap still counts as lost for good, as every one that closes without its
   delivery (`mirrored.LOST`, `ghmirror.losses`).
-- **No hook** (`no_hook`): the hub cannot tell which of its hooks the delivery belongs to, so nobody may speak for it
-  yet; the gap stays open and is read again.
+- **No hook** (`no_hook`): the hub has no active `app` hook of the gap's App, so nobody may speak for the delivery yet;
+  the gap stays open and is read again.
+
+**Which hook speaks for it.** The gap belongs to one webhook of the ledger, `app:<App ID>`, and the read comes from that
+App's own list, so the hub's active `app` hook of that App judges the delivery (`askstore.app_hook`). It is never
+derived from a stored delivery: a stored header such as `X-GitHub-Hook-ID` lies outside the signature, so the holder of
+another hook's secret could name the App's webhook there and have a lost delivery judged by the wrong hook.
+
+**The order of the writes.** The insert of a stored delivery holds the lock of the order of arrival, for which every
+post to the webhook route waits. So the gap's own writes come first and the store last (`_keep`), and the commit ends
+the lock. Where the store refuses the delivery (`installation`), that transaction is rolled back and another one closes
+the gap with the refusal.
 
 **What proves the delivery.** The route proves a posted body by the hook's signature. Here GitHub itself is the proof:
 the hub asked GitHub's API over TLS, with a request signed by the App's private key, for an attempt GitHub listed for
@@ -31,6 +42,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any
 
 from agent_hub.db.pool import transaction
@@ -51,10 +63,32 @@ def body_of(payload: dict[str, Any]) -> bytes:
         return json.dumps(payload, separators=(",", ":")).encode()
 
 
-def _checked(run: Any, content: listing.Content) -> Any:
-    """The delivery the route's checks accept (`intake.Checked`), the reason they refuse it, or None when no hook of
-    the hub is known for it."""
+class _Refused(Exception):
+    """The store refused the delivery for `reason`: the transaction that closed its gap `stored` is rolled back."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _another(gap: askstore.Due, content: listing.Content) -> bool:
+    """Whether the answer or its headers name another delivery than the gap's, or another event than GitHub's list
+    named for it (None: only the delivery is compared). Headers the route could not read are its refusal `headers`."""
     from agent_hub.webhooks import intake  # noqa: PLC0415 - the hub's request pipeline, which only this needs
+
+    if content.delivery_id != gap.delivery_id:
+        return True
+    named = intake.named(content.headers.get)
+    if named is None:
+        return False
+    event, delivery_id = named
+    return delivery_id != gap.delivery_id or (gap.event is not None and event != gap.event)
+
+
+def _checked(run: Any, content: listing.Content) -> Any:
+    """The delivery the route's checks accept (`intake.Checked`), the reason they refuse it, or None when the hub has no
+    active hook of the gap's App."""
+    from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
     from agent_hub.webhooks.store import body_digest  # noqa: PLC0415
 
     named = intake.named(content.headers.get)
@@ -62,7 +96,7 @@ def _checked(run: Any, content: listing.Content) -> Any:
         return "headers"
     app_id = int(run.source.hook.partition(":")[2])  # `app:<App ID>`: no other kind has a source (`sources`)
     with transaction(run.pool) as connection:
-        hook = askstore.hub_hook(connection, content.headers.get("x-github-hook-id"), app_id, run.now_of())
+        hook = askstore.app_hook(connection, app_id, run.now_of())
     if hook is None:
         return None
     body = body_of(content.payload)
@@ -79,55 +113,86 @@ def _checked(run: Any, content: listing.Content) -> Any:
     )
 
 
-def _kept(connection: Any, checked: Any, now: Any) -> tuple[str, str | None]:
-    """Store what the checks accepted and count a refusal, as the route does: the outcome and the refusal's reason."""
-    from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_checked`
+def _close(run: Any, connection: Any, gap: askstore.Due, outcome: str, reason: str | None, now: datetime) -> list[str]:
+    """The gap's own writes: GitHub answered, so the hook's holds in a row end, and the gap closes by `outcome` with
+    the refusal's `reason` and is no longer counted open (`NO_HOOK` leaves it open); the reasons of the closed gaps."""
+    askstore.note_hold(connection, run.hook, None, now)
+    if outcome == NO_HOOK:
+        return []
+    closed = askstore.close_content(connection, run.hook, gap.delivery_id, by=_CLOSES[outcome], reason=reason, now=now)
+    store.count_open(connection, run.hook, (), closed, now)
+    return closed
+
+
+def _keep(run: Any, gap: askstore.Due, checked: Any, now: datetime) -> tuple[str, list[str]]:
+    """Close the gap `stored` and store its delivery last, in one lease-checked transaction (module docstring, the order
+    of the writes): `TAKEN`, or `HELD` for one the hub holds already, and the reasons of the closed gaps. `_Refused`
+    when the store refuses it: nothing is written. A replay is counted after the commit, as the route counts it."""
+    from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
     from agent_hub.webhooks.store import count  # noqa: PLC0415
 
-    found = checked if isinstance(checked, str) else intake.keep(connection, checked, now)
-    if found is None:
+    with run.write() as connection:
+        closed = _close(run, connection, gap, TAKEN, None, now)
+        found = intake.keep(connection, checked, now)
+        if isinstance(found, str):
+            raise _Refused(found)
+    if found is not None:
+        return TAKEN, closed
+    with transaction(run.pool) as connection:
         count(connection, "refused", "replay", now)
-        return HELD, None
-    if not isinstance(found, str):
-        return TAKEN, None
-    if isinstance(checked, str):  # `intake.keep` counted its own
-        count(connection, "refused", found, now)
-    return REFUSED, store.SETTLED[intake.REFUSALS[found][1]]
+    return HELD, closed
+
+
+def _settle(run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now: datetime) -> list[str]:
+    """Close the gap of a delivery that is not stored, in one lease-checked transaction, with its `refusal` counted as
+    the route counts it; the reasons of the closed gaps."""
+    from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
+    from agent_hub.webhooks.store import count  # noqa: PLC0415
+
+    reason = None if refusal is None else store.SETTLED[intake.REFUSALS[refusal][1]]
+    with run.write() as connection:
+        closed = _close(run, connection, gap, outcome, reason, now)
+        if refusal is not None:
+            count(connection, "refused", refusal, now)
+    return closed
+
+
+def _judged(run: Any, gap: askstore.Due, content: listing.Content | None) -> tuple[str, Any]:
+    """What GitHub's answer comes to before anything is written: the outcome, with the refusal's reason for `REFUSED`
+    and the delivery to store (`intake.Checked`) for `TAKEN`."""
+    if content is None:
+        return GONE, None
+    if _another(gap, content):
+        return MISMATCH, None
+    checked = _checked(run, content)
+    if checked is None:
+        return NO_HOOK, None
+    return (REFUSED if isinstance(checked, str) else TAKEN), checked
 
 
 def take_in(run: Any, gap: askstore.Due, content: listing.Content | None) -> str:
     """Close `gap` by what GitHub answered of its content (module docstring), None when it has none; the outcome. The
     delivery is stored and its gap closed in one lease-checked transaction, so neither is there without the other."""
-    from agent_hub.webhooks.sizes import SIZES  # noqa: PLC0415 - as `_checked`
+    from agent_hub.webhooks.sizes import SIZES  # noqa: PLC0415 - as `_another`
 
-    outcome = GONE
-    reason: str | None = None
-    checked: Any = None
-    if content is not None and content.delivery_id != gap.delivery_id:
-        outcome = MISMATCH
-    elif content is not None:
-        checked = _checked(run, content)
-        outcome = NO_HOOK if checked is None else outcome
+    outcome, found = _judged(run, gap, content)
+    refusal: str | None = found if outcome == REFUSED else None
     now = run.now_of()
-    with run.write() as connection:
-        if checked is not None:
-            outcome, reason = _kept(connection, checked, now)
-        askstore.note_hold(connection, run.hook, None, now)  # GitHub answered: the hook's holds in a row end
-        closed = (
-            []
-            if outcome == NO_HOOK
-            else askstore.close_content(
-                connection, run.hook, gap.delivery_id, by=_CLOSES[outcome], reason=reason, now=now
-            )
-        )
-        store.count_open(connection, run.hook, (), closed, now)
+    closed: list[str] = []
+    if outcome == TAKEN:
+        try:
+            outcome, closed = _keep(run, gap, found, now)
+        except _Refused as refused:
+            outcome, refusal = REFUSED, refused.reason
+    if outcome not in (TAKEN, HELD):
+        closed = _settle(run, gap, outcome, refusal, now)
     if closed:
         run.count("closed", _CLOSES[outcome], len(closed))
     if outcome == TAKEN:
-        SIZES.stored(checked.raw.event, len(checked.raw.body))
+        SIZES.stored(found.raw.event, len(found.raw.body))
     if outcome in (GONE, MISMATCH):
         read_again(run, gap)
-    LOG.warning("deliveryledger.compare hook=%s content of a lost delivery %s (%s)", run.hook, outcome, reason or "-")
+    LOG.warning("deliveryledger.compare hook=%s content of a lost delivery %s (%s)", run.hook, outcome, refusal or "-")
     return outcome
 
 
