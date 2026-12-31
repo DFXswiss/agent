@@ -7,7 +7,7 @@ For `SECONDS` seconds
 
 - GitHub's deliveries arrive at `DELIVERIES_PER_HOUR` with a burst of `BURST` every `BURST_S`, both kinds of hook;
 - another transaction holds the global audit lock nearly all the time (`HOLD_S` of every `HOLD_S` + `GAP_S`);
-- every registered job beside the lanes and the five of ADR-4716 section 7 runs at its own interval and waits for
+- every registered job beside the lanes and the six of ADR-4716 section 7 runs at its own interval and waits for
   that lock without a bound, so the job runner's threads and connections are taken;
 - executors report their GitHub budgets, `REPORTS_PER_S` a second, through the real route;
 - GitHub's double answers the reconciliations of `REPOS` repositories, whose pull requests go on changing. The hub's
@@ -67,7 +67,14 @@ REPOS = 8
 REPORTS_PER_S = 1.2
 """Twelve devices, each with a report every 10 seconds."""
 BRIEFLY = frozenset(
-    {"pulls.merge_obligations", "attention.recheck", "models.access_pending", "models.access_review", "monitor.sweep"}
+    {
+        "pulls.merge_obligations",
+        "attention.recheck",
+        "models.access_children",
+        "models.access_pending",
+        "models.access_review",
+        "monitor.sweep",
+    }
 )
 """The jobs of ADR-4716 section 7, which run as they are."""
 PROJECTED_S = 2.0
