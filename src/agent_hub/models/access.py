@@ -200,11 +200,11 @@ reported the record's token expired or refused, its renewal refused, or a login 
 `not_released` (a subscription the session ran on that the rule no longer releases), and - for this session only,
 `limits.marks` - `refuses_model` (the access refused its model) and `runner_refused` (the runner of its device
 refused the order, `limits.refuse`), and `rate_limited` (the access refused a request of this session with a `429`
-within `limits.DEFER`, `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded
+and the provider's wait holds, `limits.rate_limited`; P1 of 2026-12-22: a deferral keeps every session on a crowded
 subscription and the answers of the others end every streak, so the refused session's continuation ran into the same
 refusal until a person wrote - it now takes the next candidate by the figure, or waits until the mark ends, staggered
-by `spread`; the periodic review moves it within `occasions.REVIEW_SECONDS`, `agent_hub.models.occasions.review`,
-so the push of the `429` does no more than before, ADR-1191). The runner's refusal also bars the owner's own record
+by `spread`; since 2026-12-31 it is decided right after the push of the `429` by its row in `hub.access_pending`, and
+a short refusal moves it to no paid access, `Step.brief`). The runner's refusal also bars the owner's own record
 (`own_step`) and DFX access (`platform_step`) on that device while
 it holds; a refusal because the device's catalog does not serve the session's model bars it for that session alone
 (`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
@@ -320,7 +320,7 @@ NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_rele
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 RATE_LIMITED = "rate_limited"
 """The same word as `limits.RATE_LIMITED`. Excluded for this session only: it got a `429` on the subscription
-within `limits.DEFER` (`limits.rate_limited`). The session leaves it for the next eligible candidate by the selection
+and the provider's wait holds (`limits.rate_limited`). The session leaves it for the next eligible candidate by the selection
 figure, or waits until the mark ends."""
 REASONS = (
     USED_UP,
@@ -491,6 +491,9 @@ class Step:
     """The selection figure behind `rank` (`product`, in percent, unrounded; `own_step`)."""
     placements: int = 0
     """The other sessions `rank` counts (`Reader._weighed`)."""
+    brief: bool = False
+    """A `used_up` subscription of the organization that only refused this session a moment ago (`RATE_LIMITED`) and
+    serves it again within `limits.DEFER`: the session waits for it and does not go on to paid access (`walk`)."""
 
 
 @dataclass
@@ -590,7 +593,10 @@ def walk(
                 out.offers.append(step)
             continue
         else:
-            used_up = _take(out, step, look(step))
+            found = look(step)
+            used_up = _take(out, step, found)
+            if found.brief:
+                break  # a short refusal of this session moves nobody to paid access (ADR-818, 2026-12-31)
             pool_used_up = pool_used_up or (step == OPERATOR and used_up)
         if out.found is not None:
             break
@@ -809,7 +815,7 @@ class Asked:
     """`limits.active` of the keys."""
     eligible: Callable[[], set[UUID]]
     """`released_owners` of the owners of the records for `device`."""
-    refused: Callable[[], dict[str, datetime]]
+    refused: Callable[[], dict[str, limits.Turned]]
     """`limits.rate_limited` of the keys for `session`."""
     unproven: Callable[[], dict[str, datetime]]
     """`limits.probation` of the keys."""
@@ -1466,7 +1472,8 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     for draft, figure in zip(drafts, figures, strict=True):
         # what excludes it for this session only counts before a deferral, which a session on it would keep
         reason = marks.get(draft.key, draft.reason) if draft.reason in KEPT else draft.reason
-        if reason in KEPT and draft.key in limited:
+        turned = limited.get(draft.key)
+        if reason in KEPT and turned is not None and turned.holds(draft.windows, draft.read_at):
             # never kept: the session itself was refused on it, so its continuation must not run there again
             reason = RATE_LIMITED
         if draft.key in ended and (reason not in KEPT or scope.waits or draft.key != scope.keep):
@@ -1477,8 +1484,8 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         until = (
             refusals.get(draft.key)
             if reason == REFUSES_MODEL
-            else limited[draft.key]
-            if reason == RATE_LIMITED
+            else turned.until
+            if reason == RATE_LIMITED and turned is not None
             else draft.until
             if reason == draft.reason
             else None
@@ -1515,7 +1522,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
 
 def _marked(
     connection: Connection, scope: Scope, keys: list[str], kept: dict[Any, Any]
-) -> tuple[dict[str, datetime], dict[str, datetime]]:
+) -> tuple[dict[str, limits.Turned], dict[str, datetime]]:
     """The subscriptions among `keys` that refused the session itself lately (`limits.rate_limited`), and those on
     probation (`limits.probation`, read once per pass for the same keys): as asked with the prepared list (`Asked`),
     and asked here for the other candidates - a subscription that is no longer released -, or for all
@@ -1593,7 +1600,9 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     # the known release names the access; another one used up for a time nobody knows is tried again before it
     unknown = any(item.reason == USED_UP and item.until is None for item in found)
     again = recheck(scope.now, limits.PROBE, scope.waiting) if unknown else None
-    return Step(USED_UP, first.source, first.key, until, again=again), found
+    # crowded for this session for minutes, not used up: no reason to pay for another access (`Step.brief`)
+    brief = first.reason == RATE_LIMITED and until <= scope.now + limits.DEFER
+    return Step(USED_UP, first.source, first.key, until, again=again, brief=brief), found
 
 
 # --- what the hub knows of a session ---
