@@ -247,7 +247,7 @@ def _play(
         assert process.exitcode == 0, process.exitcode
     # the audit rows of the streams follow their frames (`agent_hub.stream.backlog.Rows`)
     assert wait_for(lambda: live.service._rows._task is None)
-    outs ={spec["device"]: json.loads(Path(spec["out"]).read_text()) for spec in specs}
+    outs = {spec["device"]: json.loads(Path(spec["out"]).read_text()) for spec in specs}
     outs[devices[0].id]["result_file"] = json.loads(result.read_text())
     # the devices' sockets ended with their processes (the hub counts them offline); like a daemon that reconnects,
     # each is online again with the capacity it reported, for the next run of the scene
