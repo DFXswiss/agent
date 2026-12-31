@@ -1195,7 +1195,8 @@ Of several the first in this order is named, always the same; once it is gone th
 2. a person's hold: `draft_hold`;
 3. a conflict with the base in the reader's row: `not_mergeable`, since no light check starts during a conflict;
 4. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
-5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`;
+6. a verdict on the rows of the heavy runs that the hub could not read or that nobody gave yet: `ready_unread`, since nobody knows of an open or red run; `heavy_rows` names only those.
 
 A finished draft that none of these holds is marked ready by the hub, but not always.
 Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):

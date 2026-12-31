@@ -210,6 +210,8 @@ UNREAD: dict[str, dict[str, Any]] = {
     "draft hold": {"draft_hold": "unavailable"},
     # without its policy every base counts as one of a release rule (`hubfacts`)
     "approval policy": {hubfacts.REVIEW2_MODEL_READ: False, "base_release_rule": True},
+    # red before: `heavy_rows`, which says that runs are open or red
+    "heavy rows": {checks.ROWS: "pending"},
 }
 """What the hub could not read, on which its Ready rule refuses (`readying.refusal_of`)."""
 

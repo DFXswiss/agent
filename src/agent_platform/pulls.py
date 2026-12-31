@@ -208,7 +208,9 @@ AUTO_MERGE_NEXT = {
     "summary_missing": "the task adds the summary to the text",
     "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
     "ready_stopped": "a person marks it ready",
-    "ready_unread": "the hub reads the draft hold and the approval rules again, or a person marks it ready",
+    "ready_unread": (
+        "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
+    ),
     "refused": "the hub tries again when the pull request changes",
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }

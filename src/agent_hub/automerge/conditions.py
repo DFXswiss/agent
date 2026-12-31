@@ -149,7 +149,8 @@ REASONS = (
 the reason is one of `agent_hub.automerge.reads.READ_REASONS`, which name why (ADR-1316 P5); `unread`, the silent
 reason before them, is never decided any more and stays only on rows a previous hub wrote."""
 HEAVY_ROWS = "heavy_rows"
-"""The rows of the heavy runs hold the hub's Ready of a draft (`Facts.rows_open`)."""
+"""The rows of the heavy runs hold the hub's Ready of a draft: one is open or red (`Facts.rows_open` without
+`Facts.rows_unread`)."""
 SUMMARY_MISSING = "summary_missing"
 """The text of a draft lacks a summary block its repository requires (`Facts.summary_both`): with `HEAVY_ROWS` the holds
 of Ready that are no condition of the merge (`holding`)."""
@@ -160,13 +161,14 @@ READY_ENDED = "ready_stopped"
 """Nothing holds the draft, but every try of the hub to mark this head ready ended without the write
 (`agent_hub.automerge.store._not_marked`, `readying.MAX_ATTEMPTS`)."""
 READY_UNREAD = "ready_unread"
-"""Nothing holds the draft, but the hub could not read whether a person does or which approval policy applies, so its
-Ready rule refuses until it reads them (`agent_hub.automerge.store._not_marked`, `readying.refusal_of`)."""
+"""Nothing holds the draft, but the hub could not read whether a person does, which approval policy applies
+(`agent_hub.automerge.store._not_marked`) or how the heavy runs ended (`Facts.rows_unread`, `draft_reason`), so its
+Ready rule refuses until it reads them (`readying.refusal_of`)."""
 CONFLICT = "not_mergeable"
 """GitHub reports a conflict with the base: a draft shows it while it does (`Facts.conflict`)."""
 DRAFT_HOLDS = (HEAVY_ROWS, SUMMARY_MISSING, NO_READY_WRITER, READY_ENDED, READY_UNREAD)
-"""The reasons only a draft shows (`draft_reason`, the last three `store._not_marked`). They are no condition and never
-what `first_missing` answers."""
+"""The reasons only a draft shows (`draft_reason`, the last three `store._not_marked`, of them `READY_UNREAD` both).
+They are no condition and never what `first_missing` answers."""
 DRAFT_NAMED = frozenset(
     {
         "fork",
@@ -301,6 +303,9 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
+    rows_unread: bool = False
+    """Of `rows_open`: that check has no result the hub could read (`rules.checks.rows_state` `pending`), so nobody knows
+    of an open or red run: shown only, as `READY_UNREAD` in place of `HEAVY_ROWS` (`draft_reason`)."""
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""
@@ -540,11 +545,12 @@ def _draft_waits(facts: Facts, conditions: Conditions, now: datetime) -> tuple[t
     """What may hold the hub's Ready of a draft, in the order it is named (`draft_reason`), each with whether it does:
     what no work on the head lifts, a person's hold, a conflict with the base, during which no light check starts
     (`agent_hub.prflow.plan`), then the steps in the order they are done - Review 1, a merge blocker of Review 2, the
-    light checks, the rows of the heavy runs, a Review 2 that is not there yet - and last what the text and GitHub's
-    settings owe. Without the conflict, which is only named while something else holds the draft as well, they are
-    exactly what `ready_wanted` asks."""
+    light checks, the rows of the heavy runs, a Review 2 that is not there yet - then what the text and GitHub's
+    settings owe, and last a verdict on those rows the hub could not read. Without the conflict, which is only named
+    while something else holds the draft as well, they are exactly what `ready_wanted` asks."""
     lacks = {reason for reason, test in CHECKS if test(facts, conditions, now)}
     rows = facts.rows_open is not False
+    unread = rows and facts.rows_unread is True
     red = facts.red_checks is not False
     owed = conditions.review2_after is True and facts.checks != "success"
     first = ("fork", "release_base", "base_not_allowed", "draft_hold")
@@ -555,12 +561,13 @@ def _draft_waits(facts: Facts, conditions: Conditions, now: datetime) -> tuple[t
         ("review2", facts.review2 == "defects"),
         # the rows and Review 2 wait for the light checks, so of these the checks are named first
         ("checks", facts.light_open is not False and (rows or red or owed or "review2" in lacks)),
-        (HEAVY_ROWS, rows),
+        (HEAVY_ROWS, rows and not unread),
         ("review2", "review2" in lacks),
         ("checks", red or owed),
         *((reason, reason in lacks) for reason in ("changes_requested", "pr_text")),
         (SUMMARY_MISSING, facts.summary_both is not True),
         *((reason, reason in lacks) for reason in ("protected_path", "merge_method")),
+        (READY_UNREAD, unread),
     )
 
 

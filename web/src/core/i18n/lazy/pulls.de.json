@@ -290,7 +290,7 @@
   "auto-merge.reason.summary_missing": "im Text fehlt eine verlangte Zusammenfassung",
   "auto-merge.reason.ready_writer_unavailable": "fertig, aber noch ein Entwurf: der Hub kann für diese Organisation gerade nicht schreiben",
   "auto-merge.reason.ready_stopped": "fertig, aber noch ein Entwurf: der Hub konnte diesen Stand in drei Versuchen nicht aus dem Entwurf nehmen",
-  "auto-merge.reason.ready_unread": "fertig, aber noch ein Entwurf: der Hub konnte nicht lesen, ob eine Person ihn zurückhält oder welche Freigaberegeln gelten",
+  "auto-merge.reason.ready_unread": "fertig, aber noch ein Entwurf: der Hub konnte nicht lesen, ob eine Person ihn zurückhält, welche Freigaberegeln gelten oder wie die schweren Testläufe ausgingen",
   "auto-merge.reason.executor_unavailable": "bereit zum Merge, aber der Merge-Ausführer des Hubs kann für diese Organisation gerade nicht mergen",
   "auto-merge.reason.out_of_scope": "bereit zum Merge, aber das Repository liegt ausserhalb des Bereichs, in dem der Merge-Ausführer des Hubs mergen darf",
   "auto-merge.reason.constraints_unjudged": "bereit zum Merge, aber der Merge-Ausführer des Hubs kann die Merge-Regeln dieser Workgroup noch nicht prüfen",

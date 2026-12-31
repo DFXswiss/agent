@@ -5005,7 +5005,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    rows_open = checks.rows_state(facts) != "success"
+    rows = checks.rows_state(facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
     kept_apart = (
         checks.LIFECYCLE_OPEN,
@@ -5059,7 +5059,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "facts_key": facts_key(found.head_sha, {**keyed, "merge_methods": methods_found}),
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
-            "rows_open": rows_open,  # Ready's alone, so no part of the key
+            "rows_open": rows != "success",  # Ready's alone, so no part of the key
+            "rows_unread": rows == "pending",  # shown only, so no part of the key
             "light_open": light_open(found.facts),  # shown only, so no part of the key
         }
     )
