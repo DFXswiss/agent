@@ -179,7 +179,7 @@ PLATFORM_FACTS: Mapping[str, tuple[str, ...]] = {
     "workvm_output": ("job_id", "offset", "limit", "wait_seconds", "target"),
     "workvm_kill": ("job_id", "signal", "target"),
     "workvm_status": ("target",),
-    "workvm_sync": ("direction", "path", "target"),
+    "workvm_sync": ("direction", "path", "run_id", "target"),
     "workvm_browse": ("url", "action", "path", "wait_ms"),
     "browser_navigate": ("url", "history", "wait_until"),
     "browser_snapshot": (),

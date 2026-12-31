@@ -6,6 +6,7 @@ It amends [ADR-1872](1872-soft-target-of-open-sessions-per-session-vm.md) (decis
 It amends [ADR-819](819-one-load-score-per-device.md) (sections 4 and 5), [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) and [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md): a device where the session joins a VM goes before the order and before the strain.
 It amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (sections 1 and 7): a child books a VM only when it needs a new one.
 [ADR-112](112-test-workgroup-vm-per-task.md) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md) stay: a test task has a VM of its own, and a VM of an old size takes no new session.
+Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): decision 6, point 2, the 30 s count from the oldest session that waits for the VM.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84), [E-92](../KONZEPT.md#e-92)
 - Deviates from DESIGN.md: no
@@ -56,7 +57,7 @@ It amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (sections 1 
 5. **The order within a device**: the parent's VM of a child or the chosen VM first, then the fullest VM below the soft target of ADR-1872, then the least full one, ties by VM ID.
 6. **What a session uses on a device**, the first that applies:
    1. a running VM it joins;
-   2. a VM on its way: a session of the same workgroup and program was placed there within the last 30 s (`AWAIT`, the runner's `JOIN_WAIT_S`) and has no VM yet, and that VM still holds one more;
+   2. a VM on its way: sessions of the same workgroup and program wait there without a named VM, the oldest of them for less than 30 s (`AWAIT`, the runner's `JOIN_WAIT_S`), and that VM still holds one more;
    3. a stopped VM of its program, which is restarted, or a new VM: the device's really free CPU, RAM and disk must hold it (ADR-2928);
    4. a running VM its device reports outdated, only where the device cannot hold a new VM.
       Such a VM drains for its replacement, so it is the last resort.

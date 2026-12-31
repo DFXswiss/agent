@@ -39,7 +39,11 @@ point 3 are driven through every live state in Part E of `test_uncertain_table.p
 
 Review 1 of #4464 added one test per branch in which the approval's device request ends an older one - expired, or the
 unwritten one it replaces -, each red at 44f624b1 with the same deadlock as point 2, and a guard that no way of
-approving holds the audit lock when its order reaches the rows of merge requests."""
+approving holds the audit lock when its order reaches the rows of merge requests.
+
+The follow-up of #4464 added three tests, each red at c250e541: one valid approval allows exactly one rollout, whatever
+text asks - a third text was ordered beside a valid text that referred to the merge -, the database refuses the same
+write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts."""
 
 from __future__ import annotations
 
@@ -708,6 +712,121 @@ def test_the_page_offers_the_rollout_again_once_the_text_that_ordered_it_expired
     owners = "SELECT merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id"
     assert release.desk.rows(owners) == [(mine, True), (mine, False)]
     assert release.own()["refusal"] == "request_ordered"  # while B is valid
+
+
+_ORDERED_WITH = "SELECT merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id"
+
+
+def _proposed(release: Release, *, hours: int = 12) -> None:
+    """The device proposes another valid text of the same pull request and head, valid `hours`."""
+    release.text = release_text(release.hub.clock(), hours=hours)
+    release.seq, release.signed = release.target.propose(release.text)
+
+
+def _later(release: Release, hours: int) -> None:
+    """`hours` later, the person still signed in and still an admin of the organization."""
+    release.hub.clock.advance(timedelta(hours=hours).total_seconds())
+    release.desk.execute("UPDATE hub.browser_session SET expires_at = %s", release.hub.clock() + timedelta(days=1))
+    right(release.checkpoints, "admin", name=AGENT)
+
+
+def _rolled_out_then_expired(release: Release) -> str:
+    """Text A rolled the merge made on GitHub out and expired before the rollout ended; A's merge record."""
+    _proposed(release, hours=1)
+    release.merged_on_github()
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    _later(release, 2)
+    return str(body["merge_request"]["id"])
+
+
+def test_one_valid_approval_allows_exactly_one_rollout_whatever_text_asks(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4464: text A rolled the merge out and expired, a valid text B refers to A's record and orders the
+    rollout. While B is valid, a third valid text C of the same pull request and head is refused `request_ordered` and
+    writes nothing, as the page says; once B expired too, a text D refers to the record again. Red at c250e541: the
+    approval read the owner A alone, found it expired and ordered C's rollout beside B's - two valid approvals, two
+    rollouts of one merge."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    _proposed(release, hours=1)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    assert release.own()["refusal"] == "request_ordered"  # the page, while B is valid
+    _proposed(release)
+    before = (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval"))
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert reason(answer) == (409, "conflict", "request_ordered")
+    assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
+    _later(release, 2)
+    _proposed(release)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+_REFERS = (
+    "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, merge_owner = false, updated_at = %s"
+    " WHERE id = %s"
+)
+"""The write by which the previous hub code orders a text that refers to a recorded merge (`approvals._order` of
+c250e541, which read the owner alone)."""
+_COPY = (
+    "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+    " proposal_sig, issued, not_after, state, created_by, created_at, updated_at)"
+    " SELECT %s, %s, org_id, wg_id, number, base, head, tree, target, seq + 1, text, proposal_sig, issued, %s, 'open',"
+    " created_by, %s, %s FROM hub.release_request WHERE id = %s"
+)
+
+
+def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4464, the rolling start and the way back: a hub that still reads the owner alone writes the order
+    of a third text C that refers to the merge while the referring text B is valid. The trigger
+    `release_request_one_rollout` refuses that write with a `check_violation`, and C stays open; once B expired the same
+    write passes. A text that owns its own record is left to the unique index. Red at c250e541: the write passed, and
+    C held a second valid rollout of the merge."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    _proposed(release, hours=1)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    [(second,)] = release.desk.rows("SELECT id FROM hub.release_request WHERE NOT merge_owner")
+    third, now = uuid4(), release.hub.clock()
+    release.desk.execute(_COPY, third, "e" * 64, now + timedelta(hours=12), now, now, second)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_REFERS, mine, now, third)
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
+    release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
+    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
+
+
+_ROLLOUT_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, idempotency_key, state, merge_sha, created_at, updated_at, ended_at, person_act)"
+    " SELECT %s, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, 'release', grant_id, %s, 'merged',"
+    " %s, now(), now(), now(), person_act FROM hub.merge_request WHERE id = %s"
+)
+"""The insert by which the hub code from before the follow-up of #4452 records the rollout of a merge made on GitHub,
+read without the lock of the live request (`requests._insert` before `_LIVE_LOCK` and `_MERGED_AT`)."""
+
+
+def test_the_database_refuses_a_second_rollout_record_the_previous_hub_writes(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4464, the rolling start and the way back: GitHub refused the person's write, the facts prove the
+    merge, and a hub that reads without the lock of the live request records the rollout of the merge as a second
+    request, `merged` from the start. The trigger `merge_request_one_rollout_record` refuses that insert while the
+    waiting request of the same head is live and after the settlement ended it `merged`: one record. Red at c250e541:
+    both inserts passed, and the merge had two records."""
+    release = Release(checkpoints)
+    _stopped(release)
+    mine, _device = _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
+        release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
+    release.settle()
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+    with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
+        release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])

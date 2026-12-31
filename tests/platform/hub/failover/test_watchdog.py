@@ -112,6 +112,54 @@ def test_a_prompt_that_is_never_delivered_is_delivered_by_a_new_attempt(
     assert desk.task(task)["state"] == "starting"
 
 
+def test_a_prompt_counts_as_lost_only_as_far_as_the_reports_of_the_device_reach(desk: Desk) -> None:
+    """2026-12-30: the reports of the devices ran minutes behind. The `working` that shows a delivery is such a
+    report, so a prompt an idle session took at once still looked undelivered after `PROMPT_SECONDS`, and the hub
+    ended the working session. A device whose newest report came 200 s late is judged 200 s later."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", device=device)
+    desk.hub.clock.advance(400)  # its turn
+    late = timedelta(seconds=200)
+    desk.transition(first, "idle", device=device, at=context(desk).clock() - late)
+    desk.hub.clock.advance(1)
+    assert desk.prompt(desk.scene.writer, task).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 199)
+    keep_online(desk)
+    assert run(desk) == 0  # the hub holds the device's reports only up to 200 s ago
+    assert desk.session(first)["state"] == "idle"
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1  # a prompt that is really lost is still taken by the next attempt
+    assert [row[1:] for row in mains(desk, task)] == [("failed", "stalled", None), ("requested", None, "stalled")]
+
+
+def test_a_session_that_moved_on_since_the_evidence_was_read_is_left_to_the_next_pass(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`handle` reads its evidence before the locks: when the locked row shows another state by then, it ends
+    nothing; a session without a device has no evidence at all."""
+    started, first = desk.started()
+    device = placed_on(desk, first)
+    task = UUID(started)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    read = watchdog._evidence
+
+    def moved(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        desk.transition(first, "vm_assigning", device=device)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", moved)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, task, UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "vm_assigning"
+    with desk.hub.pool.connection() as connection:
+        assert read(connection, UUID(str(new_id())), desk.hub.clock()) is None
+
+
 def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(desk: Desk) -> None:
     """An idle session with nothing to deliver, a young prompt, and a session that holds its prompts on purpose (a
     model-quota wait; a credit stop) are left alone; so is one whose pause began after the candidates were read."""
@@ -335,6 +383,144 @@ def test_a_state_that_does_not_end_is_ended_and_started_again(
     assert [p.event_id for p in routed[found[1][0]].pending] == (ids[1:] if state == "resuming" else ids)
     # the device's late report of the ended session is refused, nothing changes
     assert run(desk) == 0
+
+
+def requests_an_operation(desk: Desk, session: str) -> None:
+    """An operation the session requests now: it reaches the hub directly, not through the device's outbox."""
+    desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'github.checkout', 'succeeded', %s"
+        " FROM hub.session WHERE id = %s",
+        new_id(),
+        context(desk).clock(),
+        session,
+    )
+
+
+@pytest.mark.parametrize("state", ["requested", "vm_ready", "agent_starting", "resuming"])
+def test_a_session_that_requested_an_operation_since_is_not_stalled(desk: Desk, state: str) -> None:
+    """2026-12-30: the outbox of a device ran minutes behind, so the hub still read `vm_ready` for a session that had
+    started and worked, and ended it `stalled` after it had carried out its operations. An operation of the session
+    proves that its start or resume has ended; the age of the state counts from the newest one."""
+    task, first = desk.started()
+    if state == "resuming":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended")
+        desk.hub.clock.advance(1)
+        desk.prompt(desk.scene.writer, task)
+    if state != "requested":
+        desk.transition(first, state)
+    limit = watchdog.MAX_SECONDS[state]
+    desk.hub.clock.advance(limit - 60)
+    requests_an_operation(desk, first)
+    desk.hub.clock.advance(60)
+    keep_online(desk)
+    assert run(desk) == 0  # its transitions are late, but it works
+    assert desk.session(first)["state"] == state
+    assert audit_rows(desk, "session.failed") == []
+    assert [row[0] for row in mains(desk, task)] == [first]  # no further session was started
+    # a session that requests nothing any more and whose transitions never arrive is still ended
+    desk.hub.clock.advance(limit - 61)
+    keep_online(desk)
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_state_is_judged_only_as_far_as_the_reports_of_its_device_reach(desk: Desk) -> None:
+    """2026-12-30: the reports of every device ran minutes behind, and the hub ended starts whose next transition was
+    still on its way. A device whose newest report reached the hub 300 s late is judged 300 s later."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    late = timedelta(seconds=300)
+    desk.transition(first, "vm_ready", device=device, at=context(desk).clock() - late)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.report_lag(connection, UUID(str(device.id)), context(desk).clock()) == late
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_ready"] + 299)
+    keep_online(desk)
+    assert run(desk) == 0  # the hub holds the device's reports only up to 300 s ago
+    assert desk.session(first)["state"] == "vm_ready"
+    assert audit_rows(desk, "session.failed") == []
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_an_old_report_holds_no_start_back_beyond_its_bounds(desk: Desk) -> None:
+    """The device's time of a report is the device's own word: a report that names a time hours ago (a device that was
+    cut off, a clock that runs behind) moves a limit by `LAG_CAP_SECONDS` at most, and only while the hub received it
+    within `LAG_FRESH_SECONDS`. After that the start that hangs is ended by the hub's clock alone."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.transition(first, "vm_ready", device=device, at=context(desk).clock() - timedelta(hours=5))
+    fresh = watchdog.LAG_FRESH_SECONDS
+    assert watchdog.MAX_SECONDS["vm_ready"] < fresh < watchdog.MAX_SECONDS["vm_ready"] + watchdog.LAG_CAP_SECONDS
+    with desk.hub.pool.connection() as connection:
+        now, reporter = context(desk).clock(), UUID(str(device.id))
+        assert watchdog.report_lag(connection, reporter, now) == timedelta(seconds=watchdog.LAG_CAP_SECONDS)
+        assert watchdog.report_lag(connection, reporter, now + timedelta(seconds=fresh - 1)) > timedelta(0)
+        assert watchdog.report_lag(connection, reporter, now + timedelta(seconds=fresh)) == timedelta(0)
+    desk.hub.clock.advance(fresh - 1)
+    keep_online(desk)
+    assert run(desk) == 0  # still held by the delay of a report the hub received lately
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1  # the report tells nothing of the device's delay any more
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) -> None:
+    _task, first = desk.started()
+    device = placed_on(desk, first)
+    with desk.hub.pool.connection() as connection:
+        now = context(desk).clock()
+        assert watchdog.report_lag(connection, UUID(str(device.id)), now) == timedelta(0)  # nothing reported yet
+    on_time = timedelta(seconds=watchdog.ON_TIME_SECONDS)
+    desk.transition(first, "vm_assigning", device=device, at=context(desk).clock() - on_time)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.report_lag(connection, UUID(str(device.id)), context(desk).clock()) == timedelta(0)
+
+
+def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> None:
+    """The delay moves the age of the states the hub counts from a moment the device acts on at once (`LAGGING`) and
+    of a state an operation moved; a state between two reports of the device is late at both ends alike."""
+    since = context(desk).clock()
+    lag, worked = timedelta(seconds=300), since + timedelta(seconds=40)
+    assert watchdog.judged_since("requested", since, since, lag) == since + lag
+    assert watchdog.judged_since("vm_ready", since, since, lag) == since + lag
+    for state in ("vm_assigning", "sandbox_ready", "agent_starting", "prompt_delivering", "resuming", "stopping"):
+        assert watchdog.judged_since(state, since, since, lag) == since
+    assert watchdog.judged_since("agent_starting", since, worked, lag) == worked + lag
+    assert watchdog.judged_since("idle", since, worked, lag) == since  # no transitional state
+
+
+def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:
+    task, first = desk.started()
+    requests_an_operation(desk, first)  # at the moment it was placed: not after it
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+    with desk.hub.pool.connection() as connection:
+        now = context(desk).clock()
+        since = now - timedelta(seconds=30)
+        assert watchdog.worked_since(connection, UUID(first), "stopping", since, now) == since
+        assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
+
+
+def test_an_operation_of_a_clock_ahead_counts_at_the_hubs_time_at_the_latest(desk: Desk) -> None:
+    """The moment of an operation is the requesting side's clock, which may run ahead of the hub's."""
+    _task, first = desk.started()
+    since = context(desk).clock()
+    desk.hub.clock.advance(90)
+    requests_an_operation(desk, first)
+    with desk.hub.pool.connection() as connection:
+        now = context(desk).clock()
+        assert watchdog.worked_since(connection, UUID(first), "requested", since, now) == now
+        earlier = now - timedelta(seconds=30)
+        assert watchdog.worked_since(connection, UUID(first), "requested", since, earlier) == earlier
 
 
 def resumed_again_while_working(desk: Desk) -> tuple[str, str, str]:

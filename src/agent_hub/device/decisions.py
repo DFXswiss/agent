@@ -25,6 +25,12 @@ statement, together with the device's kind and class, and builds `decisions` fro
   is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
   applies no default of its own (`agent_runner.decisions`).
 
+**While sessions wait for room** (`_WAITS`: a session without a device, for want of capacity, in a workgroup the device
+serves) the hub sends `idle.session_s` and `idle.vm_s` as at most `PRESSURE_IDLE_SECONDS` (`_idle`): on 2026-12-30 more
+than half of the running session VMs were held by sessions that rested, some for over an hour, while others waited for a
+VM. A resting session is suspended and its unused VM stopped within minutes then, and the next prompt brings it back;
+once nobody waits the stored values apply again. The stored values never change, and a shorter stored one stays.
+
 `LEAVES` holds the form of every stored leaf (the bounds the runner held for its settings), which `check` applies to
 every value before it is written (`write`) and `compose` before it is sent, so a value outside them never reaches a
 device. A size leaf (`SIZE_LEAVES`) takes only a size of the class table (`validate`, `400 vm_size_invalid`). An older
@@ -33,7 +39,8 @@ the hub's minimum runner version does not rise for it (ADR-1932): the hub refuse
 is below `runner_version.DECISIONS_VERSION` (`409 decision_ignored`, `set_value`, `set_operator_root`); until
 `MINIMUM` reaches that version, `set_value` takes as a platform or kind default only the former runner default
 (`FORMER_DEFAULTS`), and a guard test holds the migrations' defaults there. One statement
-per device state (ADR-1191): an index lookup of at most a few dozen rows.
+per device state (ADR-1191): an index lookup of at most a few dozen rows, and the waiting sessions by the partial
+indexes that hold nothing else.
 
 The carry of a former operator root (`carry_operator_root`) is left by the device's outbox push as one row of
 `hub.device_decision_carry` (`ask_carry`) and written by the job `device.decision_carry` (`carry_pass`), so the open
@@ -208,14 +215,16 @@ def _search_url(value: str) -> bool:
 @dataclass(frozen=True)
 class DecisionRequest:
     """What a provider of a field of `decisions` may use: the device state's request, the stored values of the device
-    (the most specific with a value, by leaf), its kind, its class (None: no class) and the leaves whose value is an
-    override of this one device (`own`: a person set it, never a platform or kind default)."""
+    (the most specific with a value, by leaf), its kind, its class (None: no class), the leaves whose value is an
+    override of this one device (`own`: a person set it, never a platform or kind default), and whether sessions wait
+    for room in a workgroup it serves (`waits`)."""
 
     state: StateRequest
     stored: Mapping[str, object]
     kind: str
     vm_class: str | None
     own: frozenset[str] = frozenset()
+    waits: bool = False
 
 
 @dataclass(frozen=True)
@@ -281,6 +290,22 @@ def _vm_size(request: DecisionRequest) -> object:
     }
 
 
+PRESSURE_IDLE_SECONDS = 300
+"""The longest time a session rests, and a session VM stays unused, on a device while other sessions wait for room
+(module docstring): long enough for a person to answer without a restart of the VM, a sixth of the default."""
+GIVES_WAY = ("session_s", "vm_s")
+"""The leaves of `idle` that give way to waiting sessions: only they hold a session VM."""
+_stored_idle = _group("idle")
+
+
+def _idle(request: DecisionRequest) -> object:
+    """`idle`: its stored leaves; while sessions wait for room those of `GIVES_WAY` at most `PRESSURE_IDLE_SECONDS`."""
+    leaves = _stored_idle(request)
+    if not request.waits or not isinstance(leaves, dict):
+        return leaves
+    return {name: min(value, PRESSURE_IDLE_SECONDS) if name in GIVES_WAY else value for name, value in leaves.items()}
+
+
 _stored_workvm = _group("workvm")
 
 
@@ -297,6 +322,7 @@ def _workvm(request: DecisionRequest) -> object:
 FIELDS: Mapping[str, Provider] = {
     "vm_size": _vm_size,
     **{name: _group(name) for name in GROUPS},
+    "idle": _idle,
     "workvm": _workvm,
     **{name: _scalar(name) for name in SCALARS},
 }
@@ -342,16 +368,30 @@ def providers(point: ExtensionPoint) -> Mapping[str, Callable[..., Any]]:
 
 DEVICE_RANK = 2
 """The rank of an override of one device in `STORED_SQL` (1 a kind default, 0 the platform default)."""
+_WAITING = " s.device_id IS NULL AND s.state = 'requested'"
+_WAITS = (
+    # a main session, whose task names the scheduler's reason, or an attempt of a child (`session_waiting_ordinary`)
+    "(EXISTS (SELECT 1 FROM hub.wg_device a JOIN hub.session s ON s.wg_id = a.wg_id JOIN hub.task t ON t.id = s.task_id"
+    f" WHERE a.device_id = d.id AND a.unassigned_seq IS NULL AND{_WAITING}"
+    " AND (s.parent_session_id IS NULL OR s.retry_of IS NOT NULL) AND t.state <> 'closed'"
+    " AND CASE WHEN s.parent_session_id IS NULL THEN t.state_reason ELSE s.state_reason END = 'capacity_exhausted')"
+    # a child that waits since its registration (`session_waiting_first`)
+    f" OR EXISTS (SELECT 1 FROM hub.session s WHERE{_WAITING} AND s.parent_session_id IS NOT NULL"
+    " AND s.retry_of IS NULL AND s.state_reason = 'capacity_exhausted' AND EXISTS (SELECT 1 FROM hub.wg_device a"
+    " WHERE a.wg_id = s.wg_id AND a.device_id = d.id AND a.unassigned_seq IS NULL)))"
+)
+"""SQL over `hub.device d`: a session waits for want of capacity in a workgroup the device serves (module docstring)."""
 STORED_SQL = (
     f"SELECT d.kind, {vm_size.class_sql('d')}, COALESCE((SELECT jsonb_agg(jsonb_build_array(c.field, c.value, c.rank))"
     " FROM (SELECT o.field, o.value, 2 AS rank FROM hub.device_decision o WHERE o.device_id = d.id"
     " UNION ALL SELECT k.field, k.value, 1 FROM hub.device_decision k WHERE k.device_kind = d.kind"
     " UNION ALL SELECT p.field, p.value, 0 FROM hub.device_decision p"
-    " WHERE p.device_id IS NULL AND p.device_kind IS NULL) c WHERE c.value IS NOT NULL), '[]'::jsonb)"
-    " FROM hub.device d WHERE d.id = %s"
+    " WHERE p.device_id IS NULL AND p.device_kind IS NULL) c WHERE c.value IS NOT NULL), '[]'::jsonb),"
+    f" {_WAITS} FROM hub.device d WHERE d.id = %s"
 )
-"""The kind, the class and every stored value that applies to one device, in one statement (module docstring): each
-part one of the three partial unique indexes of the table."""
+"""The kind, the class and every stored value that applies to one device, and whether sessions wait for room in a
+workgroup it serves, in one statement (module docstring): each part of the values one of the three partial unique
+indexes of the table."""
 
 
 def stored_read(device_id: UUID) -> kept.Read:
@@ -366,7 +406,9 @@ def compose(state: StateRequest) -> dict[str, Any]:
         return {}
     rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]
     own = frozenset(resolve([item for item in rows if item[2] == DEVICE_RANK]))
-    request = DecisionRequest(state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1], own=own)
+    request = DecisionRequest(
+        state=state, stored=resolve(rows), kind=str(row[0]), vm_class=row[1], own=own, waits=bool(row[3])
+    )
     found: dict[str, Any] = {}
     for name, provide in providers(DECISION_FIELDS).items():
         value = provide(request)

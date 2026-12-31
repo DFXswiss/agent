@@ -21,11 +21,11 @@ from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 
 ORG = "01a2742e-0000-7000-8000-0000000000aa"
 OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
-AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ("test",))
-DOCS = CoreRepo("DFXswiss/docs", None, ("develop", "main"), ())
-API = CoreRepo(None, "api", ("develop", "staging", "main"), ())
-INTERNAL = CoreRepo(None, "internal", ("main",), ())
-SECOND = CoreRepo("Example-Two/App", None, ("develop", "main"), (), when_reached=True)
+AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"))
+DOCS = CoreRepo("DFXswiss/docs", None, ("develop", "main"))
+API = CoreRepo(None, "api", ("develop", "staging", "main"))
+INTERNAL = CoreRepo(None, "internal", ("main",))
+SECOND = CoreRepo("Example-Two/App", None, ("develop", "main"), when_reached=True)
 NO_ALIASES: Mapping[str, str] = MappingProxyType({})
 
 
@@ -110,7 +110,7 @@ def test_a_removed_entry_and_branch_are_unlisted_and_listed_again_on_their_rows(
 ) -> None:
     write(writer, (AGENT, DOCS))
     agent, docs = repo_id(writer, "dfxswiss/agent"), repo_id(writer, "dfxswiss/docs")
-    shorter = CoreRepo(AGENT.repo, None, ("develop", "main"), ())
+    shorter = CoreRepo(AGENT.repo, None, ("develop", "main"))
     assert write(writer, (shorter,), at=600) == sync.SyncResult(unlisted=("dfxswiss/docs",))
     assert repos(writer) == [("dfxswiss/agent", None, None, True), ("dfxswiss/docs", None, None, False)]
     assert branches(writer, "dfxswiss/agent") == [("develop", True), ("main", True), ("staging", False)]

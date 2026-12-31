@@ -23,6 +23,7 @@ from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.control_routes.capture import Capture
 from agent_guest.state import Session
+from agent_runner.workvm import sync
 
 from .conftest import ControlClient, make_session
 
@@ -305,6 +306,29 @@ def test_export_streams_manifest_first_then_the_files(
         ],
     }
     assert contents == {"README.md": b"hi\n", "empty": b"", "src/app.py": b"x = 1\n"}
+
+
+def test_what_an_export_leaves_out_is_gone_after_the_merged_import(
+    ws: Session, control_client: ControlClient, tmp_path: Path
+) -> None:
+    """``workvm_sync`` ``from_vm`` and ``from_run`` (ADR-4574) export a folder, merge files into it and import it with
+    ``replace``: links, special files, ``.git``, protected and invalid names and empty folders go without being counted
+    as ``deleted`` or ``skipped``."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret").write_text("never")
+    root = work(ws) / "repos" / "o" / "r"
+    populate(root, outside)
+    (root / "hollow").mkdir()
+    exported, packed, merged = (tmp_path / name for name in ("ws.tar", "pack.tar", "merged.tar"))
+    exported.write_bytes(do_export(control_client, {"dir": "repos/o/r"}).body)
+    sync.write_pack(packed, [sync.piece("new.png", b"new", mode=None)])
+    outcome = sync.merge_from_vm(exported, packed, None, merged)
+    assert (outcome.files, outcome.deleted, outcome.skipped) == (1, 0, 0)
+    assert do_import(control_client, merged.read_bytes()).json() == {"files": 4, "bytes": 12}
+    found = sorted(path.relative_to(root).as_posix() for path in root.rglob("*"))
+    assert found == ["README.md", "empty", "new.png", "src", "src/app.py"]
+    assert (outside / "secret").read_text() == "never"  # the link went, not what it named
 
 
 def test_export_of_listed_paths(ws: Session, control_client: ControlClient, tmp_path: Path) -> None:

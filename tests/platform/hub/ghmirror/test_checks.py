@@ -708,7 +708,9 @@ NAMED: dict[str, tuple[dict[str, Any], dict[str, Any], tuple[int | None, str | N
     "the slug alone, on the suite": ({}, OWN_SLUG, (None, "dfx-agent"), True),
     "both twice": (OWN_ID | OWN_SLUG, OWN_ID | OWN_SLUG, SHOWING, True),
     "the ID, another slug on the suite": (OWN_ID, OWN_ID | OTHER_SLUG, (6080269, "other-ci"), False),
-    "both, another App's suite": (OWN_ID | OWN_SLUG, {"id": 778} | OTHER_SLUG, (778, "other-ci"), False),
+    "both, another App's suite": (OWN_ID | OWN_SLUG, {"id": 778} | OTHER_SLUG, (None, "other-ci"), False),
+    "another App, the hub's suite": ({"id": 778} | OTHER_SLUG, OWN_ID | OWN_SLUG, (None, "other-ci"), False),
+    "another ID, the hub's slug": ({"id": 778} | OWN_SLUG, {}, (778, "dfx-agent"), False),
     "both, only another slug on the suite": (OWN_ID | OWN_SLUG, OTHER_SLUG, (None, "other-ci"), False),
     "another slug, the hub's suite": (OTHER_SLUG, OWN_ID | OWN_SLUG, (None, "other-ci"), False),
     "the ID and another slug": (OWN_ID | OTHER_SLUG, {}, (6080269, "other-ci"), False),
@@ -732,6 +734,30 @@ def test_a_failed_run_whose_sources_name_another_app_is_no_display(writer: Conne
         found = head(writer)
         counts = {"success": 1} if display else {"success": 1, "failure": 1}
         assert (found.state, found.counts) == ("success" if display else "failure", counts)
+
+
+@pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
+@pytest.mark.parametrize("failed", ["the other App's", "the contradicting one"])
+@pytest.mark.parametrize("name", [name for name, case in NAMED.items() if not case[3]])
+def test_a_run_whose_app_contradicts_itself_neither_hides_a_failure_nor_is_hidden(
+    writer: Connection, name: str, failed: str, last_first: bool
+) -> None:
+    """Review 2 of #4535: a failed build of another App, then a passed one of its name in another suite whose App
+    contradicts itself, on a settled head without workflows. Red before: the state was `success`."""
+    app, of_suite, _kept, _display = NAMED[name]
+    results = ("failure", "success")
+    vendor = run(40, "completed", 2, conclusion=results[0], name="build", suite=501, app=(777, "vendor"))
+    doubted = run(41, "completed", 3, conclusion=results[1], name="build", suite=502)
+    if failed == "the contradicting one":
+        doubted = run(40, "completed", 2, conclusion=results[0], name="build", suite=502)
+        vendor = run(41, "completed", 3, conclusion=results[1], name="build", suite=501, app=(777, "vendor"))
+    doubted["check_run"]["app"] = app
+    doubted["check_run"]["check_suite"]["app"] = of_suite
+    sent = sorted((vendor, doubted), key=lambda item: item["check_run"]["id"], reverse=last_first)
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", item) for item in sent])
+        found = head(writer)
+        assert (found.state, found.counts) == ("failure", {"failure": 1, "success": 1})
 
 
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
@@ -1398,14 +1424,14 @@ def test_a_replayed_newer_fact_closes_only_the_reasons_up_to_its_delivery(writer
 @pytest.mark.parametrize("seed", range(40))
 def test_the_linear_rule_of_the_runs_equals_the_pull_reader_s(seed: int) -> None:
     """`ci.counted_runs` answers what `derive.counted_results` answers over the same runs, in the same order: names
-    shared or not, workflows the same, different or empty, IDs in any order."""
+    shared or not, workflows the same, different or empty, runs that stand apart, IDs in any order."""
     import random  # noqa: PLC0415 - only this test draws cases
 
     draw = random.Random(seed)
     rows = [
         derive.CheckRow(
             "check_run",
-            draw.choice(["", "", "ci.yml", "rel.yml"]),
+            draw.choice(["", "", "ci.yml", "rel.yml", derive.apart(github_id)]),
             draw.choice(["build", "test", "lint"]),
             github_id,
             draw.choice(["success", "failure", None]),

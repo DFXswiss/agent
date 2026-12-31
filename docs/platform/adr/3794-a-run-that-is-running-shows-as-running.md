@@ -6,6 +6,7 @@ It amends [ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md): th
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3: the role `coordinator` gets the operation `run.display`, which writes check runs that only show something.
 It amends [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md) point 1, [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md): a heavy workflow starts only on the branch of an open pull request, with the exceptions of point 9.
 It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md), [ADR-957](957-fewer-ci-runs-per-head.md), [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
+Point 9 is ended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the heavy workflows it names are removed.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -67,6 +68,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    The ID or the slug alone names the App, but nothing the check run or its check suite names may contradict it: then the check run counts as a check.
+   Since nothing proves who posted such a check run, the hub lets it neither replace another App's run of its name nor be replaced (#4560).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
    Two of them ask GitHub only for the ID of the check suite's App and so cannot see what contradicts it: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).

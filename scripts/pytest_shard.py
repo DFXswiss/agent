@@ -23,7 +23,7 @@ A pull request that adds, renames or removes a test file adds, renames or remove
 change the same line. `python3 scripts/pytest_shard.py <table> <report>...` renews the table from the reports below
 (`write_seconds`). Only the proportions matter for the assignment. `load_seconds` reads such a directory and a report
 or a table of the report's format `{"files": {<test file>: <seconds>}}`.
-A suite whose files it does not name (the legacy suite of `test.yml`) gets the default for every file and so the same
+A suite whose files it does not name (the legacy suite) gets the default for every file and so the same
 number of files per shard, give or take one.
 
 A shard collects only its own test files where it can know them before collection: in the suite of the table
@@ -35,10 +35,10 @@ without the listing the workers of a shard would collect the whole suite for its
 pytest prints nothing until then (its header waits for the collection). The listing depends only on the checkout, the
 arguments and the table, so every runner and every worker computes the same assignment. A collected file the listing
 lacks (outside the rootdir, or another suite) is collected by every shard and dealt out among those files alone; in a
-suite whose table is elsewhere (`test.yml`) every file is. A file named as an argument itself is collected by every
-shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its listed shard only.
+suite whose table is elsewhere (the legacy suite) every file is. A file named as an argument itself is collected by
+every shard (pytest does not ask `pytest_ignore_collect` about it) and kept by its listed shard only.
 
-With `PYTEST_SHARD_SPLIT=<seconds>` (the job `runner` of `platform-runner.yml` sets `SHARD_SECONDS` of
+With `PYTEST_SHARD_SPLIT=<seconds>` (`SHARD_SECONDS` of
 `scripts/affected_tests.py`), a listed test file whose measured seconds exceed that limit is no longer kept whole: it
 becomes `ceil(seconds / limit)` pieces of equal seconds (`pieces`, at most `MAX_PIECES`), which `deal` places like
 files, and each shard of a piece collects the file and keeps the tests of its piece: the file's tests in collection
@@ -76,7 +76,7 @@ from typing import Any, cast
 
 REALHUB = "tool/realhub/"
 """The test files of `tests/platform/tool/realhub` (as pytest names them): they serve a hub, the agent tool and device
-doubles in one test process and run in the parts of the job `realhub` of `platform-runner.yml`, never in a shard (the
+doubles in one test process and run in the parts `realhub`, never in a shard (the
 shards `--ignore` the directory). `listed_files` leaves them out, so the shards deal out only what they run, as the
 plan counts them (`scripts/affected_tests.py`)."""
 VARIABLE = "PYTEST_SHARD"
