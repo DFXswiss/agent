@@ -579,7 +579,7 @@ def outbound_call() -> Iterator[None]:
 
 DEVICE_ROUTES = "/v1/device/"
 """The route prefix of the device calls (outbox push, pull, GitHub events, work starts, ...): their work runs on the
-device lane of `TimedExecutor`."""
+device lane of `TimedExecutor`, that of the outbox push on its report lane (`REPORT_ROUTE`)."""
 
 
 def device_work(owner: Owner | None) -> bool:
@@ -590,48 +590,71 @@ def device_work(owner: Owner | None) -> bool:
     return owner is not None and bool(owner.method) and owner.route.startswith(DEVICE_ROUTES)
 
 
+REPORT_ROUTE = "/v1/device/outbox"
+"""The route of the devices' reports (the outbox push: the states of their sessions, events, usage): its work runs on
+the report lane of `TimedExecutor`."""
+
+
+def report_work(owner: Owner | None) -> bool:
+    """Whether work handed over in the context of `owner` belongs to the report lane: a request of `REPORT_ROUTE`, also
+    after its answer (what the push hands over after its commit). It is device work as well (`device_work`): its
+    connections are those of the device calls."""
+    return owner is not None and bool(owner.method) and owner.route == REPORT_ROUTE
+
+
 class TimedExecutor(ThreadPoolExecutor):
     """The default executor of the served hub's event loop (`asyncio.to_thread` and every `run_in_executor` without
     one): Python's own pool of worker threads, which also counts how long each piece of work waited for a thread
     (under the owner of the context that handed it over: a request's `thread_wait_ms`), how many wait now (`queued`)
     and how many threads work now (`busy`).
 
-    Two lanes (ADR-1191: every call answers within 100 ms, also while device calls are busy): the work of the device
-    calls (`device_work`) runs on a lane of `device_workers` threads of its own (`agent-hub-device`), everything else on
-    the `max_workers` threads of this executor (`agent-hub-worker`), so no other call waits for a thread a device call
-    holds. The connections follow the same lanes (`agent_hub.db.pool.HubPool`). The device lane has as many threads as
-    the one lane had before (`device_workers` defaults to `max_workers`), so the device calls get no fewer threads.
-    `queued` and `busy` count both lanes; `device_queued` and `device_busy` the device lane alone; `threads` is the
-    threads of both. The periodic jobs do not run here (`agent_hub.jobs.runner`): their passes never take a thread of a
-    request."""
+    Three lanes. The work of the device calls (`device_work`) runs on a lane of `device_workers` threads of its own
+    (`agent-hub-device`), everything else on the `max_workers` threads of this executor (`agent-hub-worker`), so no
+    other call waits for a thread a device call holds (ADR-1191). Of the device calls, the reports of the devices
+    (`report_work`: the outbox push) run on a lane of `report_workers` threads of their own (`agent-hub-report`): the
+    hub learns the state of every session from them, and a push hands its work to a thread several times, so behind
+    the polls of the other device calls (work starts, pulls, the device state) the states arrived late while those
+    were many. The connections follow the first two lanes (`agent_hub.db.pool.HubPool`): a report borrows from the
+    device calls' pool, so the hub opens no more connections. The device lane has as many threads as the one lane had
+    before (`device_workers` defaults to `max_workers`), and the report lane as many again (`report_workers`): the
+    pushes of one device run one after the other, so it is used by as many devices as push at once.
+    `queued` and `busy` count all lanes; `device_queued` and `device_busy` the device lane alone, `report_queued` and
+    `report_busy` the report lane alone; `threads` is the threads of all. The periodic jobs do not run here
+    (`agent_hub.jobs.runner`): their passes never take a thread of a request."""
 
-    def __init__(self, max_workers: int, device_workers: int | None = None) -> None:
+    def __init__(self, max_workers: int, device_workers: int | None = None, report_workers: int | None = None) -> None:
         super().__init__(max_workers=max_workers, thread_name_prefix="agent-hub-worker")
         self.max_workers = max_workers
         self.device_workers = max_workers if device_workers is None else device_workers
+        self.report_workers = max_workers if report_workers is None else report_workers
         self._device = ThreadPoolExecutor(max_workers=self.device_workers, thread_name_prefix="agent-hub-device")
+        self._report = ThreadPoolExecutor(max_workers=self.report_workers, thread_name_prefix="agent-hub-report")
         self._counts = threading.Lock()
         self.queued = 0
         self.busy = 0
         self.device_queued = 0
         self.device_busy = 0
+        self.report_queued = 0
+        self.report_busy = 0
 
     @property
     def threads(self) -> int:
-        """The worker threads of both lanes."""
-        return self.max_workers + self.device_workers
+        """The worker threads of all lanes."""
+        return self.max_workers + self.device_workers + self.report_workers
 
     def submit[**P, R](self, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
         try:
             owner = CURRENT.get()
-            device = device_work(owner)
+            report = report_work(owner)
+            device = not report and device_work(owner)
         except Exception:
             TIMINGS.failed()
-            owner, device = None, False
+            owner, device, report = None, False, False
         handed = time.perf_counter()
         with self._counts:
             self.queued += 1
             self.device_queued += device
+            self.report_queued += report
 
         def run() -> R:
             with self._counts:
@@ -639,6 +662,8 @@ class TimedExecutor(ThreadPoolExecutor):
                 self.busy += 1
                 self.device_queued -= device
                 self.device_busy += device
+                self.report_queued -= report
+                self.report_busy += report
             waited(owner, "thread", time.perf_counter() - handed)
             try:
                 return fn(*args, **kwargs)
@@ -646,30 +671,41 @@ class TimedExecutor(ThreadPoolExecutor):
                 with self._counts:
                     self.busy -= 1
                     self.device_busy -= device
+                    self.report_busy -= report
 
         try:
-            future = self._device.submit(run) if device else super().submit(run)
+            lane = self._report if report else self._device if device else None
+            future = super().submit(run) if lane is None else lane.submit(run)
         except BaseException:
             with self._counts:
                 self.queued -= 1
                 self.device_queued -= device
+                self.report_queued -= report
             raise
         # a piece cancelled while it waits (its awaiting task cancelled, `shutdown(cancel_futures=True)`) never runs
-        future.add_done_callback(lambda done: self._unqueue_cancelled(done, device=device))
+        future.add_done_callback(lambda done: self._unqueue_cancelled(done, device=device, report=report))
         return future
 
-    def _unqueue_cancelled(self, future: Future[Any], *, device: bool = False) -> None:
+    def _unqueue_cancelled(self, future: Future[Any], *, device: bool = False, report: bool = False) -> None:
         """A future is cancelled only before its work starts (`Future.set_running_or_notify_cancel`): it waits no
         more."""
         if future.cancelled():
             with self._counts:
                 self.queued -= 1
                 self.device_queued -= device
+                self.report_queued -= report
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
-        """Shut both lanes down."""
-        self._device.shutdown(wait=wait, cancel_futures=cancel_futures)
-        super().shutdown(wait=wait, cancel_futures=cancel_futures)
+        """Shut every lane down: each is told first - it takes no new work, and with `cancel_futures` what waits on it
+        is cancelled at once -, and only then are their threads awaited. Told one after the other, a lane whose work
+        takes long kept the next ones open and running what waited there until its own threads had ended."""
+        self._report.shutdown(wait=False, cancel_futures=cancel_futures)
+        self._device.shutdown(wait=False, cancel_futures=cancel_futures)
+        super().shutdown(wait=False, cancel_futures=cancel_futures)
+        if wait:
+            self._report.shutdown(wait=True)
+            self._device.shutdown(wait=True)
+            super().shutdown(wait=True)
 
 
 def default_workers() -> int:

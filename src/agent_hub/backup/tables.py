@@ -1305,6 +1305,11 @@ EXCLUDED: Mapping[str, str] = {
         "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
         " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
     ),
+    "subscription_overview": (
+        "the figures of a person's subscriptions a small view shows (ADR-4570, migration"
+        " 20261230190000_subscription_overview), derived from the subscriptions, their readings and their use: a"
+        " restored hub holds none and its job subscriptions.overview computes them"
+    ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"

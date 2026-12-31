@@ -244,7 +244,8 @@ registration runs in one transaction:
    `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization
    (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
 
-6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
+6. The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
+   record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
 After the commit the caller sends the recorded effects: the `operation` frame for the org's browsers (and, with a
 child, its `session`/`task` frames and the `session.start` hint).
@@ -266,7 +267,6 @@ from pydantic import Field, StringConstraints
 
 from agent_hub import compat
 from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
-from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
@@ -349,7 +349,7 @@ from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
+from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, lock_tasks, settle
 from agent_hub.tasks import repairs, requests
 
 LOG = logging.getLogger("agent_hub.operations.register")
@@ -2847,6 +2847,7 @@ def _register(
     if child is None:
         # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`), or
         # its start right after this answer does, for one on another device (`agent_hub.sessions.child_retry.begin`)
-        attention.refresh(connection, task.id, now, outcome.effects)
+        # ADR-4581: an accepted operation of a session that rests makes its task `working` until the operation ends
+        settle(connection, task.id, now, Actor("device", parent.device_id), outcome.effects)
     store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome

@@ -23,7 +23,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"). A new row starts with `seq` 1 and `since` = the task's last state change. The
+   agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
    `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
    step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
    1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
@@ -59,6 +60,7 @@ from agent_hub.attention.derive import (
     CLOSED,
     DONE,
     GITHUB_WAIT,
+    MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
     QUESTION_TYPES,
@@ -71,6 +73,7 @@ from agent_hub.attention.derive import (
     Attention,
     Inputs,
     Operation,
+    continuation_expected,
     derive,
     quota_paused,
     served,
@@ -80,6 +83,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
+from agent_hub.sessions.derive import RESUMING, STARTUP
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -167,6 +171,8 @@ _LINK_OPEN = (
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
 )
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
+_SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
+"""The states of a subagent that works or is on its way to work (rule 5)."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -212,7 +218,8 @@ _INPUTS = (
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
-    " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
+    # a subagent works or is on its way to work (ADR-4581, as `agent_hub.sessions.derive.works_sql` counts it)
+    f" COALESCE(bool_or(depth > 0 AND state IN ({_SUBAGENT_WORKS})), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
     # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
@@ -496,7 +503,8 @@ def _read(
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
-        retry_until=retry_until,  # the query keeps only a time that has not passed
+        # the query keeps only a time that has not passed
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
@@ -551,6 +559,10 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
     if new:
         seq, since = 1, captured if step else read.state_at
+    elif (derived.category, derived.reason) == MODEL_REFUSED and (current.category, current.reason) != MODEL_REFUSED:
+        # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
+        # continuation ended or the task came back to it after a pause
+        seq, since = current.seq + 1, captured if step else read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

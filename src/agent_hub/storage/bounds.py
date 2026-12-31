@@ -484,6 +484,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "latest",
+            "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
+            " 20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"

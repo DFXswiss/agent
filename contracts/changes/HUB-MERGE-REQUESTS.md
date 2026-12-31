@@ -28,7 +28,12 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`, switch `merge_requests`) answers every condition of the hub's merge of the pull request at its current head: at most three levels, at most ten entries per level.
 - The points of the first level follow the stage: a pull request into `develop`, a release into `staging` or `main`, or a direct change of `main`.
 - An entry has a `state`: `met`, `open`, `running`, `unknown` or `not_needed`; a group is met only when everything under it is met or not needed, and `found` of a group says how many entries are.
-- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and the rule is `unknown`, never met.
+- The state of a rule is the outcome the hub's stored decision of exactly this head kept (`hub.core_pull_decision.rules`, ADR-1869); without such a decision `judged` is false and no rule is met.
+- What the hub's own rows hold comes from them as they are now, also without such a decision: whether the pull request is open and a draft, its base, the conflict, the reviews, the merge blockers and the checks.
+- What only the kept facts hold comes, while the decision has no fresh ones, from the newest facts of exactly this head (`hub.core_pull_decision.shown_rules`): the entry has `refreshing` true, keeps its finding, and is `running` where the outcome would be met or not needed, so an outdated value never stands as a met condition.
+  `facts_built_at` is the time of these facts (null: the hub never read any of this head) and `facts_outdated` says that they are too old to decide on.
+- `unknown` with `never_read` stays for what the hub never read for this head; facts of another head or base are never shown.
+- The fields `refreshing`, `facts_built_at` and `facts_outdated` are additive; a client that does not know them shows such an entry as `running`.
 - While the pull request or one of its checks changed after that decision, a passed rule that rests on the checks (all checks, the guard, the release gate, the migrations) is `running` with `facts_waiting`, and so is the conflict until GitHub's answer for the current base is known; a conflict the hub's row names for the current base is `open`.
 - A failed rule of the conflict is `unknown` with `conflict_unjudged` unless GitHub's answer for the current base is a conflict.
 - `read_at` of a check of GitHub's merge commit is the time since which the hub has read it unchanged.
