@@ -316,8 +316,8 @@ def _across(account: Account) -> tuple[object, list[tuple[str, object]]]:
 def overview(account: Account, org: str | None) -> dict[str, Any]:
     """The start page's numbers of the open tasks (`working`, `pending`, `unknown`, `waiting`, `no_agent`), its tiles,
     the situations (HOT-53), and `open_total`, every open task: over every org of the user as the hub sums them (or of
-    one org), with the numbers of each org. The hub assigns every open task to one of them and one situation and computes
-    every sum (rule E-58); the tool prints them."""
+    one org), with the numbers of each org. The hub assigns every open task to one of them and one situation and
+    computes every sum (rule E-58); the tool prints them."""
     total: object
     if org is not None:
         found = _org(account, org)

@@ -77,8 +77,8 @@ The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of
 it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `waits`, `unknown`, `result`,
 `question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), since
 when the task is in its state (`state_at`), every part of it that waits or is unknown (`waits`, ADR-4759), the record's
-next step (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
-hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
+next step (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its
+`last_change` (the hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
 The tool computes none of them (contracts/changes/ATTENTION-STATE.md). It also names the number of the task's linked
 pull requests and of those without an outcome as the row carries them (`pr_links`, `pr_open`; null from an older hub;

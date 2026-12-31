@@ -32,6 +32,8 @@ def _person(owner: str, agents_: int, *, nd: int = 0, blocked: int = 0, working:
         "needs_decision": nd,
         "blocked": blocked,
         "working": working,
+        "pending": 0,
+        "unknown": 0,
         "subagents_active": active,
     }
 

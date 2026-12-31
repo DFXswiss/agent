@@ -227,8 +227,8 @@ _INPUTS = (
     # the subagents that work now (ADR-4759): none of an open task that does not work, and none whose turn is held or on
     # a silent device - an entry of `t.waits` of the session itself; the GitHub quota holds an operation, not the turn
     " count(*) FILTER (WHERE depth > 0 AND state = 'working' AND t.state IN ('working', 'closed')"
-    " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(t.waits) AS h(wait) WHERE h.wait->>'session_id' = session.id::text"
-    " AND h.wait->>'operation_id' IS NULL AND h.wait->>'cause' <> 'github_wait')) AS subagents_active"
+    " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(t.waits) AS h(wait)"
+    " WHERE h.wait->>'session_id' = session.id::text AND h.wait->>'operation_id' IS NULL AND h.wait->>'cause' <> 'github_wait')) AS subagents_active"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )

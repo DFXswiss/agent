@@ -118,7 +118,7 @@ def task_row(scope: ReadScope, value: object, wg_id: str) -> TaskRow | None:
         task_id=value["task_id"],
         wg_id=wg_id,
         owner_id=value["owner_id"],
-        # the state itself (ADR-4759): `state` says `scheduling` for a state a runner of an earlier version does not know
+        # the state itself (ADR-4759): `state` says `scheduling` for one a runner of an earlier version does not know
         state=value["task_state"] if value.get("task_state") in TASK_STATES else value["state"],
         created_at=value["created_at"],
         last_activity_at=value["last_activity_at"],

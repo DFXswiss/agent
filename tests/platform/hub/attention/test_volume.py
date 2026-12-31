@@ -146,7 +146,9 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: tuple
                 assert EXPECTED[item["task"]["state"]] == (category, item["attention"]["reason"])
                 total = CHILDREN * (1 + GRANDCHILDREN)
                 assert item["attention"]["subagents_total"] == total
-                assert item["attention"]["subagents_active"] == (total if item["task"]["state"] == "working" else 0)
+                # the ones in a turn: the first subagent of the main session and the first below each subagent
+                active = 1 + CHILDREN if item["task"]["state"] == "working" else 0
+                assert item["attention"]["subagents_active"] == active
             seen |= set(ids)
             counts[category] = len(ids)
             if category == "done":
@@ -178,6 +180,8 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: tuple
             "working": counts["working"],
             "done_since": counts["done"],
             "open_working": counts["working"],
+            "open_pending": 0,
+            "open_unknown": 0,
             "open_waiting": counts["needs_decision"],
             "open_no_agent": len(no_agent),
         }
