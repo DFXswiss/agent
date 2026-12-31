@@ -741,12 +741,13 @@ def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
     other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
     `parse_page` reads them; None only when GitHub names an error of the ID or it does not parse: the caller keeps only
     what this proves against the chain (`heads.answered` without `confirm`). The ID is read on its own (follow-up of
-    #4558); where the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false). Where
-    GitHub names an error of the default branch, of one of its comparisons or of no part (`CHAIN_PARTS`), the name and
-    the tip it still gave are read apart from it, as `parse_page` reads them (follow-up of #4589): a comparison whose own
-    path the error names is no answer, and every comparison is no answer where the error names the default branch
-    itself or no part; without a tip the chain carries the ID and the name alone (`Chain.default_read` false). So
-    another ID or another default branch on the same page still breaks the chain, and a failure never confirms it."""
+    #4558); where the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false).
+    Where GitHub names an error of the default branch, of one of its comparisons or of no part (`CHAIN_PARTS`), the
+    name and the tip it still gave are read apart from it, as `parse_page` reads them (follow-up of #4589): a
+    comparison whose own path the error names is no answer, and every comparison is no answer where the error names
+    the default branch itself or no part; without a tip the chain carries the ID and the name alone
+    (`Chain.default_read` false). So another ID or another default branch on the same page still breaks the chain,
+    and a failure never confirms it."""
     failed = _failed(answer)
     if "databaseId" in failed:
         return None

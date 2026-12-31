@@ -972,9 +972,9 @@ def test_the_expiry_and_the_relay_s_signs_lock_the_repositories_in_the_order_of_
     and waited for the higher one the expiry held while it waited for the lower one: PostgreSQL ended one of them as a
     deadlock. Now the expiry locks its rows in the order of their id first. Red on develop at f52d8254: a deadlock.
 
-    Follow-up of #4589: the test passed as well with an expiry that does nothing, since the relay signs both rows after
-    its wait ran out. Now the expiry must be seen waiting for the relay's lock before the relay signs the higher row, and
-    a third due row that only the expiry signs must carry its sign. Red with `heads.expire` a no-op."""
+    Follow-up of #4589: the test passed as well with an expiry that does nothing, since the relay signs both rows
+    after its wait ran out. Now the expiry must be seen waiting for the relay's lock before the relay signs the higher
+    row, and a third due row that only the expiry signs must carry its sign. Red with `heads.expire` a no-op."""
     scene = Scene(writer, pool, key, github(A))
     read(scene)
     low, high = (row[0] for row in writer.execute("SELECT id FROM hub.core_repo ORDER BY id LIMIT 2").fetchall())

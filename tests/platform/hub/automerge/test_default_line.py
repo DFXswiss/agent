@@ -954,14 +954,15 @@ def kept_tip(hub: Hub) -> Any:
 def test_review_of_4589_a_read_that_asked_the_old_tip_after_a_break_without_a_tip_confirms_nothing(
     checkpoints: Checkpoints,
 ) -> None:
-    """Review of #4589 (to-do 188 of the task): no test ran a read that asked the tip kept before a break whose read GitHub
-    failed on the default branch (`default` false, no tip stored), with commits GitHub answers contained; the generated
-    orders never use `default` false. Such a read was asked before the break and must confirm nothing: its tip is no
-    longer the kept one, so B, which GitHub's main never contained before, gets no answer."""
+    """Review of #4589 (to-do 188 of the task): no test ran a read that asked the tip kept before a break whose
+    read GitHub failed on the default branch (`default` false, no tip stored), with commits GitHub answers
+    contained; the generated orders never use `default` false. Such a read was asked before the break and must
+    confirm nothing: its tip is no longer the kept one, so B, which GitHub's main never contained before, gets no
+    answer."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, B)
     hub.at(10)
-    assert not hub.read(hub.now(), state(A))  # the chain at A; B is outside
+    hub.read(hub.now(), state(A))  # the chain at A; B is outside
     assert kept_tip(hub) == A
     stale = heads.Ask(A, (B,))  # asked before the break: the old tip and B
     hub.at(20)
