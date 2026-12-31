@@ -708,7 +708,7 @@ core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code au
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
 core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
   blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
-  changed_at:time wgs:uuids work:json outside:json stored_at:time
+  changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
@@ -741,7 +741,7 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   platform:flag
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
-  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
+  created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time

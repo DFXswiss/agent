@@ -214,8 +214,9 @@ REASONS |= {
         "A prompt of the task was recorded but has not reached its session although the session runs no turn (it is"
         " idle or paused) and its device is online: `agent-platform task queue --task <task_id>` shows it and, after"
         " five minutes, why (`not_taken`: the idle session did not take it; `session_paused`: the session is paused or"
-        " resuming). The platform hands it to a next attempt by itself after five minutes; check again then. Do not"
-        " send it again: it would run twice."
+        " resuming). The platform hands it to a next attempt by itself, after five minutes at the earliest and later"
+        " while the reports of the session's device are late; check again then. Do not send it again: it would run"
+        " twice."
     ),
     "session_resume_stuck": (
         "A paused session of the task has been resuming for more than ten minutes and has not come back. The hub ends"
@@ -246,8 +247,9 @@ of the session in its `ref_id`: the hub's sign of a session that holds its promp
 the task's session rows do not carry, an open urgency hold, a used-up credit)."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
-delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
-(`agent_hub.failover.watchdog.PROMPT_SECONDS`), which this package may not import."""
+delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes at the earliest
+(`agent_hub.failover.watchdog.PROMPT_SECONDS`, which this package may not import; later while the reports of the
+session's device are late, ADR-371)."""
 _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
