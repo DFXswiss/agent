@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
+from agent_hub.pulls.list_entries import DEFAULT_MAX_MS
 from agent_hub.pulls.lists import MAX_DURATION, one_line
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
@@ -28,9 +29,9 @@ NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
-DEFAULT_MAXIMUM = 500
+DEFAULT_MAXIMUM = int(DEFAULT_MAX_MS)
 """The maximum response time of an endpoint in ms where no reason is written down for a higher one: the owner's rule of
-2026-12-30. The scripts of the repositories have the same number (`DEFAULT_MAX_MS`)."""
+2026-12-30, as a whole number of the one place that defines it (`list_entries.DEFAULT_MAX_MS`, ADR-4525)."""
 MAX_ROWS = 200
 """The most rows of one VM, and of one statement that writes rows: so a report stays within its maximum (ADR-1191)."""
 NOT_STARTED = timedelta(minutes=15)
