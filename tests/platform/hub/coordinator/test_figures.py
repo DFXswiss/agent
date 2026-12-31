@@ -11,7 +11,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.coordinator import figures, machine, store
+from agent_hub.coordinator import failing, figures, machine, store
 from agent_hub.coordinator.figures import Change, Check, Outside, Pull, Review, Start, Step, Task
 from agent_hub.pulls.derive import APART
 
@@ -173,6 +173,7 @@ def test_an_unnamed_wait_is_found_and_a_named_one_is_not() -> None:
     """The coordinator names nothing, then only that it knows no reason; its reason and its job name a wait."""
     unnamed = (*STEPS[:3], Step(at(60), "review_1"), *STEPS[4:])
     assert _all(_led(steps=unnamed))["waits"] == _one(18 * 60)  # from the start of the review at 62
+    assert failing.STEP_FAILED in figures.UNNAMED  # a decision that fails says nothing about the wait
     for reason in sorted(figures.UNNAMED):
         silent = (*STEPS[:3], Step(at(60), "review_1", reason=reason), *STEPS[4:])
         assert _all(_led(steps=silent))["waits"]["count"] == 1, reason

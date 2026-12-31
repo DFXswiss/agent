@@ -49,7 +49,9 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `waits`: the times longer than 10 minutes between two events of a pull request, from publishing to its end.
   Without a Review 1 a pull request has no publishing: its waits begin at its creation.
   Events are heads, reviews and their starts, checks, starts of checks and the rows of the coordinator.
-  With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late` and `light_late` name none.
+  With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late`, `light_late` and `step_failed` name none.
+  `step_failed` says that the hub's own decision failed three times in a row; the class of the error stands in `error` of its audit row `task.mode_driver`.
+  No row says when such a failure ended, so such times count until the next row of the coordinator that names a job or a reason.
   Without the mode every such time counts, because nothing names a reason.
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:

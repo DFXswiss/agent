@@ -42,8 +42,9 @@ WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
 LOST = timedelta(hours=2)
 """A job no row of its pull request followed (`_lost`) in this time, while its head stayed the newest, is lost."""
-UNNAMED = frozenset({"silent", "review_late", "light_late"})
-"""The reasons of the coordinator that say that it knows none, or that a start is late."""
+UNNAMED = frozenset({"silent", "review_late", "light_late", "step_failed"})
+"""The reasons of the coordinator that say that it knows none, that a start is late, or that its decision fails
+(`failing.STEP_FAILED`): none says what the pull request waits for."""
 ITEMS_SHOWN = 200
 """The findings an answer names one by one; `items_left_out` says how many more there are."""
 RED = FAILURE | {"stale"}
