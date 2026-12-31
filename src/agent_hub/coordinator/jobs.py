@@ -20,19 +20,18 @@ take (`passes`).
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
-
-import psycopg
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, figurestore, nextstore, noted, passes, store, writes
+from . import enrol, failing, figurestore, nextstore, noted, passes, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -47,10 +46,15 @@ built one after another after a push to the base, and each would decide all of t
 stays below one second, so no event waits longer for its step."""
 HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
-and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
+and the notes of a pass that could not read its tasks; each further retry in a row doubles that wait, at most to
 `SWEEP_INTERVAL_SECONDS`."""
+EARLY_S = 0.001
+"""How long before its time a retry counts as come: its wake may come a rounding step early (`_retry_later`)."""
 _unread = [0]
-"""How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
+"""How many retries in a row `coordinator.step` set because it could not read its tasks; only its one running pass uses
+it."""
+_retry = [-math.inf]
+"""When the newest of those retries comes (`_retry_later`); only the job's one running pass uses it."""
 _stepped: dict[UUID, float] = {}
 """When `coordinator.step` decided a task within the last `REST_S`; only its one running pass uses it."""
 _waiting: dict[UUID, float] = {}
@@ -112,17 +116,11 @@ def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_eve
     return told
 
 
-def _outage(error: Exception) -> bool:
-    """The database was not there (no connection, or the server ended it), so nothing about the task failed."""
-    state = getattr(error, "sqlstate", None)
-    return isinstance(error, psycopg.OperationalError) and (state is None or state.startswith(("08", "57P")))
-
-
 def _failed(context: Any, job: str, task_id: UUID, error: Exception) -> None:
     """Count the failure of the whole decision on the task (`store.failed`), so it becomes visible there and not only
     in the log. During an outage of the database the log is all there is: no second connection is tried for every
     task. Where the count fails, the pass goes on."""
-    if _outage(error):
+    if failing.outage(error):
         return
     try:
         with transaction(context.pool) as connection:
@@ -144,10 +142,23 @@ def sweep(context: Any) -> int:
     return told
 
 
+def _retry_later() -> None:
+    """Wake the job again after a pass that could not read its tasks, unless a retry set before is still to come and no
+    later than the new one would be: during an outage new notes wake further passes, and one timer is enough."""
+    now = _monotonic()
+    # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
+    wait = min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS)
+    if now + EARLY_S < _retry[0] <= now + wait:
+        return
+    _retry[0] = now + wait
+    _unread[0] += 1
+    wake(noted.JOB, after=wait)
+
+
 def step_noted(context: Any) -> int:
     """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
     task whose step fails is logged and left to the next sweep, and when the tasks cannot be read every note is put back
-    and the job woken again (`HELD_S`)."""
+    and the job woken again (`_retry_later`)."""
     began = _monotonic()
     pulls, tasks = noted.NOTED.take()
     tasks |= _waiting.keys()
@@ -165,9 +176,7 @@ def step_noted(context: Any) -> int:
     except Exception:
         LOG.exception("%s reading the tasks failed", noted.JOB)
         noted.NOTED.back(pulls, tasks)
-        # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
-        wake(noted.JOB, after=min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS))
-        _unread[0] += 1
+        _retry_later()
         return 0
     _unread[0] = 0
     told = 0
