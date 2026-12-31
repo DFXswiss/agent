@@ -1340,20 +1340,24 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
 class PollOnly:
     """What only starts of ADR-4463 asked for on the head `sha` (`Controller.poll_only`): none of it causes a read of
     facts at GitHub that the poll would not make without them (KONZEPT E-93). `orders` are their pending orders, `runs`
-    the checks queued for them alone. A command, an ordinary start, or the head's own light checks take a check out."""
+    the checks queued for them alone. A command, an ordinary start, or the head's own light checks take a check out.
+    `ordered` are the checks whose run counts as ordered (`Run.ordered`) by them alone, whoever queued it: the label
+    `ci` queues a light check, and such a start orders it then (`Controller._order_run`)."""
 
     sha: str
     orders: set[str] = field(default_factory=set)
     runs: set[str] = field(default_factory=set)
+    ordered: set[str] = field(default_factory=set)
 
     def covers(self, name: str) -> bool:
         """Whether the pending order `name` is one of theirs, or a mark that orders nothing (`SERVED`)."""
         return name.startswith(SERVED) or name in self.orders
 
     def entry(self, key: tuple[str, int]) -> dict[str, Any]:
-        """The ledger's entry (`poll_only`)."""
+        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start."""
         found = {"repo": key[0], "number": key[1], "sha": self.sha}
-        return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs)}
+        ordered = {"ordered": sorted(self.ordered)} if self.ordered else {}
+        return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs), **ordered}
 
 
 def poll_only_of(value: object) -> tuple[tuple[str, int], PollOnly] | None:
@@ -1361,8 +1365,10 @@ def poll_only_of(value: object) -> tuple[tuple[str, int], PollOnly] | None:
     if not isinstance(value, dict):
         return None
     orders = command_of({**value, "names": _without_heavy(value.get("orders"))})
-    runs = _names_of(value.get("runs"))
-    return None if orders is None or runs is None else (orders[:2], PollOnly(orders[2], set(orders[3]), set(runs)))
+    runs, ordered = _names_of(value.get("runs")), _names_of(value.get("ordered", []))
+    if orders is None or runs is None or ordered is None:
+        return None
+    return orders[:2], PollOnly(orders[2], set(orders[3]), set(runs), set(ordered))
 
 
 @dataclass
@@ -2029,7 +2035,8 @@ class Controller:
         also an unreviewed one whose checks all started, and one whose held checks only starts of ADR-4463 queued, for
         which no tick reads GitHub (`_for_poll_only`). So a followed head whose gate was started before a restart is
         read here once more, whether or not such a start waits: this start of the controller does not know its Review 1
-        yet."""
+        yet. Where a start of ADR-4463 left no check held, the Review 1 is counted here instead of by the tick; the gate
+        then begins with the next poll, as it does without the start, so the start causes no read of GitHub."""
         key = (repository.key, pull.number, pull.head_sha)
         if not light_allowed(pull):  # the label compared as the gate compares it
             return
@@ -2046,10 +2053,14 @@ class Controller:
         if ticks or (read_at is not None and now - read_at < self.config.poll_seconds):
             return
         self.gate_read_at[key] = now
+        marks = self.poll_only.get((repository.key, pull.number))
+        early = head is not None and not head.reviewed and marks is not None and marks.sha == head.sha
         source, _wait = await self._review1(repository, pull.number, pull.head_sha, head=head)
         if source in (None, BY_RECORD) or key in self.gated:
             return  # held (`_review1` named why), or the clean record starts the light checks (docstring above)
-        outcome = await self._gate_outcome(repository, pull, source != BY_GITHUB)
+        if early:
+            del self.gate_read_at[key]  # the next poll goes on
+        outcome = None if early else await self._gate_outcome(repository, pull, source != BY_GITHUB)
         if outcome is None:
             return
         self.gated[key] = None
@@ -2609,9 +2620,9 @@ class Controller:
         still waits for the hub's schedule (`ended` with `pending`): the restarted controller follows the head for it,
         also a draft without the label `ci`, so `_new_run` restores the decision and `_judge` decides (Review 1 of
         #1181) - only for the base's current definition (`version`), the only one `_new_run` restores. Asked without a
-        check, to follow the head, one queued for a start of ADR-4463 alone gives no reason (`PollOnly.runs`)."""
+        check, to follow the head, one queued or ordered for a start of ADR-4463 alone gives no reason (`PollOnly`)."""
         marks = self.poll_only.get((repository.key, number))
-        left = marks.runs if marks is not None and marks.sha == sha and name is None else set[str]()
+        left = marks.runs | marks.ordered if marks is not None and marks.sha == sha and name is None else set[str]()
         return any(
             key[:3] == (repository.key, number, sha)
             and key[4] not in left
@@ -2655,7 +2666,9 @@ class Controller:
         releases it."""
         orders = self._open_orders(head, check)
         ordered = orders_check(check, orders)
-        run = Run(check, now, want=("pending", "queued"), ordered=ordered)
+        run = Run(check, now, want=("pending", "queued"))
+        if ordered:
+            self._order_run(head, run, orders)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found, left = self.ended_runs.pop(key, None), self.left_runs.get(key)
         if found is not None:
@@ -3119,6 +3132,17 @@ class Controller:
             kept.runs.discard(check.name)
         elif queued:
             kept.runs.add(check.name)
+
+    def _order_run(self, head: Head, run: Run, orders: set[str]) -> None:
+        """`orders` name the check of the run, so it counts as ordered (`Run.ordered`): by starts of ADR-4463 alone
+        (`PollOnly.ordered`) while no other order named it, now or before."""
+        kept, name = self.poll_only.get((head.repository.key, head.number)), run.check.name
+        if kept is not None and kept.sha == head.sha:
+            if orders_check(run.check, {order for order in orders if not kept.covers(order)}):
+                kept.ordered.discard(name)
+            elif not run.ordered:
+                kept.ordered.add(name)
+        run.ordered = True
 
     def _for_poll_only(self, head: Head, run: Run) -> bool:
         """The run was queued for starts of ADR-4463 alone, so no Review 1 comment is read for it and no draft followed
@@ -3753,7 +3777,7 @@ class Controller:
         name = run.check.name
         sha, names = self.pending.get((head.repository.key, head.number), ("", set()))
         if sha == head.sha and orders_check(run.check, names):
-            run.ordered = True
+            self._order_run(head, run, names)
             if SERVED + name not in names:
                 self._renew_key(head, run, open_names(name, names))
                 self._bind_release(head, run)  # before the mark, which ends what waits for the order
@@ -3936,13 +3960,19 @@ class Controller:
         stays in the ledger with its `attempts` until the label, ready for review or a command attributes the head. An
         `error` end of the head whose retry decision still waits needs this start as well, but only one of the base's
         current definition (`version`, `_waiting_version`), which `_new_run` restores (`_waits`). A check queued for a
-        start of ADR-4463 alone (`PollOnly.runs`) gives no reason either: it stays in the ledger until the regular poll
-        follows the head."""
+        start of ADR-4463 alone (`PollOnly.runs`) gives no reason either, nor does the order of such a start alone
+        (`PollOnly.ordered`) for a check that has not started: it stays in the ledger until the regular poll follows the
+        head."""
         marks = self.poll_only.get((repository.key, pull.number))
-        left = marks.runs if marks is not None and marks.sha == pull.head_sha else set[str]()
+        if marks is None or marks.sha != pull.head_sha:
+            marks = PollOnly(pull.head_sha)
         return any(
             (orphan.repo.lower(), orphan.number, orphan.sha) == (repository.key, pull.number, pull.head_sha)
-            and replace(orphan, checks=tuple(check for check in orphan.checks if check[0] not in left)).live
+            and replace(
+                orphan,
+                checks=tuple(check for check in orphan.checks if check[0] not in marks.runs),
+                ordered=tuple(name for name in orphan.ordered if name not in marks.ordered),
+            ).live
             for orphan in self.orphans
         ) or (version is not None and self._waits(repository, pull.number, pull.head_sha, version))
 
@@ -4139,7 +4169,8 @@ class Controller:
                 # without it the hub would show the start `taken` while nothing runs
                 self._order_again(head, run)
             if run.state not in FINAL and orders_check(run.check, head.orders):
-                run.ordered = True  # also the run that fulfilled the orders already (`SERVED`): they asked for it
+                # also the run that fulfilled the orders already (`SERVED`): they asked for it
+                self._order_run(head, run, head.orders)
             if named:
                 self._mark_run(head, run.check, queued=False)
                 self._renew_key(head, run, orders)

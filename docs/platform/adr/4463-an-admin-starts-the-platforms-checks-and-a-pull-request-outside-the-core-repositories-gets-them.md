@@ -158,6 +158,8 @@ Every call of the controller at GitHub (`src/agent_runner/ci/github.py`) and wha
 | `status`, `check_run` | a write: the result of a check | the results of its checks |
 
 After a restart the gate reads the Review 1 of a followed head once more, with or without such a start.
+Where such a start left no check held, the gate counts the Review 1 instead of the tick and begins with the next poll, as without the start.
+A check the label `ci` queued and only such a start ordered gives a restarted controller no reason to follow a draft without the label.
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
 

@@ -226,6 +226,35 @@ def test_a_check_of_another_workgroup_asks_github_for_nothing(tmp_path: Path, ou
     assert len(github.linked) == 1
 
 
+@pytest.mark.parametrize("member", ["none", "before", "after"])
+def test_only_a_members_order_follows_a_draft_again_after_a_restart(tmp_path: Path, member: str) -> None:
+    """KONZEPT E-93: the label queued the check, and a start of ADR-4463 ordered it. Once the label went, a restarted
+    controller follows the draft for a member's order of the same check, whichever came first, and never for the other
+    one alone."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.first[SHA], link.beyond = False, {OTHER}
+    github.open = [replace(DRAFT, labels=("ci",))]
+    _ticks(control, clock, 1)
+    given = [outside_start(OTHER)]
+    if member != "none":
+        given.insert(0 if member == "before" else 1, start(checks=("lint",)))
+    for one in given:
+        link.hub.starts[one["id"]] = one
+        _ticks(control, clock, 2)
+        assert link.hub.ended[one["id"]][0] == "taken"
+    github.open = [DRAFT]
+    _ticks(control, clock, 1)
+    control, clock = _restarted(tmp_path, link, github)
+    _ticks(control, clock, 2)
+    assert (KEY in control.heads, _started(link)) == (member != "none", [])
+
+
+def test_the_ledger_keeps_whose_order_a_check_has() -> None:
+    kept = controller_module.PollOnly(SHA, {"lint"}, ordered={"lint"})
+    assert controller_module.poll_only_of(kept.entry(KEY)) == (KEY, kept)
+    assert controller_module.poll_only_of({**kept.entry(KEY), "ordered": "lint"}) is None
+
+
 def test_a_release_asks_for_the_link_only_once_it_is_spent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A released check another device has room for: while the ledger takes nothing the check cannot start, so GitHub is
     not asked. A link GitHub does not give sends nothing, so the release waits for the next tick."""

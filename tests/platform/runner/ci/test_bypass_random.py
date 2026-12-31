@@ -610,21 +610,19 @@ SEEDS = {True: range(6), False: range(25)}
 """The seeds of a theme with a script, and of one without."""
 
 
-@pytest.mark.parametrize(
-    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
-)
-def test_no_course_of_events_runs_a_check_nobody_released(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int
-) -> None:
+def _run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: Theme, course: list[tuple[str, float]]
+) -> dict[bool, list[Counter[str]]]:
+    """The course without and with the starts ADR-4463 admitted, judged after every step; the facts each read so far."""
     make = tempfile.mkstemp
     reads: dict[bool, list[Counter[str]]] = {}
     for admitted in (False, True):
         (tmp_path / str(admitted)).mkdir()
-        world = World(tmp_path / str(admitted), THEMES[theme], admitted=admitted)
+        world = World(tmp_path / str(admitted), theme, admitted=admitted)
         broken = SimpleNamespace(mkstemp=lambda world=world, **where: world.mkstemp(make, **where))
         monkeypatch.setattr(controller_module, "tempfile", broken)
         reads[admitted] = []
-        for place, (name, share) in enumerate(THEMES[theme].course(random.Random(f"{theme} {seed}"))):
+        for place, (name, share) in enumerate(course):
             world.step(name, share)
             world.check()
             facts = Counter({call: n for call, n in world.counted.reads.items() if call not in TRANSFERS})
@@ -634,3 +632,44 @@ def test_no_course_of_events_runs_a_check_nobody_released(
                 assert facts - reads[False][place] == Counter(), world.course
         if admitted:
             world.settle()
+    return reads
+
+
+@pytest.mark.parametrize(
+    ("theme", "seed"), [(name, seed) for name, theme in THEMES.items() for seed in SEEDS[bool(theme.script)]]
+)
+def test_no_course_of_events_runs_a_check_nobody_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, seed: int
+) -> None:
+    _run(tmp_path, monkeypatch, THEMES[theme], THEMES[theme].course(random.Random(f"{theme} {seed}")))
+
+
+BOTH = ("past", 0.82)
+"""An admin's start of both checks, and three polls: no check of the head is held any more."""
+
+
+def test_the_gate_begins_no_poll_earlier_for_a_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Course 14 of `everything`: no check was held, so the gate counted the Review 1 itself and read GitHub in the same
+    poll, one before the course without the start. A pull request that left in between was read for the start alone. The
+    five polls in between let the interval of the gate's own reads pass."""
+    course = [BOTH, ("tick", 0.2), ("tick", 0.1), ("review", 0.0), ("tick", 0.0)]
+    reads = _run(tmp_path, monkeypatch, THEMES["everything"], course)
+    gates = [[facts["dispatch_gate"] for facts in reads[admitted]] for admitted in (False, True)]
+    assert gates == [[0, 0, 0, 0, 1]] * 2
+
+
+@pytest.mark.parametrize(
+    ("theme", "course"),
+    [
+        ("everything, outside", [("tick", 0.0), ("rerun", 0.0), ("unlabel", 0.0)]),
+        ("everything", [BOTH, ("garble", 0.05), ("finish", 0.0), ("unlabel", 0.0)]),
+    ],
+    ids=["queued by the label", "its retry is not decided"],
+)
+def test_no_draft_is_followed_after_a_restart_for_what_a_start_ordered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, theme: str, course: list[tuple[str, float]]
+) -> None:
+    """Course 11 of `everything, outside`: the label queued the check and the start ordered it. The label went, the
+    controller started again, and it followed the draft for that order alone, which read the definition."""
+    reads = _run(tmp_path, monkeypatch, THEMES[theme], [*course, ("restart", 0.0), ("tick", 0.0)])
+    assert reads[True][-1]["definition"] == reads[True][-2]["definition"]
