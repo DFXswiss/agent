@@ -578,6 +578,20 @@ def test_a_carried_review_counts_from_when_it_was_carried(ops: Ops) -> None:
         assert _merged(ops, task) == (missing, [])
 
 
+def test_a_carried_review_without_a_readable_time_is_left_out(ops: Ops) -> None:
+    """The question is answered all the same, and the readable entry beside it counts."""
+    since, _until = _period(ops)
+    task, _repo = _led(ops, since)
+    at = since + timedelta(minutes=100)
+    first, second = (Carry(run, CARRIED, FIRST, 77, at, "tree", "e" * 40).json() for run in (1, 2))
+    untimed = {key: value for key, value in first.items() if key != "at"}
+    for unread in (untimed, first | {"at": None}, first | {"at": "yesterday"}):
+        state = {"head": SECOND, "number": NUMBER, "repo": REPO, "carry": [unread, second]}
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), task)
+        assert _pull_of(ops, task).carried == ((2, at),)
+        assert _merged(ops, task) == ([], [])
+
+
 def test_the_figures_of_a_history_with_and_without_the_mode(ops: Ops) -> None:
     since, until = _period(ops)
     led, repo = _led(ops, since)

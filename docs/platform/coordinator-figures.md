@@ -56,6 +56,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
+  - a job `hand_back` nobody had taken, given once more after its decision failed (`step_failed`);
   - a job `fix_checks` or `write_back` for another cause than the one before;
   - a review of a head whose review of the same run before was not clean or did not count;
   - as many further review sessions of a head as its review jobs came again on purpose;
@@ -64,6 +65,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Rows of the coordinator written before the cause was kept name none, so a second `fix_checks` or `write_back` of such a head can count as `doubled` although it had another cause.
 - `skipped`: merges whose head lacked a clean Review 1, a clean Review 2 or its checks when it was merged.
   Only reviews and carry-overs until the merge count, and the head's own review counts before one carried over to it.
+  A kept carry-over without a readable time counts as none.
   Checked means: of the check runs and commit statuses begun until the merge at least one succeeded, none was red or unfinished, and each light check of the repository succeeded.
   A skipped run checks nothing, a newer run of the same name replaces an older one, and the hub's own statuses do not count.
   A run or an attempt begun after the merge changes nothing: the newest one known at the merge counts.

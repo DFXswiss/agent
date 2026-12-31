@@ -36,13 +36,14 @@ from typing import Any
 from agent_hub.crypto.encoding import format_time
 from agent_hub.pulls.derive import APART, FAILURE
 
-from .machine import REVIEW_IDLE
+from .failing import STEP_FAILED
+from .machine import HAND_BACK, REVIEW_IDLE
 
 WAIT = timedelta(minutes=10)
 """A longer time between two events of a pull request is a wait (the criterion "No unnamed wait" of the trial)."""
 LOST = timedelta(hours=2)
 """A job no row of its pull request followed (`_lost`) in this time, while its head stayed the newest, is lost."""
-UNNAMED = frozenset({"silent", "review_late", "light_late", "step_failed"})
+UNNAMED = frozenset({"silent", "review_late", "light_late", STEP_FAILED})
 """The reasons of the coordinator that say that it knows none, that a start is late, or that its decision fails
 (`failing.STEP_FAILED`): none says what the pull request waits for."""
 ITEMS_SHOWN = 200
@@ -395,14 +396,18 @@ def _jobs(one: _One) -> list[Step]:
 def _again(steps: Sequence[Step], before: int, place: int) -> bool:
     """Whether the job `steps[place]` repeats the one at `before` on purpose, as the machine orders a job again: a
     session got the one before and `REVIEW_IDLE` passed since, or that session ended and the hub started another one
-    for the new job; or no session got it and another step or job had taken its place; or the new one is for another
-    cause. A delivery belongs to the last job ordered before it, so it is looked for only up to the next one."""
+    for the new job; or no session got it and another step or job had taken its place; or no session got a hand-back
+    whose decision failed since, as its kept state is given up and it is given once more (`failing.UNREAD_WAIT`); or
+    the new one is for another cause. A delivery belongs to the last job ordered before it, so it is looked for only
+    up to the next one."""
     job, between = steps[place], steps[before + 1 : place]
     if None not in (steps[before].cause, job.cause) and steps[before].cause != job.cause:
         return True
     ordered = next((at for at, step in enumerate(between) if step.job is not None and step.reason is None), None)
     given = next((step.at for step in between[:ordered] if step.delivery), None)
     if given is None:
+        if job.job == HAND_BACK and any(step.reason == STEP_FAILED for step in between):
+            return True
         return any(step.reason is None and (step.job, step.head) != (job.job, job.head) for step in between)
     for step in steps[place + 1 :]:
         if step.reason is None:

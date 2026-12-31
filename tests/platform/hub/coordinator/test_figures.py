@@ -256,6 +256,26 @@ def test_a_job_for_another_cause_is_no_double(before: str | None, after: str, ki
     assert (item["kind"], item["what"], item["count"]) == (kind, "job_fix_checks", 2)
 
 
+@pytest.mark.parametrize(
+    ("job", "reason", "kind"),
+    [
+        (machine.HAND_BACK, failing.STEP_FAILED, "repeated"),  # its kept state was given up, so it is given once more
+        (machine.HAND_BACK, "review_running", "doubled"),
+        (machine.HAND_BACK, None, "doubled"),
+        ("review_1", failing.STEP_FAILED, "doubled"),  # only a hand-back is given again for it
+    ],
+)
+def test_a_hand_back_given_again_after_its_state_was_given_up_is_no_double(
+    job: str, reason: str | None, kind: str
+) -> None:
+    """Nobody took the first one, and no other step or job stands between the two."""
+    between = () if reason is None else (Step(at(62), "handed_back", reason=reason),)
+    steps = (Step(at(61), "handed_back", job, SECOND), *between, Step(at(77), "handed_back", job, SECOND))
+    found = _compute(_led(steps=steps))["items"]
+    [item] = [item for item in found if item["kind"] in {"repeated", "doubled"}]
+    assert (item["kind"], item["what"], item["head"], item["count"]) == (kind, f"job_{job}", SECOND, 2)
+
+
 def test_the_cause_of_a_job_is_what_it_is_for() -> None:
     def cause(kind: str, **facts: Any) -> str | None:
         return store._cause(machine.Order(UUID(int=1), kind, SECOND, at(0), **facts))
