@@ -807,7 +807,8 @@ class Area:
         thread of the socket answers it with a reader of its own instead (`ci.beside.answers`)."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
-        return await self.starts.relayed(body)
+        found: Mapping[str, Any] = await self.starts.relayed(body)
+        return found
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
