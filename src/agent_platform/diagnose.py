@@ -233,7 +233,9 @@ REASONS |= {
     ),
 }
 REASONS |= {
-    "task_continues": "No agent works on the task now; it goes on by itself. `task show` names the reason and the time.",
+    "task_continues": (
+        "No agent works on the task now; it goes on by itself. `task show` names the reason and the time."
+    ),
     "task_needs_person": "No agent works on the task; a person has the next step. `task show` names the reason.",
     "task_merges": "No agent works on the task; the hub merges its pull request by itself.",
     "task_watches_pull": (

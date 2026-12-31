@@ -6,14 +6,14 @@ The job `attention.standstill` (`agent_hub.attention.jobs`) runs every minute, o
    `20261231121500_task_standstill`) and those whose next step contradicts their category (a hub of the release before
    wrote the record without it, during a rolling start), `BATCH` per transaction, and sends each changed one like any
    refresh;
-2. it counts each task that is not closed, has open work and of which nothing has worked for `STANDSTILL_AFTER`, once per
-   standstill (`task_attention.standstill_since` keeps the `since` it counted): the audit row `task.standstill {reason,
-   named, open, stood_s}` on the task, by the hub. `named` false says that the record's reason does not say why the task
-   stands (`derive.UNNAMED_REASONS`); the target is that no such row is written. The rows with `named` true show that the
-   count runs and how many standstills there are in all.
+2. it counts each task that is not closed, has open work and of which nothing has worked for `STANDSTILL_AFTER`, once
+   per standstill (`task_attention.standstill_since` keeps the `since` it counted): the audit row `task.standstill
+   {reason, named, open, stood_s}` on the task, by the hub. `named` false says that the record's reason does not say why
+   the task stands (`derive.UNNAMED_REASONS`); the target is that no such row is written. The rows with `named` true
+   show that the count runs and how many standstills there are in all.
 
-A task stands still while its next step (`hub_next`) is not `works`: a task that waits for a place, for GitHub's quota or
-for a continuation is counted too, and named. An open question or step whose task works meanwhile is no standstill.
+A task stands still while its next step (`hub_next`) is not `works`: a task that waits for a place, for GitHub's quota
+or for a continuation is counted too, and named. An open question or step whose task works meanwhile is no standstill.
 
 Open work (`_OPEN`, the first that holds): a pull request the task opened that is neither merged nor closed (`pull`; not
 of a record that says `idle`, which the hub derives only once it knows every one of them as merged or closed), an open
@@ -22,8 +22,8 @@ to-do (`todo`), an open obligation of a merge (`merge`), or the newest prompt th
 counts the turns, so one the agent's program refused counts as open).
 
 The search holds no lock. What it found is read again under the audit lock, the first lock of every writer of a record,
-by the tasks' keys alone. The count waits only briefly for that lock (`brief_audit_lock`): held longer, the pass ends and
-the next one counts.
+by the tasks' keys alone. Both steps wait only briefly for that lock (`brief_audit_lock`, ADR-4716 section 7): held
+longer, the step ends and the next pass does the rest.
 """
 
 from __future__ import annotations
@@ -80,12 +80,18 @@ _CONFIRMED = f"{_STANDING} AND a.task_id = ANY(%(tasks)s::uuid[]) ORDER BY a.tas
 
 
 def _derive_open(context: Any) -> None:
-    """Step 1 of the module docstring."""
+    """Step 1 of the module docstring; the next pass derives what is left while another writer holds the lock."""
     while True:
         effects = Effects()
-        with context.pool.connection() as connection, connection.transaction():
-            found = [task_id for (task_id,) in connection.execute(_UNDERIVED, (BATCH,)).fetchall()]
-            changed = store.refresh_all(connection, found, context.clock(), effects) if found else set()
+        try:
+            with context.pool.connection() as connection, connection.transaction():
+                found = [task_id for (task_id,) in connection.execute(_UNDERIVED, (BATCH,)).fetchall()]
+                if not found:
+                    return
+                brief_audit_lock(connection)
+                changed = store.refresh_all(connection, found, context.clock(), effects)
+        except (AuditHeld, psycopg.errors.LockNotAvailable):
+            return
         effects.flush()
         if len(found) < BATCH or not changed:
             return

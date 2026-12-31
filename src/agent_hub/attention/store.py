@@ -22,8 +22,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither, except that `since` begins again when a wait
-   with a known end begins or ends there while nothing of the task works, ADR-4783) - inside `done` the time it entered its
-   reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
+   with a known end begins or ends there while nothing of the task works, ADR-4783) - inside `done` the time it entered
+   its reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
    `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
@@ -641,8 +641,8 @@ def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[
 
 
 def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
-    """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` for a quota reason, null when its time
-    is unknown, and for every other record that stores a time, also one of a reason added later) with what
+    """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` for a quota reason, null when its
+    time is unknown, and for every other record that stores a time, also one of a reason added later) with what
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of that
     is stored, so a record written by an older release reads with the same values. What the hub does next (`hub_next`,

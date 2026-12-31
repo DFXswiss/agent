@@ -1,5 +1,6 @@
-"""The count of the standstills with open work (ADR-4783, `agent_hub.attention.standstill`): once per standstill after ten
-minutes, with whether the record names a reason; the next step of the hub is stored and derived once for old records."""
+"""The count of the standstills with open work (ADR-4783, `agent_hub.attention.standstill`): once per standstill after
+ten minutes, with whether the record names a reason; the next step of the hub is stored and derived once for old
+records."""
 
 from __future__ import annotations
 
@@ -201,6 +202,18 @@ def test_a_busy_audit_lock_ends_the_pass_and_the_next_one_counts(situation: Situ
         assert _run(situation) == 0
     assert _details(situation) == []
     assert _run(situation) == 1
+
+
+def test_a_busy_audit_lock_leaves_an_old_record_to_the_next_pass(situation: Situation) -> None:
+    task = _resting(situation, todos=1)
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL WHERE task_id = %s", task)
+    situation.hub.clock.advance(601)
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(chain.WAIT_AUDIT_LOCK, (chain.AUDIT_LOCK,))
+        assert _run(situation) == 0
+        assert _stored(situation, task) is None
+    assert _run(situation) == 1  # derived and counted
+    assert _stored(situation, task) == "nothing"
 
 
 def test_a_failed_pass_counts_nothing_twice(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:

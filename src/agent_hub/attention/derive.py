@@ -419,9 +419,9 @@ other reason of the category. The words are `working` (an agent works, also whil
 helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
-computer or starts), `failed` (stuck), `paused` (it waits for model quota or for GitHub's quota, the platform continues a
-turn a model refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent
-on it).
+computer or starts), `failed` (stuck), `paused` (it waits for model quota or for GitHub's quota, the platform continues
+a turn a model refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an
+agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
