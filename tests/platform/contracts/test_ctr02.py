@@ -1089,6 +1089,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "pull.note_list": ("repo number before", "head_sha notes next", "", None),
     # ADR-889, addendum of 2026-12-29: ended CI checks of the platform run again on the same head
     "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
+    # ADR-4767: the release of a pull request that changes rules documents, at one head
+    "github.release_rules": ("repo number head_sha", "number head_sha released_at", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

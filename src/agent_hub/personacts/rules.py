@@ -112,7 +112,7 @@ def release(
     if connection.execute(_KEEP, values).fetchone() is None:
         unchanged()
         kept = connection.execute(_KEPT, key).fetchone()
-        return repo_id, _answer(number, head, now if kept is None else kept[0])
+        return repo_id, answer(number, head, now if kept is None else kept[0])
     append_audit(  # last: it holds the audit lock until the commit
         connection,
         AuditRow(
@@ -134,8 +134,9 @@ def release(
             },
         ),
     )
-    return repo_id, _answer(number, head, now)
+    return repo_id, answer(number, head, now)
 
 
-def _answer(number: int, head: str, at: datetime) -> dict[str, Any]:
+def answer(number: int, head: str, at: datetime) -> dict[str, Any]:
+    """A kept release as the route and the operation (`agent_hub.personacts.rulesops`) answer it."""
     return {"release": {"number": number, "head_sha": head, "released_at": format_time(at)}}

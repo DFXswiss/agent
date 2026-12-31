@@ -39,6 +39,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 - A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` needs a grant of an admin or a merge manager; on your user's word and with your user's rights set it
   yourself (`merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
+- `rules_release` needs your user's own word for exactly this pull request at this head, never a standing order: show
+  them the change, then pass their release on with `github.release_rules`; `rules_mixed` nobody releases.
 - A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
   That asks for no merge: run `pr merge` again only on your user's order, a standing one included.
 - `not_in_session` is a step of the person alone (passkey, account security, approvals, laptop bridge): tell them which.

@@ -1440,6 +1440,19 @@ Carry a standing order out through the hub only, never with `gh pr merge` or ano
 When the hub refuses, the pull request waits; past that refusal it is merged only when your user asks for this one pull request (`--own-account` below).
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
+**Rules documents** (ADR-4767): every file in a repository's top-level directory `rules/` and its root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`.
+A pull request changes them alone or not at all: one that mixes them with other files is never merged by the hub (`rules_mixed`); split it.
+One that changes only them waits (`rules_release`) until an admin of that repository on GitHub releases exactly it at exactly its head.
+`pr release-rules` passes that release on for your user, whose right the hub checks itself; run it only when your user explicitly releases this one pull request, never on a standing order, a merge order or a release of another pull request or task.
+Show your user what it changes first, and name the head they saw with `--head`; a later push, also one that only takes the base in, needs a new release.
+It lifts nothing else: the hub merges the pull request once its reviews, checks and every other condition hold.
+The answer is `released`, or `blocked` with the reason (`right_missing`: GitHub does not name your user an admin there; `stale_head`: the head moved).
+An agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr release-rules --repo <owner>/<name> --pr <n>      # your user's release of exactly this rules pull request; --head <sha>: the head your user saw
+```
+
 **The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
 `pr merge <pull> --own-account` and `pr ready <pull> --own-account` ask your user for that act; a refused answer names it as `own_way` when it would pass over what refused it.
 Use the option only when your user asked for this merge or this Ready past the hub's refusal; never on your own.
@@ -1614,7 +1627,8 @@ Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and take
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
 person merges it.
 Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
-`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze and a fork still hold it.
+`not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze, a fork, `rules_mixed` and
+`rules_release` still hold it.
 A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line

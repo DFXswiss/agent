@@ -64,6 +64,7 @@ from agent_platform import (
     prname,
     procprofile,
     profiles,
+    prrules,
     prsame,
     prwho,
     pulls,
@@ -148,6 +149,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     hubleads.register,  # after `automerge`: `wg hub-leads` follows `wg auto-merge` and `wg merge-orders`
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    prrules.register,
     workflowruns.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,

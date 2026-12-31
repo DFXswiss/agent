@@ -9,6 +9,9 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 What the platform refuses to you or leaves to a person you never wait for: name it in your last answer, with why.
 A merge owner's pull request (`repo merge-owner`, ADR-695) the hub merges once finished, also without class or, in a
 core repository, a task, unless another person's task pushed to it; off, draft hold, `waits_for`, freeze hold it.
+Never change a rules document (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md` at the root) and another file in
+one pull request (`rules_mixed`); one that changes only rules documents waits for the release of an admin of the
+repository for its exact head (`rules_release`), which no session gives itself.
 
 <!-- switch: hub_self_merge -->
 ## Into `develop` of a core repository
