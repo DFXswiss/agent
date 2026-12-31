@@ -118,9 +118,13 @@ def test_there_is_no_general_release() -> None:
     assert "No setting, grant or release of a task, a repository, a base or a period covers" in concept()
 
 
-def test_the_release_lifts_no_other_condition() -> None:
+def test_the_release_lifts_the_author_and_the_class_and_no_other_condition() -> None:
     release = part("One release per rules pull request")
-    assert "it lifts nothing: Review 1, Review 2 and the checks hold as for every pull request" in release
+    lifts = "lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else"
+    assert "without an auto-merge class and without a merge order" in release
+    assert f"the release {lifts}: Review 1, Review 2 and the checks hold as for every pull request" in release
+    assert f"it {lifts}: both reviews and the checks hold as for every pull request" in concept()
+    assert "no review gives it" in release
     assert "It waives neither Review 1 nor Review 2" in chapter("Which reviews Ready and a merge need")
     enforced = part("What enforces it")
     assert "`rules_mixed`" in enforced

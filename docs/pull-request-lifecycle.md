@@ -386,6 +386,7 @@ While it is off, the rules above hold as written.
   Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
   The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
   A person merges such a pull request as before, by a request under a merge grant or through their own GitHub account, or an admin's merge order covers it.
+  The release of a rules pull request lifts it as well, for that pull request and head alone ([Rules documents](a38.md#rules-documents)).
 - **A merge owner's pull request without any further hold** (the owner's decision of 2026-12-28, [ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of that day).
   The organization names the persons whose pull requests the hub merges at once (`agent-platform repo merge-owner`, `GET`/`PUT /v1/orgs/{org}/merge-owners`); a name counts only while its person is an active admin, and the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   Such a pull request is one whose every creating task is such a person's, or, with no creating task, one whose author on GitHub is that person's confirmed account and nobody else's.
@@ -409,7 +410,7 @@ While it is off, the rules above hold as written.
 - **When the hub merges is a setting** per repository and target branch: which reviews the hub waits for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
-  A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
+  A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`, except a rules pull request an admin of the repository released.
   No rule releases a pull request that changes a rules document either.
 - **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
@@ -421,6 +422,7 @@ While it is off, the rules above hold as written.
   A line `Merge order` that names an earlier pull request (`#N first` or `after #N`) holds until that pull request is no longer open; one closed without a merge holds nothing.
 - **A pull request that changes a rules document waits for its release**, whichever way the hub was asked ([Rules documents](a38.md#rules-documents)).
   It waits `rules_release` until an admin of the repository releases exactly its head, and a new head needs a new release.
+  With the release the hub merges it once every other condition holds, without a class or a merge order: the release lifts `not_admin` and `not_eligible` for that head and nothing else.
   One that also changes any other file waits `rules_mixed` until it is split.
 - **No merge ends in silence.**
   A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.

@@ -4913,7 +4913,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      No setting, grant or release of a task, a repository, a base or a period covers such a pull request.
 - **Decided with it:**
   - The release names the exact head, and every later push ends it, also one that only takes the base branch in, because a merge is made for exactly the checked head and a release states what the admin saw.
-  - It is a condition of the merge alone and lifts nothing: both reviews and the checks hold as for every pull request.
+  - It is a condition of the merge alone, and no review gives it.
+  - With it the hub merges the pull request once every other condition holds, without an auto-merge class or a merge order.
+    For that pull request and head it lifts `not_admin` and `not_eligible`, as a merge order does, and nothing else: both reviews and the checks hold as for every pull request.
   - An admin who merges exactly that pull request themselves has released it by that act.
   - The release pull requests of the release automation are exempt, because each of their commits came through a pull request of its own.
   - Neither the rule nor its enforcement has a feature switch.
