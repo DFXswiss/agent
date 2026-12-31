@@ -74,6 +74,7 @@ What the three tasks show:
 - The end of a subagent's turn is told by the runner at once, as before.
 - The job looks for a turn that ended at least 3 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
 - It reads a subagent once after each of its transitions and never again in a later pass; the first pass of a hub process looks back an hour, so a restart loses none.
+- A turn the runner still wants to continue after a stop by the model provider is no end when the job reads it; when the runner gives it up later, only the runner tells the parent.
 - It leaves out turns a person typed, subagents the parent stopped itself, and those the hub starts again elsewhere.
 
 ### 6. No mode and no setting
