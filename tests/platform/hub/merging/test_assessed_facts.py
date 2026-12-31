@@ -1,5 +1,5 @@
-"""U-HUB-merging (#4601): the executor writes a merge only on exactly the kept facts it was assessed on, while they still
-decide and stand on the head the hub keeps of the base (`executor._facts_moved`, `hubfacts.at_tip`).
+"""U-HUB-merging (#4601): the executor writes a merge only on exactly the kept facts it was assessed on, while they
+still decide and stand on the head the hub keeps of the base (`executor._facts_moved`, `hubfacts.at_tip`).
 
 GitHub's write pins the head of a pull request, not its base, so a push to the base between the assessment and the
 write would otherwise merge a head that passed under an older definition of the checks. The decision engine and the

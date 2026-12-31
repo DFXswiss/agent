@@ -404,7 +404,7 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
 def push_of_develop(before: str, after: str) -> dict[str, Any]:
     """GitHub's delivery of a push to `develop` in the fields the hand-off reads."""
     named = {"ref": "refs/heads/develop", "before": before, "after": after, "forced": False}
-    return {**named, "repository": {"full_name": CORE.full_name}}
+    return {**named, "repository": {"full_name": NAME}}
 
 
 def test_a_base_that_moved_without_a_delivery_outdates_its_pull_requests(scene: Scene) -> None:

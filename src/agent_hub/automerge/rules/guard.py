@@ -215,6 +215,10 @@ async def guarded(
         snap = snapshot_of(repo, pull)
     except ValueError:
         return Guarded("unavailable")
+    # each only named where it says something, so a selection of another form (a test's) is asked as before
+    named: dict[str, Any] = {"classes": True} if classes else {}
+    if rules_at is not None:
+        named["rules_at"] = rules_at
     try:
         try:
             raw = await read.items(f"/repos/{repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
@@ -233,9 +237,7 @@ async def guarded(
                 guard_user_id=NO_GUARD,
                 model=_model(repo, str(_base_ref(pull))),
                 fallback=_fallback(repo, str(_base_ref(pull))) if fell_back else None,
-                # only named while the switch is on, so a selection of another form (a test's) is asked as before
-                **({"classes": True} if classes else {}),
-                **({} if rules_at is None else {"rules_at": rules_at}),
+                **named,
             )
     except guard_reviews.RateLimited as limited:
         raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read

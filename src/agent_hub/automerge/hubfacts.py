@@ -2751,10 +2751,11 @@ async def build(
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing))
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
-    named: dict[str, Any] = _named(fell_back=fell_back, classes=classes, records=review_columns.records())
-    if tip is not None:
-        named["rules_at"] = tip
-    guarded = await rules["guard"].guarded(read, repo, number, pull, head, **named)
+    guarded = await rules["guard"].guarded(
+        read, repo, number, pull, head,
+        **_named(fell_back=fell_back, classes=classes, records=review_columns.records()),
+        **({} if tip is None else {"rules_at": tip}),
+    )  # fmt: skip
     facts.update(_guarded_facts(guarded, facts.get(FORK_APPROVAL)), **review_columns.mark())
     facts.update(await _approvals(read, repo, number, head, apps=_apps(facts)))
     # ADR-1821 section 7: whether only the missing review holds a release
@@ -2782,26 +2783,26 @@ async def build(
         }
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
-    judged_at = await _still(
-        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
-        files=judged_files,
+    facts.update(
+        await _still(
+            read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
+            files=judged_files,
+        )
     )  # fmt: skip
-    if platform_light.platform_runs(repo):
-        facts[BASE_TIP] = judged_at
     return Built(head.lower(), base_ref, facts, checked)
 
 
 async def _still(
     read: Any, repo: str, number: int, pull: Mapping[str, Any], *, head: str, base_ref: str,
     noticing: Collection[str], tip: str | None, definition: str | None, files: list[dict[str, Any]] | None = None,
-) -> str | None:  # fmt: skip
+) -> dict[str, Any]:  # fmt: skip
     """The last read of a build (module docstring, "The last read"): `Moved` where it shows another head, text, base or
     number of changed files than the build began with (`_moved`), and for a build that judged the notice (`noticing`)
     or the aggregate (`light.platform_runs`) also other figures of the files (`_judged_moved`) or a base whose
     definition changed (`_tip_judged`); such a build reads it at GitHub whatever the deliveries prove
     (`_last_read`). A build whose base the notice's rule selects is also moved where its base moved to a merge base
-    with other files than it judged (`_files_moved`). The answer is the tip of the base the aggregate was judged at
-    (`BASE_TIP`), None where the build judged none."""
+    with other files than it judged (`_files_moved`). The answer is the fact `BASE_TIP`, the tip of the base the
+    aggregate was judged at; no fact where the platform runs no light checks."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
@@ -2810,7 +2811,7 @@ async def _still(
     moved, judged_at = await _tip_judged(read, repo, base_ref, tip, definition) if platform else (False, None)
     if moved or (base_ref in noticing and await _files_moved(read, repo, files, pull, again)):
         raise Moved
-    return judged_at
+    return {BASE_TIP: judged_at} if platform else {}
 
 
 # ---------------------------------------------------------------------------------------------- kept and due

@@ -653,6 +653,8 @@ def _settle(
         _update(connection, row, _EXEMPT_SET, (False,))
         _requeue(connection, row, reason, now, attempt=False)
         return reason
+    if reason == policy.FACTS_PENDING:
+        return _facts_gone(connection, row, now)
     state = "cancelled" if reason == "cancelled" else "refused"
     return _conclude(connection, row, state, reason, now, reasons=reasons)
 
@@ -1058,6 +1060,17 @@ def _facts_gone(connection: Connection, row: tuple[Any, ...], now: datetime) -> 
     return _conclude(connection, row, "refused", FAILED, now, reasons=(policy.FACTS_PENDING,))
 
 
+def _since_assessed(connection: Connection, row: tuple[Any, ...], assessment: Assessment, now: datetime) -> str | None:
+    """What changed since a request passed its assessment and stops its write (`_cleared`), None when nothing did: a
+    merge blocker recorded meanwhile (`FAILED`), an exemption that is no longer the person's (`OWNER_CHANGED`: assessed
+    again) and last the kept facts it was assessed on (`policy.FACTS_PENDING`, `_facts_moved`)."""
+    if _blocked(connection, row):
+        return FAILED
+    if _owner_gone(connection, row, assessment.owned, now):
+        return OWNER_CHANGED
+    return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
+
+
 def _cleared(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -1109,12 +1122,9 @@ def _cleared(
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
-        elif reason is None and assessment is not None and _blocked(connection, fresh):
-            reason, reasons = FAILED, (BLOCKED,)
-        elif reason is None and assessment is not None and _owner_gone(connection, fresh, assessment.owned, now):
-            reason = OWNER_CHANGED  # the exemption it was assessed on is no longer the person's: assessed again
-        elif reason is None and assessment is not None and _facts_moved(connection, fresh, assessment.generation, now):
-            return _facts_gone(connection, fresh, now)
+        elif reason is None and assessment is not None:
+            reason = _since_assessed(connection, fresh, assessment, now)
+            reasons = (BLOCKED,) if reason == FAILED else ()
         if reason is not None:
             return _settle(connection, fresh, reason, now, reasons)
         if assessment is not None:
@@ -1410,8 +1420,6 @@ def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...],
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        if reason == policy.FACTS_PENDING:
-            return _facts_gone(connection, fresh, clock())
         return _settle(connection, fresh, reason, clock())
 
 
