@@ -1227,9 +1227,9 @@ FAIL_21 = ran(21, "FAILURE")
         ("SUCCESS", "failure", [ran(22, "FAILURE")], "failure", 0),
         # another App's run of the name: GitHub lists both, one failed
         ("FAILURE", "success", [FAIL_21, ran(22, "SUCCESS", None)], "failure", 1),
-        # Review 1 of #4709: the delivered run is one of another workflow, and no read renews its row without one
+        # the delivered run is one of another workflow, and no read renews its row without one
         ("FAILURE", "success", [FAIL_21, ran(22, "SUCCESS", "Nightly")], "failure", 1),
-        # Review 2 of #4709: that workflow ran once more since
+        # and that workflow ran once more since
         ("FAILURE", "success", [FAIL_21, ran(23, "SUCCESS", "Nightly")], "failure", 1),
     ],
     ids=["failed_then_passed", "passed_then_failed", "two_apps", "another_workflow", "another_workflow_again"],
@@ -1248,7 +1248,7 @@ def test_a_superseded_run_beside_what_a_heavy_check_left(  # noqa: PLR0917 - the
     pull.contexts = [*listed, LEFT]
     heavy_facts(scene, pull.head_sha)
     count = len(scene.github.queries)
-    for _ in range(4):
+    for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == (after,)
         assert scene.operations()[count:].count("pull") == reads
@@ -1257,8 +1257,8 @@ def test_a_superseded_run_beside_what_a_heavy_check_left(  # noqa: PLR0917 - the
 def test_a_run_delivered_while_github_answers_orders_one_more_read(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A read keeps the moment it began, so a run handed over before its answer is written is later than the failure of
-    that answer, and the next reconciliation reads the pull request once more."""
+    """The answer of that read is from before the run, so it is not read for it: the next reconciliation reads the pull
+    request once more."""
     pull = scene.github.repos[NAME].pulls[11]
     pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
     scene.run()
@@ -1279,40 +1279,61 @@ def test_a_run_delivered_while_github_answers_orders_one_more_read(
     count = len(scene.github.queries)
     scene.run(60)
     assert arrived == [22]
-    stored = scene.writer.execute(
-        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run' ORDER BY read_at",
-        (pull.head_sha,),
-    ).fetchall()
-    assert stored == [(21, "failure"), (22, "success")], "the answer from before the delivery is the older one"
-    for _ in range(3):
+    for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == ("success",)
-        assert scene.operations()[count:].count("pull") == 2
+        assert reads_of_11(scene, count) == 2
 
 
-@pytest.mark.parametrize("left", [True, False], ids=["heavy_status_left", "no_heavy_status"])
-@pytest.mark.parametrize("failed_first", [True, False], ids=["failed_first", "passed_first"])
-def test_two_runs_of_one_row_on_two_pages_keep_the_ci_red(scene: Scene, failed_first: bool, left: bool) -> None:
-    """Both reviews of #4709: two Apps' runs of one name without a workflow take one row. On two pages of GitHub's
-    answer both count, as at GitHub, and the row holds the failed one, which stands behind the red CI: neither a
-    reconciliation nor one after a further read orders a read."""
-    scene.github.page = 2
-    pull = scene.github.repos[NAME].pulls[11]
-    runs = [ran(21, "FAILURE", None), ran(22, "SUCCESS", None)]
-    first, last = runs if failed_first else runs[::-1]
-    pull.contexts, pull.rollup = [first, LEFT if left else check_run("lint", 30), last], "FAILURE"
-    scene.run()
-    if left:
-        heavy_facts(scene, pull.head_sha)
+def test_a_superseding_run_orders_one_read_until_a_new_one_or_a_restart(scene: Scene) -> None:
+    """Two Apps' runs of one name, one failed: the CI stays red, as at GitHub, with one read per superseding run. The
+    reader keeps it in memory, so a restarted hub reads such a pull request once more; it forgets a closed one."""
+    pull, branch = first_checks_alone(scene, FAIL_21, ran(22, "SUCCESS", None), LEFT, check_run("lint", 30))
     count = len(scene.github.queries)
-    for reads in (0, 1):
-        for _ in range(4):
+
+    def settle(reads: int) -> None:
+        for _ in range(8):
             scene.run(60)
             assert scene.pull(11, "ci") == ("failure",)
             assert reads_of_11(scene, count) == reads
-            assert row_of_test(scene, "") == (21, "failure")
-        scene.queue.enqueue(Key.pull(scene.repo().id, 11), "check")
-    assert scene.pull(11, "ci_counts") == ({"failure": 1, "success": 1 if left else 2},)
+
+    settle(1)
+    pull.contexts = branch.contexts = [FAIL_21, ran(23, "SUCCESS", None), LEFT, check_run("lint", 30)]
+    scene.run(60)  # writes the row of 23 with the branch, after it took the stored rows
+    settle(2)
+    scene.reader.superseding.clear()
+    settle(3)
+    assert list(scene.reader.superseding.values()) == [(pull.head_sha, 23)]
+    del scene.github.repos[NAME].pulls[11]
+    scene.run(60)
+    assert scene.reader.superseding == {}
+
+
+@pytest.mark.parametrize("lost", ["failed_read", "full_queue"])
+def test_a_read_that_did_not_happen_is_ordered_again(scene: Scene, monkeypatch: pytest.MonkeyPatch, lost: str) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    scene.run()
+    delivered(scene, pull.head_sha, 22, "success")
+    pull.contexts = [ran(22, "SUCCESS"), LEFT]
+    heavy_facts(scene, pull.head_sha)
+    count = len(scene.github.queries)
+
+    async def fails(*_: Any) -> bool:
+        raise GitHubAppError("invalid_answer")
+
+    with monkeypatch.context() as patched:
+        if lost == "failed_read":
+            patched.setattr(scene.reader, "read_pull", fails)
+        else:
+            patched.setattr(scene.queue, "bound", 0)
+        scene.run(60)
+    assert scene.pull(11, "ci") == ("failure",)
+    assert reads_of_11(scene, count) == 0
+    for _ in range(8):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("success",)
+        assert reads_of_11(scene, count) == 1
 
 
 def reads_of_11(scene: Scene, count: int) -> int:
@@ -1347,35 +1368,31 @@ def first_checks_alone(scene: Scene, *contexts: dict[str, Any], beyond: int = 1)
 
 
 @pytest.mark.parametrize("listed", [True, False], ids=["failed_still_listed", "failed_replaced"])
-def test_a_listed_branch_that_sees_the_first_checks_alone_orders_no_read_of_the_same_runs(
-    scene: Scene, listed: bool
-) -> None:
-    """Review of #4709: each reconciliation also reads the listed branches with the first checks of their heads. On the
-    head of a pull request the passed run 22 among them was written anew each time and the failed run 21 beyond them
-    was not, so 21 passed for superseded and every reconciliation read the pull request. A run that is new among the
-    first checks orders one read, which corrects the CI or, while GitHub still lists 21, keeps it red."""
+def test_a_listed_branch_that_sees_the_first_checks_alone_orders_one_read_per_run(scene: Scene, listed: bool) -> None:
+    """Review of #4709: each reconciliation also writes the listed branches with the first checks of their heads. On the
+    head of a pull request the passed run 22 is among them and the failed run 21 beyond: one read. A new run among the
+    first checks orders one more, which corrects the CI or, while GitHub still lists 21, keeps it red."""
     pull, branch = first_checks_alone(scene, ran(22, "SUCCESS", None), LEFT, FAIL_21)
     count = len(scene.github.queries)
-    for _ in range(4):
+    for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
-        assert reads_of_11(scene, count) == 0
+        assert reads_of_11(scene, count) == 1
     # 23 is new: another App's run beside 21, or the re-run of 21
     new = ran(23, "SUCCESS", None if listed else "CI")
     pull.contexts = branch.contexts = [new, LEFT, FAIL_21 if listed else check_run("lint", 30)]
     scene.run(60)  # writes the row of 23 with the branch, after it took the stored rows
-    for _ in range(4):
+    for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure" if listed else "success",)
-        assert reads_of_11(scene, count) == 1
+        assert reads_of_11(scene, count) == 2
     assert row_of_test(scene, "CI") == ((21, "failure") if listed else (23, "success"))
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["ended_31_seconds_before_the_row", "queued_without_times"])
 def test_a_listed_branch_brings_the_replacement_of_a_failed_run_whatever_its_times(scene: Scene, queued: bool) -> None:
-    """Review 2 of #4709: the re-run 22 of the stored failed run 21 was refused for its times at every listing, and
-    with a leftover status GitHub's rollup stays red, so no full read brought it and the stored CI stayed red for good.
-    Its row orders one read, and its later listings none."""
+    """Review 2 of #4709: the re-run 22 takes the row of the stored failed run 21, which orders one read, and its later
+    listings none."""
     pull, branch = first_checks_alone(scene, FAIL_21, LEFT, check_run("lint", 30))
     assert row_of_test(scene, "CI") == (21, "failure")
     new = ran(22, "SUCCESS")
@@ -1388,34 +1405,31 @@ def test_a_listed_branch_brings_the_replacement_of_a_failed_run_whatever_its_tim
     count = len(scene.github.queries)
     scene.run(60)  # writes the row of 22 with the branch, after it took the stored rows
     assert row_of_test(scene, "CI") == (22, None if queued else "success")
-    for _ in range(4):
+    for _ in range(8):
         scene.run(60)
         assert scene.pull(11, "ci") == ("pending" if queued else "success",)
         assert reads_of_11(scene, count) == 1
         assert row_of_test(scene, "CI") == (22, None if queued else "success")
 
 
-def test_a_failed_run_listed_beside_a_new_one_stands_behind_the_red_ci(scene: Scene) -> None:
-    """Review 2 of #4709: the listing wrote the passed run 23 alone, over the failed run 22 beyond it, so 23 was later
-    than the failed run 21 listed beside it and superseded it, and every second reconciliation read the pull request.
-    Both are written with one moment, so 21 stands behind the red CI."""
+def test_a_failed_run_listed_beside_a_new_one_orders_one_read(scene: Scene) -> None:
+    """Review 2 of #4709: the listing writes the passed run 23 over the failed run 22 beyond it, and 23 supersedes the
+    failed run 21 listed beside it; the read writes 22 again. Only the first such change of the row orders a read."""
     first_checks_alone(scene, ran(23, "SUCCESS", None), FAIL_21, LEFT, ran(22, "FAILURE", None))
     assert row_of_test(scene, "") == (22, "failure")
     count = len(scene.github.queries)
-    for _ in range(8):
+    for passes in range(1, 9):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
-        assert reads_of_11(scene, count) == 0
-        assert (row_of_test(scene, ""), row_of_test(scene, "CI")) == ((23, "success"), (21, "failure"))
+        assert reads_of_11(scene, count) == min(passes // 2, 1)
 
 
 @pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside_another_failed_run"])
-def test_a_failed_run_beyond_the_listing_that_shares_a_row_is_read_every_second_time(
-    scene: Scene, beside: bool
-) -> None:
-    """The known limit (`test_pull_graphql.Model.limited`): two Apps' runs of one name share a row, the failed, lower
-    one beyond the listing of the branch. The full read stores the failed one, the listing the passed one, which it
-    cannot tell from a re-run, and every second reconciliation orders a read. The CI stays red, as at GitHub."""
+def test_a_failed_run_beyond_the_listing_that_shares_a_row(scene: Scene, beside: bool) -> None:
+    """Review 2 of #4709: two Apps' runs of one name share a row, the failed, lower one beyond the listing of the
+    branch: the full read stores the failed one, the listing the passed one. With another failed run beyond the listing
+    that orders one read. Alone, the listing leaves no row that gives the red CI, and every second reconciliation reads
+    the pull request by the rule for that (`Stored.miscounted`). The CI stays red, as at GitHub."""
     later = [ran(22, "FAILURE", None), *([FAIL_21] if beside else [])]
     first_checks_alone(scene, ran(23, "SUCCESS", None), LEFT, *later, beyond=len(later))
     assert row_of_test(scene, "") == (22, "failure")
@@ -1423,8 +1437,7 @@ def test_a_failed_run_beyond_the_listing_that_shares_a_row_is_read_every_second_
     for passes in range(1, 9):
         scene.run(60)
         assert scene.pull(11, "ci") == ("failure",)
-        assert reads_of_11(scene, count) == passes // 2
-        assert row_of_test(scene, "") == ((23, "success") if passes % 2 else (22, "failure"))
+        assert reads_of_11(scene, count) == (min(passes // 2, 1) if beside else passes // 2)
 
 
 def test_without_the_app_every_repository_is_not_configured(

@@ -159,32 +159,41 @@ def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = 
 
 
 @pytest.mark.parametrize(
-    ("ci", "rows", "stands"),
+    ("ci", "rows", "newest"),
     [
-        # a failed run and its re-run that passed: the failure stands behind nothing once a later write brought the pass
-        ("failure", [(run(1, "failure", "CI"), 1), (run(9, "success"), 2)], False),
-        ("pending", [(run(1, None, "CI"), 1), (run(9, "success"), 2)], False),
-        # a re-run that failed stands behind the red CI, and so does a failure of another name
-        ("failure", [(run(1, "success", "CI"), 1), (run(9, "failure"), 2)], True),
-        ("failure", [(run(1, "failure", name="lint"), 1), (run(9, "success"), 2)], True),
-        # two Apps with the same name: one read brought both, so GitHub lists both and the failure counts
-        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success"), 2)], True),
-        # Reviews of #4709: a delivered row no read renews is older than the failure the last read wrote again
-        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success"), 1)], True),
-        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success", "Nightly"), 2), (run(9, "success"), 1)], True),
-        ("failure", [(run(1, "failure", "CI"), 2), (run(10, "success", "Nightly"), 2), (run(9, "success"), 1)], True),
-        ("failure", [(run(1, "failure", "CI"), 2), (run(10, "success", "Nightly"), 2), (run(9, "success"), 3)], False),
-        # runs of one name in two named workflows supersede each other never
-        ("failure", [(run(1, "failure", "CI"), 1), (run(9, "success", "Nightly"), 2)], True),
-        ("failure", [(run(1, "failure", derive.apart(1)), 1), (run(9, "success"), 2)], True),
-        ("failure", [], False),
-        ("success", [(run(9, "success"), 2)], True),
-        ("success", [], False),
+        # a failed run and its re-run that passed; the highest run counts where several supersede it
+        ("failure", [run(1, "failure", "CI"), run(9, "success")], 9),
+        ("pending", [run(1, None, "CI"), run(9, "success")], 9),
+        ("failure", [run(1, "failure"), run(8, "success", "CI"), run(9, "success", "Nightly")], 9),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(10, "success", "Nightly")], 9),
+        # two failures, each superseded; and one of them superseded by none
+        ("failure", [run(1, "failure", "CI"), run(3, "failure", "Nightly"), run(9, "success")], 9),
+        ("failure", [run(1, "failure", "CI"), run(9, "success"), run(2, "failure", name="lint")], None),
+        # a re-run that failed gives the red CI itself
+        ("failure", [run(1, "success", "CI"), run(9, "failure")], None),
+        ("failure", [run(1, "failure", "CI"), run(9, "failure")], None),
+        # runs of one name in two named workflows supersede each other never, nor does one that contradicts itself
+        ("failure", [run(1, "failure", "CI"), run(9, "success", "Nightly")], None),
+        ("failure", [run(1, "failure", derive.apart(1)), run(9, "success")], None),
+        # no row gives the state (`Stored.miscounted`)
+        ("failure", [run(1, None, "CI"), run(9, "success")], None),
+        ("failure", [], None),
     ],
 )
-def test_a_superseded_run_stands_behind_no_ci(ci: str, rows: list[tuple[derive.CheckRow, int]], stands: bool) -> None:
-    """Review 2 of #4599, both reviews of #4709."""
-    assert derive.behind(ci, rows) is stands
+def test_the_newest_run_that_supersedes_what_stands_behind_the_ci(
+    ci: str, rows: list[derive.CheckRow], newest: int | None
+) -> None:
+    """Review 2 of #4599: the order of the rows says nothing."""
+    assert derive.superseded_by(ci, rows) == newest
+    assert derive.superseded_by(ci, rows[::-1]) == newest
+
+
+def test_the_newest_run_that_supersedes_another_one() -> None:
+    rows = [run(1, "success", "CI"), run(9, None), run(12, "failure", "Nightly"), run(20, "success", name="lint")]
+    assert derive.newest_superseding(rows) == 12, "12 supersedes 9, whose workflow is unknown"
+    assert derive.newest_superseding(rows[:2]) == 9
+    assert derive.newest_superseding([rows[0], rows[2], rows[3]]) == 0
+    assert derive.newest_superseding([]) == 0
 
 
 def test_the_status_of_a_heavy_check_is_no_check() -> None:

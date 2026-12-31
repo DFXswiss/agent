@@ -9,16 +9,18 @@ from __future__ import annotations
 import copy
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from functools import cache
 from itertools import product
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.pulls import derive, graphql, reader, store
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid, Check
+from agent_hub.pulls.queue import Key
 from tests.platform.hub.pulls.github_double import FakePull, actor, check_run, comment, status
 
 SHA = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
@@ -402,94 +404,31 @@ def test_of_two_runs_of_one_name_the_one_with_the_higher_id_is_kept(parse: Any) 
         assert [(check.github_id, check.status) for check in found] == [(9, "in_progress")]
 
 
-def a_run(github_id: int, conclusion: str | None, ended: datetime | None = AT, kind: str = "check_run") -> Check:
-    status = "in_progress" if conclusion is None else "completed"
-    return Check(kind, "test", "", status, conclusion, github_id, AT, ended)
-
-
-@pytest.mark.parametrize(
-    ("checks", "kept"),
-    [
-        ([a_run(1, "failure"), a_run(2, "success")], 0),
-        ([a_run(2, "success"), a_run(1, "failure")], 1),
-        ([a_run(1, None), a_run(2, "success")], 0),
-        ([a_run(1, None), a_run(2, "timed_out")], 1),
-        ([a_run(1, "failure"), a_run(2, "failure")], 1),
-        ([a_run(2, "failure"), a_run(1, "failure")], 0),
-        # one run whose answer changed between the pages, and suites, which count in no CI: the last one listed
-        ([a_run(1, None), a_run(1, "success")], 1),
-        ([a_run(2, "failure", kind="check_suite"), a_run(1, "success", kind="check_suite")], 1),
-    ],
-)
-def test_of_two_runs_that_share_a_row_the_worse_one_is_stored(checks: list[Check], kept: int) -> None:
-    assert graphql.one_per_row(checks) == [checks[kept]]
-
-
-@pytest.mark.parametrize(
-    ("check", "new"),
-    [
-        (a_run(5, "failure"), False),
-        (a_run(5, "success"), True),
-        # another run: only a higher one, whenever it ended and also one that names no time yet
-        (a_run(6, "success", AT - timedelta(days=1)), True),
-        (replace(a_run(6, None, None), status="queued", started_at=None), True),
-        (a_run(4, "success", AT + timedelta(days=1)), False),
-        # the ID of a commit status is no order, so another one is always new
-        (a_run(4, "success", AT - timedelta(days=1), "status"), True),
-    ],
-)
-def test_what_a_truncated_listing_says_new_of_a_row(check: Check, new: bool) -> None:
-    """Reviews of #4709: the listing of a branch with more checks than it names writes only this."""
-    assert store.news(check, store.Held("completed", "failure", 5)) is new
-    assert store.news(check, None)
-
-
-def test_a_truncated_listing_writes_the_runs_of_a_name_together() -> None:
-    """Review 2 of #4709: a new run alone would pass for later than the others of its name in the same listing."""
-    passed, failed = run_of(23, "", "success"), run_of(21, "CI", "failure")
-    other = run_of(9, "", "success", "lint")
-    status_of_it = a_run(3, "failure", kind="status")
-    stored = {
-        ("check_run", "", "test"): store.Held("completed", "failure", 22),
-        ("check_run", "CI", "test"): store.Held("completed", "failure", 21),
-        ("check_run", "", "lint"): store.Held("completed", "success", 9),
-        ("status", "", "test"): store.Held("completed", "failure", 3),
-    }
-    assert store.news_of([passed, failed, other, status_of_it], stored) == [passed, failed]
-    stored["check_run", "", "test"] = store.Held("completed", "success", 23)
-    assert store.news_of([passed, failed, other, status_of_it], stored) == []
-    # a listed run never takes the row of a higher, worse one, which stands beyond the listing
-    stored["check_run", "CI", "test"] = store.Held("completed", "failure", 24)
-    new = run_of(25, "", "success")
-    assert store.news_of([new, run_of(21, "CI", "success")], stored) == [new]
-    assert store.news_of([new, failed], stored) == [new, failed]
-
-
-@cache
-def run_of(github_id: int, workflow: str, conclusion: str | None, name: str = "test") -> Check:
-    return replace(a_run(github_id, conclusion), workflow=workflow, name=name)
-
-
+KEY = Key.pull(UUID(int=7), 5)
 Listed = tuple[Check, bool]
 """A run and whether GitHub names it on the first page, which is all the listing of a branch sees."""
 KINDS = tuple(product(("", "CI", "Nightly"), ("failure", "success", None), (True, False)))
 """What one run of a scene can be: its workflow, its result and its page."""
 
 
+@cache
+def run_of(github_id: int, workflow: str, conclusion: str | None) -> Check:
+    status = "in_progress" if conclusion is None else "completed"
+    return Check("check_run", "test", workflow, status, conclusion, github_id, AT, None)
+
+
 class Model:
-    """A head with the leftover status of a heavy check, as the reconciliation keeps it: the functions are the reader's
-    own, only the rows and the clock are plain values. The status makes GitHub's rollup red whatever the runs give, so
-    `derive.behind` alone orders a read."""
+    """A head that is also a listed branch's and holds the red status of a heavy check, so GitHub's rollup is red
+    whatever its runs give and only the checks behind the stored CI order a read. The rows are plain values; the
+    functions that judge them are the hub's own."""
 
     def __init__(self, scene: Sequence[Listed]) -> None:
-        self.rows: dict[tuple[str, str, str], tuple[Check, int]] = {}
-        self.clock = 0
+        self.rows: dict[tuple[str, str, str], Check] = {}
         self.answer(scene)
         self.read()
 
     def answer(self, scene: Sequence[Listed]) -> None:
-        """What GitHub answers from now on: its two pages, each with one run per workflow and name. The second one also
-        holds checks of other names, so the listing of the branch is truncated in every scene."""
+        """What GitHub answers from now on: its two pages, each with one run per workflow and name."""
         pages: list[list[Check]] = []
         for first in (True, False):
             kept: dict[tuple[str, str, str], Check] = {}
@@ -500,59 +439,50 @@ class Model:
         self.listed, self.beyond = pages
 
     def write(self, checks: Sequence[Check]) -> None:
-        self.rows.update({(check.kind, check.workflow, check.name): (check, self.clock) for check in checks})
+        self.rows.update({(check.kind, check.workflow, check.name): check for check in checks})
+
+    def given(self) -> str:
+        """The CI a full read stores of GitHub's answer."""
+        return store._ci([*self.listed, *self.beyond])[0]
 
     def read(self) -> None:
-        """A full read of the pull request."""
-        self.clock += 1
-        found = [*self.listed, *self.beyond]
-        self.write(graphql.one_per_row(found))
-        self.ci = derive.rollup(check.conclusion for check in found)[0]
+        """A full read of the pull request: of two runs that share a row the last one listed stays in it."""
+        self.write([*self.listed, *self.beyond])
+        self.ci = self.given()
 
-    def reconcile(self) -> tuple[bool, bool]:
-        """One reconciliation: whether it read the pull request in full, and whether the listing wrote a row."""
-        stands = True
+    def reconcile(self, found: reader.Reader | None) -> bool:
+        """One reconciliation, whether it read the pull request in full: it takes the stored rows, writes the listing of
+        the branch and then reads. Without a reader `found` only develop's rule orders a read (`Stored.miscounted`: no
+        row gives the stored CI)."""
+        wanted = False
         if self.ci in ("failure", "pending"):
-            stands = derive.behind(self.ci, [(row_of(check), moment) for check, moment in self.rows.values()])
-        self.clock += 1
-        held = {key: store.Held(run.status, run.conclusion, run.github_id) for key, (run, _) in self.rows.items()}
-        new = store.news_of(graphql.one_per_row(self.listed), held)
-        self.write(new)
-        if not stands:
+            wanted = not any(derive.rollup([check.conclusion])[0] == self.ci for check in self.rows.values())
+            if found is not None and not wanted:
+                newest = derive.superseded_by(self.ci, map(row_of, self.rows.values()))
+                wanted = found._superseded(KEY, stored(ci=self.ci, superseded_by=newest))
+        self.write(self.listed)
+        if wanted:
             self.read()
-        return not stands, bool(new)
+            if found is not None:
+                found._read_runs(KEY, SHA, [*self.listed, *self.beyond])
+        return wanted
 
-    def reads(self) -> int:
+    def reads(self, found: reader.Reader | None) -> int:
         """The full reads of eight reconciliations; one that neither reads nor writes is followed by its like alone."""
         count = 0
         for _ in range(8):
-            read, wrote = self.reconcile()
+            before = dict(self.rows)
+            read = self.reconcile(found)
             count += read
-            if not read and not wrote:
+            if not read and self.rows == before:
                 break
         return count
 
-    def limited(self) -> bool:
-        """The known limit, and the only one: the full read stores one run of a row and the listing another, because a
-        listed run shares its row with a lower one beyond the listing whose result is worse; no listed run gives the
-        state of the CI, and each one beyond the listing that gives it is superseded by a listed one."""
-        worst = max(graphql.weight(check.conclusion) for check in (*self.listed, *self.beyond))
-        shared = any(
-            one.workflow == other.workflow
-            and one.github_id > other.github_id
-            and graphql.weight(one.conclusion) < graphql.weight(other.conclusion)
-            for one, other in product(self.listed, self.beyond)
-        )
-        return (
-            worst > 0
-            and shared
-            and all(graphql.weight(check.conclusion) < worst for check in self.listed)
-            and all(
-                any(derive._superseded(row_of(check), row_of(one)) for one in self.listed)
-                for check in self.beyond
-                if graphql.weight(check.conclusion) == worst
-            )
-        )
+    def play(self, found: reader.Reader) -> tuple[int, int]:
+        """The reads of eight reconciliations, and those of develop's rule alone from the same rows."""
+        twin = copy.copy(self)
+        twin.rows = dict(self.rows)
+        return self.reads(found), twin.reads(None)
 
 
 def row_of(check: Check) -> derive.CheckRow:
@@ -571,48 +501,76 @@ def scenes() -> Iterator[list[Listed]]:
 
 
 def starts(scene: list[Listed]) -> Iterator[Model]:
-    """The stored states the scene is reconciled from: its own full read; and where its newest run is on the first page,
-    the full read of the answer before that run: with the failed run it replaced, and without it where that was red. A
-    new run beyond the listing is left out: only its delivery says that it is there."""
+    """The stored states the scene is reconciled from: its own full read, and the full read of a red answer before its
+    newest run: with the failed run it replaced, once with the newest run delivered since; and without either. A new run
+    that is neither delivered nor on the first page is left out: nothing tells the hub of it. So is an answer that was
+    not red: beside the status of the heavy check GitHub's rollup shows no failure that is new."""
     yield Model(scene)
     *others, (newest, first) = scene
-    if not first:
-        return
-    replaced = run_of(newest.github_id - 1, newest.workflow, "failure")
-    for before in ([*others, (replaced, True)], others):
-        model = Model(before)
+    before = [*others, (run_of(newest.github_id - 1, newest.workflow, "failure"), first)]
+    told = Model(before)
+    told.write([run_of(newest.github_id, "", newest.conclusion)])
+    told.answer(scene)
+    yield told
+    for earlier in (before, others) if first else ():
+        model = Model(earlier)
         if model.ci == "failure":
             model.answer(scene)
             yield model
 
 
-def test_no_scene_of_runs_of_one_name_is_read_at_each_reconciliation() -> None:
-    """Reviews of #4709: once GitHub's answer stops changing, at most one more full read follows, and the stored CI is
-    red exactly when GitHub lists a failure that counts. The known limit reads every second time (`Model.limited`)."""
-    played = limits = 0
+def test_a_superseding_run_orders_at_most_one_read_more_than_develop_s_rule() -> None:
+    """Reviews of #4709: once GitHub's answer stops changing, the reads of eight reconciliations are at most those of
+    develop's rule and one more, and the stored CI is the one GitHub's answer gives, in every scene. A new, higher run
+    that is delivered while GitHub still answers the same orders one read more, and so does a restart of the hub at
+    most."""
+    found = reader.Reader(None)
+    played = more = 0
     wrong: list[str] = []
-    for scene in scenes():
-        for index, model in enumerate(starts(scene)):
-            reads, limited = model.reads(), model.limited()
-            played, limits = played + 1, limits + limited
-            red = any(check.conclusion == "failure" for check in (*model.listed, *model.beyond))
-            fine = reads == 4 if limited else reads <= min(index, 1)
-            if not fine or (model.ci == "failure") is not red:
-                runs = [(run.github_id, run.workflow, run.conclusion, first) for run, first in scene]
-                wrong.append(f"start {index}: {runs}: {reads} reads, ci {model.ci}, limited {limited}")
-    print(f"{played} plays, {limits} in the known limit, {len(wrong)} wrong")
+
+    def judge(step: str, scene: list[Listed], model: Model, *, least: int = 0) -> None:
+        nonlocal played, more
+        reads, develop = model.play(found)
+        played, more = played + 1, more + (reads > develop)
+        if not least <= reads <= develop + 1 or model.ci != model.given():
+            runs = [(run.github_id, run.workflow, run.conclusion, first) for run, first in scene]
+            wrong.append(f"{step}: {runs}: {reads} reads, develop {develop}, ci {model.ci}")
+
+    try:
+        for scene in scenes():
+            for index, model in enumerate(starts(scene)):
+                found.superseding.clear()
+                judge(f"start {index}", scene, model)
+                model.write([run_of(scene[-1][0].github_id + 1, "", "success")])
+                judge(f"start {index}, a new run", scene, model, least=int(model.ci != "success"))
+                found.superseding.clear()
+                judge(f"start {index}, a restart", scene, model)
+    finally:
+        found.loop.close()
+    print(f"{played} plays, {more} with one read more than develop's rule, {len(wrong)} wrong")
     assert not wrong, "\n".join([str(len(wrong)), *wrong[:20]])
-    assert played > 10_000
-    assert limits
+    assert played > 30_000
+    assert more
 
 
-def test_a_listed_branch_says_whether_its_head_has_more_checks() -> None:
-    for more in (True, False):
-        contexts = {"pageInfo": {"hasNextPage": more}, "nodes": [check_run("lint", 1)]}
-        target = {"oid": SHA, "statusCheckRollup": {"state": "SUCCESS", "contexts": contexts}}
-        answer = page_answer(branch0={"target": target})
-        [branch] = graphql.parse_page(answer, first=True, guard=True, branches=("develop",)).branches
-        assert branch.truncated is more
+def test_a_reader_orders_one_read_per_superseding_run_and_head() -> None:
+    found = reader.Reader(None)
+    try:
+        assert not found._superseded(KEY, None)
+        assert not found._superseded(KEY, stored(ci="failure"))
+        asked = [found._superseded(KEY, stored(ci="failure", superseded_by=run)) for run in (22, 22, 21, 23, 23, 22)]
+        assert asked == [True, False, False, True, False, False]
+        assert found._superseded(KEY, stored(ci="failure", superseded_by=22, head_sha="d" * 40))
+        # what a read got counts as read, at the remembered head and for a remembered pull request alone
+        runs = [run_of(24, "", "failure"), run_of(30, "CI", "success")]
+        found._read_runs(KEY, SHA, runs)
+        assert found.superseding == {KEY: ("d" * 40, 22)}
+        found._read_runs(KEY, "d" * 40, runs)
+        assert found.superseding == {KEY: ("d" * 40, 30)}
+        found._read_runs(Key.pull(UUID(int=7), 6), SHA, runs)
+        assert list(found.superseding) == [KEY]
+    finally:
+        found.loop.close()
 
 
 def page_answer(**change: Any) -> GraphQLAnswer:

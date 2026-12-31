@@ -47,7 +47,8 @@ walked the organization's changes in time order read all 495,000 others first.""
 BOUND_SECONDS = 0.100
 LEFT = "dfxswiss/repo-26"
 """The repository on whose heads an earlier CI controller left the red status of a heavy check (ADR-4552): the
-reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.behind`)."""
+reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.superseded_by`), here a failed run
+and the newer one 21 that supersedes it."""
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
 USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
 TASK = UUID("01a2742f-0002-7000-8000-000000000002")
@@ -86,6 +87,11 @@ FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
+UPDATE hub.core_check c SET conclusion = 'failure' FROM hub.core_repo r
+WHERE r.id = c.repo_id AND r.org_id = %(org)s AND r.full_name = '{LEFT}' AND c.name = 'check-1';
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'check-1', 'completed', 'success', 21, %(now)s
+FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = '{LEFT}';
 INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state, conclusion,
   posted_at)
 SELECT r.id, k, %(org)s, repeat('b', 40), 1, 'run-' || k %% 5, k, 'completed', 'success', %(now)s
@@ -254,7 +260,7 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     assert row is not None
     left = replace(repo, id=UUID(str(row[0])), full_name=LEFT)
     judged = pulls_store.stored_pulls(owner, left, records=True).values()
-    assert {stored.miscounted for stored in judged if stored.ci == "failure"} == {True}
+    assert {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"} == {(False, 21)}
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -267,9 +273,6 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "pulls.store.stored_pulls (heads with the status of a heavy check)": lambda c: pulls_store.stored_pulls(
             c, left, records=True
         ),
-        "pulls.store.HELD (the checks of a head before a write)": lambda c: c.execute(
-            pulls_store.HELD, (left.id, "b" * 40)
-        ).fetchall(),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
         ).fetchall(),
