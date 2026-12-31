@@ -220,10 +220,10 @@ def end_apart(
 ) -> dict[int, bool]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
     (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it ended, each with whether
-    it is a proven check now. GitHub's lists may leave such a run out, and its start may be handed over after its end, so
-    no answer and no delivery would end it. The runs `besides` stay: the answer decides over them, and GitHub may open an
-    ended run again, which then ends by a later end alone (`END_APART`). The end decides what the run is and what it is
-    called: one that proves its App moves to the row of a proven run (`PROVE`), and a display of the hub
+    it is a proven check now. GitHub's lists may leave such a run out, and its start may be handed over after its end,
+    so no answer and no delivery would end it. The runs `besides` stay: the answer decides over them, and GitHub may
+    open an ended run again, which then ends by a later end alone (`END_APART`). The end decides what the run is and
+    what it is called: one that proves its App moves to the row of a proven run (`PROVE`), and a display of the hub
     (`display.shown`) is no check and loses its row, as a second row under an old name does."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     found = connection.execute(END_APART, asked).fetchall()
