@@ -252,6 +252,7 @@ def test_a_missing_review_is_named_only_where_it_is_due(desk: Desk, seed: Seed) 
     seed.pull(app, 4, ci="success", base="other", **CLEAN, **R1_OK)
     seed.pull(app, 5, ci="success", merge_ready=True, **CLEAN, **release)
     seed.pull(app, 6, ci="success", merge_ready=True, **CLEAN, **bad, **release)
+    seed.judge()  # the hub's merge decision holds none of the ready ones
     put(desk, ["example-org/app"])
     rows = {item["number"]: item for item in read(desk, kind="all")["pulls"]}
     assert {number: (row["state"], row["blockers"]) for number, row in rows.items()} == {
