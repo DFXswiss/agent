@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.outbox import parts
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import NOT_CONTRACT, Outbox, item
 from tests.platform.hub.outbox.test_workvm_metrics import _placed, _placed_work_vm
@@ -225,3 +226,20 @@ def test_a_disk_record_up_to_the_end_of_the_job_is_taken(outbox: Outbox) -> None
         item(2, "job_memory", job(session, job_id="j-00000000000a", samples=[], disk=early)),
     ]
     assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None)]
+
+
+def test_job_memory_shares_a_part_with_events(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It adds a row of its own device alone, so it ends no part (`agent_hub.outbox.process`, rule 2)."""
+    counts = parts.Pushes()
+    monkeypatch.setattr(parts, "PUSHES", counts)
+    _task, session = outbox.session()
+    items = [
+        outbox.output(1, session),
+        item(2, "job_memory", job(session)),
+        outbox.output(3, session),
+        item(4, "job_memory", job(session, job_id="j-00000000000b")),
+        outbox.output(5, session),
+    ]
+    assert outbox.statuses(*items) == [(seq, "ok", None) for seq in range(1, 6)]
+    assert {number: count for number, count in counts.snapshot()[0].items() if count} == {1: 1}
+    assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(2,)]

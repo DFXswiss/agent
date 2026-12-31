@@ -21,7 +21,8 @@ least `FLOOR` points left (`Budget.spare`), so it takes nothing from any other r
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
 state, or gets what the list says of it, marked as not current (`_read`, `store.write_unread`); one the hub holds as
-ended that GitHub lists as open again gets the list's state as well.
+ended that GitHub lists as open again gets the list's state as well, unless a delivery ended it after the list was
+asked for (`Waiting.mark`): then the delivery's state stays and the repository is compared anew with the next pass.
 
 **The lanes** (`lane`), the time from one reconciliation of a repository to the next. Webhook deliveries bring every
 change at once; the reconciliation finds what they missed.
@@ -52,6 +53,7 @@ from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import shown
 from agent_hub.pulls.covered import created, store
 from agent_hub.pulls.covered import repos as covered
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
@@ -156,6 +158,12 @@ class Waiting:
     numbers: set[int]
     nodes: dict[int, Any] = field(default_factory=dict)
     """What GitHub's list answered of each of them, for one whose own read fails (`from_list`)."""
+    mark: int | None = None
+    """The turn drawn before the list was asked for (`store.turn`): a row a delivery wrote after it is newer than
+    `nodes`, whenever its read is claimed (`store.write_unread`)."""
+    again: bool = False
+    """Whether a delivery was newer than this list (`store.Unread.OVERTAKEN`): the repository is then due at once when
+    the reconciliation is complete, so a fresh list says what holds (`store.write_again`)."""
 
 
 def from_list(node: Any) -> Pull | None:
@@ -204,6 +212,13 @@ class Reader:
     scope: github_access.Scope
     waiting: dict[UUID, Waiting] = field(default_factory=dict)
     monotonic: Any = time.monotonic
+    held: frozenset[UUID] = frozenset()
+    """The repositories the budget held in the pass before."""
+    outside_due: bool = True
+    """Whether a pass changed which repositories are outside the figures since that was stored (`_keep_outside`)."""
+    claims: dict[tuple[UUID, int], store.Claim] = field(default_factory=dict)
+    """The claim of each full read that runs, by repository and number (`read_pull`): a read that fails compares what
+    it stores with it (`_read`, `store.write_unread`). Gone with the read's end."""
 
     async def run(self, context: Any) -> int:
         """One pass (module docstring); how many requests of it GitHub answered in full."""
@@ -228,6 +243,8 @@ class Reader:
         held_back = {repo.id for repo in wanted if not budget.admits(repo.full_name, now)}
         with transaction(context.pool) as connection:
             store.write_paused(connection, self.scope.org_id, held_back)
+        if held_back != self.held:
+            self.held, self.outside_due = frozenset(held_back), True
         ready = [repo for repo in wanted if repo.id not in self.waiting and repo.id not in held_back]
         for repo in ready[:RECONCILE_MAX]:
             if goes(repo):
@@ -239,7 +256,20 @@ class Reader:
         done += await self._read_new(context, by_id, goes)
         if self.monotonic() < ends:
             done += await self._read_ended(context, core, budget)
+        self._keep_outside(context)
         return done
+
+    def _keep_outside(self, context: Any) -> None:
+        """Store which repositories are outside the figures (`shown.keep_outside`) when this pass changed that of one:
+        it read one completely for the first time, GitHub refused one or a read failed, a list was answered again, or
+        the budget holds other ones than before. The job `pulls.covered_repos` stores the same row only every 60 s, so
+        without this an answer would name a repository pending that the same answer counts. The first pass of a process
+        stores it in any case, and a pass that changed nothing runs no statement for it."""
+        if not self.outside_due:
+            return
+        with transaction(context.pool) as connection:
+            shown.keep_outside(connection, UUID(str(self.scope.org_id)))
+        self.outside_due = False
 
     async def _read_ended(self, context: Any, core: Collection[str], budget: Budget) -> int:
         """Ask GitHub whether a pull request that was closed lately is open again (module docstring)."""
@@ -256,6 +286,9 @@ class Reader:
         done = 0
         for ident, number in asked:
             repo = repos[ident]
+            with transaction(context.pool) as connection:
+                # the turn of the row as it is now: an answer a delivery overtakes meanwhile is not written (`Claim`)
+                claim = store.claim(connection, repo, number, now)._replace(again=now)
             try:
                 pull = await self._pull(repo, number)
             except Exception as error:
@@ -265,7 +298,7 @@ class Reader:
             if pull is None:
                 continue
             with transaction(context.pool) as connection:
-                store.write_read(connection, repo, pull, asked=now, again=now, now=context.clock())
+                store.write_read(connection, repo, pull, asked=now, claim=claim, now=context.clock())
                 created.revive(connection, repo, context.clock())
         return done
 
@@ -298,6 +331,7 @@ class Reader:
         except Unread:
             return 0
         except Refused as refusal:
+            self.outside_due = True
             self.waiting.pop(repo.id, None)
             with transaction(context.pool) as connection:
                 store.write_refused(connection, repo, str(refusal), context.clock())
@@ -308,6 +342,7 @@ class Reader:
         if code is None:
             return 0
         LOG.warning("pulls.covered repo=%s failed: %s (%s)", repo.id, code, kind)
+        self.outside_due = True
         self.waiting.pop(repo.id, None)
         with transaction(context.pool) as connection:
             store.write_failed(connection, repo, code, context.clock())
@@ -322,17 +357,24 @@ class Reader:
             await self.read_pull(context, repo, number)
             return
         except Refused:
+            self.claims.pop((repo.id, number), None)
             raise
         except Exception as error:
+            claim = self.claims.pop((repo.id, number), None)
             code, kind = failure_of(error), type(error).__name__
             if code is None:
                 raise
             waiting = self.waiting.get(repo.id)
             node = None if waiting is None else waiting.nodes.get(number)
             listed = None if node is None else from_list(node)
+            mark = None if waiting is None else waiting.mark
             with transaction(context.pool) as connection:
-                if not store.write_unread(connection, repo, number, listed, asked=asked, now=context.clock()):
+                at = context.clock()
+                kept = store.write_unread(connection, repo, number, listed, asked=asked, now=at, claim=claim, mark=mark)
+                if kept is store.Unread.ABSENT:
                     raise
+                if waiting is not None and kept is store.Unread.OVERTAKEN:
+                    waiting.again = True  # the list was the older word
                 self._written(connection, repo, number)
         LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
         raise Unread
@@ -351,6 +393,7 @@ class Reader:
         """Compare every open pull request GitHub lists with the stored ones (module docstring)."""
         started = context.clock()
         with transaction(context.pool) as connection:
+            mark = store.turn(connection)  # before GitHub is asked: what a delivery writes from here on is above it
             stored = store.open_pulls(connection, repo)
         page, answered = await self._page(repo, None)
         facts, nodes = page, dict(answered)
@@ -364,7 +407,7 @@ class Reader:
         newest = max((pull.updated_at for pull in listed.values()), default=None)
         interval = lane(newest, fast=budget.fast(repo.full_name, started), now=started)
         with transaction(context.pool) as connection:
-            store.write_listed(
+            other = store.write_listed(
                 connection,
                 repo,
                 github_id=facts.github_id,
@@ -372,13 +415,22 @@ class Reader:
                 default_branch=facts.default_branch,
                 now=context.clock(),
             )
+            if other is None:
+                return  # the row is another writer's now: nothing of this answer is stored, and it stays due
+            if other or (facts.github_id is not None and repo.github_id not in (None, facts.github_id)):
+                # another repository took the name, as this write or the job `pulls.covered_repos` found since the
+                # pass read the row: what was stored was of the one before and is ended, so every listed pull request
+                # is one the hub lacks, also one with the number of an open one of before
+                new, changed = set(listed), set()
             store.mark(connection, repo, changed, started)
             if new:
                 store.write_incomplete(connection, repo, started)
             else:
                 store.write_reconciled(connection, repo, started, interval)
+        self.outside_due = True  # the answered list ends a refusal or a failure, and may be the first complete one
         if new:
-            self.waiting[repo.id] = Waiting(started, interval, new, {number: nodes[number] for number in new})
+            listed_new = {number: nodes[number] for number in new}
+            self.waiting[repo.id] = Waiting(started, interval, new, listed_new, mark)
 
     async def _page(self, repo: store.Repo, cursor: str | None) -> tuple[Page, dict[int, Any]]:
         """One page of the repository's open pull requests, the first one with the facts of the repository, and what
@@ -398,16 +450,18 @@ class Reader:
         """Read one pull request in full and store it."""
         asked = context.clock()
         with transaction(context.pool) as connection:
-            again = store.claim(connection, repo, number, asked)
+            claim = store.claim(connection, repo, number, asked)
+        self.claims[repo.id, number] = claim  # for a read that fails from here on (`_read`)
         pull = await self._pull(repo, number)
         with transaction(context.pool) as connection:
             if pull is None:
-                store.write_gone(connection, repo, number, again=again, now=context.clock())
+                store.write_gone(connection, repo, number, claim=claim, now=context.clock())
             else:
-                store.write_read(connection, repo, pull, asked=asked, again=again, now=context.clock())
+                store.write_read(connection, repo, pull, asked=asked, claim=claim, now=context.clock())
             if repo.only_created:
                 created.write_answered(connection, repo, context.clock())
             self._written(connection, repo, number)
+        self.claims.pop((repo.id, number), None)
 
     def _written(self, connection: Any, repo: store.Repo, number: int) -> None:
         """A pull request a reconciliation lacked is stored; with the last one the reconciliation is complete."""
@@ -417,6 +471,9 @@ class Reader:
         found.numbers.discard(number)
         if not found.numbers:
             store.write_reconciled(connection, repo, found.started, found.interval)
+            if found.again:
+                store.write_again(connection, repo, found.started)
+            self.outside_due = True
             del self.waiting[repo.id]
 
     async def _pull(self, repo: store.Repo, number: int) -> Pull | None:

@@ -1066,9 +1066,20 @@ def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: st
     if code == "merge_blockers":
         assert found == {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": 2}}}
         return
-    entry = path_of(answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None)), tree.PLACES[code])
-    assert found == {"kind": tree.PLACES[code], "found": entry[-1]["found"]}
+    # the pull request's row, from which the tree reads these two
+    rows: dict[str, dict[str, Any]] = {"closed": {"state": "closed"}, "draft": {"draft": True}}
+    row = rows.get(code, {})
+    shown = answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None, **row))
+    entry = path_of(shown, tree.PLACES[code])[-1]
+    assert found == {"kind": tree.PLACES[code], "found": entry["found"]}
     assert found["found"]["code"] in tree.FOUND
+    assert entry["state"] not in tree.DONE
+
+
+@pytest.mark.parametrize(("code", "word"), [("closed", "closed"), ("not_open", "closed"), ("draft", "draft")])
+def test_the_hold_of_a_closed_or_draft_pull_request_names_it(code: str, word: str) -> None:
+    """The tree answers these from the pull request's row; the stored hold said `unread` for them."""
+    assert held((code,)) == {"kind": tree.PLACES[code], "found": {"code": word, "values": {}}}
 
 
 @pytest.mark.parametrize("reason", sorted(check_details.HUB_REASONS))

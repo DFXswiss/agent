@@ -1588,7 +1588,9 @@ def held(
         Source(
             head_sha=str(rules["head"]),
             base=base,
-            state="open",
+            # the tree reads these two from the pull request's row (`Tree.ready`), so the decision says them here
+            state="closed" if {"closed", "not_open"}.intersection(blockers) else "open",
+            draft="draft" in blockers,
             mergeable=None,
             now=now,
             pull_read_at=now,
