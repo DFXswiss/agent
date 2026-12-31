@@ -417,11 +417,13 @@ def test_a_base_that_moved_without_a_delivery_outdates_its_pull_requests(scene: 
     before = {number: scene.pull(number, "changed_at")[0] for number in (11, 12, 13)}
     scene.run(30)
     assert {number: scene.pull(number, "changed_at")[0] for number in before} == before
-    scene.github.repos[NAME].branches["develop"] = FakeBranch(R_SHA, "SUCCESS", [check_run("lint", 1)])
+    # not `R_SHA`, the head of pull request 13: a new check there would move that one by itself
+    moved = "9" * 40
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(moved, "SUCCESS", [check_run("lint", 1)])
     count = len(scene.github.queries)
     scene.run(60)
     found = scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'")
-    assert found == (R_SHA,)
+    assert found == (moved,)
     for number in (11, 12):
         assert scene.pull(number, "changed_at")[0] > scene.clock()  # beyond every fact built until now
     assert scene.pull(13, "changed_at")[0] == before[13]  # its base is `staging`
