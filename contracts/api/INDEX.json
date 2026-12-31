@@ -4024,6 +4024,25 @@
       "owner": "ADR-1417"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/coordinator-figures",
+      "name": "workgroup-coordinator-figures",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-coordinator-figures.request.json",
+      "response": "api/workgroup-coordinator-figures.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1417"
+    },
+    {
       "method": "GET",
       "path": "/v1/workgroups/{wg}/merge-orders",
       "name": "workgroup-merge-orders",

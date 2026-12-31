@@ -65,6 +65,10 @@ class FakeRead:
         return None if answer is None else str(answer)
 
 
+ACTIONS = {"id": 15368, "slug": "github-actions"}
+"""The App of a check run as GitHub names it; a run without one proves nothing (`display.apart`)."""
+
+
 def _answers(*, rules: Any = GATE_RULES, runs: Any = (), statuses: Any = (), repo: Any = None) -> dict[str, Any]:
     return {
         f"/repos/{REPO}": {"default_branch": "develop"} if repo is None else repo,
@@ -205,7 +209,7 @@ def test_release_gate_reads_the_rules_and_the_checks_of_the_head() -> None:
     assert _gate(FakeRead(_answers())) == "missing"
     assert _gate(FakeRead(_answers(rules=[], statuses=statuses))) == "success"
     rules = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "check"}]}}]
-    runs = [{"name": "check", "status": "completed", "conclusion": "success", "id": 7}]
+    runs = [{"name": "check", "status": "completed", "conclusion": "success", "id": 7, "app": ACTIONS}]
     required = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
     assert _gate(required) == "success"  # another check may be a run alone
 
@@ -224,7 +228,7 @@ def test_a_run_never_stands_in_for_the_status_of_a_release_gate(
 ) -> None:
     """Review 2 of #3446 at 3cb3b097: a green check run named `release gate` alone let a release through. It holds for
     a gate of the organization's setting, also where a ruleset requires the context."""
-    runs = [{"name": "release gate", "status": "completed", "conclusion": conclusion, "id": 7}]
+    runs = [{"name": "release gate", "status": "completed", "conclusion": conclusion, "id": 7, "app": ACTIONS}]
     for rules in ([], GATE_RULES):
         read = FakeRead(_answers(rules=rules, runs=runs, statuses=statuses))
         assert _gate(read) == state

@@ -107,7 +107,8 @@ def check_run(
     *,
     suite_id: int | None = None,
 ) -> dict[str, Any]:
-    """`check_run` (`created`, `completed`, `rerequested`, `requested_action`); `suite_id` adds its `check_suite`."""
+    """`check_run` (`created`, `completed`, `rerequested`, `requested_action`) of the App of the run, GitHub Actions
+    where it names none, as GitHub always names one; `suite_id` adds its `check_suite`."""
     item: dict[str, Any] = {
         "id": run.id,
         "name": run.name,
@@ -117,6 +118,7 @@ def check_run(
         "started_at": iso(at),
         "completed_at": iso(at) if run.status == "completed" else None,
         "pull_requests": _pulls(repo, pulls or []),
+        "app": {"id": 15368, "slug": "github-actions"} if run.app is None else {"id": run.app_id, "slug": run.app},
     }
     if suite_id is not None:
         item["check_suite"] = {"id": suite_id}

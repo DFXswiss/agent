@@ -308,6 +308,13 @@
       ]
     },
     {
+      "name": "hub volume/task rows",
+      "kind": "volume",
+      "paths": [
+        "tests/platform/hub/volume/test_task_rows*"
+      ]
+    },
+    {
       "name": "hub volume/tasks and topics",
       "kind": "volume",
       "paths": [
