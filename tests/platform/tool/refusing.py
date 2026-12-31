@@ -9,8 +9,8 @@
 - `World` is the account the commands run on: a person's paired agent with a private organization and an organization
   with a workgroup, a second member, a device, tasks and what the commands name. `World.run` runs one command on the
   world as it was built: the fake's state and the computer's files are put back before every run, so no command changes
-  what the next one finds, and a wait costs no time (`Clock`). A command that needs more than this account names, such as
-  an owed rotation, gets it from its preparation (`World.prepared`, `refusal_preparations.py`).
+  what the next one finds, and a wait costs no time (`Clock`). A command that needs more than this account names, such
+  as an owed rotation, gets it from its preparation (`World.prepared`, `refusal_preparations.py`).
 """
 
 from __future__ import annotations

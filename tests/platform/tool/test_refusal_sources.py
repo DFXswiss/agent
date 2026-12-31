@@ -9,7 +9,7 @@ Three patterns hid such refusals, and each fails here:
   `again` (the ledger keeps it until that succeeds). `not_read` is no account of a write: the answer stays a success.
   What writes is found through the calls of the tool: a request with a method that is no read, and every function that
   reaches one. A method with the name of a container's (`add`, `update`, `remove`) counts when a class of the tool has
-  a writing method of that name, unless the object is known to be a container.
+  a method of that name that certainly writes, unless the object is known to be a container.
 - **own field**: a field that says something was refused, skipped or left (`FIELD`) in a function that does not name it
   with the shared helper: the caller of the command reads `ok`, not a field nobody told it about.
 - **own success**: `ok: true` built outside of the helper. `cli.execute` closes every answer (`Ledger.close`), so a
@@ -140,6 +140,15 @@ class Function:
 
     def __post_init__(self) -> None:
         self.nodes = list(own_nodes(self.node))
+        self.own = {
+            f"{self.key.rsplit('.', 1)[0]}.{node.func.attr}"
+            for node in self.nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "self"
+        }
+        """The methods it calls on its own object, as `module.Class.method`."""
 
     @property
     def key(self) -> str:
@@ -187,7 +196,8 @@ CONTAINERS = {kind.__name__: kind for kind in (dict, list, set, frozenset, str, 
 CONTAINER_METHODS = {name for kind in CONTAINERS.values() for name in dir(kind)}
 """A method with such a name may be a container's: it never accounts for a write, and of a known container it sends
 nothing (`contained`)."""
-LITERALS = (ast.Dict, ast.List, ast.Set, ast.Tuple, ast.Constant, ast.JoinedStr, ast.DictComp, ast.ListComp, ast.SetComp)
+COMPREHENSIONS = (ast.DictComp, ast.ListComp, ast.SetComp)
+LITERALS = (ast.Dict, ast.List, ast.Set, ast.Tuple, ast.Constant, ast.JoinedStr, *COMPREHENSIONS)
 
 
 def is_container(value: ast.AST | None) -> bool:
@@ -238,12 +248,14 @@ def request_position(call: ast.Call) -> int | None:
 
 
 def is_write(call: ast.Call) -> bool:
-    """A request to the hub with a method that is no read: `client.call(method, …)`, `anon_request(origin, method, …)`.
-    A method that is no literal may be a write."""
+    """A request to the hub with a method that is no read: `client.call(method, …)`, `anon_request(origin, method, …)`,
+    or `call(account, method, …)`, a module's own function around it. A method that is no literal may be a write."""
     position = request_position(call)
     if position is None or len(call.args) <= position:
         return False
-    method = call.args[position]
+    first = call.args[position]
+    own = isinstance(call.func, ast.Name) and not isinstance(first, ast.Constant) and len(call.args) > position + 1
+    method = call.args[position + 1] if own else first
     return not (isinstance(method, ast.Constant) and method.value in READS)
 
 
@@ -291,14 +303,24 @@ class Program:
         found = {
             item.key for item in self.functions if getattr(item, what) and item.name.split(".")[-1] not in REQUESTS
         }
-        # `found.get(…)` may be a container's: enough to suspect a write, never enough to count as naming one
-        unsure = {f"*.{name}" for name in CONTAINER_METHODS if what != "writes"}
+        # `found.get(…)` is mostly a container's: it is suspected of a write when a method of that name certainly
+        # writes, and never counts as naming one
+        unsure = {f"*.{name}" for name in CONTAINER_METHODS}
+        certain = {key for key in self._certain(found) if key.count(".") > 1} if what == "writes" else set()
+        likely = {f"*.{key.rsplit('.', 1)[1]}" for key in certain}
         while True:
-            methods = {f"*.{key.rsplit('.', 1)[1]}" for key in found if key.count(".") > 1} - unsure
+            methods = {f"*.{key.rsplit('.', 1)[1]}" for key in found if key.count(".") > 1} - unsure | likely
             more = {item.key for item in self.functions if item.calls & (found | methods)}
             if more <= found:
                 return found | methods
             found |= more
+
+    def _certain(self, found: set[str]) -> set[str]:
+        """`found` and the functions that reach it by calls whose function is known: one of a module, or `self.name`."""
+        found = set(found)
+        while more := {item.key for item in self.functions if (item.calls | item.own) & found} - found:
+            found |= more
+        return found
 
     def calls_one_of(self, node: ast.AST, module: str, wanted: set[str]) -> bool:
         nodes = [node, *own_nodes(node)]
@@ -434,7 +456,7 @@ def test_no_code_path_of_the_tool_hides_a_refusal(pattern: str) -> None:
     allowed = {key: count for key, (count, _reason) in ALLOWED[pattern].items()}
     places = dict(found[pattern]())
     more = {key: count for key, count in places.items() if count > allowed.get(key, 0)}
-    assert more == {}, "name it with agent_platform.refusals: a write by refuse, not_done or settled, a read by not_read"
+    assert more == {}, "name it with agent_platform.refusals: a write by refuse, not_done, settled; a read by not_read"
     unused = {key: count for key, count in allowed.items() if places.get(key, 0) < count and key not in LEAVING}
     assert unused == {}, "remove it from ALLOWED"
     assert all(len(reason) > 20 for _count, reason in ALLOWED[pattern].values())
@@ -535,6 +557,11 @@ def load(account):
         ("save(account)", "PlatformError", "raise", False),
         ("save(account)", "KeyError", "pass", False),
         ("account.call('GET', '/v1/x')", "PlatformError", "pass", False),
+        ("call(account, 'GET', '/v1/x')", "PlatformError", "pass", False),
+        ("call(account, 'POST', '/v1/x', {})", "PlatformError", "pass", True),
+        ("call(method, '/v1/x')", "PlatformError", "pass", True),
+        ("anon_request(origin, 'GET', '/v1/x')", "PlatformError", "pass", False),
+        ("anon_request(origin, method, '/v1/x')", "PlatformError", "pass", True),
     ],
 )
 def test_a_swallowed_write_is_found(write: str, caught: str, then: str, hidden: bool) -> None:
@@ -608,6 +635,27 @@ def test_a_writing_method_with_the_name_of_a_containers_is_found(
 ) -> None:
     found = program(a=CLASS.format(given=given, made=made, call=call), refusals="")
     assert dict(found.swallowed()) == ({"a.outer": 1} if hidden else {})
+
+
+@pytest.mark.parametrize(
+    ("body", "hidden"),
+    [
+        ("return self._send(key)", True),
+        ("return save(self.account)", True),
+        ("return self.found.send(key)", False),
+        ("return self.found[key]", False),
+    ],
+)
+def test_a_containers_name_is_a_write_only_where_a_method_of_it_certainly_writes(body: str, hidden: bool) -> None:
+    """Else `found.get(…)` of a plain dict would reach a write over a chain of equal names of other classes."""
+    text = (
+        "from agent_platform.store import save\n"
+        f"class Names:\n    def get(self, key):\n        {body}\n"
+        "    def _send(self, key):\n        self.account.call('PUT', '/v1/x')\n"
+        "class Other:\n    def send(self, key):\n        self.account.call('PUT', '/v1/x')\n"
+        "def outer(found):\n    try:\n        found.get('x')\n    except PlatformError:\n        pass\n"
+    )
+    assert dict(program(a=text, store=STORE, refusals="").swallowed()) == ({"a.outer": 1} if hidden else {})
 
 
 def test_a_method_with_the_name_of_a_containers_accounts_for_nothing() -> None:

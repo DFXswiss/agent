@@ -234,6 +234,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/retire", retire)
     hub.add_route("GET", rf"/v1/deploy-targets/(?P<target>{UUID})/entries", entries)
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/signatures", signatures)
+
     def attention(request: Request, body: Any, org: str) -> tuple[int, Any]:
         found.queries.append(("attention", dict(request.query)))
         if (answer := answered("attention")) is not None:

@@ -380,9 +380,7 @@ def org_leave(account: Account, org: str) -> dict[str, Any]:
     built = submit(account, org, leave_plan)
     result = outcome(org, built)
     if built is not None:
-        result["credentials"] = follow_up(
-            "credentials", lambda: credkey.rotate_if_owed(account, former=[built.log])
-        )
+        result["credentials"] = follow_up("credentials", lambda: credkey.rotate_if_owed(account, former=[built.log]))
     return result
 
 
