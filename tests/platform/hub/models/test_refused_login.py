@@ -96,8 +96,8 @@ def test_a_revoked_login_is_one_notice_and_its_tasks_go_on_once_it_is_renewed(
     _new_version(keys, writer, subscription_kind)
     _stored(keys, writer, subscription_kind)
     settings.bind(keys.hub.config)
-    assert model_wake.after_access(keys.hub.app.state.hub) == 2
-    assert model_wake.after_access(keys.hub.app.state.hub) == 0  # a second event of the same renewal
+    for _event in range(2):  # a second event of the same renewal writes nothing
+        model_wake.after_access(keys.hub.app.state.hub)
     assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
     keys.hub.clock.advance(61)
     answer = fleet.client(keys.device).get("/v1/device/notices")
@@ -187,7 +187,7 @@ def test_what_is_no_renewed_login(keys: Keys) -> None:
         assert refused_login.tell(connection, refused_login.Stop(UUID(int=1), now), now, waited=True) is None
         # another access ordered after the stop may work, whatever became of the former login
         assert refused_login.renewed(connection, UUID(session), now - timedelta(hours=1), now)
-        platform = refused_login.Order("platform", "platform", False, now, None, None, UUID(int=1))
+        platform = refused_login.Order("platform", "platform", False, now, None, "", UUID(int=1))
         assert refused_login.record_of(connection, platform) is None
         assert refused_login._blocked(connection, platform, now) is False
         keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", keys.bill.scene.writer.id)

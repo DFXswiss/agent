@@ -21,7 +21,8 @@ from agent_hub.notices import model_wake as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
-from agent_hub.sessions import model_wake
+from agent_hub.sessions import model_wake, prompts
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import new_id
@@ -136,7 +137,7 @@ def test_two_passes_at_once_plan_one_continuation(situation: Situation) -> None:
     assert sorted(step or "" for step in steps) == ["", "planned"]
     assert len(_wakes(situation, session)) == 1
     with transaction(context.pool) as connection:
-        task = model_wake.lock_task(connection, UUID(_task))
+        task = lock_task(connection, UUID(_task))
         assert task is not None
         again = model_wake.Wake(stop, "planned", attempt=1, first_at=stop.at, due_at=now)
         assert model_wake.write(connection, task, again, now) is False
@@ -170,7 +171,7 @@ def test_a_new_chain_begins_after_an_answered_or_a_persons_turn(situation: Situa
     if end == "answered":
         situation.step(session, "working", "platform_prompt")
         situation.step(session, "idle")
-    reason = {"person": None, "typed": model_wake.prompts.TYPED_TURN}.get(end, "platform_prompt")
+    reason = {"person": None, "typed": prompts.TYPED_TURN}.get(end, "platform_prompt")
     situation.step(session, "working", reason)
     if end == "worked":
         situation.hub.clock.advance(refusals.WORKED.total_seconds())

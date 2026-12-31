@@ -3,8 +3,8 @@
 They travel as notices of the kind `supervision`, the hub's wakes of a session that stands still: every runner that
 hands such a wake hands these, an older one as well, and no new kind is needed. The texts are the hub's own.
 
-- `listed`: the newest `planned` row of each resting main session of the device (`agent_hub.sessions.model_wake`) that is
-  due and not delivered, while no turn of the session began after its stop, its task is open, it waits for no access,
+- `listed`: the newest `planned` row of each resting main session of the device (`agent_hub.sessions.model_wake`) that
+  is due and not delivered, while no turn of the session began after its stop, its task is open, it waits for no access,
   the urgency rule does not hold it and no person stopped or interrupted it. There is no window: a device that was away
   finds it when it is back.
 - `outcome`: `delivered` appends the `delivered` row once with its audit row; a repeated report writes nothing. `held`

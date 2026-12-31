@@ -14,8 +14,9 @@ any event, and the decision after a reported observation or refusal may have fai
 the notification worker did not make right after the answer (a hub process that stopped after the commit), are decided
 now (`agent_hub.models.pending.left_over`).
 
-`models.refusal_wake` runs every 15 s: the main sessions the model provider refused and no runner continues are continued
-by the hub, and the devices are told of the continuations that are due (`agent_hub.sessions.model_wake.run`, ADR-4686).
+`models.refusal_wake` runs every 15 s: the main sessions the model provider refused and no runner continues are
+continued by the hub, and the devices are told of the continuations that are due
+(`agent_hub.sessions.model_wake.run`, ADR-4686).
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log

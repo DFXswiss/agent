@@ -209,7 +209,15 @@ def write(connection: Connection, task: TaskRow, wake: Wake, now: datetime, *, a
     }
     target = ("session", stop.session)
     audit(
-        connection, actor, AUDIT, task, now, detail=detail, session_id=stop.session, device_id=wake.device, target=target
+        connection,
+        actor,
+        AUDIT,
+        task,
+        now,
+        detail=detail,
+        session_id=stop.session,
+        device_id=wake.device,
+        target=target,
     )
     return True
 
@@ -304,14 +312,11 @@ def run(context: Any) -> dict[str, int]:
     return counted
 
 
-def after_access(context: Any) -> int:
-    """Every task that waits for a login, after an access was decided again; the number of steps written."""
-    after, written = _FIRST, 0
-    while True:
-        after, steps = _page(context, (LOGIN,), after, context.clock())
-        written += len(steps)
-        if after == _FIRST:
-            return written
+def after_access(context: Any) -> None:
+    """Every task that waits for a login, page by page, after an access was decided again."""
+    after, _steps = _page(context, (LOGIN,), _FIRST, context.clock())
+    while after != _FIRST:
+        after, _steps = _page(context, (LOGIN,), after, context.clock())
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:

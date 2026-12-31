@@ -30,7 +30,7 @@ from agent_hub.credentials.records import LOGGED_IN
 from agent_hub.models import access, limits
 from agent_hub.notifications.rules import Notification, write_account
 from agent_hub.sessions.derive import MODEL_STOPS
-from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import need
 from agent_hub.subscriptions.store import MANUAL, PROVIDER_REFUSED
 
@@ -41,9 +41,11 @@ NOTICE_LOCK = 742184686
 _COLUMNS = (
     "SELECT {order}.kind, {order}.source, {waits}, {order}.decided_at, "
     + limits.ACCESS_KEY.replace("{key}", "{order}.{column}")
-    + ", NULLIF(COALESCE(psc.provider_family, pc.provider_family), 'claude'), s.owner_id"
+    + ", COALESCE(psc.provider_family, pc.provider_family, 'claude'), s.owner_id"
 )
-_JOINS = " JOIN hub.session s ON s.id = {order}.session_id JOIN hub.device d ON d.id = s.device_id" + limits.PROGRAM_JOIN
+_JOINS = (
+    " JOIN hub.session s ON s.id = {order}.session_id JOIN hub.device d ON d.id = s.device_id" + limits.PROGRAM_JOIN
+)
 _CURRENT = (
     _COLUMNS.format(order="a", column="key", waits="a.wait IS NOT NULL")
     + " FROM hub.session_access a"
@@ -78,7 +80,7 @@ class Order:
     waits: bool
     decided_at: datetime
     key: str | None
-    family: str | None
+    family: str
     owner: UUID
 
 
@@ -111,11 +113,11 @@ def record_of(connection: Connection, order: Order) -> Record | None:
     """The stored login of the access of `order`; None for one no record of a person or an organization serves."""
     if order.key is not None and limits.RECORD_RE.fullmatch(order.key):
         row = connection.execute(_RECORD + "c.id = %s::uuid", (order.key,)).fetchone()
-    elif order.source == access.OWN and order.kind in access.CREDENTIAL:
-        kind = access.CREDENTIAL[order.kind] if order.family is None else f"{order.family}_{order.kind}"
+    elif order.source == access.OWN and order.family in BY_FAMILY:
+        entry = BY_FAMILY[order.family]
         row = connection.execute(
             _RECORD + "c.owner_id = %s AND c.kind = %s ORDER BY c.is_primary DESC, c.updated_at DESC LIMIT 1",
-            (order.owner, kind),
+            (order.owner, entry.kind if order.kind == "subscription" else entry.api_key_kind),
         ).fetchone()
     else:
         return None
