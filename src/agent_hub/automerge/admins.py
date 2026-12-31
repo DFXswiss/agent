@@ -85,7 +85,7 @@ CORE: LiteralString = (
 )
 """Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): one probe of the partial index
 `core_pull_task_created`, then the task and the membership by their keys; a creation of another incarnation of the
-repository under the same name counts for nobody (`creation_counts`)."""
+repository under the same name counts for nobody, apart from the gaps `creation_counts` names."""
 OUTSIDE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + ") AND bool_or(ln.source = 'device'), false)"
     " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"

@@ -15,7 +15,7 @@ organization that is not private the person who created it, while that person is
   owner is such a person, as `agent_hub.automerge.admins.CORE` asks it of an admin. A task of a member that created it
   through a shared account is a `created` row of the member's task, so it never counts. A creation of another
   incarnation of the repository under the same name is no row of it (`admins.creation_counts`: GitHub's ID of the pull
-  request, else the times; ADR-695, addendum of 2026-12-31).
+  request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31, which names the gaps that stay).
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
@@ -116,8 +116,8 @@ _BY_TASK: LiteralString = (
 )
 """The tasks that wrote to the core pull request `p`, once each, and whether one of its rows created it: one range of
 `core_pull_task_pull`. A creation or adoption of another incarnation of the repository under the same name is no row of
-it (`admins.creation_counts`, ADR-695 addendum of 2026-12-31): it neither makes the pull request such a person's nor
-takes it from them."""
+it (`admins.creation_counts`, ADR-695 addendum of 2026-12-31, apart from the gaps it names): it neither makes the pull
+request such a person's nor takes it from them."""
 _WROTE: LiteralString = "COALESCE(bool_and(" + _TASK + "), true)"
 """No task of anybody else wrote to it."""
 RESOLVE_WINDOW: LiteralString = "interval '2 days'"
