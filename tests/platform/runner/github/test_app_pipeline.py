@@ -620,12 +620,18 @@ def test_an_executor_names_a_repository_renamed_after_its_pre_check(
     async def opened(*_args: Any) -> AsyncIterator[None]:
         yield None
 
-    ctx = SimpleNamespace(context=settings_of(github), operation=None, data={}, params={"repo": REPO})
+    lines: list[str] = []
+    context = settings_of(github)
+    context.log = SimpleNamespace(write=lines.append)
+    operation = SimpleNamespace(id="op-1", type="github.comment")
+    ctx = SimpleNamespace(context=context, operation=operation, data={}, params={"repo": REPO})
     monkeypatch.setattr(ops, "data_client", opened)
     with pytest.raises(OperationFailed) as failed:
         asyncio.run(ops.executor(redirected)(ctx))  # type: ignore[arg-type]
     assert failed.value.code == code
-    assert (failed.value.message == reach.RENAMED.format(repo=REPO)) is (code == "repo_not_accessible")
+    renamed = code == "repo_not_accessible"
+    assert (failed.value.message == reach.RENAMED.format(repo=REPO)) is renamed
+    assert any("status=307" in line for line in lines) is not renamed  # an ordinary refusal is logged with its status
 
 
 def test_a_missing_installation_and_a_missing_permission_of_an_app_token_have_their_own_sentences() -> None:
