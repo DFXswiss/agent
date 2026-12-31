@@ -53,6 +53,10 @@ What the three tasks show:
 - The ping for a session that has ended waits, and every new main session of the task takes over the pings no earlier one was told of (`steps.carry`), whoever creates it: the watchdog, a device failure, a prompt or a retry.
 - A resting main session that waited for work and is lost for any cause the platform answers for gets an attempt with its last instruction again (`recovery.repeats_open`), no longer for two causes only.
   The successor after a device failure follows the same rule.
+  So does the successor of a session moved off a device with an outdated runner; the device state then lists it in `failovers`, because a runner delivers an instruction it holds as accepted only to a listed session.
+- The new session reads the result of a step an earlier session requested on another device: `get_operation` takes it from the hub's registration and the signed result event (`agent_runner.queries.elsewhere`).
+  It answers an end the hub itself set the same way instead of `pending`.
+  A runner of before this addition answers `not_found` or `pending`, and the session goes on without the result.
 - A retired device without another one for the task leaves the task waiting as before ([ADR-1006](1006-retiring-a-device-that-will-not-return.md)); its pings reach the next main session.
 
 ### 3. The loss of a step is an end

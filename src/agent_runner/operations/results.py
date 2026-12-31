@@ -22,6 +22,8 @@
   run a `github.rerun` names must belong to one of them, ADR-552).
 - `task_verdicts(...)`: the `review.verdict` results of the task that ran on any device of its workgroup, the same way,
   with the session and the time of their signed headers (`github.list_reviews`).
+- `registered_outcome(...)`: the outcome of one operation of the task that ran on another device, the same way
+  (`get_operation` of a session that moved devices, ADR-4685).
 - `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
   result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
   (`pipeline._duplicate`) are fetched as named, by their operation.
@@ -242,6 +244,26 @@ async def _attested(
         if result is not None and records.shaped(op_type, result):
             found.append(AttestedResult(operation_id, op_type, result, str(session or ""), str(at or "")))
     return sorted(found, key=lambda item: (item.at, item.operation_id))
+
+
+async def registered_outcome(
+    context: Any, pool: Any, found: device_api.Registered, *, task_id: str, wg_id: str, storage_key: bytes
+) -> Outcome | None:
+    """The outcome of an operation of the task that another device ran, from exactly the result event the hub
+    registered for it (`queries.device_api.registered`): fetched when this device does not keep it yet, opened again
+    with its signature, its signed header naming the task and its body the operation. None without such an event."""
+    if found.result_event_id is None:
+        return None
+    await fetch_named(context, pool, wg_id, {found.operation_id: found.result_event_id})
+    async with store_session(pool) as conn:
+        cur = await conn.execute(
+            "SELECT author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND operation_id = %s"
+            " AND wg_id = %s AND sealed->'header'->>'task' = %s",
+            (found.result_event_id, found.operation_id, wg_id, task_id),
+        )
+        stored = await cur.fetchone()
+        body = None if stored is None else await open_stored(conn, storage_key, wg_id, stored[1], str(stored[0]))
+    return None if body is None or body.get("operation_id") != found.operation_id else outcome_of(body)
 
 
 VERDICT_TYPE = "review.verdict"

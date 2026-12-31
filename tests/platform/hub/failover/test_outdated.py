@@ -24,7 +24,17 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.failover.test_sweep import context, context_object, mains, routed, state, sweep, two, working
+from tests.platform.hub.failover.test_sweep import (
+    context,
+    context_object,
+    mains,
+    operation,
+    routed,
+    state,
+    sweep,
+    two,
+    working,
+)
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, hints
 
@@ -358,6 +368,43 @@ def test_a_resting_monitor_session_with_an_undelivered_wake_continues_elsewhere(
     assert sweep(two) == 1
     successor = mains(two, task)[1]
     assert successor[3:] == (other.id, lost)
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_successor_that_repeats_the_instruction_of_open_work_is_listed_as_a_failover(
+    two: Desk, fleet: Fleet, back: bool
+) -> None:
+    """ADR-4685: the moved session rested for a step that still ran, so its successor takes its last instruction again.
+    A runner hands an instruction it holds as accepted only to a session the device state lists in `failovers`: `back`
+    places the successor on the same device, whose runner was updated meanwhile."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    first = str(two.rows("SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task)[0][0])
+    operation(two, task, lost, "test.run", "executing")
+    _rest(two, task, lost)
+    two.hub.clock.advance(1)  # the move ends the run after the rest began
+    _monitor_on(two, task)
+    two.execute(
+        "INSERT INTO hub.monitor_wake (id, task_id, kind, new_hits, changed_hits, cleared_hits, ordered_at)"
+        " VALUES (%s, %s, 'hits', 1, 0, 0, %s)",
+        new_id(),
+        task,
+        two.hub.clock(),
+    )
+    _old(two, device)
+    if back:
+        _old(two, other)
+    assert sweep(two) == 1
+    if back:
+        _old(two, device, runner_version.MINIMUM)
+        assert reschedule.reschedule(context(two), [UUID(two.wg)]) == 1
+    successor = mains(two, task)[1]
+    chosen = device if back else other
+    assert successor[3:] == (chosen.id, lost)
+    assert two.session(successor[0])["runner_not_updated"] is True
+    found = state(fleet, chosen)
+    assert found["failovers"] == [{"session_id": successor[0], "from_session": lost, "cancelled_runs": 1}]
+    assert [entry["event_id"] for entry in found["pending_prompts"]] == [first]
 
 
 def test_a_due_run_of_a_published_check_continues_the_resting_session_and_is_ordered_there(

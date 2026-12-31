@@ -20,11 +20,13 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   itself continued an earlier session (the successor of a session lost with its device, `failover_of` set): its
   successor takes over the start's marks and continues the earlier session (`failover_of` = it), so it is listed with
   `from_session` = that session and its `cut`, and its row says `model_outdated: false`.
-  Not listed either: the successor of a resting session the hub ended `runner_not_updated`
-  (`agent_hub.failover.outdated`): its device is online, the session it continues rested and accepted no instruction the
-  runner could hand over (its new prompts were withheld from that device); the move waits for the checkpoint of its last
-  turn (`outdated.checkpointed`, at most `outdated.CHECKPOINT_WAIT`), the successor's `context` is that pinned
-  checkpoint, and its row says `runner_not_updated: true`.
+  The successor of a resting session the hub ended `runner_not_updated` (`agent_hub.failover.outdated`) is listed only
+  when it repeats that session's last instruction, because work below it was open (`redeliver_event_id` of the ended
+  session, ADR-4685): placed back on the same device, which was updated meanwhile, its runner hands an instruction it
+  holds as accepted only to a listed session. Every other one is not listed: the session rested and nothing it accepted
+  is handed over (its new prompts were withheld from that device). The move waits for the checkpoint of its last turn
+  (`outdated.checkpointed`, at most `outdated.CHECKPOINT_WAIT`), the successor's `context` is that pinned checkpoint,
+  and its row says `runner_not_updated: true`.
 """
 
 from __future__ import annotations
@@ -45,7 +47,8 @@ def _read(request: StateRequest) -> kept.Read:
         f" {failover_cut_sql('s.failover_of')}"
         " FROM hub.session s"
         " WHERE s.device_id = %s AND s.depth = 0 AND s.failover_of IS NOT NULL AND s.state NOT IN ('stopped', 'failed')"
-        f" AND NOT {model_outdated_sql('s.failover_of')} AND NOT {runner_not_updated_sql('s.failover_of')}"
+        f" AND NOT {model_outdated_sql('s.failover_of')} AND (NOT {runner_not_updated_sql('s.failover_of')}"
+        " OR EXISTS (SELECT 1 FROM hub.session r WHERE r.id = s.failover_of AND r.redeliver_event_id IS NOT NULL))"
         " ORDER BY s.created_at, s.id",
         (DEVICE_FAILED, request.device_id),
     )

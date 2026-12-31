@@ -259,6 +259,44 @@ async def task(context: Any, scope: ReadScope, task_id: str) -> TaskDetail | Non
     )
 
 
+@dataclass(frozen=True)
+class Registered:
+    """An operation of a task as the hub registered it, in any state (`registered`)."""
+
+    operation_id: str
+    type: str
+    state: str
+    error_code: str | None
+    result_event_id: str | None
+
+
+async def registered(context: Any, task_id: str, wg_id: str, operation_id: str) -> Registered | None:
+    """The operation of the session's own task as the hub registered it; None when the hub knows no such operation of
+    the task in the workgroup. `HUB_UNAVAILABLE` when the hub cannot be asked, `HUB_INVALID` for an answer without the
+    task or its operations. Like `task_operations` it reads only the task of the requesting session."""
+    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    if answer is None:
+        return None
+    raw, operations = answer.get("task"), answer.get("operations")
+    if not isinstance(raw, Mapping) or raw.get("task_id") != task_id or not isinstance(operations, list):
+        raise HUB_INVALID
+    if raw.get("wg_id") != wg_id:
+        return None
+    for value in operations:
+        row = _operation(value)
+        if row is None or row["id"] != operation_id:
+            continue
+        code, event = value.get("error_code"), value.get("result_event_id")
+        return Registered(
+            operation_id=operation_id,
+            type=row["type"],
+            state=row["state"],
+            error_code=code if isinstance(code, str) else None,
+            result_event_id=str(event) if _uuid(event) else None,
+        )
+    return None
+
+
 async def succeeded_operations(context: Any, task_id: str, types: Collection[str]) -> list[Attested]:
     """The task's succeeded operations of `types` with their result event, as the hub registered them (the same
     `GET /v1/device/tasks/{task}`; `results.task_commits` uses them to attribute the commits a session made on another
