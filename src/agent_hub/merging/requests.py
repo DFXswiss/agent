@@ -565,6 +565,9 @@ right now) and every other live request stay."""
 BASE_WAITS = frozenset({"base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"})
 """The reasons a request of the hub waits with before its merge write because of its base (`merging.basetake`): nothing
 of it was written, so a person's own request takes its place at once (`_end_base_wait`)."""
+BASE_ENDS = frozenset({"base_rounds", "base_unwritable", "base_unverified", "base_refused"})
+"""The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
+the head (`automerge.store.HEAD_REFUSALS`)."""
 _BASE_WAIT_END = (
     f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', waits_for = NULL, updated_at = %s,"
     " ended_at = %s WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND actor_id IS NULL"

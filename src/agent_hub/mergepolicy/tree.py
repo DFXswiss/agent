@@ -158,6 +158,9 @@ PLACES: Mapping[str, str] = {
     "refused": "last_attempt",
     "outdated": "last_attempt",
     "stopped": "last_attempt",
+    # the hub takes the base in before the merge (ADR-1660 section 4): it runs while the request waits, then opens
+    **dict.fromkeys(("base_taking", "base_place", "base_session", "base_unread", "base_unconfirmed"), "last_attempt"),
+    **dict.fromkeys(("base_rounds", "base_unwritable", "base_unverified", "base_refused"), "last_attempt"),
     # the GitHub approval of a release (ADR-1821 section 7): `last_attempt` runs while the request waits for it
     "github_approval_pending": "last_attempt",
     "review_not_connected": "last_attempt",
@@ -220,6 +223,10 @@ ATTEMPT_REASONS = frozenset(
         "act_unclear",
         "act_unanswered",
         "act_unconfirmed",
+        "base_rounds",
+        "base_unwritable",
+        "base_unverified",
+        "base_refused",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -227,7 +234,18 @@ holds no merge of auto-merge, and the entries of the extra conditions say which 
 not hold)."""
 RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
-WAIT_REASONS = frozenset({"github_approval_pending", "merge_unconfirmed", "merge_unconfirmed_workflows"})
+WAIT_REASONS = frozenset(
+    {
+        "github_approval_pending",
+        "merge_unconfirmed",
+        "merge_unconfirmed_workflows",
+        "base_taking",
+        "base_place",
+        "base_session",
+        "base_unread",
+        "base_unconfirmed",
+    }
+)
 """The reasons a queued merge request waits for that no other entry says."""
 RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
 """The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,

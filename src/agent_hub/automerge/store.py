@@ -1355,12 +1355,14 @@ STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
 HEAD_REFUSALS = (
     frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
     | merging_policy.HEAD_CRITERIA
+    | merge_requests.BASE_ENDS
 )
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
-workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
-workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
-`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
-approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) -, the ends of a
+base merge the hub could not finish (`merging.requests.BASE_ENDS`, ADR-1660 section 4) and the workgroup's own criteria
+that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
 decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.workflows`,
 `_against_head`; Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at 36cf67d7). Where the hub watches its grant

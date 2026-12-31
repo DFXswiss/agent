@@ -33,7 +33,12 @@ Rules 1 to 4 hold for an open and a closed task alike.
    again unless the supervision woke or escalated that one too. The one exception is a refused row the session was not
    told of ("Refused rows"): with its first notice or start the head is the guard's, which leads it from then on
    ("Again"), since the supervision takes no case for a head the guard ordered for. With the switch off the rule reads
-   nothing, whatever rows exist.
+   nothing, whatever rows exist;
+6. the hub itself brings the pull request forward: it takes the base into the head and waits for the light checks of the
+   new one, or its merge request waits for its turn to (`agent_hub.merging.basetake.leads`, ADR-1660 section 4). So a
+   pull request that is only behind costs no turn of a session. The rule ends when the place of the base merge ends, a
+   check of the new head fails or the hub's reason says that it does nothing more. A head with a refused row is told as
+   before ("Refused rows"), since nothing merges it. It is read last, only where an order would follow.
 
 Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and session at most once per `REPEAT_AFTER`
 ("Again" below; `gave_up`, `waits` and `no_task` once per head, the unique index `core_pull_order_once`):
@@ -51,7 +56,7 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 **Again** (the owner's order of 2026-12-19: every open pull request has a session that really works on it). The guard
 does not stop after one try: a notice goes to the same session again once its newest notice or start of this head was
 handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending gets a new start whenever the newest
-start of this head is at least `REPEAT_AFTER` old. Rules 1 to 5 still hold first.
+start of this head is at least `REPEAT_AFTER` old. Rules 1 to 6 still hold first.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -138,6 +143,7 @@ from agent_hub.automerge import ignores
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
+from agent_hub.merging import basetake
 from agent_hub.pulls import review_source, tasks
 from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
@@ -283,7 +289,7 @@ def _notice_record(
 
 @dataclass(frozen=True)
 class Step:
-    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 4, or nothing to decide),
+    """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 6, or nothing to decide),
     `busy` (another writer holds the task), `told` (ordered before), `notice`, `start` or `gave_up`; `device` the
     device to tell of a notice (the hint `notice_now`), `why` the rule that left it alone."""
 
@@ -735,6 +741,10 @@ def step(
     # the supervision's wake of the head named no refused row ("Refused rows")
     if guarded is not None and not _owes_row(connection, pull, task, newest):
         return guarded
+    # rule 6: the hub takes the base in, or waits for its turn to
+    place = {"org": pull.org_id, "repo": pull.repo, "number": pull.number, "pull": pull.pull_id}
+    if not pull.refused and basetake.leads(connection, **place, now=now):
+        return Step("left", why="base")
     return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
 
 

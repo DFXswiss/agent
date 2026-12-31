@@ -283,8 +283,8 @@ facts, which a cancel does not settle: its look would find it due again at once 
 back, `_claim`), and none of a frozen organization but those in the merge queue, which the pass takes out of it
 (module docstring, "In the merge queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
 `_settle_waiting` takes in every pass. Not one that waits for a merge of the base into a head, its own or another one's
-(`basetake.left_out`), so however many wait, none costs a statement of its own. Never a merge the person's own account writes (`person_act`, ADR-3726), which
-`agent_hub.personacts.settle` ends."""
+(`basetake.left_out`), so however many wait, none costs a statement of its own. Never a merge the person's own account
+writes (`person_act`, ADR-3726), which `agent_hub.personacts.settle` ends."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
 _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 """The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at
@@ -836,7 +836,7 @@ def _within(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool
     return found is not None and cast(datetime, found[0]) > since
 
 
-def _review_moved(row:tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
+def _review_moved(row: tuple[Any, ...], review: release_review.Review, built: datetime | None) -> bool:
     """Whether a release request that waits for its GitHub approval is due again: its review was answered since it
     went back (or right before, `REVIEW_OVERLAP_SECONDS`), or the reader built the facts of the head anew since
     (`built`, None while they are not fresh) - then an approval somebody gave at GitHub counts too."""
@@ -1352,11 +1352,14 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> s
         found = basetake.judge(connection, fresh, now)
         if found is None:
             return None
-        if found.reason in basetake.WAITS or found.reason == policy.FACTS_PENDING:
+        ended = found.reason
+        if ended in basetake.WAITS or ended == policy.FACTS_PENDING:
             _wait_based(connection, fresh, now, found)
         else:
-            _conclude(connection, fresh, "refused", found.reason, now)
-    return found.reason if found.call is None else _take_base(pool, clock, row, found.call)
+            ended = _conclude(connection, fresh, "refused", ended, now)
+    if found.call is not None:
+        return _take_base(pool, clock, row, found.call)
+    return _proven(pool, clock, row, ended)
 
 
 SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING, basetake.UNCONFIRMED})

@@ -2,8 +2,9 @@
 
 - **Read** (`state`): right after the hub's pull reader built the facts of a head (`agent_hub.automerge.hubfacts`,
   while the merge executor is on), for a pull request the hub takes the base into (`covers`), a draft included, since a
-  Ready may keep the facts of the draft (`agent_hub.automerge.readied`). It asks for the tip of the base, for the merge base of that tip and the head, and, where the head is behind, which files the
-  base changed since that merge base. `common` are those of them the pull request changes as well, the old path of a
+  Ready may keep the facts of the draft (`agent_hub.automerge.readied`). It asks for the tip of the base, for the merge
+  base of that tip and the head, and, where the head is behind, which files the base changed since that merge base.
+  `common` are those of them the pull request changes as well, the old path of a
   rename and a removed file included: its light checks never saw their present state.
 - **Never guessed**: GitHub cuts the files of a comparison at 300. A list that long is not used; the names, modes and
   object IDs of the directories of the pull request's own paths at both commits decide instead (`_changed`), which

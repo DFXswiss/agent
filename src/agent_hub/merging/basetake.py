@@ -59,8 +59,9 @@ ROUNDS_DONE = "base_rounds"
 UNWRITABLE = "base_unwritable"
 UNVERIFIED = "base_unverified"
 REFUSED = "base_refused"
-ENDS = frozenset({ROUNDS_DONE, UNWRITABLE, UNVERIFIED, REFUSED})
+ENDS = requests.BASE_ENDS
 """The reasons a request ends `refused` with here: each refuses exactly the head (`automerge.store.HEAD_REFUSALS`)."""
+assert frozenset({ROUNDS_DONE, UNWRITABLE, UNVERIFIED, REFUSED}) == ENDS
 ROUNDS = 3
 HELD_SECONDS = 1800
 """How long a base merge holds its place at most: as long as a request waits for the facts of its head
