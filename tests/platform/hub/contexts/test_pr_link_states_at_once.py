@@ -908,7 +908,116 @@ def test_a_reason_no_wake_announced_is_logged_once_as_lost(
         hub.clock.advance(linkstates.ANNOUNCED_WITHIN.total_seconds())
         link_pass(checkpoints)
         assert len(lost()) == lines
-    assert all(f"wg={wg}:" in text for text in lost())
+    assert all(f"wg={wg} links=1:" in text for text in lost())
+
+
+ORDERS: dict[str, str] = {
+    "one finding": "decide pass 59 pass =0 1 pass =1 60 pass =1",
+    "a second finding within the time of the first": "decide pass 20 decide pass 40 pass =1 20 pass =2 60 pass =2",
+    "a wake in time": "decide pass 59 wake pass 60 pass =0",
+    "a wake after the time and before the next pass": "decide pass 60 wake =0 pass =1 60 pass =1",
+    "a wake after the time of the first of two": "decide pass 20 decide pass 40 wake pass =1 60 pass =1",
+    "a wake an earlier pass used": "wake pass decide pass 60 pass =1",
+    "a pass that fails after the time": "decide pass 60 down =1 wake pass =1",
+    "a pass without the lock after the time": "decide pass 60 busy =1 pass =1",
+    "a workgroup that fails after it stored the first": "decide half decide pass 60 pass =2 60 pass =2",
+    "a wake before a pass that fails": "decide wake down pass 60 pass =0",
+    "a wake before a pass without the lock": "decide wake busy pass 60 pass =0",
+    "a process that ends before its pass": "decide restart pass 60 pass =1",
+    "a process that ends within the time": "decide pass restart 60 pass =0",
+}
+"""Orders of what happens, each `=` with the lines logged so far. `decide` stores another reason of both links and
+announces nothing, `half` is a pass whose workgroup fails after its rows were stored, `down` one that fails as a whole,
+`busy` one while another process holds the lock, and a number lets that many seconds pass. The last order is a limit:
+what waits in the memory of a process ends with it."""
+
+
+def play(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, order: str, lost: Callable[[], list[str]]) -> None:
+    """Play one of `ORDERS` with two links of one workgroup."""
+    monkeypatch.setattr(linkstates, "wake_job", lambda _job: None)
+    task, _session = checkpoints.outbox.session()
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    links = [linked(checkpoints, task, number) for number in (1, 2)]
+    merge_account(checkpoints)
+    for link in links:
+        tied(checkpoints, link)
+        auto_state(checkpoints, link, "waiting", "checks")
+    link_pass(checkpoints)
+    pages = (UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))
+    real = linkstates.refresh
+
+    def decide() -> None:
+        desk.execute(
+            "UPDATE hub.auto_merge_state SET updated_at = updated_at + interval '1 second',"
+            " reason = CASE WHEN reason = 'checks' THEN 'heavy_rows' ELSE 'checks' END WHERE tag = ANY(%s)",
+            links,
+        )
+
+    def half() -> None:
+        def fails(connection: Any, *values: Any, **named: Any) -> Any:
+            real(connection, *values, **named)
+            raise RuntimeError("invented")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(linkstates, "refresh", fails)
+            link_pass(checkpoints)
+
+    def down() -> None:
+        with monkeypatch.context() as broken:
+            broken.setattr(linkstates, "_GONE", "SELECT 1 / 0")
+            with pytest.raises(psycopg.errors.DivisionByZero):
+                link_pass(checkpoints)
+
+    def busy() -> None:
+        with hub.pool.connection() as holder:
+            holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+            link_pass(checkpoints)
+            holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+
+    def restart() -> None:
+        for name, kind in (("ASKED", "Asked"), ("TELL", "Tell"), ("UNANNOUNCED", "Unannounced")):
+            monkeypatch.setattr(linkstates, name, getattr(linkstates, kind)())
+
+    steps: dict[str, Callable[[], Any]] = {
+        "decide": decide,
+        "pass": lambda: link_pass(checkpoints),
+        "wake": lambda: linkstates.wake_to_tell([pages]),
+        "half": half,
+        "down": down,
+        "busy": busy,
+        "restart": restart,
+    }
+    for place, step in enumerate(order.split()):
+        if step.startswith("="):
+            assert len(lost()) == int(step[1:]), (order, place)
+        elif step.isdigit():
+            hub.clock.advance(int(step))
+        else:
+            steps[step]()
+    assert all(f"wg={pages[1]} links=2:" in text for text in lost())
+
+
+@pytest.mark.parametrize("order", ORDERS.values(), ids=ORDERS.keys())
+def test_every_finding_without_a_wake_in_its_own_time_is_logged_exactly_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, order: str
+) -> None:
+    """KONZEPT E-105. Red before: a second finding of a workgroup took the time of the first and was never logged, a
+    wake after the time removed a finding before a pass logged it, and what a failed workgroup left to the next pass
+    passed for a wake there."""
+    play(checkpoints, monkeypatch, order, lambda: [text for text in caplog.messages if linkstates.LOST_METRIC in text])
+
+
+def test_the_findings_beyond_the_memory_bound_are_logged_and_not_forgotten(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`UNANNOUNCED_MAX`: the oldest finding is logged at once, the newer one in its time, each once."""
+    monkeypatch.setattr(linkstates, "UNANNOUNCED_MAX", 1)
+
+    def lost() -> list[str]:
+        return [text for text in caplog.messages if linkstates.LOST_METRIC in text]
+
+    play(checkpoints, monkeypatch, "decide pass =0 10 decide pass =1 50 pass =1 10 pass =2 60 pass =2", lost)
+    assert ["no more of them can wait" in text for text in lost()] == [True, False]
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])

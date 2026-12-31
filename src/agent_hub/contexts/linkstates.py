@@ -125,18 +125,26 @@ frame, whoever changed it. So a restart loses no reason, and of two processes th
 own pages. A pass that changes no reason and was asked by nobody sends none.
 
 **What the event path lost** (`UNANNOUNCED`, KONZEPT E-105): for a decision that comparison is only a safety net, so
-what it finds without a wake is logged as a defect, `metric pr_link_states_reason_lost` with the workgroup, one line per
-workgroup and pass and no statement more. Logged is a reason a pass of this process stored from a decision written since
-the row was (`_decided_since`), when nobody announced the workgroup: not before the pass (`wake_to_tell`, `ASKED`), not
-while it ran and not within `ANNOUNCED_WITHIN` after it. So the line comes with the first pass after that time, also for
-a process that ended between a decision and its wake, whose successor finds the row. Not logged:
+what it finds without a wake is logged as a defect, `metric pr_link_states_reason_lost` with the workgroup and the
+number of its links, and no statement more. A finding is what one pass of this process stored of one workgroup from
+decisions written since the rows were (`_decided_since`), when nobody announced the workgroup before that pass or while
+it ran. Each finding has its own `ANNOUNCED_WITHIN` from the end of its pass: a wake in that time lifts it, since a pass
+of the decisions commits link by link and wakes at its end. A finding whose time is over is logged once, by the next
+run of the job that reaches the database, whatever wakes or fails before that, also when that run does not get the lock
+or fails itself. A process that ended between a decision and its wake left the row, so its successor finds and logs it.
+Beyond `UNANNOUNCED_MAX` waiting findings the oldest are logged before their time is over, also one whose wake would
+still have come.
 
-- a wake that is late: a pass of the decisions commits link by link and wakes at its end;
-- the rows of a pass or workgroup that failed: their wake was taken, and what is left stays announced;
-- a reason that changes without a decision, by a new head, an end, the task, the switch or the account: it has no wake
-  that names a workgroup, and a bare `wake` announces no decision;
-- a loss in a workgroup another decision announced in that time, and one a process found less than `ANNOUNCED_WITHIN`
-  before its own end: both were told to the pages, and only the line is missing.
+A wake (`wake_to_tell`, `Asked.add`) names a workgroup and no decision. It announces all of it: the findings whose time
+is not over, those of the pass that runs, and those of the first pass after it that stores the workgroup; a pass that
+fails, or leaves a link of it, keeps it announced. What a pass itself leaves to the next one announces nothing.
+A bare `wake` announces nothing either. Not logged is therefore:
+
+- a loss in a workgroup that another change announced in that time: the pages are told, only the line is missing;
+- a finding whose time was not over, or that was not logged yet, when its process ended: told as well;
+- more than one decision of a link before one pass: the pass sees the last one, and nothing when the reason is the
+  stored one again;
+- a reason that changes without a decision, by a new head, an end, the task, the switch or the account.
 
 A wake of another live process is not known here. While two run, a decision of the one whose row the other stores is
 logged as well.
@@ -238,6 +246,9 @@ LOST_METRIC = "pr_link_states_reason_lost"
 ANNOUNCED_WITHIN = timedelta(seconds=60)
 """How long after a pass stored the reason of a decision its wake may still come (module docstring, "What the event path
 lost"): a pass of the hub's decisions commits link by link and wakes this job once at its end."""
+UNANNOUNCED_MAX = 1000
+"""The memory bound of the findings that wait for their wake (`Unannounced`, `tests/platform/fixed_limits.json`), one
+per workgroup and pass: beyond it the oldest are logged at once instead of forgotten."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
 Held = tuple[str, datetime | None]
@@ -963,9 +974,9 @@ def _decided_since(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     return after.get("updated_at") not in (None, before.get("updated_at"))
 
 
-News = dict[UUID, bool]
-"""The workgroups of which a pass stored another reason than the row showed, each with whether a decision stored since
-says it (`_decided_since`)."""
+News = dict[UUID, int]
+"""The workgroups of which a pass stored another reason than the row showed, each with the number of links of which a
+decision stored since says it (`_decided_since`), 0 for none."""
 
 
 def _keep(
@@ -1003,7 +1014,7 @@ def _keep(
         views = [(merges[key], view) for key, view in shows.items()]
         other = [(old, new) for old, new in views if _reason_shown(old) != _reason_shown(new)]
         if other:
-            news[wg] = any(_decided_since(old, new) for old, new in other)
+            news[wg] = sum(_decided_since(old, new) for old, new in other)
     return len(written)
 
 
@@ -1015,7 +1026,7 @@ def _write(connection: Connection, wg: UUID, groups: Sequence[Group], news: News
         hold(connection, wg)
         count = _keep(connection, wg, groups, whole=False, news=found)
     if news is not None and found:
-        news[wg] = found[wg] or news.get(wg, False)
+        news[wg] = news.get(wg, 0) + found[wg]
     return count
 
 
@@ -1179,6 +1190,12 @@ class Asked:
         self._links: dict[UUID, dict[Key, None]] = {}
 
     def add(self, wg: UUID, keys: Iterable[Key]) -> None:
+        """Ask for the links after a change of them, which announces their workgroup (`Unannounced.hear`)."""
+        self.leave(wg, keys)
+        UNANNOUNCED.hear([wg])
+
+    def leave(self, wg: UUID, keys: Iterable[Key]) -> None:
+        """Ask for the links a pass leaves to the next one, which announces nothing."""
         with self._lock:
             for key in keys:
                 self._links.setdefault(wg, {})[key] = None
@@ -1220,50 +1237,93 @@ class Tell:
 TELL = Tell()
 
 
+@dataclass(frozen=True)
+class Finding:
+    """What one pass stored of one workgroup without a wake: the links whose new reason a decision says, and when."""
+
+    wg: UUID
+    links: int
+    since: datetime
+
+    def over(self, now: datetime) -> bool:
+        """Whether the time of its wake is over, so it is lost."""
+        return now - self.since >= ANNOUNCED_WITHIN
+
+
 class Unannounced:
-    """The workgroups of which a pass of this process stored the reason of a decision nobody had announced (module
-    docstring, "What the event path lost"), each with the time of that pass until it counts as lost."""
+    """What the passes of this process stored of decisions nobody had announced (module docstring, "What the event path
+    lost"), each finding by itself until a wake lifts it in its time or a pass logs it, and the workgroups that are
+    announced. The clock is the hub's, which each pass brings."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
+        self._clock: Callable[[], datetime] | None = None
         self._heard: set[UUID] = set()
-        self._found: dict[UUID, datetime] = {}
+        """Announced since the last pass began."""
+        self._open: set[UUID] = set()
+        """Announced before it, and not stored by a pass yet."""
+        self._found: dict[UUID, list[Finding]] = {}
 
-    def begin(self) -> None:
-        """A pass begins: what is announced from now on it may have read already."""
+    def begin(self, clock: Callable[[], datetime]) -> None:
+        """A pass begins, which finds what was announced so far; what is announced from now on it may have read."""
         with self._lock:
+            self._clock = clock
+            self._open |= self._heard
             self._heard = set()
 
     def hear(self, wgs: Iterable[UUID]) -> None:
-        """Changes of the workgroups `wgs` are announced now, also ones a pass found before."""
+        """Changes of the workgroups `wgs` are announced now, also those found before whose time is not over. One whose
+        time is over stays for the next pass to log, so a request logs nothing."""
         with self._lock:
             for wg in wgs:
                 self._heard.add(wg)
-                self._found.pop(wg, None)
+                before = self._found.pop(wg, None)
+                if before and self._clock is not None:
+                    now = self._clock()
+                    over = [finding for finding in before if finding.over(now)]
+                    if over:
+                        self._found[wg] = over
 
-    def judge(self, found: Iterable[UUID], now: datetime) -> list[UUID]:
-        """The pass that began last found `found` unannounced; the workgroups that count as lost now, each once."""
+    def judge(self, found: Mapping[UUID, int], left: set[UUID] | None) -> tuple[list[Finding], list[Finding]]:
+        """A pass ends: it stored `found`, by workgroup the links whose new reason a decision says, and left the
+        workgroups `left` to the next one, every one with None. The findings to log now, which are forgotten here: those
+        whose time is over, and the oldest of the others beyond `UNANNOUNCED_MAX`."""
         with self._lock:
-            for wg in found:
-                if wg not in self._heard:
-                    self._found.setdefault(wg, now)
-            lost = sorted(wg for wg, since in self._found.items() if now - since >= ANNOUNCED_WITHIN)
-            for wg in lost:
-                del self._found[wg]
-        return lost
+            announced = self._open | self._heard
+            if left is not None:
+                self._open &= left
+            if self._clock is None:  # no pass of this process began yet
+                return [], []
+            now = self._clock()
+            for wg, links in found.items():
+                if wg not in announced:
+                    self._found.setdefault(wg, []).append(Finding(wg, links, now))
+            known = sorted((each for some in self._found.values() for each in some), key=lambda each: each.since)
+            over = [finding for finding in known if finding.over(now)]
+            waiting = [finding for finding in known if not finding.over(now)]
+            beyond = max(len(waiting) - UNANNOUNCED_MAX, 0)
+            self._found = {}
+            for finding in waiting[beyond:]:
+                self._found.setdefault(finding.wg, []).append(finding)
+        return over, waiting[:beyond]
 
 
 UNANNOUNCED = Unannounced()
 
 
-def _log_lost(found: Iterable[UUID], now: datetime) -> None:
-    """Log what the event path lost, one line per workgroup (`Unannounced.judge`)."""
-    for wg in UNANNOUNCED.judge(found, now):
-        LOG.warning(
-            "metric %s wg=%s: a pass stored the reason of a decision no wake announced, the event path lost it",
-            LOST_METRIC,
-            wg,
-        )
+def _log_lost(found: Mapping[UUID, int], left: set[UUID] | None) -> None:
+    """Log what the event path lost, one line per finding (`Unannounced.judge`), without a lock."""
+    over, beyond = UNANNOUNCED.judge(found, left)
+    for findings, why in ((over, "in time"), (beyond, "yet, and no more of them can wait for one")):
+        for finding in findings:
+            LOG.warning(
+                "metric %s wg=%s links=%d: a pass stored the reason of a decision no wake announced %s,"
+                " the event path lost it",
+                LOST_METRIC,
+                finding.wg,
+                finding.links,
+                why,
+            )
 
 
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
@@ -1285,7 +1345,6 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
     except (psycopg.Error, PoolTimeout):
         LOG.exception("%s stores a change of workgroup %s: it could not be stored with it", JOB, wg)
     ASKED.add(wg, left)
-    UNANNOUNCED.hear([wg])
     wake()
 
 
@@ -1362,7 +1421,7 @@ def refresh(
             whole = _complete(connection, wg, batch)
             members = [key for links in whole for key in links]
             some, ended = _work_out(connection, wg, members, now, online) if whole else ([], {})
-        ASKED.add(wg, (key for links in batch if links not in whole for key in links))
+        ASKED.leave(wg, (key for links in batch if links not in whole for key in links))
         groups += some
         ends.update(ended)
         if sum(len(group) for group in groups) >= CHUNK:
@@ -1439,11 +1498,12 @@ class LinkStates:
             locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
             connection.commit()
             if not locked[0]:
+                _log_lost({}, None)  # what an earlier pass found does not wait for the lock
                 return 0
-            UNANNOUNCED.begin()  # before what was announced is taken, so nothing announced falls between the two
+            UNANNOUNCED.begin(context.clock)
             tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
-            announced = {wg for _org, wg in tell}
-            unheard: set[UUID] = set()
+            decided: dict[UUID, int] = {}
+            left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
                 back = self._retake(connection)
                 walked = self._ended(connection)
@@ -1452,27 +1512,29 @@ class LinkStates:
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
-                announced |= set(asked)
                 failed: set[UUID] = set()
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now, tell=tell, unheard=unheard)
+                        changed += self._workgroup(context, connection, wg, besides, now, tell=tell, decided=decided)
                     except Exception:
                         connection.rollback()
                         failed.add(wg)
-                        ASKED.add(wg, asked.get(wg, []))
+                        ASKED.leave(wg, asked.get(wg, []))
                         LOG.exception("%s workgroup %s failed", JOB, wg)
                 if back:
                     self._taken_back(context, back, now)
                 failed |= ASKED.waiting()  # also those with a link this pass left to the next one
+                left = failed
                 pull_frames.send({org for org, wg in tell if wg not in failed})
                 tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
                 TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
-                _log_lost(unheard - announced, now)
-                connection.rollback()
-                advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
+                try:
+                    connection.rollback()
+                    advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
+                finally:
+                    _log_lost(decided, left)
         return changed
 
     def _retake(self, connection: Connection) -> dict[UUID, list[Key]]:
@@ -1493,7 +1555,7 @@ class LinkStates:
         linked.LEFT.add(left)
         back = _by_workgroup([end.link for end in taken])
         for wg, keys in back.items():
-            ASKED.add(wg, keys)
+            ASKED.leave(wg, keys)
         return back
 
     def _taken_back(self, context: Any, back: Mapping[UUID, Sequence[Key]], now: datetime) -> None:
@@ -1518,12 +1580,12 @@ class LinkStates:
         now: datetime,
         *,
         tell: set[tuple[UUID, UUID]],
-        unheard: set[UUID],
+        decided: dict[UUID, int],
     ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
         workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `tell` gets it with its
-        organization once a row it stored shows another reason, also when it fails after that, and `unheard` gets it
-        when a decision says that reason (`News`)."""
+        organization once a row it stored shows another reason, also when it fails after that, and `decided` gets it
+        with the links whose reason a decision says (`News`)."""
         found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg,)).fetchone()
         if found is None:
             connection.commit()
@@ -1533,7 +1595,7 @@ class LinkStates:
             return self._pass(context, connection, wg, besides, now, news=news)
         finally:
             tell |= {(found[0], each) for each in news}
-            unheard |= {each for each, decided in news.items() if decided}
+            decided |= {each: links for each, links in news.items() if links}
 
     def _pass(
         self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, news: News

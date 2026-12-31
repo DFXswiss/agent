@@ -1227,8 +1227,11 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
   What is asked of the pass is memory of the process, so the stored row is the lasting mark: a pass that stores another state or reason than the row showed sends the frame also when nobody asked it, such as after a restart.
   A pass that changes no reason and was asked by nobody sends none.
   A device's report that changes a reason wakes the job the same way, also when the head had the reason before.
-  That comparison is only a safety net ([KONZEPT E-105](../KONZEPT.md#e-105)): when a pass stores the reason of a decision and no wake names its workgroup within 60 seconds, the hub logs the loss once (`metric pr_link_states_reason_lost`, with the workgroup).
-  A late wake, a failed pass and a reason that changes without a decision, such as by a new head or the switch, are no loss (`agent_hub.contexts.linkstates`, "What the event path lost").
+  That comparison is only a safety net ([KONZEPT E-105](../KONZEPT.md#e-105)): when a pass stores reasons of decisions and no wake names their workgroup within 60 seconds after that pass, the hub logs this finding once (`metric pr_link_states_reason_lost`, with the workgroup and the number of links).
+  Each finding has its own 60 seconds: a wake lifts only those whose time is not over, and one whose time is over stays until the next run of the job that reaches the database logs it.
+  At most 1000 findings wait (`linkstates.UNANNOUNCED_MAX`); beyond that the oldest are logged at once.
+  A wake names a workgroup and no decision, so a loss in a workgroup that another change announces in that time is not logged, nor is a finding of a process that ends before it logged it; the pages are told in both cases.
+  A reason that changes without a decision, such as by a new head or the switch, is no loss (`agent_hub.contexts.linkstates`, "What the event path lost").
 - The hub's own pass writes one audit row per head and reason, also when the reason comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
   A device's report writes another row for a reason the head named before when it follows a refused or outdated attempt or a failed read of the head (`_repeats`): the audit then shows that the wait began again.
   A reason without facts of the head is audited whenever it or its detail changed, as before.
