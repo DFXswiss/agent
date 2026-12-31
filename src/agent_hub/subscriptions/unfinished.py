@@ -96,9 +96,12 @@ def _remove(context: Any, record: UUID) -> bool:
 
 
 def remove(context: Any) -> int:
-    """One pass of the job `subscriptions.unfinished`; the number of records removed."""
+    """One pass of the job `subscriptions.unfinished`; the number of records removed. A record that is listed again is
+    announced like a written one, so the lists and the number of the waiting ones follow at once (ADR-4753)."""
     names = {**_names(context.clock()), "most": MOST}
     with transaction(context.pool) as connection:
-        connection.execute(need.STALE)
+        listed = [UUID(str(row[0])) for row in connection.execute(need.STALE).fetchall()]
         found = [UUID(str(row[0])) for row in connection.execute(FOUND, names).fetchall()]
+    for record in listed:
+        candidate_rows.moved(record=record)
     return sum(_remove(context, record) for record in found)

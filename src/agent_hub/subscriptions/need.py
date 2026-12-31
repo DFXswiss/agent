@@ -125,10 +125,10 @@ WORKED = (
 by the owner)."""
 STALE = (
     "DELETE FROM hub.subscription_need n USING hub.credential c WHERE c.id = n.credential_id"
-    f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED})"
+    f" AND n.cause = '{INCOMPLETE}' AND ({REMOVED} OR {WORKED}) RETURNING n.credential_id"
 )
 """Ends the reports an earlier hub kept of records they do not count for (`standing`), which would stay in no list: the
-device does not tell again that such a need ended. By the partial index `subscription_need_incomplete`."""
+device does not tell again that such a need ended. By the partial index `subscription_need_incomplete`; the records."""
 
 
 def standing(at: str) -> str:

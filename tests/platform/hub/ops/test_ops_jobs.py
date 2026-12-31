@@ -1,8 +1,9 @@
 """U-HUB-ops (jobs): the passes that fill the operations page (`agent_hub.ops.jobs`, ADR-4753) and everything that
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
-the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement. That a release closes or opens a device wakes it as well is tested
-with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
+the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement. That a
+release closes or opens a device wakes it as well is tested with the release
+(`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
 

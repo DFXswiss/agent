@@ -1,6 +1,6 @@
-"""After-commit work of the health area on internal signals (ADR-027 section 4, ADR-4753): everything that can change how
-many subscriptions wait for their owner (`agent_hub.health.subscriptions`) runs the job that counts them now, instead of
-up to `subscriptions.REFRESH_SECONDS` later:
+"""After-commit work of the health area on internal signals (ADR-027 section 4, ADR-4753): everything that can change
+how many subscriptions wait for their owner (`agent_hub.health.subscriptions`) runs the job that counts them now,
+instead of up to `subscriptions.REFRESH_SECONDS` later:
 
 - `subscription.reported` (`agent_hub.usage.outbox`): a device's report stored, changed or cleared the need or the
   reading of a subscription of `owner_id`; only the owner the job counts wakes it;

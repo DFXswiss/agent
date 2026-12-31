@@ -1596,7 +1596,6 @@ Four things reach the page no faster than the hub can notice them:
   - Delay: up to 35 seconds: a device counts as online for 30 seconds after its last heartbeat (`AGENT_HUB_DEVICE_ONLINE_SECONDS`), and the job `stream.presence_expire` looks every 5 seconds; what it finds is an event and arrives in under a second
   - Why no event: nothing happens at the hub; only its own clock says that a heartbeat is missing
   - Fastest way that remains: a shorter window or a shorter interval of that job; a shorter window would show a device as offline after one late heartbeat
-
 - Log access: the log store outside the hub.
   - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
   - Why no event: a store that is down, or refuses the login, sends nothing, and its interface answers queries only; the hub learns of the failure by asking

@@ -16,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.central import store as central_store
+from agent_hub.models import candidate_rows
 from agent_hub.outbox.bodies import QuotaBody, QuotaNeed
 from agent_hub.subscriptions import jobs, need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
@@ -395,16 +396,20 @@ def test_the_job_takes_a_reading_that_worked_for_a_login_although_the_report_nam
 
 @EVERY
 def test_a_pass_ends_the_report_an_earlier_hub_kept_of_a_record_stored_again(
-    meter: Meter, which: tuple[str, bool | None]
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, which: tuple[str, bool | None]
 ) -> None:
-    """It would keep the login out of every list: nothing removes the record, and no device ends the report."""
+    """It would keep the login out of every list: nothing removes the record, and no device ends the report. The record
+    that is listed again is announced once, so what counts the waiting ones follows at once (ADR-4753)."""
     held = Held(meter, which)
     held.again()
     held.push({"failure": "unreachable", "fetched_at": meter.time()})
     held.kept(outcomes.INCOMPLETE, meter.hub.clock())
     assert _pending(meter, held.record) == {held.record}
+    told: list[dict[str, Any]] = []
+    monkeypatch.setattr(candidate_rows, "moved", lambda **ids: told.append(ids))
     assert (held.removed(), held.needs()) == (0, 0)
     assert _pending(meter, held.record) == set()
+    assert (held.removed(), told) == (0, [{"record": UUID(held.record)}])
 
 
 @EVERY

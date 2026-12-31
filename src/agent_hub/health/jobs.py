@@ -12,9 +12,10 @@
   it): counts the subscriptions of the organization `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` that wait for their owner
   (`agent_hub.health.subscriptions`) in one read transaction with the verified platform state, and stores the state in
   `subscriptions.STATES` for `GET /v1/health/subscriptions`. A new number wakes the collection of the operations page,
-  so a need that was just stored or cleared reaches an open page in under a second (ADR-4753). Nothing runs while the setting is not set, and nothing is stored while the hub holds
-  no such organization (a mistyped ID is `503`, never a green). A failed run stores nothing, so the
-  route answers `503 unavailable` once the last state is older than `subscriptions.CACHE_SECONDS`.
+  so a need that was just stored or cleared reaches an open page in under a second (ADR-4753). Nothing runs while the
+  setting is not set, and nothing is stored while the hub holds no such organization (a mistyped ID is `503`, never a
+  green). A failed run stores nothing, so the route answers `503 unavailable` once the last state is older than
+  `subscriptions.CACHE_SECONDS`.
 - `health.memory_release` (every `memory.RELEASE_SECONDS`): gives the memory glibc holds free in the arenas of the
   hub's threads back to the system and writes the line `hub.memory` (`agent_hub.health.memory`). Nothing runs where the
   C library is no glibc.

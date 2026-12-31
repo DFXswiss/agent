@@ -39,9 +39,9 @@ the loops against each other over time as before. Tests that need the first pass
 wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
 stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
 have read before the write. A wake also ends the delay before the job's first pass. It is memory only and never waits;
-without a running loop of the job it does nothing. A job whose wakes can come in a burst names `spacing_seconds`: a woken
-pass then begins no earlier than that after the beginning of the pass before it, and every wake until then is that one
-pass. The first wake after a quiet time still begins its pass at once.
+without a running loop of the job it does nothing. A job whose wakes can come in a burst names `spacing_seconds`: a
+woken pass then begins no earlier than that after the beginning of the pass before it, and every wake until then is that
+one pass. The first wake after a quiet time still begins its pass at once.
 """
 
 from __future__ import annotations
