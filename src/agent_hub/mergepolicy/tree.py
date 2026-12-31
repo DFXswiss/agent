@@ -1056,9 +1056,9 @@ class Tree:
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
-        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository released
-        its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's merge
-        order covers it; without any of them a person merges it."""
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), an admin of the repository
+        released its rules documents at this head (`rules_released`, `agent_hub.automerge.rulesrelease`), or an admin's
+        merge order covers it; without any of them a person merges it."""
         words = {BY_OWNER: "from_owner", BY_RELEASE: "rules_released"}
         found = self.rule(NOT_ADMIN, "from_admin", "from_member", words=words)
         if found.state == OPEN and self.source.ordered:

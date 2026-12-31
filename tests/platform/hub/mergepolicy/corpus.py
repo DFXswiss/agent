@@ -191,6 +191,26 @@ def _inputs(repo: Repo, head_ref: str, base_ref: str, facts: Facts | None, **ext
     )
 
 
+def _rules_cases(repo: Repo, branch: str, base: str, owner: Facts) -> Iterator[Case]:
+    """ADR-4767: rules documents alone and with an admin's release of exactly this head, whoever or whatever else
+    orders."""
+    alone = feature_facts(repo, rules_files="only")
+    order, itself = Conditions(merge_order=True), Conditions(self_merge=True)
+    yield Case("feature_rules_mixed", _inputs(repo, branch, base, feature_facts(repo, rules_files="mixed")))
+    yield Case("feature_rules_unread", _inputs(repo, branch, base, feature_facts(repo, rules_files=None)))
+    yield Case("feature_rules_unreleased", _inputs(repo, branch, base, alone))
+    yield Case("feature_rules_unreleased_merge_order", _inputs(repo, branch, base, alone, conditions=order))
+    yield Case("feature_rules_unreleased_self_merge", _inputs(repo, branch, base, alone, conditions=itself))
+    yield Case("feature_rules_unreleased_owner", _inputs(repo, branch, base, replace(owner, rules_files="only")))
+    released = replace(alone, rules_released=True)
+    yield Case("feature_rules_released", _inputs(repo, branch, base, released))
+    # the release lifts whose pull request it is and its class for this head, and nothing else
+    members = replace(released, from_admin=False, change_class="none")
+    yield Case("feature_rules_released_member", _inputs(repo, branch, base, members))
+    unreviewed = replace(members, review2="missing")
+    yield Case("feature_rules_released_member_review2_missing", _inputs(repo, branch, base, unreviewed))
+
+
 def _feature_cases(repo: Repo) -> Iterator[Case]:
     branch, base = "feature/x", repo.default_branch
     feature = feature_facts
@@ -219,21 +239,7 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_of_an_owner_waits_for_person", _inputs(repo, branch, base, replace(owner, waits_for=True)))
     yield Case("feature_of_an_owner_checks_failed", _inputs(repo, branch, base, replace(owner, checks="failure")))
     yield Case("feature_of_an_owner_draft_ready_wish", _inputs(repo, branch, base, replace(owner, draft=True)))
-    # ADR-4767: rules documents alone and with an admin's release of exactly this head, whoever or whatever else orders
-    alone = feature(repo, rules_files="only")
-    yield Case("feature_rules_mixed", _inputs(repo, branch, base, feature(repo, rules_files="mixed")))
-    yield Case("feature_rules_unread", _inputs(repo, branch, base, feature(repo, rules_files=None)))
-    yield Case("feature_rules_unreleased", _inputs(repo, branch, base, alone))
-    yield Case("feature_rules_unreleased_merge_order", _inputs(repo, branch, base, alone, conditions=order))
-    yield Case("feature_rules_unreleased_self_merge", _inputs(repo, branch, base, alone, conditions=itself))
-    yield Case("feature_rules_unreleased_owner", _inputs(repo, branch, base, replace(owner, rules_files="only")))
-    released = replace(alone, rules_released=True)
-    yield Case("feature_rules_released", _inputs(repo, branch, base, released))
-    # the release lifts whose pull request it is and its class for this head, and nothing else
-    members = replace(released, from_admin=False, change_class="none")
-    yield Case("feature_rules_released_member", _inputs(repo, branch, base, members))
-    unreviewed = replace(members, review2="missing")
-    yield Case("feature_rules_released_member_review2_missing", _inputs(repo, branch, base, unreviewed))
+    yield from _rules_cases(repo, branch, base, owner)
     yield Case("feature_review2_defects", _inputs(repo, branch, base, feature(repo, review2="defects")))
     yield Case("feature_review1_unreported", _inputs(repo, branch, base, feature(repo, review1=None)))
     yield Case(

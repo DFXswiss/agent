@@ -373,7 +373,9 @@ def test_the_release_of_rules_documents_lifts_nothing_else(checkpoints: Checkpoi
     task, _session, _identity = ready(checkpoints)
     core_repo(checkpoints)
     by_admin(checkpoints, task, admin=False)
-    changes = {"protected": {"rules_files": "only", "protected": True}, "mixed": {"rules_files": "mixed"}}[held]
+    changes: dict[str, Any] = {"rules_files": "mixed"}
+    if held == "protected":
+        changes = {"rules_files": "only", "protected": True}
     finished(checkpoints, facts(**UNCLASSED, **changes))
     released(checkpoints)
     assert hub_pass(checkpoints) == 0
