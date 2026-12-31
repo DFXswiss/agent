@@ -2878,6 +2878,7 @@ that did not adopt a pull request open already (`result.existing`); else, for ev
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
 (`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
+The runner asks up to eight of these at the same time (`links.ASKED_AT_ONCE`), so a slow hub delays the answer by one wait and not by one per workgroup and epoch.
 A link counts only when a session
 registered it (`session_id` set, no `linked_by`), it carries a sealed body (a link of an older runner without one
 authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,
