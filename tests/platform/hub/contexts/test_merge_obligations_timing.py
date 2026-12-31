@@ -59,7 +59,6 @@ from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass
 from tests.platform.hub.quiet import quiet
-from tests.platform.hub.resting_sessions import REPORTED
 
 BOUND_MS = 100.0
 LINKS = 6000
@@ -262,7 +261,7 @@ SELECT %(audits)s::bigint + row_number() OVER (),
   'operation.succeeded', 'ok', %(org)s::uuid, %(wg)s::uuid, o.task, o.session, 'session', o.session::text,
   md5(o.task || 'p' || k) || md5(o.task || 'q' || k), md5(o.task || 'h' || k) || md5(o.task || 'j' || k)
 FROM unnest(%(tasks)s::uuid[], %(sessions)s::uuid[]) AS o(task, session) CROSS JOIN generate_series(1, {OWN_AUDITS}) k;
-UPDATE hub.session s SET state = 'idle', {REPORTED} WHERE s.id = ANY(%(sessions)s::uuid[]);
+UPDATE hub.session SET state = 'idle' WHERE id = ANY(%(sessions)s::uuid[]);
 UPDATE hub.task SET state = 'idle' WHERE id = ANY(%(tasks)s::uuid[])
 """
 """What the tasks of the completing pages did before their pull requests ended (`OWN_OPERATIONS`, `OWN_EVENTS`,

@@ -23,12 +23,6 @@ END $$;
 CREATE TRIGGER fixture_rest AFTER INSERT ON hub.session_transition REFERENCING NEW TABLE AS new_rows
   FOR EACH STATEMENT EXECUTE FUNCTION hub.fixture_rest();
 """
-REPORTED = (
-    "rest_seq = (SELECT max(t.seq) FROM hub.session_transition t WHERE t.session_id = s.id),"
-    " rest_workspace = 'git', rest_terminal = false, rest_at = now()"
-)
-"""The same report for a scene that sets the state of a session `s` itself, without a transition: what its `UPDATE` of
-`hub.session s` sets beside the state. The session has at least one transition."""
 
 
 def unreported(owner: psycopg.Connection[Any]) -> None:

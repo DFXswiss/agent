@@ -19,7 +19,6 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as link
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.resting_sessions import REPORTED
 from tests.platform.hub.tasks.support import audit_rows
 
 TARGET = "/v1/device/pr-outcomes"
@@ -40,10 +39,9 @@ def report(
 
 
 def idle(checkpoints: Checkpoints, task: str, session: str) -> None:
-    """The agent finished its turn: the session and the task are idle (as the device's transition leaves them), and the
-    device reported that rest with nothing to lose (`resting_sessions.REPORTED`)."""
+    """The agent finished its turn: the session and the task are idle (as the device's transition leaves them)."""
     desk = checkpoints.outbox.desk
-    desk.execute(f"UPDATE hub.session s SET state = 'idle', {REPORTED} WHERE s.id = %s", session)
+    desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
     desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
 
 
