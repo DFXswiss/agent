@@ -180,24 +180,40 @@ def test_otherwise_the_start_goes_on_until_the_long_limit_and_is_placed_again_th
     assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", found[1][0]) == [(True,)]
 
 
-@pytest.mark.parametrize("state", ["requested", "vm_assigning"])
-def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk, state: str) -> None:
-    """2026-12-30: starts sat on full devices and ended `stalled`. Without room on its device and elsewhere the session
-    goes back to the queue as after a refusal, no start failure counts against the device, and the first device with
-    room gets it. One in `vm_assigning` keeps the long limit: its own VM may be what fills the device."""
+def test_a_start_its_device_took_up_ends_stalled_also_without_room(desk: Desk) -> None:
+    """A session in `vm_assigning` waits for no room: its device took it up instead of refusing it, and its own VM may
+    be what fills the device. It ends `stalled` after the long limit, which counts against the device."""
     announce(desk, *RUNNER)
     task, first = desk.started()
     device = placed_on(desk, first)
-    if state == "vm_assigning":
-        desk.walk(first, state, device=device)
+    desk.walk(first, "vm_assigning", device=device)
     for each in (desk.scene.device, desk.scene.other_device):
         full(desk, each)
-    later(desk, watchdog.PLACE_SECONDS[state] - 1)
+    later(desk, watchdog.MAX_SECONDS["vm_assigning"] - 1)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection:
+        assert watchdog._full(connection, UUID(task), UUID(first), desk.hub.clock()) is None
+    later(desk, 1)
+    assert run(desk) == 1
+    [ended, attempt] = mains(desk, task)
+    assert ended[1:3] == ("failed", "stalled")
+    assert attempt[1] == "requested"
+    with desk.hub.pool.connection() as connection:
+        assert health.failures(connection, desk.hub.clock(), [str(device.id)]) == {str(device.id): 1}
+
+
+def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk) -> None:
+    """2026-12-30: starts sat on full devices and ended `stalled`. Without room on its device and elsewhere the session
+    goes back to the queue as after a refusal, no start failure counts against the device, and the first device with
+    room gets it."""
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    for each in (desk.scene.device, desk.scene.other_device):
+        full(desk, each)
+    later(desk, watchdog.PLACE_SECONDS["requested"] - 1)
     assert run(desk) == 0
     later(desk, 1)
-    if state == "vm_assigning":
-        assert run(desk) == 0
-        later(desk, watchdog.MAX_SECONDS[state] - watchdog.PLACE_SECONDS[state])
     assert run(desk) == 1
     [ended, attempt] = mains(desk, task)
     assert ended[1:3] == ("failed", "capacity_exhausted")

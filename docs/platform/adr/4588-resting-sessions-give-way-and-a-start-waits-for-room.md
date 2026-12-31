@@ -35,10 +35,9 @@ It amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) (addendum of
    The 30 seconds (`sessionvms.AWAIT`) count from the oldest session of a program that waits on the device without a named VM.
    After them no further session joins it, and the device is judged by its real room.
 3. **A start that only lacks room goes back to the queue.**
-   When the device of a session without a VM has no room for one now, the watchdog ends the start `failed` with `capacity_exhausted`, as the device's own refusal, and the attempt of a refusal follows.
+   When a session is still `requested` after 2 minutes and its device has no room for a VM now, the watchdog ends the start `failed` with `capacity_exhausted`, as the device's own refusal, also while no other device has room, and the attempt of a refusal follows.
    It goes to a device with room or waits bound to none, and it counts as no start failure.
-   A session still `requested` goes back after 2 minutes, also while no other device has room.
-   One in `vm_assigning` keeps its times, because its own VM may be what fills the device.
+   One in `vm_assigning` keeps its times and ends `stalled`, a start failure of its device: the device took it up instead of refusing it, and the session's own VM may be what fills the device.
    A session that joins a running VM needs no room, and an older runner may still start what the hub ended: both are judged as before.
 4. **A test VM or work VM goes where there is room.**
    A device with repeated start failures comes after every other one and is not left out (`agent_hub.scheduler.core.failing_last`), as a device with a delayed runner already does.
