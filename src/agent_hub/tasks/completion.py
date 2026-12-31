@@ -144,6 +144,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import signals
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
 from agent_hub.attention.derive import ENDED_EARLY, NEEDS_DECISION, RESTING
@@ -844,6 +845,12 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
 def link_pending(connection: Connection, task_id: UUID) -> bool:
     """`_link_pending` for `agent_hub.tasks.delivered`."""
     return _link_pending(connection, task_id)
+
+
+def link_ended(wg_id: UUID, epoch: int, tag: str) -> None:
+    """After the commit that stored the end of a pull request with its link: the signal `pr_link.ended`, on which every
+    task that took part in it is looked at (`agent_hub.tasks.signals`)."""
+    signals.emit("pr_link.ended", wg_id=wg_id, epoch=epoch, tag=tag)
 
 
 def outcomes_of(connection: Connection, task_id: UUID) -> list[str | None]:

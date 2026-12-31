@@ -44,11 +44,13 @@ second hub process and a restart close a task once, and a prompt that came in be
 here and no event, so the job is what closes the task, up to a minute after the quiet time.
 
 A pass costs one statement and nothing for a task that did not change (`candidates`): it looks at a task only during
-`RECENT` after its quiet time passed or after its attention record or one of its to-dos changed (`CHANGED`), and
-otherwise once an hour, in the minute its ID names (`SLOT`). That hourly look is the safety net for what none of these
-times shows, such as a late decision of the early-stop check, and for a hub that did not run for longer than `RECENT`.
-It keeps no position in memory that a restart could lose. A pass looks at `LIMIT` tasks at most and the next one goes on
-after the last of them (`contexts.jobs`), so tasks the rule holds open never keep the others from their turn.
+`RECENT` after its quiet time passed or after its attention record or one of its to-dos changed (`CHANGED`), at once
+when an event elsewhere names it (`agent_hub.tasks.looks`: a decision of the early-stop check, the end of a pull request
+it took part in, the return of its device, the report of its rest, the end of a working mode), and otherwise once an
+hour, in the minute its ID names (`SLOT`). That hourly look is the safety net: what it alone finds is an event the hub
+lost, and the job logs it as a defect, except in the first hour of a process, which makes up for the time none ran.
+No position decides that a task is looked at. A pass looks at `LIMIT` tasks at most and the next one goes on after the
+last of them (`contexts.jobs`), so tasks the rule holds open never keep the others from their turn.
 
 The rule needs neither the setting `hub_leads` of a workgroup nor the working mode `coordinator`, and changes nothing
 for a task a person put into that mode (point 11).
@@ -90,14 +92,16 @@ SLOT = "mod(get_byte(uuid_send(t.id), 15), 60) = %(slot)s"
 """The one minute of the hour in which a pass looks at the task `t` whatever changed: the last byte of a task ID is
 random, so the resting tasks spread over the hour."""
 CHANGED = (
-    "((SELECT c.since FROM hub.task_attention c WHERE c.task_id = t.id) > %(recent)s"
+    "((SELECT c.updated_at FROM hub.task_attention c WHERE c.task_id = t.id) > %(recent)s"
     " OR (SELECT max(i.state_at) FROM hub.task_todo_item i WHERE i.task_id = t.id) > %(recent)s)"
 )
 """The attention record of the task `t` (also the end of its linked pull request) or a to-do of it changed within
-`RECENT`; both read by the task (`task_attention_pkey`, `task_todo_item_position`). A subquery that answers one value
-is run per task: an `EXISTS` the planner may answer from one scan of the whole table, closed tasks included."""
+`RECENT` (`updated_at`: the `since` of a record that names an earlier turn end lies before its change); both read by
+the task (`task_attention_pkey`, `task_todo_item_position`). A subquery that answers one value is run per task: an
+`EXISTS` the planner may answer from one scan of the whole table, closed tasks included."""
 _CANDIDATES = (
-    "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
+    f"SELECT f.id, f.moved FROM (SELECT t.id, COALESCE(t.state_at > %(since)s OR {CHANGED}, false) AS moved"
+    " FROM hub.task t WHERE t.state <> 'closed' AND t.state = 'idle' AND t.open_todos = 0"
     " AND t.analysis IS NULL AND t.state_at <= %(quiet)s"
     f" AND (t.state_at > %(since)s OR {SLOT} OR {CHANGED})"
     f" AND (SELECT a.reason IN ({', '.join(repr(reason) for reason in RESTS)}) FROM hub.task_attention a"
@@ -159,10 +163,11 @@ class Held:
     pulls: int = 0
 
 
-def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> list[UUID]:
-    """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`)."""
+def candidates(connection: Connection, now: datetime, after: UUID = FIRST, limit: int = LIMIT) -> dict[UUID, bool]:
+    """The tasks one pass looks at, by task ID from the one after `after` on (`_CANDIDATES`), each with whether a time
+    or a row of it changed: False for one only the hourly look names (`SLOT`)."""
     params = {"after": after, "quiet": now - QUIET, "since": now - QUIET - RECENT, "limit": limit, **due(now)}
-    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
+    return {cast(UUID, row[0]): bool(row[1]) for row in connection.execute(_CANDIDATES, params).fetchall()}
 
 
 def due(now: datetime) -> dict[str, Any]:
@@ -220,23 +225,26 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
     return Held(owed) if owed is not None else Held(None, session, ended, len(pulls))
 
 
-def _show(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> None:
+CLOSED, SHOWN = "closed", "shown"
+
+
+def _show(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
     """Derive the attention record of a task the rule holds open again when it does not say yet why (`RESTS`): time
-    makes these records, no write of the task does. A record that is right costs reads and no lock."""
-    if attention.moved(connection, [task_id], now):
-        attention.refresh(connection, task_id, now, effects)
+    makes these records, no write of the task does; whether it changed. A record that is right costs reads and no
+    lock."""
+    return bool(attention.moved(connection, [task_id], now)) and attention.refresh(connection, task_id, now, effects)
 
 
-def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
-    """Close the task when its result is delivered (module docstring), or show why its end is none (`_show`); whether
-    this call closed it."""
+def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> str | None:
+    """Close the task when its result is delivered (module docstring; `CLOSED`), or show why its end is none (`_show`;
+    `SHOWN` when its record changed); None when nothing was written."""
     if held(connection, task_id, now).why is not None:
-        _show(connection, task_id, now, effects)
-        return False  # most candidates: neither the audit lock nor the row is taken
+        # most candidates: neither the audit lock nor the row is taken
+        return SHOWN if _show(connection, task_id, now, effects) else None
     task = lock_task(connection, task_id)
     found = held(connection, task_id, now)
     if task is None or found.why is not None:
-        return False
+        return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
 
     closed = close_task(connection, task, now, HUB, effects)
@@ -246,4 +254,4 @@ def close_if_delivered(connection: Connection, task_id: UUID, now: datetime, eff
         detail["pulls"] = found.pulls
     audit(connection, HUB, "task.close", closed, now, detail=detail, session_id=found.session_id)
     effects.org_frame(closed.org_id, "task", rows.task_json(connection, task_id) or {})
-    return True
+    return CLOSED

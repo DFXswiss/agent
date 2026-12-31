@@ -16,12 +16,13 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub import features
+from agent_hub import features, signals
 from agent_hub.contexts import jobs as context_jobs
 from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.notifications import signals as worker
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import jobs, rules, store, texts, todos
-from agent_hub.tasks import delivered
+from agent_hub.tasks import delivered, looks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.test_volume import V7
 from tests.platform.hub.conftest import HubDatabase
@@ -46,6 +47,9 @@ def _restart() -> None:
     """A hub that just started knows no position of an earlier pass."""
     jobs._after_todos[0] = store.FIRST
     context_jobs._after[0] = delivered.FIRST
+    jobs._HOURLY.began = context_jobs._HOURLY.began = None
+    looks.CLOSES.clear()
+    looks.TODOS.clear()
 
 
 def _sweep(ops: Ops, switches: features.Switches | None = None) -> int:
@@ -190,7 +194,7 @@ def test_a_stale_todo_is_settled_by_the_merged_pull_request_and_the_task_closes(
     assert _sweep(ops) == 0
     assert _events(ops, task) == [("woken", None), ("delivered", None), ("resolved", None)]
     with ops.hub.pool.connection() as connection:
-        assert todos.candidates(connection, 10, ops.hub.clock()) == []
+        assert todos.candidates(connection, 10, ops.hub.clock()) == {}
     _wait(ops, delivered.QUIET.total_seconds())
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
     [(state, by)] = ops.desk.rows("SELECT state, completed_by FROM hub.task WHERE id = %s", task)
@@ -395,16 +399,16 @@ def test_unchanged_tasks_cost_a_pass_one_statement(
     began = perf_counter()
     assert sweep() == 0
     elapsed = (perf_counter() - began) * 1000
-    (query, params), *looks = list(asked)
-    assert query.startswith("SELECT f.id FROM (")
-    assert looks
-    assert _only_reads(looks)
+    (query, params), *each = list(asked)
+    assert query.startswith("SELECT f.id, f.moved FROM (")
+    assert each
+    assert _only_reads(each)
     took, rows = _plan(estate, query, params)
     assert rows["task"] <= RESTING + DUE + 10  # by a partial index of the tasks that are not closed
     # what is asked of a task is looked up by the task: no table is read for the closed ones
     assert max(rows.values()) <= 3 * (RESTING + DUE), rows
     figures = {"pass_ms": round(elapsed, 1), "statement_ms": took, "rows": rows, "looks": DUE // 2}
-    record_property(f"load_{job}", json.dumps({**figures, "look_statements": len(looks)}))
+    record_property(f"load_{job}", json.dumps({**figures, "look_statements": len(each)}))
     ops.hub.clock.advance(60)  # the next minute: nobody's
     asked.clear()
     assert sweep() == 0
@@ -447,6 +451,28 @@ def test_a_pass_wakes_its_share_and_the_next_one_the_rest(ops: Ops, monkeypatch:
     assert (_sweep(ops), sum(len(_rows(ops, task)) for task in tasks)) == (1, 1)
     assert (_sweep(ops), sum(len(_rows(ops, task)) for task in tasks)) == (1, 2)
     assert _sweep(ops) == 0
+
+
+def test_a_task_an_event_names_is_woken_in_the_next_pass_also_when_another_transaction_holds_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The return of the device names it (`agent_hub.tasks.signals`). Red before: only the hourly look found it."""
+    task, session, _found = _settled(ops)
+    _offline(ops, task, session)
+    _wait(ops)
+    assert _sweep(ops) == 0
+    _wait(ops, delivered.RECENT.total_seconds() + 60)
+    while delivered.due(ops.hub.clock())["slot"] == UUID(task).bytes[15] % 60:
+        _wait(ops, 60)
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    assert _sweep(ops) == 0
+    signals.emit("device.presence", device_id=UUID(ops.device.id), online=1)
+    worker.wait()
+    with monkeypatch.context() as held:
+        held.setattr(store, "hold", lambda _connection, _task: None)
+        assert _sweep(ops) == 0
+    assert _sweep(ops) == 1
+    assert _events(ops, task) == [("woken", None)]
 
 
 def test_a_failing_task_does_not_stop_the_pass(

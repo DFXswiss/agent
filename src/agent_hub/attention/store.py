@@ -89,7 +89,7 @@ from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP, open_below_sql, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
-from agent_hub.tasks.pending import REST, end_unchecked_sql, ended_early_sql, unsaved_sql
+from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unsaved_sql
 
 Connection = psycopg.Connection[Any]
 FRAME = "attention"
@@ -223,7 +223,9 @@ _INPUTS = (
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
     # rule 6 (ADR-4681 section 7): the last turn stopped early, or nobody knows, because its end was not checked
-    f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} ELSE false END,"
+    # - at once where the hub decided to continue it no more
+    f" CASE WHEN {_RESTED} THEN {ended_early_sql('t.id')} WHEN t.state = 'idle' THEN {broken_off_sql('t.id')}"
+    " ELSE false END,"
     f" CASE WHEN {_RESTED} THEN {end_unchecked_sql('t.id')} ELSE false END,"
     # rule 6 (ADR-4681 sections 2 and 8): that turn left work whose result nobody read, or a close may lose something
     f" CASE WHEN {_RESTED} AND m.id IS NOT NULL THEN {open_below_sql('m.id')} ELSE false END,"

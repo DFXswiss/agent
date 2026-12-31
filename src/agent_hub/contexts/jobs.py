@@ -18,7 +18,7 @@ keeps of a closed task's link (`watch.reader_ended`: its end, or open again once
 applies that rule again to the open tasks whose pull requests all ended and on which no agent works, so a task closes
 also when no report arrives after its agent went idle (`completion.pulls_ended`). Then it closes the tasks without a
 pull request, and those reopened after their last one ended, whose result is delivered (`agent_hub.tasks.delivered`,
-ADR-4681).
+ADR-4681). An event that may have finished a task begins the pass at once (`agent_hub.tasks.looks`).
 
 `contexts.pr_outcomes_compare` (ADR-1316 P8, first slice), every `hub_outcomes.INTERVAL_SECONDS` while the switch
 `pr_outcomes_compare` or `pr_outcomes_book` is on, derives the outcome of every covered link from the hub's own state
@@ -46,7 +46,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, delivered, hub_outcomes
+from agent_hub.tasks import completion, delivered, hub_outcomes, looks
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -129,8 +129,11 @@ def pr_watch_outcomes(context: Any) -> int:
     for link in links:
         effects = Effects()
         with transaction(context.pool) as connection:
-            booked += completion.settle_watched(connection, link, now, effects) is not None
+            settled_now = completion.settle_watched(connection, link, now, effects) is not None
         effects.flush()
+        if settled_now:
+            booked += 1
+            completion.link_ended(*link[:3])
     if booked:
         created_pulls.wake()  # where the hub cannot read the repository, the outcome ends the kept pull request
         LOG.info("contexts.pr_watch_outcomes booked=%d", booked)
@@ -160,24 +163,32 @@ def pulls_done(context: Any) -> int:
 _after: list[UUID] = [delivered.FIRST]
 """The last task `_delivered` looked at, so its next pass goes on after it: a position of this process only, never a
 fact; a new process starts at the first task."""
+_HOURLY = looks.Hourly(looks.CLOSES.job)
 
 
 def _delivered(context: Any, now: datetime) -> int:
-    """The tasks whose result is delivered (`agent_hub.tasks.delivered`), each in its own transaction; how many it
-    closed (logged when there were some). A task whose decision fails is logged with its ID, and the pass goes on."""
+    """The tasks whose result is delivered (`agent_hub.tasks.delivered`), those an event named first
+    (`agent_hub.tasks.looks`), each in its own transaction; how many it closed (logged when there were some). A task
+    whose decision fails is logged with its ID, and the pass goes on. What only the hourly look finds is logged as a
+    defect (`looks.Hourly`)."""
+    _HOURLY.begins(now)
     with transaction(context.pool) as connection:
-        tasks = delivered.candidates(connection, now, _after[0])
-    _after[0] = tasks[-1] if len(tasks) == delivered.LIMIT else delivered.FIRST
+        found = delivered.candidates(connection, now, _after[0])
+    _after[0] = list(found)[-1] if len(found) == delivered.LIMIT else delivered.FIRST
+    named = dict.fromkeys(looks.CLOSES.take(delivered.LIMIT), True)
     closed = 0
-    for task_id in tasks:
+    for task_id, moved in {**named, **found, **named}.items():
         effects = Effects()
         try:
             with transaction(context.pool) as connection:
-                closed += delivered.close_if_delivered(connection, task_id, now, effects)
+                outcome = delivered.close_if_delivered(connection, task_id, now, effects)
         except Exception:
             LOG.exception("contexts.pulls_done task=%s failed", task_id)
             continue
         effects.flush()
+        closed += outcome == delivered.CLOSED
+        if outcome is not None and not moved:
+            _HOURLY.found(task_id, outcome, now)
     if closed:
         LOG.info("contexts.pulls_done delivered=%d", closed)
     return closed
@@ -187,7 +198,7 @@ JOBS = (
     Job("contexts.expire", EXPIRE_INTERVAL_SECONDS, expire),
     Job("contexts.pr_watch_untold", UNTOLD_INTERVAL_SECONDS, pr_watch_untold),
     Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
-    Job("contexts.pulls_done", UNTOLD_INTERVAL_SECONDS, pulls_done),
+    Job(looks.CLOSES.job, UNTOLD_INTERVAL_SECONDS, pulls_done, wakeable=True),
     Job("contexts.pr_outcomes_compare", hub_outcomes.INTERVAL_SECONDS, hub_outcomes.sweep),
     Job(linkstates.JOB, linkstates.SECONDS, linkstates.LinkStates(), wakeable=True),
     Job(linkstates.FILL_JOB, linkstates.FILL_SECONDS, linkstates.fill, at_start=True),

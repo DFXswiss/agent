@@ -43,7 +43,8 @@ What a device proves about a main session at rest (ADR-4681 section 8): for `ses
 stores both on the session row with the seq of the session's newest transition, the rest the report is about
 (`rest_seq`, `rest_workspace`, `rest_terminal`, `rest_at`), and derives the task's attention record again. It stores
 nothing when that transition is no rest: the session works again, and the next rest brings a report of its own. A
-subagent's session is refused. The rules that close a task read it (`agent_hub.tasks.pending.unsaved_sql`).
+subagent's session is refused. The rules that close a task read it (`agent_hub.tasks.pending.unsaved_sql`), and a close
+that waited for the report is looked at right after the commit (`_WAITED`, `completion.report_holds`).
 """
 
 from __future__ import annotations
@@ -52,14 +53,18 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import Mapping
+from functools import partial
 from typing import cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
+from agent_hub.jobs import wake
 from agent_hub.outbox.base import Handler, ItemContext, moment
 from agent_hub.outbox.bodies import AuditBody
 from agent_hub.sessions import rows
+from agent_hub.tasks import completion, looks
+from agent_hub.tasks.pending import REST
 
 LOG = logging.getLogger("agent_hub.contexts")
 METRIC = "agent_hub_session_context_total"
@@ -93,6 +98,13 @@ _REST = (
     " ORDER BY seq DESC LIMIT 1) t WHERE s.id = %(session)s AND t.state = ANY(%(states)s)"
 )
 """The report is about the rest the session's newest transition says it is in (module docstring)."""
+_WAITED = (
+    "SELECT t.state = 'idle' AND t.open_todos = 0 AND (t.state_at <= %(rested)s OR (SELECT true FROM hub.pr_link l"
+    " WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NOT NULL LIMIT 1) IS NOT NULL)"
+    " FROM hub.task t WHERE t.id = %(task)s"
+)
+"""Only the report may have been missing for the close of the task: it rested long enough, or a pull request of it
+ended."""
 COUNTS: Counter[tuple[str, str]] = Counter()
 _lock = threading.Lock()
 
@@ -155,6 +167,11 @@ def context_fact(item: ItemContext, body: AuditBody) -> None:
     )
 
 
+def _book_reports() -> None:
+    """The job that books the agents' own reports runs now (`agent_hub.attention.jobs`)."""
+    wake("attention.recheck")
+
+
 def session_rest(item: ItemContext, body: AuditBody) -> None:
     """Keep what the device proved about a main session at rest (module docstring)."""
     if body.action != SESSION_REST:
@@ -172,7 +189,13 @@ def session_rest(item: ItemContext, body: AuditBody) -> None:
         "now": item.push.now,
     }
     if item.connection.execute(_REST, parameters).rowcount:
-        attention.refresh(item.connection, cast(UUID, row[0]), item.push.now, item.effects)
+        task = cast(UUID, row[0])
+        attention.refresh(item.connection, task, item.push.now, item.effects)
+        waited = item.connection.execute(_WAITED, {"task": task, "rested": item.push.now - REST}).fetchone()
+        if waited is not None and waited[0]:
+            item.after.append(partial(looks.CLOSES.add, [task]))
+        if completion.report_holds(item.connection, task):
+            item.after.append(_book_reports)
 
 
 def audit(item: ItemContext, body: AuditBody) -> None:

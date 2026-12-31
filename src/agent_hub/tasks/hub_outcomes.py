@@ -527,7 +527,7 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
     """Book the hub's outcome of each decision that asks for it (module docstring, "Booking"), each in a transaction
     of its own whose effects are sent after its commit, until the pass tried `BOOK_MAX`."""
     from agent_hub.pulls.covered import created as created_pulls  # noqa: PLC0415 - the pulls area imports the tasks
-    from agent_hub.tasks import hub_booking  # noqa: PLC0415 - the booking imports this module
+    from agent_hub.tasks import completion, hub_booking  # noqa: PLC0415 - the booking imports this module
 
     for decision in decisions:
         if decision.book is None or done.tried >= BOOK_MAX:
@@ -538,6 +538,7 @@ def _book(connection: Connection, decisions: Sequence[Decision], now: datetime, 
             booked = hub_booking.book(connection, *decision.book, now, effects, over=decision.over)
         if booked:
             created_pulls.wake()  # the outcome of a link is stored
+            completion.link_ended(*decision.book[0])
         effects.flush()
         done.booked += booked
 

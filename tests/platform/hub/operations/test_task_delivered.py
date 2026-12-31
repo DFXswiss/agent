@@ -17,14 +17,18 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub import signals
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.earlystop import jobs as early_jobs
 from agent_hub.earlystop import rule
+from agent_hub.earlystop import store as early_store
+from agent_hub.notifications import signals as worker
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, delivered, pending
-from tests.platform.hub.contexts.test_pr_links import TAG
+from agent_hub.tasks import completion, delivered, looks, pending
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
 from tests.platform.hub.resting_sessions import unreported
@@ -35,10 +39,17 @@ QUIET = delivered.QUIET.total_seconds()
 
 @pytest.fixture(autouse=True)
 def first_pass() -> Iterator[None]:
-    """A hub that just started: the job begins at the first task (`jobs._after`)."""
-    jobs._after[0] = delivered.FIRST
+    """A hub that just started: the job begins at the first task (`jobs._after`), and no event named one."""
+    _restart()
     yield
+    _restart()
+
+
+def _restart() -> None:
     jobs._after[0] = delivered.FIRST
+    jobs._HOURLY.began = None
+    looks.CLOSES.clear()
+    looks.TODOS.clear()
 
 
 def checked(ops: Ops, session: str, version: int = rule.VERSION) -> str:
@@ -384,7 +395,7 @@ def test_an_unchanged_task_is_looked_at_once_an_hour(ops: Ops) -> None:
     _silent(ops, task, session)
     _wait(ops)
     with ops.hub.pool.connection() as connection:
-        assert delivered.candidates(connection, ops.hub.clock()) == [UUID(task)]
+        assert delivered.candidates(connection, ops.hub.clock()) == {UUID(task): True}
     _wait(ops, delivered.RECENT.total_seconds())
     assert _looks(ops, task) == 1
 
@@ -551,7 +562,7 @@ def test_a_waiting_task_is_not_closed_although_it_is_stored_at_rest(ops: Ops, ca
     _stored_at_rest(ops, task)
     _wait(ops)
     with ops.hub.pool.connection() as connection:
-        assert delivered.candidates(connection, ops.hub.clock()) == [UUID(task)]
+        assert delivered.candidates(connection, ops.hub.clock()) == {UUID(task): True}
     assert _why(ops, task) == why
     assert _pass(ops) == 0
     assert _state(ops, task)[0] == "idle"
@@ -604,7 +615,9 @@ def test_a_task_whose_turn_stopped_early_stays_open_and_says_so(ops: Ops, decisi
     _early_stop(ops, task, session, *decisions)
     _wait(ops, QUIET - 1)
     assert _pass(ops) == 0
-    assert _record(ops, task)[:2] == ("done", "idle")  # a continuation the hub ordered may still be on its way
+    # a continuation the hub ordered may still be on its way; the rows are written here without the job of the check,
+    # which shows a case the hub gave up at once (`test_a_case_the_hub_gave_up_is_shown_at_once`)
+    assert _record(ops, task)[:2] == ("done", "idle")
     _wait(ops, 1)
     assert _pass(ops) == 0
     shown = ("blocked", "ended_early", session, ended)
@@ -839,6 +852,164 @@ def test_a_task_stays_open_until_its_agent_read_what_its_turn_waited_for(
     assert _closed(ops, task)
 
 
+# ------------------------------------------------------------------------------------------ an event acts at once
+
+
+def _slot(ops: Ops, task: str) -> bool:
+    """Whether this minute is the one of the task's hourly look."""
+    return bool(delivered.due(ops.hub.clock())["slot"] == UUID(task).bytes[15] % 60)
+
+
+def _unwatched(ops: Ops, task: str) -> None:
+    """Nothing of the resting task changed lately, and the minute is not its own: no pass looks at it by itself."""
+    _pass(ops)  # its record names what holds it open
+    _wait(ops, delivered.RECENT.total_seconds() + 60)
+    while _slot(ops, task):
+        _wait(ops, 60)
+    with ops.hub.pool.connection() as connection:
+        assert delivered.candidates(connection, ops.hub.clock()) == {}
+
+
+def _pull_ended(ops: Ops, _task: str, _session: str) -> None:
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)
+    signals.emit("pulls.changed", repo_id=UUID(repo), number=NUMBER)
+
+
+def _took_part(ops: Ops, task: str, session: str) -> None:
+    """The task pushed to a pull request of a repository the hub keeps no state of."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'pushed', %s, %s, %s)",
+        *(str(uuid7()), ops.desk.wg, OTHER, task, session, "A" * 379, now, now),
+    )
+    _turn(ops, session)
+
+
+def _link_ended(ops: Ops, _task: str, _session: str) -> None:
+    """The task that opened it reported its end."""
+    other, session = ops.session()
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        *(ops.desk.wg, OTHER, other, session, now, now, now),
+    )
+    completion.link_ended(UUID(ops.desk.wg), 1, OTHER)
+
+
+def _device_back(ops: Ops, _task: str, _session: str) -> None:
+    ops.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", ops.device.id)
+    signals.emit("device.presence", device_id=UUID(ops.device.id), online=1)
+
+
+def _mode_on(ops: Ops, task: str, session: str) -> None:
+    _mode(ops, task, "monitor")
+    _turn(ops, session)
+
+
+def _mode_off(ops: Ops, task: str, _session: str) -> None:
+    ops.desk.execute("UPDATE hub.task_mode SET state = 'off' WHERE task_id = %s", task)
+    signals.emit("task.mode", task_id=UUID(task))
+
+
+EVENTS: dict[str, tuple[Callable[[Ops, str, str], None], Callable[[Ops, str, str], None]]] = {
+    "pull_ended": (_pushed, _pull_ended),
+    "link_ended": (_took_part, _link_ended),
+    "device_back": (_offline, _device_back),
+    "mode_off": (_mode_on, _mode_off),
+}
+
+
+@pytest.mark.parametrize("case", sorted(EVENTS))
+def test_an_event_that_finishes_a_task_closes_it_in_the_next_pass(
+    ops: Ops, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    """Red before: only the hourly look found it, so the task stayed open for up to an hour."""
+    hold, end = EVENTS[case]
+    task, session = _asked(ops)
+    hold(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")
+    end(ops, task, session)
+    worker.wait()
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    assert not [line for line in caplog.messages if "its event was lost" in line]
+
+
+def test_the_report_of_the_files_closes_the_task_in_the_next_pass(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    unreported(owner)
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert _pass(ops) == 0
+    assert _record(ops, task)[:2] == ("done", "files_unknown")
+    assert reported(ops, session) == "ok"
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def _decided(ops: Ops, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    """The job of the early-stop check decides the one open case with `reason`."""
+
+    def decide(connection: Any, case: early_store.Case, now: datetime) -> early_store.Decided:
+        return early_store._final(connection, case, now, reason)
+
+    monkeypatch.setattr(early_store, "decide", decide)
+    counted: dict[str, int] = {}
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        [case] = early_store.undecided(connection, now, 10)[0]
+    early_jobs._decide(ops.hub.app.state.hub, case, now, counted)
+    assert counted == {reason: 1}
+
+
+@pytest.mark.parametrize("reason", pending.BROKEN_OFF)
+def test_a_case_the_hub_gave_up_is_shown_at_once(ops: Ops, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    """Red before: the task read `done/idle`, "Result ready", for 15 minutes although no continuation could come."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session)
+    _wait(ops, 5)
+    _decided(ops, monkeypatch, reason)
+    assert _record(ops, task) == ("blocked", "ended_early", session, ended)
+
+
+def test_a_late_decision_of_the_early_stop_check_closes_the_task_in_the_next_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    assert _record(ops, task)[1] == "ended_early"
+    _decided(ops, monkeypatch, "legitimate")
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_what_only_the_hourly_look_finds_is_logged_as_a_lost_event(
+    ops: Ops, caplog: pytest.LogCaptureFixture
+) -> None:
+    task, session = _asked(ops)
+    _pushed(ops, task, session)
+    _wait(ops)
+    _unwatched(ops, task)
+    jobs._HOURLY.began = ops.hub.clock() - looks.MAKE_UP - timedelta(minutes=1)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)  # nobody tells it
+    while not _slot(ops, task):
+        assert _pass(ops) == 0
+        _wait(ops, 60)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    lost = f"contexts.pulls_done task={task} closed by the hourly look alone: its event was lost"
+    assert [record.levelname for record in caplog.records if record.getMessage() == lost] == ["ERROR"]
+
+
 # ------------------------------------------------------------------------------------------ passes, races, restarts
 
 
@@ -879,7 +1050,7 @@ def test_two_hubs_close_a_task_once(ops: Ops) -> None:
         assert delivered.held(connection, UUID(task), now).why is None
     assert _pass(ops) == 1
     with ops.hub.pool.connection() as connection, connection.transaction():
-        assert delivered.close_if_delivered(connection, UUID(task), now, Effects()) is False
+        assert delivered.close_if_delivered(connection, UUID(task), now, Effects()) is None
     assert len(audit_rows(ops.desk, "task.close")) == 1
 
 
@@ -895,7 +1066,7 @@ def test_a_pass_looks_at_its_limit_and_goes_on_and_a_restart_begins_again(
     _turn(ops, finished[1])
     _wait(ops)
     assert _pass(ops) == 0  # the first task, held open
-    jobs._after[0] = delivered.FIRST  # the hub restarts
+    _restart()  # the hub restarts
     assert _pass(ops) == 0
     assert _pass(ops) == 1  # the next pass goes on after it
     assert _closed(ops, finished[0])
@@ -911,7 +1082,7 @@ def test_a_failing_task_does_not_stop_the_pass(
     _wait(ops)
     close = delivered.close_if_delivered
 
-    def broken(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> bool:
+    def broken(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> str | None:
         if str(task_id) == failing[0]:
             raise RuntimeError("a defect of one task")
         return close(connection, task_id, now, effects)

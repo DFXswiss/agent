@@ -90,8 +90,10 @@ def person_choice(connection: Any, principal: Principal, task_id: UUID, mode: Mo
 
 
 def announce(connection: Any, effects: Effects, task: TaskRow) -> None:
-    """The `task` frame and `reconcile {}` to the task's devices (module docstring)."""
+    """The `task` frame and `reconcile {}` to the task's devices (module docstring), and the signal `task.mode`: a mode
+    that ended may have been all that kept a finished task open (`agent_hub.tasks.signals`)."""
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
+    effects.signal("task.mode", task_id=task.id)
     for device in store.devices_of(connection, task.id):
         effects.hint(device, "reconcile", {})
 

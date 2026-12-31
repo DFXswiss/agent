@@ -23,7 +23,8 @@ Two more say whether the last turn of the newest main session ended the work (AD
 record and the rules that close a task:
 
 - `ended_early_sql`: the early-stop check (`agent_hub.earlystop`) found that this turn stopped early, no turn followed,
-  and the hub did not decide that the end needs nothing (`SETTLED`);
+  and the hub did not decide that the end needs nothing (`SETTLED`). `broken_off_sql` is its part the hub gave up
+  (`BROKEN_OFF`), which the record shows at once and not only after `REST`;
 - `end_unchecked_sql`: nobody checked the end of this turn. Its guest reported neither a case nor that it applied the
   rule without a finding (`hub.session.checked_turn_seq`), so the absence of a case says nothing. The version of the
   device's runner proves no single turn: the rule may be off, or the session or its guest's process began without it.
@@ -73,6 +74,10 @@ SETTLED = ("legitimate", "orchestrator", "analysis", "monitor", "unanswered")
 store`): it was legitimate, or the session has rules of its own for when it rests. After every other one - also after
 no decision - the turn stopped early and nothing continued it."""
 _SETTLED = ", ".join(f"'{reason}'" for reason in SETTLED)
+BROKEN_OFF = ("limit", "no_progress", "no_person")
+"""The `final` reasons with which the hub gives the work up: no continuation comes, so nobody waits for `REST` to see
+it (`broken_off_sql`)."""
+_BROKEN_OFF = ", ".join(f"'{reason}'" for reason in BROKEN_OFF)
 
 
 def pending_sql(task: str) -> str:
@@ -111,9 +116,20 @@ def ended_early_sql(task: str) -> str:
     """SQL, a boolean: the last turn of the task's newest main session stopped early (module docstring). The case is
     one row in the order of the unique index `early_stop_event_turn`, its decision a lookup by the case, and a case
     before the session's newest `working` is one of an earlier turn, in the hub's order of the transitions."""
+    return _last_case_sql(task, f"pf.reason IN ({_SETTLED}) LIMIT 1) IS NULL")
+
+
+def broken_off_sql(task: str) -> str:
+    """SQL, a boolean: as `ended_early_sql`, and the hub decided to continue it no more (`BROKEN_OFF`)."""
+    return _last_case_sql(task, f"pf.reason IN ({_BROKEN_OFF}) LIMIT 1) IS NOT NULL")
+
+
+def _last_case_sql(task: str, decided: str) -> str:
+    """The case of the last turn of the task's newest main session, false without one; `decided` ends the lookup of
+    its decision."""
     return (
         "COALESCE((SELECT (SELECT true FROM hub.early_stop_event pf WHERE pf.case_id = pe.id AND pf.event = 'final'"
-        f" AND pf.reason IN ({_SETTLED}) LIMIT 1) IS NULL FROM hub.early_stop_event pe"
+        f" AND {decided} FROM hub.early_stop_event pe"
         f" WHERE pe.session_id = (SELECT pm.id FROM hub.session pm WHERE pm.task_id = {task} AND pm.depth = 0"
         " ORDER BY pm.created_at DESC, pm.id DESC LIMIT 1) AND pe.event = 'found'"
         " AND pe.turn_seq > COALESCE((SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = pe.session_id"

@@ -21,6 +21,7 @@ from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import looks
 
 from . import store, todos
 from .rules import WOKEN
@@ -67,21 +68,26 @@ WAKES_PER_PASS = 10
 open to-do, and each wake is a turn of a session."""
 _after_todos: list[UUID] = [store.FIRST]
 """As `_after`, for `todos_sweep`."""
+_HOURLY = looks.Hourly(looks.TODOS.job)
 
 
 def todos_sweep(context: Any) -> int:
     """One pass over the tasks with open to-dos (`agent_hub.supervision.todos`), each in a transaction of its own; the
     number of devices told of a new wake. While the switch `task_todos` is off no to-do holds a task, and the pass
-    reads nothing. Beyond `WAKES_PER_PASS` wakes a task stays undecided and is woken by a later pass."""
+    reads nothing. Beyond `WAKES_PER_PASS` wakes a task stays undecided and is woken by a later pass, which looks at it
+    whatever changed (`looks.Looks.keep`). What only the hourly look finds is logged as a defect (`looks.Hourly`)."""
     switches = context.config.features
     if switches is None or not switches.enabled(TASK_TODOS):
         return 0
     now = context.clock()
+    _HOURLY.begins(now)
     with transaction(context.pool) as connection:
-        tasks = todos.candidates(connection, SWEEP_LIMIT, now, _after_todos[0])
-    _after_todos[0] = tasks[-1] if len(tasks) == SWEEP_LIMIT else store.FIRST
+        found = todos.candidates(connection, SWEEP_LIMIT, now, _after_todos[0])
+    _after_todos[0] = list(found)[-1] if len(found) == SWEEP_LIMIT else store.FIRST
+    # those an event named first, such as the return of their device
+    named = dict.fromkeys(looks.TODOS.take(SWEEP_LIMIT), True)
     told = woken = 0
-    for task_id in tasks:
+    for task_id, moved in {**named, **found, **named}.items():
         effects = Effects()
         try:
             with transaction(context.pool) as connection:
@@ -90,6 +96,10 @@ def todos_sweep(context: Any) -> int:
             LOG.exception("supervision.todos task=%s failed", task_id)
             continue
         if stepped is not None:
+            if not moved:
+                _HOURLY.found(task_id, stepped.event, now)
+            if stepped is todos.LATER:
+                looks.TODOS.keep(task_id)
             woken += stepped.event == WOKEN
             if stepped.device is not None:
                 effects.hint(stepped.device, NOTICE_HINT, {})
@@ -100,5 +110,5 @@ def todos_sweep(context: Any) -> int:
 
 JOBS = (
     Job("supervision.sweep", SWEEP_INTERVAL_SECONDS, sweep),
-    Job("supervision.todos", SWEEP_INTERVAL_SECONDS, todos_sweep),
+    Job(looks.TODOS.job, SWEEP_INTERVAL_SECONDS, todos_sweep, wakeable=True),
 )

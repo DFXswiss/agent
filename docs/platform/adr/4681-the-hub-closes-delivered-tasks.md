@@ -91,7 +91,11 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 Both jobs run every minute, and each reads its candidates with one statement over the tasks that are not closed, by a partial index.
 
 - A pass looks at a task only during five minutes after something of it changed or its waiting time passed: its state, its attention record, a to-do, or the bound of an undelivered wake.
-- Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a change none of these times shows and for a hub that did not run.
+- An event elsewhere that may have finished a resting task names it and begins the pass at once (`agent_hub.tasks.looks`, `agent_hub.tasks.signals`): a final decision of the early-stop check, the end of a pull request the task took part in, the return of its device, the report of its rest (section 8) and a change of its working mode.
+  An event names a task only; the pass decides from the rows as they are.
+- Otherwise it looks at the task once an hour, in the minute its ID names, as the safety net for a lost event and for a hub that did not run.
+  What that look alone finds is logged as an error, because the event that should have shown it was lost ([E-105](../KONZEPT.md#e-105)).
+  The first hour of a hub process is excepted, since it makes up for the time no hub ran.
 - A look that decides nothing only reads: it takes no lock.
 - No position a restart could lose decides when a task is looked at.
 
@@ -134,6 +138,7 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
 
 - After 15 minutes without a new turn, the attention record of such an idle task is `blocked/ended_early`, with the end of the turn as its beginning.
   Like every other `blocked` record it tells the task's owner once.
+- A case the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
   The agent's own report still does: with it, the agent named the end.
@@ -173,7 +178,7 @@ The first of these that holds keeps the task open and is the reason of its recor
 - Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
   Both then reach the page and the device over their open connections.
 - Within an hour after the deployment the passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
-- What none of the watched times shows, such as a late decision of the early-stop check, the end of a pull request the task only pushed to or the return of a device, takes effect up to an hour later.
+- An event that finishes a task that rested long enough closes it in the pass it begins; only one the hub lost waits for the hourly look, and the log names it.
 - A finished task whose device was retired stays open until a person closes it.
 - A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
 - A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.

@@ -33,11 +33,14 @@ from collections.abc import Callable, Iterable
 from datetime import datetime
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
 
 JOB = "pulls.ready"
 """The job `announce` wakes."""
+CHANGED = "pulls.changed"
+"""The signal of `announce` for each pull request."""
 KEYS_MAX = 4096
 """The most pull requests kept (`tests/platform/fixed_limits.json`), the oldest announcement dropped first."""
 AGAIN_S = (0.0, 4.0, 15.0, 60.0)
@@ -163,14 +166,19 @@ def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
-    now as well: a new head, a review or a new definition changes their checks. After the commit of the change."""
+    now as well: a new head, a review or a new definition changes their checks. Each key is also the signal
+    `pulls.changed`: the end of a pull request may finish a task (`agent_hub.tasks.signals`). After the commit of the
+    change."""
     to = _RELAY[0]
     if to is not None:
         to(keys)
         return
-    TOLD.tell(keys)
+    changed = list(keys)
+    TOLD.tell(changed)
     wake(JOB)
     wake(PLAN_JOB)
+    for repo_id, number in changed:
+        signals.emit(CHANGED, repo_id=repo_id, number=number)
 
 
 def again(key: Key, *, steady: bool = False) -> None:

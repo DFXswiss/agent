@@ -31,8 +31,10 @@ audited; a review or a person opens it again), and after the bound a person sees
 
 A pass costs one statement and nothing for a task that did not change (`candidates`): it looks at a task only during
 `delivered.RECENT` after the grace of its turn end, after a change of its attention record or a to-do, or after the
-bound of an undelivered wake, and otherwise once an hour in the minute its ID names (`delivered.SLOT`), as the safety
-net. The rule needs neither the setting `hub_leads` of a workgroup nor the working mode `coordinator`.
+bound of an undelivered wake, at once when an event elsewhere names it (`agent_hub.tasks.looks`), and otherwise once an
+hour in the minute its ID names (`delivered.SLOT`), as the safety net: what that look alone finds is logged as a lost
+event (`looks.Hourly`). The rule needs neither the setting `hub_leads` of a workgroup nor the working mode
+`coordinator`.
 """
 
 from __future__ import annotations
@@ -87,9 +89,11 @@ _UNDELIVERED = (
     " AND u.at <= %(woken_until)s) > %(woken_since)s"
 )
 """The delivery bound of a wake of the task `t` passed within `delivered.RECENT` (`task_supervision_task`)."""
+_MOVED = f"(t.state_at > %(since)s OR {delivered.CHANGED} OR {_UNDELIVERED})"
 _CANDIDATES = (
-    "SELECT f.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
-    f" AND (t.state_at > %(since)s OR {delivered.SLOT} OR {delivered.CHANGED} OR {_UNDELIVERED})"
+    f"SELECT f.id, f.moved FROM (SELECT t.id, COALESCE({_MOVED}, false) AS moved"
+    " FROM hub.task t WHERE t.state <> 'closed'"
+    f" AND ({delivered.SLOT} OR {_MOVED})"
     f" AND ((t.open_todos > 0 AND t.state = 'idle') OR {_NEWEST}) OFFSET 0) f"
     " WHERE f.id > %(after)s ORDER BY f.id LIMIT %(limit)s"
 )
@@ -113,8 +117,9 @@ _STATE = (
 )
 
 
-def candidates(connection: Connection, limit: int, now: datetime, after: UUID = store.FIRST) -> list[UUID]:
-    """At most `limit` tasks from the one after `after` on, by task ID (`_CANDIDATES`)."""
+def candidates(connection: Connection, limit: int, now: datetime, after: UUID = store.FIRST) -> dict[UUID, bool]:
+    """At most `limit` tasks from the one after `after` on, by task ID (`_CANDIDATES`), each with whether a time or a
+    row of it changed: False for one only the hourly look names (`delivered.SLOT`)."""
     params = {
         "after": after,
         "limit": limit,
@@ -123,7 +128,7 @@ def candidates(connection: Connection, limit: int, now: datetime, after: UUID = 
         "woken_until": now - DELIVERY_BOUND,
         **delivered.due(now),
     }
-    return [cast(UUID, row[0]) for row in connection.execute(_CANDIDATES, params).fetchall()]
+    return {cast(UUID, row[0]): bool(row[1]) for row in connection.execute(_CANDIDATES, params).fetchall()}
 
 
 def key_of(todos: Sequence[Todo], ended: int) -> str:
@@ -168,20 +173,30 @@ def _decide(connection: Connection, task_id: UUID, now: datetime) -> tuple[Facts
     return facts, rows, decision
 
 
-def step(
+LATER = store.Stepped("later", None)
+"""What `step` answers for a decision it left to the next pass; no row has this event."""
+
+
+def step(  # noqa: PLR0911 - one return per outcome
     connection: Connection, task_id: UUID, now: datetime, effects: Effects, *, wake: bool = True
 ) -> store.Stepped | None:
     """One decision of the task (module docstring), read without a lock first and again under the locks, which are only
-    tried, as `store.step` does it; None when nothing changed, another transaction holds the task, or the decision is
-    a wake and the pass ordered its share already (`wake` false)."""
+    tried, as `store.step` does it; None when nothing is to change, `LATER` when another transaction holds the task or
+    the decision is a wake and the pass ordered its share already (`wake` false)."""
     first = _decide(connection, task_id, now)
-    if first is None or (first[2].event == WOKEN and not wake):
+    if first is None:
         return None
+    if first[2].event == WOKEN and not wake:
+        return LATER
     task = store.hold(connection, task_id)
-    found = None if task is None else _decide(connection, task_id, now)
-    if task is None or found is None or (found[2].event == WOKEN and not wake):
+    if task is None:
+        return LATER
+    found = _decide(connection, task_id, now)
+    if found is None:
         return None
     facts, rows, decision = found
+    if decision.event == WOKEN and not wake:
+        return LATER
     if decision.event in (CLEARED, ENDED):
         held = cast(Row, newest(rows))
         [(heads,)] = connection.execute("SELECT heads FROM hub.task_supervision WHERE id = %s", (held.id,)).fetchall()
