@@ -640,12 +640,15 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     A pass of `coordinator.next_steps` that inserts or updates the organization's row (`settle`) and has not committed
     holds it, and `FIRST` would wait for that commit only to insert nothing (`ON CONFLICT DO NOTHING`). So `FIRST` runs
     in a savepoint with the bound `FIRST_WAIT_MS` and is left out when it meets a lock: the save of the setting waits
-    for no pass (ADR-1191 V51). That does not always end as a wait would. When the holding pass commits, the row is
-    the pass's, written from a snapshot without the new setting, as after a wait. When nothing that holds it writes the
-    row - a brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored
-    setting and its stored size with nothing counted, the state this insert stores, so the page reads that state after
-    the save's frame `pulls` either way. A later pass of `coordinator.next_steps` reads the committed setting and
-    settles it (`settle`). The caller's own `lock_timeout` holds again afterwards."""
+    for no pass (ADR-1191 V51). That does not always end as a wait would. When nothing that holds it writes the row - a
+    brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored setting
+    and its stored size with nothing counted, the state this insert stores, so the page reads that state after the
+    save's frame `pulls`. When the holding pass commits, the row is the pass's, written from a snapshot without the new
+    setting, as after a wait; `counted` reads that row, and so it does when a pass stored the row before any setting,
+    which `FIRST` leaves as it is (`ON CONFLICT DO NOTHING`). In these two cases the page reads the row without the new
+    setting until the next pass of `coordinator.next_steps` that begins after the save settles it: at most the rest of
+    a running pass, the job's interval of 5 s and that pass's own time, an open gap (ADR-1191 V51). The caller's own
+    `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -939,8 +942,10 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     statement that writes them, migration `20261231082400_pull_overview_size`); none and 0 without a setting. A first
     save leaves its row out when another transaction holds it (`first`), and then no pass may follow at once - the
     lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
-    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). It reads only stored rows and figures
-    and counts nothing (KONZEPT E-101, Review 2 of #4672)."""
+    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). A row that exists is answered as it
+    is, also when it does not hold the newest setting yet (`first`: a row stored before any setting, or one a held pass
+    commits after the save); a later pass settles it. It reads only stored rows and figures and counts nothing
+    (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
