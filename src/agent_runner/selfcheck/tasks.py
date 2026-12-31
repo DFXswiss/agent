@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -33,6 +34,8 @@ from agent_runner.selfcheck.check import (
 )
 
 SAVE_TIMEOUT_S = 2.0
+BUILD_LOCK = "image_build_lock"
+"""The context attribute that names the lock a planned restart holds against new image builds (`ask`)."""
 
 
 async def load(pool: Any) -> tuple[dict[str, int], list[float]]:
@@ -106,34 +109,58 @@ async def check_for(
     return check
 
 
-def work(context: Any) -> list[str]:
-    """What runs now that a planned restart waits for (`check.PLANNED_WAIT_S`): a start or resume in the daemon's queue
-    (`sessions.gate`), an image build beside the daemon (`vm.building`)."""
+def starts(context: Any) -> bool:
+    """Whether a session starts or resumes now: a start from the moment it is scheduled (`SessionService.starting`),
+    before it takes its turn, and every start and resume in the daemon's queue (`sessions.gate`)."""
     from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the areas ask this module for a restart
-    from agent_runner.vm import building  # noqa: PLC0415 - as above
 
-    found = []
     service = running_service(context)
-    if service is not None and service.env.gate.running + service.env.gate.waiting > 0:
-        found.append(SESSION_START)
-    home = getattr(getattr(context, "config", None), "home", None)
-    if home is not None and building.running(home):
-        found.append(IMAGE_BUILD)
-    return found
+    return service is not None and (
+        bool(service.starting) or service.env.gate.running > 0 or service.env.gate.waiting > 0
+    )
 
 
 async def ask(context: Any, reason: str, failed: float) -> bool:
     """A restart another task of the daemon asks for (`SelfCheck.ask`, `ASKED_REASONS`): bounded by the restarts of
     the last hour, stored and counted like the check's own, then the supervisor ends the daemon. True when the daemon
     restarts; False when the bound holds the restart back (`runner.alert self_restart_held`) or a planned one waits
-    for `work` (`runner.selfcheck restart_waits`): the asking task asks again."""
+    for the work that runs now (`check.PLANNED_WAIT_S`, `runner.selfcheck restart_waits`): the asking task asks again.
+    What runs is read and the restart decided in one step of the event loop, so no start is scheduled in between, and a
+    planned restart keeps the gate of the image builds closed from its decision to the end of the process (`BUILD_LOCK`,
+    `vm.building.claim`), so no build begins in between, also when one still runs whose time is over."""
     check = await check_for(context)
-    decided = check.due is not None
-    if not check.ask(reason, failed, work(context) if reason in PLANNED_REASONS else ()):
+    if check.due is not None:
+        return True  # a restart decided before is already on its way
+    if reason not in PLANNED_REASONS:
+        if not check.ask(reason, failed):
+            return False
+    elif not _planned(context, check, reason, failed):
         return False
-    if not decided:  # a restart decided before is already on its way
-        await _restart(context, check, reason)
+    await _restart(context, check, reason)
     return True
+
+
+def _planned(context: Any, check: SelfCheck, reason: str, failed: float) -> bool:
+    """Decide a planned restart (`ask`)."""
+    from agent_runner.vm import building  # noqa: PLC0415 - the areas ask this module for a restart
+
+    home = getattr(getattr(context, "config", None), "home", None)
+    claimed: tuple[bool, int | None] | None = (False, None) if home is None else building.claim(home)
+    if claimed is None:
+        return False  # a build passes the gate right now: decided without the gate, the restart would let others begin
+    builds, lock = claimed
+    try:
+        work = [SESSION_START] if starts(context) else []
+        if builds:
+            work.append(IMAGE_BUILD)
+        decided = check.ask(reason, failed, work)
+        if decided and getattr(context, "restart", None) is not None:
+            setattr(context, BUILD_LOCK, lock)  # the system closes it with the process, after the store stopped
+            lock = None
+    finally:
+        if lock is not None:
+            os.close(lock)
+    return decided
 
 
 async def watch(

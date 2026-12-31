@@ -1,7 +1,8 @@
-// Slice `audit` (06-web.md section 9.2): one view per org and filter set (rows newest first, the cursor of the next
-// page) and the newest chain verification per org. Every filter, the time window too, is the hub's
+// Slice `audit` (06-web.md section 9.2): one view per org, filter set and order (the rows as the hub ordered them, the
+// cursor of the next page) and the newest chain verification per org. Every filter, the time window too, is the hub's
 // (core/monitoring/audit.ts, rule E-58): a view shows the rows the hub sent. The agents named as actors (`actors` of
 // each page, ADR-095 section 4) are kept with the view's rows.
+import { type HubView, NEWEST, readViewed } from '../../lists/view';
 import {
   type AuditActors,
   type AuditFilters,
@@ -37,6 +38,8 @@ export interface VerifyState {
 export interface AuditState {
   readonly views: Readonly<Record<string, AuditView>>;
   readonly verify: Readonly<Record<string, VerifyState>>;
+  /** The organizations whose hub took the order of the last read (`readViewed`). */
+  readonly ordered: Readonly<Record<string, boolean>>;
 }
 
 declare module '../store' {
@@ -45,12 +48,12 @@ declare module '../store' {
   }
 }
 
-export const slice: Slice<'audit'> = { name: 'audit', initial: () => ({ views: {}, verify: {} }) };
+export const slice: Slice<'audit'> = { name: 'audit', initial: () => ({ views: {}, verify: {}, ordered: {} }) };
 
 /** The store key of the view of `org` with the filters of `filters`; the first `limit` rows on a page that shows
- *  anything else as well are a view of their own. */
-export const viewKey = (org: string, filters: AuditFilters, limit?: number): string =>
-  `${org}?${filterQuery(filters)}${limit === undefined ? '' : `#${limit}`}`;
+ *  anything else as well are a view of their own, and so are the rows in another order than the newest first. */
+export const viewKey = (org: string, filters: AuditFilters, limit?: number, sort: HubView['sort'] = NEWEST): string =>
+  `${org}?${filterQuery(filters)}${limit === undefined ? '' : `#${limit}`}${sort === NEWEST ? '' : `#${sort}`}`;
 
 const EMPTY: AuditView = { status: 'loading', code: null, rows: [], next: null, actors: {} };
 
@@ -61,23 +64,26 @@ function put(store: Store, key: string, view: AuditView): void {
 }
 
 /** Loads the first page of a view (`more` false: the view starts again) or the next one (`more` true); `limit`: the
- *  view of the first rows alone (`viewKey`). */
+ *  view of the first rows alone (`viewKey`); `order`: the order the page asks for, absent for a page without one. */
 export async function loadAudit(
   context: MonitoringContext,
   org: string,
   filters: AuditFilters,
   more = false,
   limit?: number,
+  order?: HubView,
 ): Promise<void> {
   const { store } = context;
   const generation = store.generation;
-  const key = viewKey(org, filters, limit);
+  const key = viewKey(org, filters, limit, order?.sort);
   const start = more ? auditView(store.getState().audit, key) : EMPTY;
   if (more && start.next === null) return;
   put(store, key, { ...start, status: 'loading', code: null });
   try {
-    const target = auditTarget(org, filters, start.next, limit);
-    const found = parseAuditPage(await context.client.request('GET', target));
+    const path = `/v1/orgs/${encodeURIComponent(org)}/audit`;
+    const found = await readViewed(context.client, path, order, start.next, async (asked) =>
+      parseAuditPage(await context.client.request('GET', auditTarget(org, filters, start.next, limit, asked?.sort))),
+    );
     const view = {
       status: 'ready' as const,
       code: null,
@@ -85,7 +91,12 @@ export async function loadAudit(
       next: found.next,
       actors: { ...start.actors, ...found.actors },
     };
-    if (store.generation === generation) put(store, key, view);
+    if (store.generation !== generation) return;
+    if (order !== undefined) {
+      const { viewed } = found;
+      store.update('audit', (state) => ({ ...state, ordered: { ...state.ordered, [org]: viewed === true } }));
+    }
+    put(store, key, view);
   } catch (error) {
     if (store.generation === generation) put(store, key, { ...start, status: 'error', code: sendErrorCode(error) });
   }

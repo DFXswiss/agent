@@ -295,6 +295,85 @@ describe('audit view', () => {
     expect(screen.queryByTestId('audit.error')).toBeNull();
   });
 
+  it('turns the log to the oldest first, as the hub gives it, and keeps the order with a filter', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) => {
+      const query = new URL(target, 'http://x').searchParams;
+      const found = query.get('sort') === 'oldest' ? rowsOf(w, wg).reverse() : rowsOf(w, wg);
+      return query.has('before')
+        ? { rows: found.slice(3), next_before: null }
+        : { rows: found.slice(0, 3), next_before: 'c1' };
+    });
+    const { router } = mountScreen(w);
+    const seqs = () => screen.getAllByTestId('audit.row').map((node) => node.dataset.seq);
+    await screen.findAllByTestId('audit.row');
+    expect(seqs()).toEqual(['9', '8', '7']);
+    fireEvent.change(screen.getByTestId('audit.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(seqs()).toEqual(['5', '6', '7']));
+    readOn('audit.rows');
+    await waitFor(() => expect(seqs()).toEqual(['5', '6', '7', '8', '9']));
+    expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('before=c1&sort=oldest');
+    // a filter keeps the order the reader chose, and removing every filter does as well
+    choose(screen.getByTestId('audit.filter.action'), 'event');
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      action: 'event',
+      sort: 'oldest',
+    });
+    await waitFor(() =>
+      expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('action=event&limit='),
+    );
+    expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain('sort=oldest');
+    fireEvent.click(screen.getByTestId('audit.filter.reset'));
+    expect(router.state.location.search).toBe('?sort=oldest');
+  });
+
+  it('states no number, and says each filter to a screen reader, also that no entry matches', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) => {
+      const query = new URL(target, 'http://x').searchParams;
+      if (query.get('action') !== 'log') return { rows: rowsOf(w, wg), next_before: null };
+      // the walk of the hub finds none on its first page and none on its last
+      return { rows: [], next_before: query.has('before') ? null : 'c1' };
+    });
+    mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    const region = screen.getByTestId('audit.changed');
+    const size = () => row(9).closest('[aria-setsize]')?.getAttribute('aria-setsize');
+    expect(region).toBeEmptyDOMElement();
+    expect(size()).toBe('-1');
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    choose(screen.getByTestId('audit.filter.action'), 'event');
+    await waitFor(() => expect(region).toHaveTextContent(/^The list was updated\.$/));
+    expect(size()).toBe('-1');
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    choose(screen.getByTestId('audit.filter.action'), 'log');
+    await screen.findByTestId('audit.rows.older');
+    // the hub has more: neither the page nor the region says that nothing matches
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
+    expect(region).not.toHaveTextContent('No entry');
+    readOn('audit.rows');
+    await waitFor(() => expect(region).toHaveTextContent(/^No entry matches this selection\.$/));
+    expect(screen.getByTestId('audit.empty')).toBeVisible();
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    // without the filter the whole log stands again, and that is said as well
+    fireEvent.click(screen.getByTestId('audit.filter.reset'));
+    await waitFor(() => expect(region).toHaveTextContent(/^The list was updated\.$/));
+    expect(screen.getAllByTestId('audit.row')).toHaveLength(5);
+  });
+
+  it('shows the log of an older hub, the newest first, and offers no order then', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return { rows: rowsOf(w, wg), next_before: null };
+    });
+    mountScreen(w, '?sort=oldest');
+    expect(await screen.findAllByTestId('audit.row')).toHaveLength(5);
+    expect(screen.getAllByTestId('audit.row')[0]).toHaveAttribute('data-seq', '9');
+    expect(screen.queryByTestId('audit.sort')).toBeNull();
+    expect(screen.queryByTestId('audit.error')).toBeNull();
+  });
+
   it('goes on from a page without a row that names a next one, and never calls it empty', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) =>
@@ -342,8 +421,9 @@ describe('audit view', () => {
     toEnd('audit.rows');
     expect(screen.getAllByTestId('audit.row').length).toBeLessThanOrEqual(MAX_ROWS);
     expect(row(1)).toBeInTheDocument();
-    // the hub's order is the log's: nothing orders a loaded part of it
+    // the orders are the hub's: no head of a column orders a loaded part of the log
     expect(screen.queryByTestId('audit.rows.sort')).toBeNull();
+    expect(within(screen.getByTestId('audit.sort')).getAllByRole('option')).toHaveLength(2);
     // the titles are read per list and workgroup (`task.meta` pages, core/tasks/list.ts `titles`), never per row
     const pulls = w.client
       .of(`GET /v1/scopes/${wg}/events`)

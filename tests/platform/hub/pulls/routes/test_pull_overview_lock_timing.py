@@ -57,7 +57,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
 from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
-from agent_hub.pulls import overview, shown, sync
+from agent_hub.pulls import frames, overview, shown, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -557,17 +557,23 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     assert WRITERS <= len(changes) <= WRITERS * CALLS
 
 
+class RolledBack(Exception):
+    """The failure of a held pass with `roll_back` (`PassHolder`) after its settlement."""
+
+
 class PassHolder:
     """The end of a pass of the job `coordinator.next_steps` for one organization, as the job runs it: `shown.settle` in
     the job's own transaction under the lock of the organization (`nextstore._written`), held open after the
     settlement, which inserted or updated the organization's row of `hub.core_pull_counted`, until `release` is set or
-    `limit` seconds passed; `by_limit` says that it ended by its limit."""
+    `limit` seconds passed; `by_limit` says that it ended by its limit. With `roll_back` the pass then fails, so its
+    transaction rolls back and writes nothing (`rolled_back`)."""
 
-    def __init__(self, desk: Desk, org: UUID, limit: float) -> None:
-        self.desk, self.org, self.limit = desk, org, limit
+    def __init__(self, desk: Desk, org: UUID, limit: float, *, roll_back: bool = False) -> None:
+        self.desk, self.org, self.limit, self.roll_back = desk, org, limit, roll_back
         self.settled = threading.Event()
         self.release = threading.Event()
         self.by_limit = False
+        self.rolled_back = False
         self.failures: list[BaseException] = []
         self.thread = threading.Thread(target=self._run, name="next-steps-settle")
 
@@ -578,9 +584,13 @@ class PassHolder:
             shown.settle(connection, self.org, self.desk.hub.clock(), worked=())
             self.settled.set()
             self.by_limit = not self.release.wait(self.limit)
+            if self.roll_back:
+                raise RolledBack  # the pass fails after its settlement: its transaction rolls back
 
         try:
             nextstore._written(context, [self.org], work)
+        except RolledBack:
+            self.rolled_back = True
         except BaseException as exc:  # reported by `holding`
             self.failures.append(exc)
         finally:
@@ -662,6 +672,139 @@ def test_the_first_save_without_a_pass_stores_the_counted_row_of_its_setting(
         assert shown.first(connection, org, EIGHT) is True
         assert connection.execute("SHOW lock_timeout").fetchone() == ("7s",)
     assert _counted(desk, org) == EIGHT
+
+
+EVENT_SECONDS = 1.0
+"""The bound of CONTRIBUTING E-105: from the event to the state the user's page reads."""
+
+
+def _framed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, list[str]]]:
+    """Every frame `pulls` the hub sends from now on, with the moment it went out (`time.perf_counter`)."""
+    sent: list[tuple[float, list[str]]] = []
+    original = frames.send
+
+    def send(org_ids: Any) -> list[UUID]:
+        found = original(org_ids)
+        sent.append((time.perf_counter(), [str(org) for org in found]))
+        return found
+
+    monkeypatch.setattr(frames, "send", send)
+    return sent
+
+
+def _page_reads_the_setting(
+    desk: Desk, org: UUID, started: float, sent: list[tuple[float, list[str]]], save: Any
+) -> None:
+    """After the save's answer `save` (begun at `started`): the save sent the frame `pulls` of the organization, and the
+    page's reads that frame starts - the counts and the list of a repository of the setting - answer the new setting,
+    no repository counted yet, all of it within `EVENT_SECONDS` of the save's start (CONTRIBUTING E-105)."""
+    assert save.status_code == 200, save.text
+    framed = [at for at, orgs in sent if str(org) in orgs]
+    assert framed, sent  # the event: the save told the organization's pages
+    browser = desk.scene.admin.browser
+    counts = browser.get(f"/v1/orgs/{org}/pulls/open-counts")
+    one = browser.get(f"/v1/orgs/{org}/pulls/open-list?repo={EIGHT[0]}")
+    seconds = time.perf_counter() - started
+    assert counts.status_code == 200, counts.text
+    assert one.status_code == 200, one.text
+    answer = counts.json()
+    assert answer["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert (answer["total"], answer["uncounted"], answer["figures"]) == (None, len(EIGHT), None)
+    assert (one.json()["repo"], one.json()["open"], one.json()["pulls"]) == (EIGHT[0], None, [])
+    assert framed[0] - started < EVENT_SECONDS
+    assert seconds < EVENT_SECONDS, seconds
+
+
+def test_a_first_save_beside_a_brief_lock_of_the_counted_rows_gives_the_page_its_setting_within_a_second(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4651: a lock of `hub.core_pull_counted` that writes nothing (here another transaction's table lock,
+    released after the save) makes the first save leave its row out (`shown.first`), and no pass is responsible for the
+    row. The page still reads the new setting, no repository counted, at once after the save's frame `pulls`: without a
+    row the reads answer the stored setting (`shown.counted`); the next pass stores the row of the setting."""
+    org = _no_setting_yet(desk, "insert")
+    sent = _framed(monkeypatch)
+    with psycopg.connect(migrated_db.writer_url) as locker:
+        locker.execute("LOCK TABLE hub.core_pull_counted IN SHARE ROW EXCLUSIVE MODE")
+        started = time.perf_counter()
+        save = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        locker.rollback()  # the lock ends without a write
+    assert _counted(desk, org) is None  # the save left its row out, and nobody wrote it
+    _page_reads_the_setting(desk, org, started, sent, save)
+    _next_pass(desk, org)
+    assert (_counted(desk, org) or [])[: len(EIGHT)] == EIGHT
+
+
+def test_a_first_save_beside_a_pass_that_rolls_back_gives_the_page_its_setting_within_a_second(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4651: a pass of `coordinator.next_steps` that inserted the organization's row of
+    `hub.core_pull_counted` and then rolls back held the row during the first save, so the save left its row out
+    (`shown.first`), and after the rollback no row exists. The page still reads the new setting, no repository counted,
+    at once after the save's frame `pulls` (`shown.counted`); the next pass stores the row of the setting."""
+    org = _no_setting_yet(desk, "insert")
+    sent = _framed(monkeypatch)
+    with PassHolder(desk, org, GIVE_UP_SECONDS, roll_back=True).holding() as held:
+        started = time.perf_counter()
+        save = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        assert held.thread.is_alive()  # the pass held the row through the save
+    assert held.rolled_back
+    assert held.by_limit is False
+    assert _counted(desk, org) is None  # the pass's row is gone with its rollback, and the save left its own out
+    _page_reads_the_setting(desk, org, started, sent, save)
+    _next_pass(desk, org)
+    assert (_counted(desk, org) or [])[: len(EIGHT)] == EIGHT
+
+
+STORED_SIZE = 3
+"""A size of the setting's row that differs from the number of its names (`EIGHT`): a read that counts the names would
+answer 8, one that reads the stored figure answers this. The trigger `core_pull_overview_size` stores the size with the
+names (migration `20261231082400_pull_overview_size`)."""
+
+
+def _stored_size(database: HubDatabase, org: UUID) -> int | None:
+    with psycopg.connect(database.writer_url, autocommit=True) as connection:
+        row = connection.execute("SELECT size FROM hub.core_pull_overview WHERE org_id = %s", (org,)).fetchone()
+    return None if row is None else int(row[0])
+
+
+def test_without_a_counted_row_the_reads_answer_the_stored_size_of_the_setting_and_count_nothing(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #4672 (KONZEPT E-101): without the organization's row of `hub.core_pull_counted` - the first save
+    left it out beside a brief lock of the table (`shown.first`) - the reads answer the stored setting with nothing
+    counted (`shown.counted`), and its size and `uncounted` are the figure the setting's row stores, never the number of
+    its names at the request. The save stored the size of its eight names; the test then stores `STORED_SIZE` with the
+    trigger switched off, and the counts, also the preview with `limit`, answer that figure beside the eight names.
+    Any later write of the setting stores the size of its names again."""
+    org = _no_setting_yet(desk, "insert")
+    browser = desk.scene.admin.browser
+    with psycopg.connect(migrated_db.writer_url) as locker:
+        locker.execute("LOCK TABLE hub.core_pull_counted IN SHARE ROW EXCLUSIVE MODE")
+        save = browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        locker.rollback()  # the lock ends without a write
+    assert save.status_code == 200, save.text
+    assert _counted(desk, org) is None  # the reads answer the fallback
+    assert _stored_size(migrated_db, org) == len(EIGHT)  # the save stored the size with the names
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_overview DISABLE TRIGGER core_pull_overview_size")
+        try:
+            admin.execute("UPDATE hub.core_pull_overview SET size = %s WHERE org_id = %s", (STORED_SIZE, org))
+        finally:
+            admin.execute("ALTER TABLE hub.core_pull_overview ENABLE ALWAYS TRIGGER core_pull_overview_size")
+    assert _stored_size(migrated_db, org) == STORED_SIZE
+    counts = browser.get(f"/v1/orgs/{org}/pulls/open-counts")
+    preview = browser.get(f"/v1/orgs/{org}/pulls/open-counts?limit=2")
+    assert counts.status_code == 200, counts.text
+    assert preview.status_code == 200, preview.text
+    answer = counts.json()
+    assert answer["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert (answer["total"], answer["uncounted"], answer["figures"]) == (None, STORED_SIZE, None)
+    first = preview.json()
+    assert first["repos"] == [{"repo": name, "open": None} for name in EIGHT[:2]]
+    assert (first["repos_total"], first["uncounted"]) == (STORED_SIZE, STORED_SIZE)
+    assert browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": NINE}).status_code == 200
+    assert _stored_size(migrated_db, org) == len(NINE)  # the trigger stores the size with every write of the names
 
 
 @pytest.mark.timing
