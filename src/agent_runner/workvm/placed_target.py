@@ -165,7 +165,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, pieces, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
-from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
+from agent_runner.workvm.manager import CRYPT_TIMEOUT, PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import workvms_for
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -192,6 +192,10 @@ UNKNOWN = "unknown"
 says nothing about the placement (`PlacedTarget._report`)."""
 RESTART = "restart"
 """The reason of a placement that ends because a daemon that no longer serves it left its VM."""
+REOPEN_SECONDS = 60.0
+"""How long a resume waits for the VM to open its task volume. The volume exists already, so this takes seconds; the
+session's device waits `placed_source.RESUME_SECONDS` for the whole resume, and a longer wait here would end that one
+before anybody hears of the volume."""
 
 
 @dataclass
@@ -514,7 +518,7 @@ class PlacedTarget:
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
             self.owned[placement] = vm.id
-            await self._serve(placement, order, holder, vm, closed=await self._opened(vm, holder))
+            await self._serve(placement, order, holder, vm, closed=await self._opened(vm, holder, again=again))
         except OperationFailed as refused:
             reason = _reason(refused.code)
         except Exception as error:
@@ -670,11 +674,12 @@ class PlacedTarget:
             raise OperationFailed("workvm_unavailable")
         return await workvms.ensure_running(vm)
 
-    async def _opened(self, vm: WorkVm, holder: LocalSession) -> int | None:
+    async def _opened(self, vm: WorkVm, holder: LocalSession, *, again: bool) -> int | None:
         """Open the task volume of a VM before its session hears of it; the code of the call when it did not open, for
-        the session (module docstring, "A task volume that does not open is no refusal")."""
+        the session (module docstring, "A task volume that does not open is no refusal"). `again`: a resume, which
+        waits `REOPEN_SECONDS` for the VM at most."""
         try:
-            await self.workvms.volume_ready(vm, holder.task_id)
+            await self.workvms.volume_ready(vm, holder.task_id, timeout=REOPEN_SECONDS if again else CRYPT_TIMEOUT)
         except VolumeFailed as error:
             return error.returncode
         return None
@@ -871,7 +876,7 @@ class PlacedTarget:
         (`jobs.CAME`: before its scratch files were opened) is refused, as one no process was started for: its source
         waits no longer and forgets it at `manager.START_SETTLED`, so it must not run after that. For the same reason
         the start itself, with its wait for a process of this device, ends within as long again. `closed` answers the
-        first `crypt` (`_opened`); the next one opens the volume anew."""
+        first `crypt` (`_opened`) unless another call opened the volume meanwhile; the next one opens it anew."""
         turn = asyncio.Lock()
 
         async def call(
@@ -886,7 +891,8 @@ class PlacedTarget:
             came, kind = jobs.CAME.get() or self.workvms.deps.now(), remote.classify(argv)
             if kind == "crypt" and closed is not None:
                 code, closed = closed, None
-                return jobs.ShellResult(code, b"", False)
+                if vm.id not in self.workvms.volumes.opened:  # another call may have opened it since
+                    return jobs.ShellResult(code, b"", False)
             if kind == "list" and await self._stopped(vm):
                 return jobs.ShellResult(0, b"[]", False)
             try:

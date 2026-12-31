@@ -1972,6 +1972,7 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   A failure the VM reported is `false`, and the message says not to repeat the request at once.
   A volume that does not open before the device sent `started`, or at a resume, is no refusal of the placement: the hub would answer one with another start, and nobody would hear of the failure.
   The device reports `started`, and the first request of the session's device to open the volume is answered with the code of that failure (`placed_target.PlacedTarget._opened`).
+  A resume waits 60 s for the VM to open it (`REOPEN_SECONDS`), so the answer comes while the session's device still waits for the resume (180 s).
   A placed test run whose volume does not open ends `error` with the reason `start_failed`, and the message is its tail (`runplace.target.Target._closed`); no other device takes it.
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).

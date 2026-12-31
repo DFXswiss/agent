@@ -23,7 +23,8 @@ from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import jobs, reconcile, records
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
-from agent_runner.workvm.placed_target import PlacedTarget
+from agent_runner.workvm.placed_source import RESUME_SECONDS
+from agent_runner.workvm.placed_target import REOPEN_SECONDS, PlacedTarget
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.work_cap import Cap
 
@@ -171,6 +172,42 @@ def test_a_resume_whose_volume_does_not_open_is_heard_by_the_session(world: Worl
             assert (await shell(argv, stdin=bytes(64), timeout=10.0, limit=4096)).returncode == expected
         assert set(world.volumes[opened:]) == {world.volumes[0]}  # the same disk, with the same key
         assert (await row(vms, vm)).state == "running"
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_resume_whose_volume_hangs_is_heard_while_its_session_still_waits(world: World) -> None:
+    """Review 1 of #4639: a call that opens the volume and gets no answer ran for five minutes, longer than the
+    session's device waits for a resume, so nobody heard of the volume. A later call that opened it drops the code."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        shell_for = vms.deps.shell_for
+        waited: list[float] = []
+
+        def hanging(found: Any) -> Any:
+            shell = shell_for(found)
+
+            async def call(argv: Any, *, timeout: float, **more: Any) -> jobs.ShellResult:
+                if list(argv) != list(jobs.crypt_argv(vm.disk_gib)):
+                    result: jobs.ShellResult = await shell(argv, timeout=timeout, **more)
+                    return result
+                waited.append(timeout)  # no answer: the call ends at its own limit
+                return jobs.ShellResult(EXIT_TIMEOUT, b"", False)
+
+            return call
+
+        vms.deps.shell_for = hanging
+        await runs_again(target, reports)
+        vms.deps.shell_for = shell_for
+        assert (reports.life(), waited) == (SERVED * 2, [REOPEN_SECONDS])
+        assert REOPEN_SECONDS * 2 < RESUME_SECONDS  # the boot has the longer part
+        shell = target.calls.placed[PLACEMENT].shell
+        for argv, stdin in ((jobs.version_argv(), None), (jobs.crypt_argv(vm.disk_gib), bytes(64))):
+            assert (await shell(argv, stdin=stdin, timeout=10.0, limit=4096)).returncode == 0
         await told(target)
         await nothing_left(world, target, vm)
 
@@ -566,7 +603,7 @@ def test_a_resume_that_fails_leaves_the_keep_time_as_it_was(
             reports.script[failed] = ["stopped"]
         else:
 
-            async def closed(*_: Any) -> None:
+            async def closed(*_: Any, **_limit: Any) -> None:
                 if failed == "restart":
                     await asyncio.Event().wait()
                 raise WorkVmError("workvm_unavailable")
@@ -828,7 +865,7 @@ def test_a_crash_after_the_boot_of_a_resume_keeps_the_disk(
         reached = asyncio.Event()
         post = reports.post
 
-        async def hang(*_: Any) -> None:
+        async def hang(*_: Any, **_limit: Any) -> None:
             reached.set()
             await asyncio.Event().wait()
 
