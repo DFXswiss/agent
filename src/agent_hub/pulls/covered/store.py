@@ -56,10 +56,12 @@ class Repo:
     due_at: datetime | None = None
     only_created: bool = False
     """No webhook covers it: only the pull requests the platform created are kept (`created`, ADR-4675)."""
+    github_id: int | None = None
+    """GitHub's ID of the repository as the row kept it when it was read; None before GitHub said one."""
 
 
 _REPO: LiteralString = (
-    "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at, c.only_created"
+    "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at, c.only_created, c.github_id"
 )
 READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
 """The states the reader reads: a refused repository is asked again, so a lifted refusal shows."""
@@ -593,14 +595,21 @@ LISTED: LiteralString = (
 OTHER: LiteralString = (
     "UPDATE hub.covered_pull p SET state = CASE WHEN p.state = 'open' THEN 'closed' ELSE p.state END,"
     " closed_at = coalesce(p.closed_at, %(now)s), updated_at = 'epoch'::timestamptz, generation = 0, due_at = NULL,"
-    " merge_ready = false, changed_at = %(now)s FROM hub.covered_repo c WHERE c.id = p.repo_id"
+    " merge_ready = false, changed_at = %(now)s, mergeable = NULL, mergeable_current = false, ci = 'none',"
+    " rollup = NULL, comments = 0, review1_result = NULL, review1_head_sha = NULL, review1_on_head = false,"
+    " review2_result = NULL, review2_head_sha = NULL, review2_on_head = false"
+    " FROM hub.covered_repo c WHERE c.id = p.repo_id"
     " AND c.org_id = %(org)s AND c.full_name = ANY(%(names)s)"
     " AND (p.state = 'open' OR p.updated_at > 'epoch'::timestamptz)"
 )
 """Another repository took the name of each of `names`, by GitHub's ID: the pull requests the hub holds under the name
 are those of the repository that had it before. Each is ended and steps behind every answer GitHub gives of the new
 repository - its `updated_at` is 1970 and its `generation` 0, as of a row GitHub was never asked for - so the pull
-request of the same number there is written by its first delivery or read, whatever time the old row had."""
+request of the same number there is written by its first delivery or read, whatever time the old row had.
+Its checks, merge state and reviews go with it: the pull request of the same number in the new repository inherits
+none of them, also with the same head (the same commits pushed to a repository created anew).
+Whether the platform created a pull request and which task answers for it other tables say by the repository's name
+(`created`, `TASKS`), so those two stay as they say."""
 
 
 def write_other(connection: Any, org_id: UUID, names: Collection[str], now: datetime) -> None:
@@ -632,13 +641,16 @@ PAUSED: LiteralString = (
 
 def write_listed(
     connection: Any, repo: Repo, *, github_id: int, private: bool, default_branch: str | None, now: datetime
-) -> None:
+) -> bool:
     """GitHub answered the first page of the repository's open pull requests, with these facts of it. Where the row
-    kept another GitHub ID, another repository took the name: the pull requests held under it are ended (`OTHER`)."""
+    kept another GitHub ID, another repository took the name: the pull requests held under it are ended (`OTHER`),
+    and the answer is true. The hub then holds no pull request of the repository that has the name now."""
     values = {"id": repo.id, "github_id": github_id, "private": private, "default_branch": default_branch, "now": now}
     row = connection.execute(LISTED, values).fetchone()
-    if row is not None and row[0] is not None and int(row[0]) != github_id:
+    other = row is not None and row[0] is not None and int(row[0]) != github_id
+    if other:
         write_other(connection, repo.org_id, [repo.full_name], now)
+    return other
 
 
 def write_incomplete(connection: Any, repo: Repo, started: datetime) -> None:

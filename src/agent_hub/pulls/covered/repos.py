@@ -408,12 +408,20 @@ def _with(row: Row, fact: Any) -> Row:
     back, and a list that is newer corrects a delivery that never came.
 
     That word is of the repository the row kept, by GitHub's ID. Where the list names another ID under the name, a
-    new repository took the name: the word of the old one says nothing of it, and the list's fact holds at once."""
+    new repository took the name: the word of the old one says nothing of it, and the list's fact holds at once.
+
+    Unless GitHub was heard of the repository since that list was asked for (`Row.read_at`, which the reader writes
+    with the ID of its own answer, `store.write_listed`): the list is then the older word, of the repository that had
+    the name before, and the row stays as it is. Nothing of that list is taken, so the reader's newer ID is never
+    written back and the pull requests of the repository that has the name now are not ended for it. A list asked
+    later than the row was read says it anew."""
     if fact is None:
         return row
     asked = getattr(fact, "asked_at", None)
     newer = row.told_at is None or (asked is not None and asked >= row.told_at + timedelta(seconds=TOLD_SECONDS))
     another = fact.github_id is not None and row.github_id is not None and row.github_id != fact.github_id
+    if another and row.read_at is not None and (asked is None or asked <= row.read_at):
+        return row
     newer = newer or another
     return replace(
         row,
@@ -462,15 +470,15 @@ def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
     return logged
 
 
-def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str, int]:
-    """The names another repository took, as the pass read the rows, each with GitHub's ID of it now: the ID of the
-    name is no longer the one the row kept."""
-    names: dict[str, int] = {}
+def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str, tuple[int, int]]:
+    """The names another repository took, as the pass read the rows, each with GitHub's ID the row kept and the one of
+    the name now: the two differ."""
+    names: dict[str, tuple[int, int]] = {}
     for row in found:
         before = stored.get(row.full_name)
         ids = (None if before is None else before.github_id, row.github_id)
         if ids[0] is not None and ids[1] is not None and ids[0] != ids[1]:
-            names[row.full_name] = ids[1]
+            names[row.full_name] = (ids[0], ids[1])
     return names
 
 
@@ -481,16 +489,23 @@ KEPT_IDS: LiteralString = (
 """GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends."""
 
 
-def _others(connection: Any, org_id: UUID, read: Mapping[str, int]) -> set[str]:
-    """The names of `read` (`_others_read`) whose row still keeps another ID than the new one, looked at again under
-    the rows' lock before the pass writes. The reader may have written the new ID since the pass read the rows
-    (`store.write_listed`) and ended the pull requests of the repository before with it; what the new repository's
-    deliveries wrote since is not ended a second time. The pull requests held under a name that is left are those of
-    the repository before (`store.OTHER`). No statement where no ID changed."""
+def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:
+    """Of the names of `read` (`_others_read`), looked at again under the rows' lock before the pass writes: those
+    whose row still keeps the ID the pass read, and those whose row keeps a third one.
+
+    The reader may have written an ID since the pass read the rows (`store.write_listed`) and ended the pull requests
+    of the repository before with it. Where it wrote the pass's new ID, nothing is ended a second time: what the new
+    repository's deliveries wrote since stays. Where it wrote a third ID, its answer is newer than this pass's
+    decision, which was made from a row that is no more: the pass leaves that row as it is, and the next one decides.
+    The pull requests held under a name of the first set are those of the repository before (`store.OTHER`).
+    No statement where no ID changed."""
     if not read:
-        return set()
+        return set(), set()
     rows = connection.execute(KEPT_IDS, (org_id, sorted(read))).fetchall()
-    return {str(name) for name, ident in rows if ident is not None and int(ident) != read[str(name)]}
+    kept = {str(name): None if ident is None else int(ident) for name, ident in rows}
+    same = {name for name, ident in kept.items() if ident == read[name][0]}
+    third = {name for name, ident in kept.items() if ident not in read[name]}
+    return same, third
 
 
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
@@ -506,8 +521,8 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
-    others = _others(connection, reach.org_id, _others_read(stored, found))
+    others, left = _others(connection, reach.org_id, _others_read(stored, found))
+    changed = [_written(row, now) for row in found if stored.get(row.full_name) != row and row.full_name not in left]
     kept: set[str] = set()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])

@@ -380,6 +380,46 @@ def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_i
     assert covered.pull(12, "state, updated_at > 'epoch'") == ("open", True)
 
 
+def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_reader_learned(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `d568f9a9`: the reader learned with its own answer that another repository has the name,
+    and the job then decided from the list of the installations it kept from before: it wrote the former ID back and
+    ended the pull requests of the repository that has the name now. A list GitHub was asked for before the row was
+    last read, or at a time nobody kept, says nothing of the ID any more; a pass that read the row before the reader
+    wrote a third ID leaves the row to the reader's answer; a list asked later says it anew."""
+    held = "SELECT c.github_id, p.state, p.updated_at > 'epoch' FROM hub.covered_repo c, hub.covered_pull p"
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    with covered.writer.transaction():
+        at, kept = covered.clock(), covered.repo(NAME)
+        store.write_listed(covered.writer, kept, github_id=73, private=True, default_branch="main", now=at)
+    other = Repo("Invented-Org", "Tool", 73, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 2000))
+    for asked in (at - timedelta(seconds=5), at, None):
+        covered.facts = {NAME: fact(github_id=71, asked_at=asked)}
+        covered.reach(HOME, NAME)
+        covered.pass_()
+        assert covered.one(held) == (73, "open", True), asked
+    # the pass read the row when it kept 72, and its list names 74: the reader's 73 came between and stays
+    later = at + timedelta(seconds=1)
+    covered.facts = {NAME: fact(github_id=74, asked_at=later)}
+    covered.reach(HOME, NAME)
+    read = repos._rows
+
+    def before(connection: Any, org: UUID) -> Any:
+        return {name: replace(row, github_id=72) for name, row in read(connection, org).items()}
+
+    monkeypatch.setattr(repos, "_rows", before)
+    covered.pass_(60)
+    assert covered.one(held) == (73, "open", True)
+    monkeypatch.setattr(repos, "_rows", read)
+    covered.pass_(60)  # the list GitHub was asked for after the reader's answer says it anew
+    assert covered.one(held) == (74, "closed", False)
+
+
 def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(
     covered: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

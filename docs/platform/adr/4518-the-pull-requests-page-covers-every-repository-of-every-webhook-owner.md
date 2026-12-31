@@ -81,7 +81,11 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The pull requests the hub holds under such a name are those of the repository before.
   When GitHub's ID of a name changes, by the list of the installations or by the reader's own answer, they are ended and set behind every answer of the new repository, with an `updated_at` of 1970 and the `generation` 0 (`OTHER` in `src/agent_hub/pulls/covered/store.py`).
   So the new repository's pull request of the same number is written by its first delivery or read.
+  Their checks, merge state and reviews are cleared with it, so that pull request inherits none of them, also with the same head.
+  A reconciliation that learns the new ID with its own answer, or whose pass read the row with another ID, takes every pull request GitHub lists as one the hub lacks and reads each in full (`reconcile` in `src/agent_hub/pulls/covered/reader.py`).
   The job looks at the row's ID again under the row's lock before it ends them (`_others` in `src/agent_hub/pulls/covered/repos.py`), so what the reader ended already is not ended a second time.
+  A row that keeps a third ID by then was written by the reader after the pass read it: the pass leaves it, and the next one decides.
+  The list of the installations is no word of the ID when GitHub was heard of the repository since that list was asked for, or when nobody kept the time of the ask (`_with`): the reader's own answer is the newer one, and the job never writes the former ID back.
 - The stored row of the repositories outside the figures has three writers: the job `pulls.covered_repos`, the reader of the covered repositories and the relay with such a delivery.
   Each takes the organization's turn before it reads, a lock of its transaction (`OUTSIDE_TURN` in `src/agent_hub/pulls/shown.py`), so none stores what it counted before another one committed.
   A writer waits there for the statements that count and store the row and the commit of the one before it; no request takes the turn.

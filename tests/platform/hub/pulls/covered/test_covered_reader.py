@@ -676,6 +676,26 @@ def test_a_failed_first_read_does_not_store_its_list_over_a_close_that_found_no_
     assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open'") == (1,)
 
 
+def test_a_pull_request_with_the_number_of_one_of_the_repository_that_had_the_name_is_read(scene: Scene) -> None:
+    """Review 2 of #4657 at `d568f9a9`: the reconciliation compared GitHub's list with the stored pull requests before
+    it learned from that very answer that another repository has the name. The write then ended the stored ones, and a
+    listed pull request with the number of one of them was neither new nor marked: it stayed ended, in a repository
+    that counted as read completely. Every listed one is new then, and nothing of the old one's reviews and checks
+    stays. Red before: `closed`."""
+    scene.run()
+    assert scene.world.pull(11, "state, review1_result, ci") == ("open", "no_defect", "success")
+    scene.github.repos[NAME].github_id = 75  # another repository has the name now, with a pull request 11 of its own
+    scene.github.repos[NAME].pulls = {11: ready(contexts=[], comments=[], rollup=None)}
+    scene.run(300)
+    assert scene.asked() == [("reconcile", "app", None), ("pull", "app", 11)]
+    assert scene.world.one("SELECT github_id FROM hub.covered_repo WHERE full_name = %s", NAME) == (75,)
+    assert scene.world.pull(11, "state, review1_result, review2_result, ci, comments, updated_at > 'epoch'") == (
+        *("open", None, None),
+        *("none", 0, True),
+    )
+    assert dict(scene.world.countable())[NAME]
+
+
 def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) -> None:
     """Review of #4518: the hub held it as closed, GitHub's list named it open, the full read failed, and the stored
     state stayed. Red before: `closed`, in a repository that counted as read completely."""
