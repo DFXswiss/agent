@@ -2081,11 +2081,15 @@ def _swapped(stored: dict[str, Any], newest: str | None, kept: Kept) -> tuple[di
     changed in place), and a pull request kept there before goes on from its own, any other one starts from its own
     empty state - its rounds are its own, never those of the pull request before (the addendum "Every open pull
     request"); a closed one too: its carried runs count for its merged head (`carry.covered`). It moves as it is
-    stored, so also one the machine cannot read (`failing`)."""
+    stored, so also one the machine cannot read (`failing`). A state that names no pull request is the start (`_begun`):
+    the newest one goes on from what is kept of it among the others, for example parked for a task that never took it
+    over, and nothing is lost of the start."""
     repo, number = stored.get("repo"), stored.get("number")
-    if newest is None or not isinstance(repo, str) or not isinstance(number, int) or key_of(repo, number) == newest:
+    named = key_of(repo, number) if isinstance(repo, str) and isinstance(number, int) else None
+    if newest is None or named == newest or (named is None and newest not in kept):
         return stored, False
-    kept[key_of(repo, number)] = stored
+    if named is not None:
+        kept[named] = stored
     return kept.pop(newest, None) or {}, True
 
 

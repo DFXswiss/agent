@@ -56,7 +56,7 @@ def test_the_mode_goes_off_when_the_chooser_loses_write_access(
     ops: Ops, bound: None, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     noted: list[uuid.UUID] = []
-    monkeypatch.setattr(signals.noted, "note_task", noted.append)
+    monkeypatch.setattr("agent_hub.coordinator.noted.note_task", noted.append)
     task = _on(ops)
     signals.on_log_appended("log.appended", {"org_id": ops.desk.org, "seq": 0})
     signals.wait()
@@ -78,7 +78,7 @@ def test_a_coordinator_that_goes_off_notes_its_task(ops: Ops, monkeypatch: pytes
     """A pull request the hub led is its task's own again (ADR-1517)."""
     task = _on(ops, "coordinator")
     noted: list[uuid.UUID] = []
-    monkeypatch.setattr(signals.noted, "note_task", noted.append)
+    monkeypatch.setattr("agent_hub.coordinator.noted.note_task", noted.append)
     signals.run(ops.hub.app.state.hub, uuid.UUID(ops.desk.org))
     assert noted == []  # its chooser may write
     _narrow(ops)

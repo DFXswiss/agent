@@ -729,6 +729,38 @@ def test_a_state_to_take_over_that_cannot_be_read_stops_no_other_pull_request(
     assert _driver(ops, older).get(store.OTHERS) is None  # dropped once the new task holds it
 
 
+def test_a_parked_state_nobody_took_over_is_gone_on_from(
+    ops: Ops, shared: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One task parks the pull request, the takeover of the other one fails, and that one leaves the mode. Red on the old
+    state: the first task's own state named no pull request then, so the parked one was ignored and the review of the
+    same head ordered a second time."""
+    parking, taking, repo = shared
+    now, job = _first_review(ops, parking, repo)
+    given, real, key = _state(ops, parking).order, store._facts_of, store.key_of(REPO, NUMBER)
+
+    def broken(connection: Any, task_id: Any, *args: Any, **values: Any) -> Any:
+        if str(task_id) == taking:
+            raise RuntimeError("an invented failure")
+        return real(connection, task_id, *args, **values)
+
+    _set(ops, repo, responsible_task=taking)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_facts_of", broken)
+        _sweep(ops, now + timedelta(minutes=1))
+    parked = _driver(ops, parking)
+    assert (parked["step"], parked[store.OTHERS][key]["order"]["id"]) == ("start", job["id"])
+    _off(ops, taking)
+    for minutes in (2, 3):
+        _sweep(ops, now + timedelta(minutes=minutes))
+    state = _state(ops, parking)
+    assert given is not None
+    assert (state.step, state.order, state.head) == ("review_1", given, HEAD)
+    assert _driver(ops, parking).get(store.OTHERS) is None
+    assert _jobs(ops) == []
+    assert _ordered(ops) == 1
+
+
 def _first_review(ops: Ops, driving: str, repo: str) -> tuple[datetime, dict[str, Any]]:
     """The machine drives the pull request for `driving`, whose session got Review 1: the pass's time and the job."""
     _set(ops, repo, responsible_task=driving)
