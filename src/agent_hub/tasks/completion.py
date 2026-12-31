@@ -1240,8 +1240,8 @@ session runs or starts, their attention record is the overview's "No agent", nob
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
 brings them applies the rule itself), nothing of them waits, their last turn did not stop early, no wake for a result it
 left may still come, and a close loses nothing (`agent_hub.tasks.pending`) - the steps `complete_all` decides again
-under the task's lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the pass; only an
-undelivered prompt, which its delivery soon ends, is read by `complete_all` alone.
+under the task's lock. So a task the rule cannot book now is no candidate, and no such task holds a place of the pass;
+only an undelivered prompt, which its delivery soon ends, is read by `complete_all` alone.
 
 Whether somebody reopened a task, whether something of it waits and whether its last turn stopped early is asked last,
 of the tasks `c` every other condition left (`OFFSET 0` keeps the planner from merging the two), by the primary key of

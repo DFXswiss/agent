@@ -19,7 +19,10 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
   - It is sent once per rest after the checkpoint, and again when an answer changes.
 - `api/device-state.response.json`: `contexts.api` 3 says that the hub takes it.
 - Hub migration `20261231150500_session_rest`: `hub.session.rest_seq` (the transition the report is about), `rest_workspace`, `rest_terminal` and `rest_at`.
-- Runner migration `20261231150500_rest_reported`: `runner.context_session.rest_reported`, the last report of this rest.
+- Runner migration `20261231150500_rest_reported`: `runner.context_session.rest_reported`, the last report of this rest, and `workspace_state`, the newest answer of this rest about the workspace.
+- `guest/error.response.json`: `detail.cause` of a context export with `trees` that is refused `state_conflict` or `size_exceeded` for its conversation is `workspace_clean` or `workspace_unsaved` (guest change `REST-CHECKED`).
+  The runner keeps it as the answer of the rest, so a finished turn without a savable conversation is not `unknown` for ever.
+  An older guest names none and stays `unknown`; an older runner logs the cause only.
 - `enums/attention.json`: the `blocked` reasons `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`.
 
 ## An end nobody proved is no result

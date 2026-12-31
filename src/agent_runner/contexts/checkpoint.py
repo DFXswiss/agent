@@ -72,7 +72,8 @@ addendum): `nothing` for `state_conflict`/`context_incomplete` of a session that
 to save: it holds no VM); `impossible` with the reason (`export_refused:not_found` - also a guest without the export
 route -, `export_refused:size_exceeded`) for a refusal that stays as long as the guest stays - the session is not made
 due again until it worked again; `dropped` for everything else (the session or its VM is gone, the attempts ran out,
-another refusal), which a later request may still end.
+another refusal), which a later request may still end. A refusal for the conversation alone names whether git holds the
+workspace (`WORKSPACE_CAUSES`), which is kept as the answer of this rest (`contexts.rest`).
 
 **Upload** (`upload`, `upload_round`, its own loop in the daemon task so a long upload never delays an export):
 `PUT /v1/device/contexts/{object}/chunks/{i}` from the first chunk the hub has not confirmed, then `POST .../commit`;
@@ -206,6 +207,7 @@ class _Stop(Exception):
         wait: bool = False,
         outcome: str = "dropped",
         reason: str | None = None,
+        workspace: str | None = None,
     ) -> None:
         super().__init__(why)
         self.why = why
@@ -213,8 +215,13 @@ class _Stop(Exception):
         self.wait = wait
         self.outcome = outcome
         self.reason = reason
+        self.workspace = workspace
+        """What the refusal said of the workspace (`WORKSPACE_CAUSES`), None for nothing."""
 
 
+WORKSPACE_CAUSES = {"workspace_clean": "git", "workspace_unsaved": "git_unsaved"}
+"""The causes with which a guest that refuses an export for its conversation says whether git holds the workspace
+(ADR-4681 section 8) → the workspace state (`context_session.workspace_state`)."""
 NOTHING_REFUSALS = frozenset({"state_conflict"})
 """Guest refusals of an export that mean: no complete turn to save yet."""
 NOTHING_ARCHIVES = frozenset({"context_incomplete"})
@@ -226,15 +233,15 @@ RETRY_REFUSALS = frozenset({"unavailable"})
 """Guest refusals of a passing fault (a file that changed while it was read, an error of the handler): postponed."""
 
 
-def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool) -> _Stop:
+def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool, workspace: str | None = None) -> _Stop:
     """A request that ends for good: `nothing` to save (no complete turn, and the session never had a checkpoint,
     `first`), `impossible` on this VM for a refusal in `IMPOSSIBLE_REFUSALS`, else `dropped` (HOT-24, ADR-093
-    addendum)."""
+    addendum), each with what the refusal said of the `workspace`."""
     if code in nothing and first:
-        return _Stop(why, outcome="nothing")
+        return _Stop(why, outcome="nothing", workspace=workspace)
     if code in IMPOSSIBLE_REFUSALS:
-        return _Stop(why, outcome="impossible", reason=f"export_refused:{code}")
-    return _Stop(why)
+        return _Stop(why, outcome="impossible", reason=f"export_refused:{code}", workspace=workspace)
+    return _Stop(why, workspace=workspace)
 
 
 class _TreesRefused(Exception):
@@ -326,7 +333,7 @@ class Checkpointer:
                     return "waiting"
                 if stop.postpone:
                     return await self._postpone(due, stop.why)
-                return await self._drop(due, stop.why, stop.outcome, stop.reason)
+                return await self._drop(due, stop.why, stop.outcome, stop.reason, stop.workspace)
         if stored is None:
             return "identical"
         self.env.upload_wake.set()
@@ -590,13 +597,16 @@ class Checkpointer:
                     **extra,
                 )
         except GuestRefused as refused:
-            if body is not None and refused.error == "size_exceeded":
-                raise _TreesRefused from None  # possibly the trees, not the transcript: asked again without them
+            workspace = WORKSPACE_CAUSES.get(refused.cause or "")
+            if body is not None and refused.error == "size_exceeded" and workspace is None:
+                # possibly the trees, not the transcript: asked again without them. A guest that counted the workspace
+                # against them took them, so its refusal is of the transcript
+                raise _TreesRefused from None
             why = f"export_refused error={refused.error} cause={refused.cause or 'unknown'}"
             if refused.error in RETRY_REFUSALS:
                 raise _Stop(why, postpone=True) from None
             first = await self._first(due)
-            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first) from None
+            raise _ended(refused.error, why, nothing=NOTHING_REFUSALS, first=first, workspace=workspace) from None
         except GuestError as failed:
             raise _Stop(f"export_failed error={failed.code}", postpone=True) from None
 
@@ -654,10 +664,23 @@ class Checkpointer:
             created_at=env.now(),
         )
 
-    async def _drop(self, due: DueSession, why: str, outcome: str = "dropped", reason: str | None = None) -> str:
+    async def _drop(
+        self,
+        due: DueSession,
+        why: str,
+        outcome: str = "dropped",
+        reason: str | None = None,
+        workspace: str | None = None,
+    ) -> str:
         async with self.env.sessions.transaction() as conn:
             await store.drop_due(
-                conn, due.session_id, due_seq=due.due_seq, at=self.env.now(), outcome=outcome, reason=reason
+                conn,
+                due.session_id,
+                due_seq=due.due_seq,
+                at=self.env.now(),
+                outcome=outcome,
+                reason=reason,
+                workspace=workspace,
             )
         self.env.line(f"checkpoint_dropped session_id={due.session_id} {why} outcome={outcome}")
         return "dropped"

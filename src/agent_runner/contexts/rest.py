@@ -5,10 +5,12 @@ The hub closes a task by itself only when a close loses nothing: it stops the se
 their files. So for each main session whose turn ended (`context_session.turn_ended`) the export loop sends the outbox
 audit `session.rest {workspace, terminal}` once per rest and again when an answer changes:
 
-- `workspace`: `git` when the newest checkpoint of this rest found that git holds everything (also an empty workspace),
-  `git_unsaved` when it found files or commits git does not hold, `unknown` for every other end of the request (it was
-  dropped, the session had nothing to save, or it can never be saved on its VM). While a request is due there is no
-  answer yet, so nothing is sent;
+- `workspace`: the newest answer of this rest (`context_session.workspace_state`). `git` when git holds everything (also
+  an empty workspace), `git_unsaved` when there are files or commits git does not hold, `unknown` when no request of
+  this rest answered it. A checkpoint answers it, and so does a guest that refuses the export for its conversation
+  alone (none, no complete turn, over its limit; `checkpoint.WORKSPACE_CAUSES`). A later request without an answer (the
+  VM is gone) takes none away. While the first request of the rest is due nothing is sent, and one that was `dropped`
+  without an answer is made again every `AGAIN`;
 - `terminal`: whether a terminal is attached now or was since the round before (`terminal.attached`). An attached one is
   reported at once, also while a checkpoint is due (`workspace` is `unknown` then). When it is gone a new checkpoint is
   due, because the person may have changed files, and the report after it says so. The last report is kept in the store,
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -40,15 +43,15 @@ LIMIT = 32
 GIT, UNSAVED, UNKNOWN = "git", "git_unsaved", "unknown"
 TERMINAL = "+terminal"
 """The end of a kept report (`rest_reported`) that named an attached terminal."""
-_STATE = (
-    f"CASE WHEN c.due_at IS NULL AND c.checkpoint_state IN ('{GIT}', '{UNSAVED}') THEN c.checkpoint_state"
-    f" ELSE '{UNKNOWN}' END"
-)
+AGAIN = timedelta(hours=1)
+"""How long after a request that was dropped without an answer the next one is made (`store.mark_unanswered`)."""
+_STATE = f"COALESCE(c.workspace_state, '{UNKNOWN}')"
 _RESTING = (
     f"SELECT c.session_id::text, c.task_id::text, c.org_id::text, c.wg_id::text, c.due_at IS NOT NULL, {_STATE},"
     " c.rest_reported FROM runner.context_session c JOIN runner.session s ON s.id = c.session_id"
     " WHERE c.turn_ended AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
-    f" AND ((c.due_at IS NULL AND c.rest_reported IS DISTINCT FROM {_STATE})"
+    " AND (((c.due_at IS NULL OR c.workspace_state IS NOT NULL)"
+    f" AND c.rest_reported IS DISTINCT FROM {_STATE})"
     " OR s.id = ANY(%(attached)s::uuid[]))"
     " AND s.id = (SELECT n.id FROM runner.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
@@ -84,7 +87,7 @@ async def resting(conn: AsyncConnection[Any], attached_now: frozenset[str]) -> l
     return [Resting(*row) for row in await cur.fetchall()]
 
 
-async def _keep(conn: AsyncConnection[Any], session_id: str, reported: str | None) -> None:
+async def _keep(conn: AsyncConnection[Any], session_id: str, reported: str) -> None:
     await conn.execute(
         "UPDATE runner.context_session SET rest_reported = %s WHERE session_id = %s", (reported, session_id)
     )
@@ -102,10 +105,10 @@ async def round(env: ContextEnv) -> int:
             if not terminal and row.reported is not None and row.reported.endswith(TERMINAL):
                 # the terminal is gone: what the person did there is in no checkpoint yet
                 at = env.now()
+                await store.forget_rest(conn, row.session_id)
                 await store.mark_due(
                     conn, session_id=row.session_id, task_id=row.task_id, org_id=row.org_id, wg_id=row.wg_id, at=at
                 )
-                await _keep(conn, row.session_id, None)
                 env.wake.set()
                 continue
             report = row.workspace + (TERMINAL if terminal else "")
@@ -121,4 +124,6 @@ async def round(env: ContextEnv) -> int:
             await env.sessions.outbox.enqueue(conn, "audit", body)
             await _keep(conn, row.session_id, report)
             sent += 1
+        if await store.mark_unanswered(conn, at=env.now(), after=AGAIN):
+            env.wake.set()
     return sent

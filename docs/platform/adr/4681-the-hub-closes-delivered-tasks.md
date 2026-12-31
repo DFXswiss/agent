@@ -174,6 +174,9 @@ The first of these that holds keeps the task open and is the reason of its recor
 
 - The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal}`, once after the checkpoint of the turn's end and again when an answer changes.
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
+- A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
+  The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
+  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
