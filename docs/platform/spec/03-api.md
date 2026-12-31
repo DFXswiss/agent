@@ -6246,6 +6246,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A covered repository the hub cannot read (`not_installed`, `forbidden`) is in `repos` for an admin of the organization only (ADR-3765), and its pull requests are in no page.
     The exception is an open pull request the platform created ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): it is in a page in every repository, also in one that is archived, unreadable, without an owner webhook or not read yet.
     Its repository is then in `repos` for every member, with the reader `failing` for an archived one.
+    The reader is `not_configured` and `read_error` null where another organization than the one this hub reads for named an installation of its own; `unreadable` does not name such a repository.
     Until GitHub answered for it, `read_at` is null, `title` says that it is not read yet, `author`, `base` and `head` are `unknown`, and `head_sha` is the registered head or 40 zeros.
     `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.
@@ -7615,7 +7616,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With its hold of up to 20 s (`agent_hub.hostbridge.routes.HOLD`) this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
-  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed,pull?}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
+  - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed,pull?,aliases?,release?}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
     the operation must be known with its end (`404 not_found` otherwise, so the runner retries while it is on its way), the session's and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`created` or, when it found the pull request open already, `adopted` - `github.create_pull_request`, `pushed` - `github.push`, `rebased` - `github.rebase`,
     `resolved_conflicts` - `github.merge_base`, `commented`/`reviewed` - `github.comment`, `reviewed` - `review.verdict`, `updated` - `github.update_pull_request`, `merged` - `github.merge`, `read` - `github.get_pull_request`/`list_commits`/`list_reviews`; `400` at `/role` otherwise).
     The row takes the operation's ID, the session's task and the hub's time of the operation's end; the same row again (also sealed anew) is `replayed`, the ID with another tag or role `409 id_conflict`; audit `pr.involved {epoch, role}`.
@@ -7635,6 +7636,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     for a repository the session's organization does not list at all the hub then writes, with a new row and in its transaction, the row of `hub.pull_record_pull` (`agent_hub.records.outside.note`): organization, `owner/name` in lower case, number, head and task.
     An older registration that arrives later changes nothing, and a repository listed for the overview only gets no row.
     While the switch is off the hub ignores `head_sha` and such a `pull` and stores the row as without it.
+    **PULLS-CREATED-EVERYWHERE (ADR-4675):** `release: true` registers a release pull request the device's CI controller opened, for the session of the repository's fixed task: only with the role `created` and a `pull` with `head_sha` (`400` at `/release`).
+    No operation names it, so `operation_id` is an ID the device derives, always the same one for the pull request; the ID of an operation is `400` at `/operation_id`.
+    The row takes the hub's time and writes neither a link nor a `core_pull_task`.
     The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`; the routes of ADR-1137 §7 join the same rule, `responsible_join`, into their one statement) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
     the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
 - Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**

@@ -14,9 +14,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_doubles.ci.github import CiGitHub, Installation
+from agent_runner.ci.area import Area
 from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import Controller, release_body, release_title
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable
+from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import parse
 from agent_runner.github import ready_shapes
 from agent_runner.github.client import ReadyRefused
@@ -37,9 +39,13 @@ class Link:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.refusals: list[Exception] = []
+        """What the next calls of the op `release` end with."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         self.calls.append((op, body))
+        if op == "release" and self.refusals:
+            raise self.refusals.pop(0)
         return {"owner": None} if op == "pull" else {}
 
 
@@ -50,7 +56,7 @@ class Setup:
         self.double.pulls[REPO] = []
         self.double.branches = {(REPO, "develop"): [ONE, TWO, THREE], (REPO, "staging"): [ONE], (REPO, "main"): [ONE]}
         spool = tmp_path / "spool"
-        spool.mkdir(exist_ok=True)
+        spool.mkdir(parents=True, exist_ok=True)
         data = config_data(spool=str(spool))
         data["repositories"][0]["releases"] = [{"head": head, "base": base} for head, base in rules]
         self.config = parse(data)
@@ -81,6 +87,10 @@ class Setup:
 
     def posts(self) -> int:
         return self.double.journal.count(("POST", PULLS))
+
+    def registered(self) -> list[dict[str, Any]]:
+        """What the controller asked the runner to register at the hub."""
+        return [body for op, body in self.link.calls if op == "release"]
 
     def compares(self) -> list[str]:
         return [path for method, path in self.double.journal if method == "GET" and "/compare/" in path]
@@ -120,8 +130,90 @@ def test_the_release_pull_request_is_opened_when_the_head_is_ahead_and_none_is_o
     assert (head.attribution.owner, head.attribution.basis) == (FIXED, RELEASE_BASIS)
     assert head.reviewed  # never held for a Review 1 comment
     assert setup.posts() == 1
-    # one read of the hub's starts per poll (step 2b) and nothing else: no session is looked for (`pull`)
-    assert setup.link.calls == [("starts", {}), ("starts", {})]
+    # one read of the hub's starts per poll (step 2b) and the registration: no session is looked for (`pull`)
+    assert [op for op, _body in setup.link.calls] == ["starts", "starts", "release"]
+
+
+REGISTERED = {"owner": FIXED.body(), "repo": REPO, "number": 100, "sha": THREE}
+
+
+def test_what_the_controller_opened_is_registered_once_for_the_fixed_task(tmp_path: Path) -> None:
+    """At once where GitHub answers its head, else from the next list; one a person opened never."""
+    setup = Setup(tmp_path, rules=(("develop", "staging"),))
+    setup.double.pull_details[(REPO, 100)] = {"number": 100, "head": {"sha": THREE}}
+    setup.poll()
+    assert setup.registered() == [REGISTERED]
+    assert "ci.release_registered number=100" in setup.logs
+    setup.poll()
+    assert setup.registered() == [REGISTERED]
+    other = Setup(tmp_path / "other", rules=(("develop", "staging"),))
+    other.double.pulls[REPO] = [_item(41, "develop", "staging")]
+    other.poll()
+    assert other.registered() == []
+
+
+@pytest.mark.parametrize("refusal", [LinkDown("away"), LinkRefused("hub_unavailable"), LinkRefused("unknown_op")])
+def test_a_registration_that_fails_is_repeated_also_after_a_restart(tmp_path: Path, refusal: Exception) -> None:
+    setup = Setup(tmp_path, rules=(("develop", "staging"),))
+    setup.double.pull_details[(REPO, 100)] = {"number": 100, "head": {"sha": THREE}}
+    setup.link.refusals = [refusal, refusal]
+    setup.poll()
+    setup.poll()
+    assert setup.registered() == [REGISTERED] * 2
+    again = setup.controller()  # only the ledger says that the pull request is one of this controller
+    setup.poll(again)
+    setup.poll(again)
+    assert setup.registered() == [REGISTERED] * 3
+    assert again.opened == {}
+
+
+def test_an_opening_whose_answer_was_lost_is_registered(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, rules=(("develop", "staging"),))
+    setup.double.faults["open"] = [(502, {"message": "down"})]
+    setup.poll()
+    assert (setup.registered(), setup.control.opened) == ([], {(REPO, "develop", "staging"): 0})
+    setup.double.pulls[REPO] = [_item(41, "develop", "staging")]  # GitHub had opened it
+    setup.poll()
+    assert setup.registered() == [{**REGISTERED, "number": 41}]
+    # one the controller opened and never registered is not taken for the next one of the same branches
+    setup.control.opened = {(REPO, "develop", "staging"): 40}
+    setup.poll()
+    assert (len(setup.registered()), setup.control.opened) == (1, {})
+
+
+def test_a_ledger_entry_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
+    setup = Setup(tmp_path, rules=(("develop", "staging"),))
+    fits = [REPO, "develop", "staging", 7]
+    setup.control._load_opened([fits, "x", [REPO, "develop", "staging"], [REPO, "develop", "main", 7], [*fits[:3], -1]])
+    assert setup.control.opened == {(REPO, "develop", "staging"): 7}
+    setup.control._load_opened({"x": 1})
+    assert setup.control.opened == {(REPO, "develop", "staging"): 7}
+
+
+def _area(releases: Any) -> Area:
+    return Area(workvms=None, enqueue_audit=None, log=[].append, releases=releases)  # type: ignore[arg-type]
+
+
+def test_the_area_hands_the_release_to_the_hub() -> None:
+    asked: list[Any] = []
+    answers: list[str | None] = [None, "core_repos"]
+
+    async def register(*given: Any) -> str | None:
+        asked.append(given)
+        return answers.pop(0)
+
+    area = _area(register)
+    assert asyncio.run(area.handle("release", REGISTERED)) == {}
+    assert asked == [(FIXED, (REPO, 100), THREE)]
+    with pytest.raises(LinkRefused, match="hub_unavailable"):
+        asyncio.run(area.handle("release", REGISTERED))
+    changes: list[dict[str, Any]] = [{"owner": None}, {"repo": "x"}, {"number": 0}, {"number": True}, {"sha": "x"}]
+    for change in changes:
+        with pytest.raises(LinkRefused, match="request_invalid"):
+            asyncio.run(area.handle("release", {**REGISTERED, **change}))
+    assert len(asked) == 2
+    with pytest.raises(LinkRefused, match="unknown_op"):
+        asyncio.run(_area(None).handle("release", REGISTERED))
 
 
 def test_the_next_step_of_the_flow_is_opened_once_its_head_is_ahead(tmp_path: Path) -> None:

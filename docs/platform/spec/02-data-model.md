@@ -2870,6 +2870,7 @@ The backup exports none of them: a restored hub projects its audit again.
     Since migration `20261231064500_created_pulls` ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)): `only_created` boolean, default false.
     It is true for a repository no owner webhook covers, of which the hub keeps only the pull requests the platform created; the job `pulls.covered_created` writes such a row.
     Outside the organization of the hub's own installation the repository of such a pull request is always `not_installed`, because the reader never reads there.
+    Since migration `20261231150000_created_pulls_follow_up` its `read_failure` is then `not_configured` while that organization named an installation of its own, for which this hub has no reader.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`, the last one unless it holds an open pull request the platform created.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
     Exported with its organization.
@@ -2882,6 +2883,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one row per pull request the hub saw open in such a repository, with the columns of `core_pull` the page reads under the same names, written from the deliveries (`agent_hub.pulls.covered.delivery`) and by the job `pulls.covered_read`.
     `read_at` is null until the first full read, `asked_at` is when the hub last asked GitHub for it, and `due_at` when it does so next.
     Since migration `20261231064500_created_pulls` (ADR-4675): `platform` boolean, default false, true for a pull request the platform created; index `covered_pull_platform` (`org_id`, `repo_id`, `number`) of its open rows.
+    Since migration `20261231150000_created_pulls_follow_up`: index `covered_pull_reopened` (`org_id`, `closed_at`) of its closed rows, for the reader's question whether one is open again.
     The job `pulls.covered_created` writes such a row before GitHub was asked, with an `updated_at` of 1970, a title that says so and the registered head or 40 zeros.
     `responsible_task` is for display only; no row of `core_pull_task` is written.
     No text of a comment or a review and no code is stored (E-67).

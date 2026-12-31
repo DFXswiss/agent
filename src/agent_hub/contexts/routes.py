@@ -286,6 +286,9 @@ class InvolvementRequest(BaseModel):
     sealed: Sealed
     pull: PullRef | None = None
     aliases: Aliases | None = None
+    release: bool = False
+    """The device's CI controller opened the pull request (ADR-4675): only with the role `created` and a `pull` with
+    its head."""
 
 
 class AskRequest(BaseModel):
@@ -1006,6 +1009,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
     if pull_id is not None and body.role not in tasks.CREATION_ROLES:
         raise HubError("request_invalid", detail={"pointers": ["/pull/id"]})
+    if body.release and (body.role != "created" or head is None):
+        raise HubError("request_invalid", detail={"pointers": ["/release"]})
     if head is not None and not outside.on(context.config.features):
         pull = head = pull_id = None  # switched off since the device read `all_repositories`: the row stays opaque
     counted = contained.on(context.config.features)
@@ -1030,6 +1035,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             head=head,
             count_contained=counted,
             pull_id=pull_id,
+            release=body.release,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)

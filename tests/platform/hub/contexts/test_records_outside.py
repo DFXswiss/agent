@@ -30,6 +30,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.operations import limits, review_records
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import review
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -130,6 +131,41 @@ def test_a_creation_and_a_push_keep_the_row_of_the_pull_request(ops: Ops) -> Non
     refusal = (400, {"error": "request_invalid", "detail": {"pointers": ["/pull/head_sha"]}})
     assert involve(ops, session, commented, "commented", pull=pull) == refusal
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement WHERE id = %s", commented) == [(0,)]
+
+
+def released(ops: Ops, session: str, ident: str, role: str = "created", **changes: Any) -> tuple[Any, ...]:
+    """The device's CI controller opened `REPO#544` by a release rule: the answer to its registration."""
+    given: dict[str, Any] = {"pull": {"repo": REPO, "number": 544, "head_sha": HEAD}, "release": True, **changes}
+    return involve(ops, session, ident, role, **given)
+
+
+def test_a_release_pull_request_is_kept_without_an_operation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4675: with its head for the fixed task, once, and without a link, since nobody works on it."""
+    task, session = ops.session()
+    woken: list[str] = []
+    monkeypatch.setattr(created_pulls, "wake_job", woken.append)
+    ident = new_id()
+    assert involve(ops, session, ident, "created")[0] == 404  # without the field an operation has to be known
+    for replayed in (False, True):
+        assert released(ops, session, ident) == (200, {"replayed": replayed})
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    assert ops.desk.rows("SELECT id::text, task_id::text, role FROM hub.pr_involvement") == [(ident, task, "created")]
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]
+    assert woken == [created_pulls.JOB]
+
+
+def test_a_release_registration_that_does_not_fit_is_refused(ops: Ops) -> None:
+    _task, session = ops.session()
+
+    def refusal(pointer: str) -> tuple[int, dict[str, Any]]:
+        return 400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+
+    assert released(ops, session, new_id(), "pushed") == refusal("/release")
+    assert released(ops, session, new_id(), pull={"repo": REPO, "number": 544}) == refusal("/release")
+    operation = done(ops, session, "github.create_pull_request")
+    assert released(ops, session, operation) == refusal("/operation_id")
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(0,)]
+    assert rows(ops) == []
 
 
 def test_a_repository_listed_for_the_overview_gets_no_row(ops: Ops) -> None:
