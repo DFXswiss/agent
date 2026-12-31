@@ -13,6 +13,9 @@
     ["rank", "smallint"]
   ],
   "primary_key": ["key"],
+  "closed": [
+    ["colour", ["green", "yellow", "red", "grey"]]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
