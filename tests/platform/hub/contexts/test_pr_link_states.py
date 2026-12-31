@@ -1572,7 +1572,7 @@ def test_a_failed_workgroup_is_logged_and_the_pass_goes_on(
     link = linked(checkpoints, task, 1)
     tied(checkpoints, link)
 
-    def refresh(connection: Any, *_: Any) -> Any:
+    def refresh(connection: Any, *_: Any, **_named: Any) -> Any:
         connection.execute("SELECT 1 / 0")
 
     with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):

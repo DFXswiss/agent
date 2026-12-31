@@ -771,7 +771,7 @@ def test_the_pages_of_a_workgroup_whose_rows_are_not_stored_are_told_by_the_firs
     def told() -> list[str]:
         return [str(item.data["org_id"]) for item in published.items() if item.frame == "pulls"]
 
-    def failing(_connection: Any, each: UUID, keys: Any, *_values: Any) -> Any:
+    def failing(_connection: Any, each: UUID, keys: Any, *_values: Any, **_named: Any) -> Any:
         if how == "an error":
             raise RuntimeError("invented")
         linkstates.ASKED.add(each, keys)
@@ -815,8 +815,8 @@ def test_a_pass_tells_the_pages_of_a_stored_reason_nobody_asked_it_to_tell(
     link_pass(checkpoints)
     assert (reason(), told()) == ("checks", before)
 
-    def fails(connection: Any, *values: Any) -> Any:
-        real(connection, *values)
+    def fails(connection: Any, *values: Any, **named: Any) -> Any:
+        real(connection, *values, **named)
         raise RuntimeError("invented")
 
     desk.execute("UPDATE hub.auto_merge_state SET reason = 'heavy_rows' WHERE tag = %s", link)
@@ -953,7 +953,7 @@ def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(
         assert report(checkpoints, item(session, "open", tag=link))[0] == 200
     assert state_of(checkpoints, link) == ("ended", "closed")
 
-    def refresh(connection: Any, *_: Any) -> Any:
+    def refresh(connection: Any, *_: Any, **_named: Any) -> Any:
         connection.execute("SELECT 1 / 0")
 
     with monkeypatch.context() as patched:

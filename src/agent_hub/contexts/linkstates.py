@@ -1259,6 +1259,7 @@ def refresh(
     keys: Sequence[Key],
     now: datetime,
     online: int,
+    *,
     news: set[UUID] | None = None,
 ) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
@@ -1370,7 +1371,7 @@ class LinkStates:
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now, tell)
+                        changed += self._workgroup(context, connection, wg, besides, now, tell=tell)
                     except Exception:
                         connection.rollback()
                         failed.add(wg)
@@ -1428,6 +1429,7 @@ class LinkStates:
         wg: UUID,
         besides: list[Key],
         now: datetime,
+        *,
         tell: set[tuple[UUID, UUID]],
     ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
@@ -1439,21 +1441,22 @@ class LinkStates:
             return 0
         news: set[UUID] = set()
         try:
-            return self._pass(context, connection, wg, besides, now, news)
+            return self._pass(context, connection, wg, besides, now, news=news)
         finally:
             tell |= {(found[0], each) for each in news}
 
     def _pass(
-        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, news: set[UUID]
+        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, *, news: set[UUID]
     ) -> int:
         """`_workgroup` for one that stands; `news` as `refresh`."""
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds
-        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, news)
+        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, news=news)
         settled = settle(connection, wg, ends, now) if ends else []
         if settled:
-            refresh(connection, wg, settled, now, online, news)  # an ended row shows the end its watch row says now
+            # an ended row shows the end its watch row says now
+            refresh(connection, wg, settled, now, online, news=news)
             LOG.info("%s settled=%d", JOB, len(settled))
             frames = Effects()
             with transaction(context.pool) as reading:
