@@ -14,6 +14,7 @@ Whether, how often and after which waits is a decision of the hub; the device ca
 - The continuations after a refused login are counted apart from those after `rate_limit`, `overloaded` and `server_error`.
   Both counts hold until a turn ends normally or another prompt takes over, so errors that alternate come to an end as well.
 - Without the field (an older hub) and with a value outside these bounds the runner continues no such turn: it ends the turn and the subagent fails.
+- Before the first device state after its start the runner does not know the order: it keeps the turn open and decides nothing until that state is there.
 - A runner from before this change reads past the field.
 
 Fixtures: `fixtures/api/device-state.response/valid/model-fallback-issuer.json` and `invalid/model-fallback-child-login-empty.json`.

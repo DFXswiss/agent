@@ -448,6 +448,7 @@ def test_a_child_whose_login_was_refused_fails_as_before_without_the_hubs_schedu
     async def body(env: Any) -> None:
         found = await setup(env)
         _parent, child, first = await full_child(found)
+        found.service.env.desired = deciding({"model_fallback": {"api": 5}})
         await found.hook(child, "StopFailure")
         await found.state(child, "idle", stop_error=retry.LOGIN_REFUSED)
         await settle_turn(found)

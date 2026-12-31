@@ -487,6 +487,75 @@ def test_without_the_hubs_schedule_a_refused_login_ends_the_turn_at_once(
     run(store_dsn, body)
 
 
+async def refused_before_the_first_state(found: FKit) -> str:
+    """A subagent whose refused login is read from the journal before the first device state after a restart."""
+    child = await child_of(found)
+    found.kit.session_env.desired = None
+    await failed(found, child, retry.LOGIN_REFUSED)
+    await retry.run_once(found.deliverer)  # nothing is decided without the hub, however long it is away
+    found.wall.now += 5
+    await retry.run_once(found.deliverer)
+    async with found.env.pool.connection() as conn:
+        await retry.align(found.kit.session_env, conn, child, T0 + 3600)
+        assert await retry.waiting(conn, child)
+    assert (await row(found, child) or ())[2:] == (at(T0), None)
+    assert found.guest.texts() == []
+    return child
+
+
+def test_a_login_refused_before_the_first_device_state_waits_for_the_hubs_schedule(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4843: the journals are read before the first device state after a restart, and the missing state
+    was taken for a hub without a schedule, so the subagent failed although the hub orders its continuation."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) == (retry.LOGIN_REFUSED, 0, at(T0 + LOGIN_WAITS[0]), None)
+        assert ended == []
+        found.wall.now = T0 + LOGIN_WAITS[0]
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+        assert await counts(found, child) == (0, 1)
+
+    run(store_dsn, body)
+
+
+def test_a_login_refused_before_the_first_device_state_ends_once_without_a_schedule(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        assert ended == []
+        orders_login(found, None)
+        await retry.run_once(found.deliverer)
+        await retry.run_once(found.deliverer)
+        assert ended == [child]
+        assert await row(found, child) is None
+        assert f"runner.model decision_missing field=model_fallback.child_login session_id={child}" in found.log()
+
+    run(store_dsn, body)
+
+
+def test_an_undecided_turn_whose_session_moved_on_is_dropped(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        await found.state(child, "stopped")
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) is None
+        assert ended == []
+        await retry._decide(found.deliverer.env, child)  # no row: nothing
+        assert ended == []
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("given", [[], [10] * 10, [3601], [-1], [True], [1.5], ["10"], None, 10])
 def test_a_schedule_the_contract_does_not_allow_is_none(given: object) -> None:
     assert policy.child_login({"model_fallback": {"api": 5, "child_login": {"backoff_s": given}}}) == ()

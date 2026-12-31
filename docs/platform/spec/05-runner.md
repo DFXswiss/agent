@@ -4745,7 +4745,8 @@ what the runner does: it carries the order out and reports facts.
   (`runner.turn_retry`).
   It continues on the same access and ranks nothing (ADR-818 §6).
   A **subagent** whose turn ended with `authentication_failed` is continued the same way: a renewal revokes the former access token at once, and the turn goes on once the gateway holds the new token or the hub's order names another access.
-  The hub orders how often and after which waits (`model_fallback.child_login.backoff_s` of the device state: 10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md, KONZEPT E-76); without that field the runner continues no such turn.
+  The hub orders how often and after which waits (`model_fallback.child_login.backoff_s` of the device state: 10, 180 and 600 s; contracts/changes/CHILD-LOGIN-RETRY.md, KONZEPT E-76); without that field the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
+  Before the first device state after a start of the runner the turn stays open undecided (`runner.turn_retry.undecided`); once that state is there it is scheduled or ended.
   These continuations are counted apart from those after the other errors, both until a turn ends normally, so errors that alternate end as well (runner migrations `20261231100500_turn_retry_login` and `20261231193500_turn_retry_login_attempts`).
   The continuation follows a wait of its order, and after the last one the subagent fails as before.
   Its prompt says "The model provider refused the login of the last request, so your last turn ended early.
