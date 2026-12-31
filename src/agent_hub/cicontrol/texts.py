@@ -113,6 +113,7 @@ def ended(state: str, reason: str | None, duration_ms: int, counts: Mapping[str,
 POINTS = {
     "offline": "offline",
     "paused": "closed for new work",
+    "outside": "not open to VMs of this workgroup",
     "organization": "not assigned to this workgroup itself",
     "version": "runner too old",
     "credit": "not available to this organization now",
@@ -123,7 +124,7 @@ POINTS = {
     "memory": "not enough free memory",
     "disk": "not enough free disk",
 }
-"""What keeps a device from taking a check, by the word the job keeps (`agent_hub.ciplace.store.Judged.short`)."""
+"""What keeps a device from taking a check, by the word the job keeps (`agent_hub.ciplace.store`, `waits`)."""
 DEVICES_MAX = 800
 """The longest list of devices of a check run, whose whole text holds `display.TEXT_MAX`."""
 
@@ -147,9 +148,9 @@ def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> s
     elif why == "queue":
         said = "behind an earlier check of the queue"
     elif why == "busy":
-        said = "not judged yet: other placements of the hub went first"
+        said = "no device judged now: other placements of the hub went first"
     else:
-        said = "in the queue, not judged yet"
+        said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"
 
 

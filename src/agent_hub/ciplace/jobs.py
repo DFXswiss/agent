@@ -59,6 +59,8 @@ STEP_RETRY_SECONDS = 0.5
 """How long one step is tried again at most while it gets no lock."""
 ROUND_RETRY_SECONDS = 1.0
 """How long all steps of one round are tried again together at most: half the job's interval."""
+LEAVE = timedelta.max
+"""The bound of a step that ends no `requested` row, however long it waited (`store.decide`, `unplaced_after`)."""
 SKIPPED = 0
 """The steps skipped in this process since its start (module docstring)."""
 _lock = threading.Lock()
@@ -136,11 +138,14 @@ def run(context: Any) -> int:
             unjudged[store.QUEUE].append(item.id)
             continue  # an earlier check of the hub's queue waits (`store`, "The hub's own checks")
         until = min(time.monotonic() + STEP_RETRY_SECONDS, deadline)
-        # a running check is only ever ended, never placed (`store._lost`), so its step needs no placement lock
-        places = (anywhere or item.hub) and item.state != "running"
+        # a running check is only ever ended, never placed (`store._lost`), so its step needs no placement lock; one its
+        # device gave back since this round read it is `requested` again and left to the next round (`LEAVE`)
+        runs = item.state == "running"
+        places = (anywhere or item.hub) and not runs
+        bound = LEAVE if runs else timedelta(0)
         told: list[str] | store.NoRoom | None
         try:
-            told = step(context.pool, item.id, context.clock, online, until, place=places)
+            told = step(context.pool, item.id, context.clock, online, until, place=places, unplaced_after=bound)
         except Skipped:
             if item.hub:
                 held = held or item.holds

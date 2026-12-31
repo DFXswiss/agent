@@ -589,7 +589,8 @@
    "limit": "external"
   },
   "src/agent_hub/cicontrol/texts.py": {
-   "DESCRIPTION_MAX": "external"
+   "DESCRIPTION_MAX": "external",
+   "DEVICES_MAX": "external"
   },
   "src/agent_hub/ciplace/store.py": {
    "DUE_MAX": "page",

@@ -580,13 +580,17 @@ def test_a_stale_heartbeat_counts_from_the_last_heartbeat(scene: Moves) -> None:
     assert (found["state"], found["reason"]) == ("gone", "lost")  # no other device has room: back to its source
 
 
-@pytest.mark.parametrize("state", ["placed", "running"])
+@pytest.mark.parametrize(
+    ("state", "reported", "left"),
+    [("placed", "running", "running"), ("running", "ended", "ended"), ("running", "refused", "requested")],
+)
 def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str, reported: str, left: str
 ) -> None:
     """Defect 5 of Review 1, in the job: the round read the placement of a lost target as due; before its step locks
     the row, the target's report commits (`running` for a placed check, `ended` for a running one). The step reads the
-    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`."""
+    row again under its lock and the report wins: the running check is not placed anew, the ended one not `vm_lost`.
+    One the target refuses then is `requested` again and left to the next round, which places it elsewhere."""
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
     third = scene.device(ROOM)  # room elsewhere, so a placed check could be placed anew
@@ -602,7 +606,6 @@ def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
         if device is not target:
             scene.desk.online(device, ROOM)
     real = store.due
-    reported = "running" if state == "placed" else "ended"
 
     def racing(db: Any, now: Any, online_seconds: int) -> list[store.Due]:
         found = real(db, now, online_seconds)
@@ -612,11 +615,17 @@ def test_a_report_that_comes_before_the_job_s_step_is_never_overwritten(
             store.report(other, UUID(target.id), body, now)
         return found
 
-    monkeypatch.setattr(store, "due", racing)
-    decided(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "due", racing)
+        decided(scene)
     found = poll(scene, answer["id"])
-    assert (found["state"], found["target_id"]) == (reported, target.id)
+    assert (found["state"], found["target_id"]) == (left, None if left == "requested" else target.id)
     assert found["reason"] is None
+    if left == "requested":
+        decided(scene)
+        found = poll(scene, answer["id"])
+        assert found["state"] == "placed"
+        assert found["target_id"] not in {target.id, scene.short.id}
 
 
 def test_one_round_decides_at_most_due_max_rows(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -882,8 +891,8 @@ def test_a_check_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(
 def test_a_request_the_job_cannot_place_ends_unplaced_after_the_hub_s_bound(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the
-    placement lock for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
+    """Review 2 defect 1 (E-76): the bound of a request is the hub's. While another transaction holds the placement
+    lock for every try, a request within `store.UNPLACED_AFTER` stays `requested`; past it, the job's step that places
     nothing ends it `gone` `unplaced` without the lock, and its source runs it. The source cannot withdraw it: the
     cancel reason `withdrawn` is gone."""
     monkeypatch.setattr(jobs, "STEP_RETRY_SECONDS", 0.05)

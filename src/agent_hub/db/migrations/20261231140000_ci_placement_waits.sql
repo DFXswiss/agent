@@ -5,7 +5,8 @@
 -- that stays `requested` (`agent_hub.ciplace.store`, "Why one of them waits"). `why` is `room` (every device was judged
 -- and none may take it), `queue` (behind an earlier check) or `busy` (no step got the placement lock); `since` is when
 -- it was found so. For `room`, `devices` names for each device the first point it fails on (a word, no figure), and
--- `judged` is the time of the newest judgement. Null while no round reached the check, and again once it is placed.
+-- `judged` is the time of the newest judgement. Null while no round kept a reason. A placement keeps `room` with its
+-- time and sets the others back to null.
 --
 -- It describes a wait that goes on, renewed by the job, so the history of the row does not keep it: `ci_placement_history`
 -- stays as it is and still keeps every change of the target, the state and the refusals (rule E-66).

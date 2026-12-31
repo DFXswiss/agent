@@ -126,8 +126,10 @@ class Check:
     """Why it has no device yet (`agent_hub.ciplace.store`, "Why one of them waits")."""
 
     def long(self, now: datetime) -> bool:
-        """It waits for a device for so long that its check run says why."""
-        return self.placement == "requested" and self.asked_at is not None and self.asked_at <= now - ROOM_AFTER
+        """It waits for a device for so long that its check run says why. One placed after a judgement without room
+        keeps those words, which name their time, until a device claims it: a refusal then changes nothing."""
+        waits = self.placement == "requested" or (self.placement == "placed" and self.waits is not None)
+        return waits and self.asked_at is not None and self.asked_at <= now - ROOM_AFTER
 
 
 @dataclass(frozen=True)

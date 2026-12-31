@@ -2674,9 +2674,10 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
-   A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock.
-   A check without a device for a minute says why in its check run: that the devices were judged and none has room, with the reason of each device (its ID, no name, since a check run is public); that it stands behind an earlier check; or that it was not judged yet.
+   A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
+   A check without a device for a minute says why in its check run: that the devices were judged and none has room, with the reason of each device assigned to the workgroup (its ID, no name, since a check run is public); that it stands behind an earlier check; or that no device was judged for it.
    While it goes on waiting for room, the devices in the check run are renewed at most every 10 minutes, and the text names the time they were judged, since all writes of the hub to GitHub share one budget.
+   So these words stay until the device that gets the check claims it.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).

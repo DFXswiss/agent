@@ -15,8 +15,9 @@ the state, the reason, times and counts, never a line of the output.
 **Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
 its check run says it (`agent_hub.cicontrol.texts`). `room`: every device was judged and none may take it, with the
 first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not judged. `busy`:
-no step of the job got the placement lock, so no device was judged either. Null: no round reached it yet. Only `room`
-says anything about the devices.
+no step of the job got the placement lock, so no device was judged either. Null: no round kept a reason yet. Only `room`
+says anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
+refuses the check again and again would otherwise change the words of its check run with every turn.
 
 **Who may ask** (`_owned`): the controller's device for a session of a workgroup it is assigned to whose pull request a
 session registered (`hub.pr_link`) - the same condition under which the hub admits the CI VM of that session on a
@@ -188,17 +189,18 @@ HOLDS_FOR = timedelta(minutes=15)
 own checks"); a check no device can take must not stop the others for good."""
 ROOM, QUEUE, BUSY = "room", "queue", "busy"
 """Why a check of the hub's own queue waits (module docstring, "Why one of them waits")."""
-OFFLINE, PAUSED, ORGANIZATION, VERSION, CREDIT, DECLINED, NO_FEATURE = (
+OFFLINE, PAUSED, OUTSIDE, ORGANIZATION, VERSION, CREDIT, DECLINED, NO_FEATURE = (
     "offline",
     "paused",
+    "outside",
     "organization",
     "version",
     "credit",
     "refused",
     "feature",
 )
-"""Why a device may not take a check now (`Judged.short`), beside what its room lacks (`single.short`): `size`, `cpu`,
-`memory` or `disk`."""
+"""Why a device may not take a check now (`Judged.short`, `_named`), beside what its room lacks (`single.short`):
+`size`, `cpu`, `memory` or `disk`."""
 JUDGED_EVERY = timedelta(minutes=1)
 """How often at most the time of the newest judgement is written into `waits` while nothing else in it changed."""
 TOLD_EVERY = timedelta(minutes=10)
@@ -294,8 +296,8 @@ class Judged:
     devices: list[tuple[str, str]]
     """The eligible devices with room in the order of the placement, each with its class."""
     short: dict[str, str]
-    """Every other device assigned to the workgroup, by ID, with the first point it fails on (`OFFLINE` and the
-    others beside it, else what its room lacks)."""
+    """Every other candidate, by ID, with the first point it fails on (`OFFLINE` and the others beside it, else what
+    its room lacks); `_named` adds the devices that are no candidate."""
 
 
 def _barred(item: Any, left_out: Collection[str]) -> str:
@@ -557,15 +559,20 @@ class NoRoom:
     """Its `waits` changed, so its check run has something new to say."""
 
 
-def _paused(db: Connection, short: Mapping[str, str]) -> dict[str, str]:
-    """`short` with `PAUSED` for the devices closed for new work, which the candidates count as offline."""
-    offline = [device for device, point in short.items() if point == OFFLINE]
-    if not offline:
-        return dict(short)
-    closed = db.execute(
-        "SELECT id::text FROM hub.device WHERE id = ANY(%s::uuid[]) AND placement_paused_at IS NOT NULL", (offline,)
-    ).fetchall()
-    return {**short, **{str(device): PAUSED for (device,) in closed}}
+def _named(db: Connection, wg: str, short: Mapping[str, str]) -> dict[str, str]:
+    """`short` for every device assigned to the workgroup: `PAUSED` for one closed for new work, which the candidates
+    count as offline, and `OUTSIDE` for one they leave out, whatever its room is (`load.structural_sql`)."""
+    found = dict(short)
+    for device, paused in db.execute(
+        "SELECT d.id::text, d.placement_paused_at IS NOT NULL"
+        + load.ASSIGNED
+        + " WHERE a.wg_id = %s AND a.unassigned_seq IS NULL",
+        (wg,),
+    ).fetchall():
+        point = found.setdefault(str(device), OUTSIDE)
+        if paused and point == OFFLINE:
+            found[str(device)] = PAUSED
+    return found
 
 
 def _no_room(before: Mapping[str, Any] | None, short: Mapping[str, str], now: datetime) -> tuple[dict[str, Any], bool]:
@@ -657,7 +664,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
     targets = judged.devices
     if not targets and found.check is not None:
         # the hub's own check waits in the queue and says why; the devices that refused it are asked again
-        waits, told = _no_room(found.waits, _paused(db, judged.short), now)
+        waits, told = _no_room(found.waits, _named(db, found.wg, judged.short), now)
         if found.state != REQUESTED or refused:
             db.execute(
                 "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, refused = '{}', waits = %s"
@@ -678,7 +685,7 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
     target, vm_class = targets[0]
     db.execute(
         "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = %s, refused = %s::uuid[],"
-        " placed_at = %s, waits = NULL WHERE id = %s",
+        " placed_at = %s, waits = CASE WHEN waits->>'why' = 'room' THEN waits END WHERE id = %s",
         (target, _memory(vm_class, found.cpus), list(refused), now, ident),
     )
     return [target] if found.target is None else [target, found.target]

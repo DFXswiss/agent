@@ -85,9 +85,9 @@ def test_a_waiting_check_says_no_room_only_after_a_judgement_of_the_devices() ->
     asked = datetime(2026, 12, 31, 11, 59, tzinfo=UTC)
     judged = {"why": "room", "devices": {"a": "cpu", "b": "disk"}, "since": "2026-12-31T12:03:00+00:00"}
     said = {
-        None: "in the queue, not judged yet",
+        None: "in the queue for the next round of placements",
         "queue": "behind an earlier check of the queue",
-        "busy": "not judged yet: other placements of the hub went first",
+        "busy": "no device judged now: other placements of the hub went first",
     }
     for why, text in said.items():
         waits = None if why is None else {"why": why, "since": asked.isoformat()}
@@ -111,7 +111,7 @@ def test_the_devices_of_a_waiting_check_fit_the_check_run_and_none_is_left_out_s
 
 def test_every_point_a_device_fails_on_has_its_words() -> None:
     named = {places.OFFLINE, places.PAUSED, places.ORGANIZATION, places.VERSION, places.CREDIT, places.DECLINED}
-    assert set(texts.POINTS) == named | {places.NO_FEATURE, "size", "cpu", "memory", "disk"}
+    assert set(texts.POINTS) == named | {places.OUTSIDE, places.NO_FEATURE, "size", "cpu", "memory", "disk"}
 
 
 @pytest.mark.parametrize(
