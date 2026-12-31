@@ -695,10 +695,9 @@ def _answer(
     named one (an older runner never does and would not know the field), as the device gets it
     (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
-    before the next desired state), `child_access` (the child's access
-    order, null without a decision, as for a child that waits for a device; a child on another device starts from its own
-    device's state, never from this answer) and `child_model` (the model that order was
-    decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
+    before the next desired state), `child_access` (the child's access order, null without a decision, as for a child
+    that waits for a device; a child on another device starts from its own device's state, never from this answer) and
+    `child_model` (the model that order was decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
     the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
     with `with_cpus`: for a device whose runner announced `vm.cpus`; `child_program` (the agent program of a child of
     another program than the first one that this device starts, `_child_program`, ADR-1027), with whose model

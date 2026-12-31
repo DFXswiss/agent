@@ -25,7 +25,7 @@ from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.models.candidate_support import owners, seed
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _settings
+from tests.platform.hub.models.test_access import FABLE, _settings
 from tests.platform.hub.models.test_access_candidate_rows_timing import HUB_LINE, ROOM, SEEDED, _build
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.models.test_program_limits_timing import clone
@@ -84,8 +84,8 @@ def parent(keys: Keys, migrated_db: HubDatabase) -> str:
             ]
             connection.execute(
                 f"INSERT INTO hub.session_access (session_id, {', '.join(columns)})"
-                f" SELECT s.id, {', '.join('a.' + column for column in columns)} FROM hub.session_access a, hub.session s"
-                " WHERE a.session_id = %s AND s.id <> a.session_id",
+                f" SELECT s.id, {', '.join('a.' + column for column in columns)}"
+                " FROM hub.session_access a, hub.session s WHERE a.session_id = %s AND s.id <> a.session_id",
                 (session,),
             )
             connection.execute("ANALYZE")
@@ -131,7 +131,7 @@ def _registered(keys: Keys, parent: str, caplog: pytest.LogCaptureFixture) -> tu
     ops = keys.bill.meter.ops
     scheduler_signals.wait()
     caplog.clear()
-    body = {**ops.request(parent, "subagent.request"), "child_model": "claude-fable-5-2"}
+    body = {**ops.request(parent, "subagent.request"), "child_model": FABLE}
     with scheduler_hold.held():
         started = time.perf_counter()
         response = ops.register(body)

@@ -1,7 +1,7 @@
-"""U-HUB-models (#4724): the first start of a child on another device than its parent's waits in no queue of the hub. The
-registration decides and announces it in its own transaction (`agent_hub.operations.children.create_child`), whatever
-the queue of `hub.access_pending` holds and whatever its worker does; `agent_hub.sessions.first_start` finds a child
-whose start is missing all the same. Through the real routes and a real PostgreSQL."""
+"""U-HUB-models (#4724): the first start of a child on another device than its parent's waits in no queue of the hub.
+The registration decides and announces it in its own transaction (`agent_hub.operations.children.create_child`),
+whatever the queue of `hub.access_pending` holds and whatever its worker does; `agent_hub.sessions.first_start` finds a
+child whose start is missing all the same. Through the real routes and a real PostgreSQL."""
 
 from __future__ import annotations
 
