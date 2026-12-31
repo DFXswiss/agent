@@ -429,7 +429,7 @@ This part is built and active without a switch.
   One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
-  In DFXswiss/agent the recovery needs facts built late enough after the start to prove a light workflow without a run (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
+  In DFXswiss/agent the recovery needs facts that prove a light workflow without a run until late enough after the start (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
   The question `ci_lost` after that recovery needs the same proof.
   When every attempt of the start was lost, the question needs no fresh facts of the head either.
   It is a record alone: no code sends it to a person.
@@ -454,7 +454,8 @@ This part is built and active without a switch.
 - Auto-merge's draft hold of a person ends, with `records_decide` on, when the Review 1 record of exactly the head is newer than the hold, as the newer Review 1 comment of the head ended it before (DFXswiss/agent#2425).
   The build reads no comment for the hold and keeps the time of a hold that holds (`draft_held_at`), and the decision reads the time of that record in the statement of the review columns.
   A carried Review 1, a record of another head or no record ends no hold.
-- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide: the one carry is the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide.
+  A review stays valid then by the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) or by the carry of the visual baselines, whose Review 1 the coordinator counts once the light checks of the head have a run.
   No Review 1 is scoped to an interdiff ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) while the records decide: a later head is offered the reduced review of a conflict resolution or gets the full review ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
@@ -1073,6 +1074,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   A pull request whose creating tasks all belong to a merge owner of the organization (addendum of 2026-12-28) is held neither `held:not_admin` nor for a protected path; a fork still is, and a `held:person` row of such a pull request is built again for its age once, when its person was named after that build (`owners.NAMED_SINCE`).
   A task of anybody else that pushed to it, rebased it or fixed its conflicts through a named link makes it nobody's again.
+  A pull request that changes rules documents and other files is held `held:rules_mixed`, and one that changes rules documents alone `held:rules_release` ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md)): the hub keeps no right of an account in these repositories, so an admin of the repository merges it with their own account.
   A pull request here that no platform task created has no row of the hub, so the owner's decision cannot reach it: a person merges it.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
   A name a member gave a link by hand (`agent-platform pr name`) alone does not prove it either: at least one of these rows must be named by a device.

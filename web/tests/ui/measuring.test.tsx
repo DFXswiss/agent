@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/repos/routes';
 import { useRuns } from '../../src/ui/screens/repos/useRuns';
@@ -121,6 +122,64 @@ describe('the page of the measuring runs', () => {
     expect(screen.getAllByTestId('measuring.run.stop')).toHaveLength(1);
     // every run is on the page
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
+  });
+
+  it('says since when a run stands still, when the hub noticed, and why as of that time', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = (reason: string) => ({
+      stands: { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason },
+    });
+    const vms = { waiting: 384, placed: 0, done: 0, unfinished: 0 };
+    await open(
+      runPage([
+        runRow(RUN, { ...under, ...stands('not_placed'), vms }),
+        runRow(OLDER, { ...under, ...stands('odd') }),
+        runRow(OLDEST, { ...under, stands: null }),
+      ]),
+    );
+    const [still, odd, moving] = await screen.findAllByTestId('measuring.run');
+    const said = within(still!).getByTestId('measuring.run.stands');
+    expect(said).toHaveTextContent(
+      /^No progress since .+\. Noticed .+: Devices were online, but the hub had placed no VM on them\.$/,
+    );
+    expect(said).toHaveAttribute('data-code', 'not_placed');
+    // the hub read the reason once: the time it noticed stands beside it, not only since when nothing moved
+    expect(within(said).getByTestId('measuring.run.stands.at').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-12-31T03:15:00.000Z',
+    );
+    expect(still).toHaveTextContent('384 waiting');
+    expect(within(still!).queryByRole('button', { name: 'Show the code' })).toBeNull();
+    // a reason of a later hub: its code on demand
+    expect(odd).toHaveTextContent('The reason has no sentence on this page.');
+    fireEvent.click(within(odd!).getByRole('button', { name: 'Show the code' }));
+    expect(odd).toHaveTextContent('odd');
+    expect(within(moving!).queryByTestId('measuring.run.stands')).toBeNull();
+  });
+
+  it('reads the runs again at once when the hub says that a standstill began or ended', async () => {
+    const under = { state: 'measuring', number: null, ended_at: null };
+    const stands = { since: '2026-12-31T01:00:00.000Z', at: '2026-12-31T03:15:00.000Z', reason: 'vm_silent' };
+    const { t, answer, reads } = await open(runPage([runRow(RUN, { ...under, stands })]));
+    expect(await screen.findByTestId('measuring.run.stands')).toHaveTextContent(
+      'A VM had started and reported nothing since.',
+    );
+    const before = reads.length;
+    act(() => frames.pulls(t.store, { org_id: t.org })); // a change of a pull request
+    expect(reads).toHaveLength(before);
+    answer.now = runPage([runRow(RUN, { ...under, stands: null })]);
+    act(() => frames.pulls(t.store, { org_id: t.org, measuring: true }));
+    await waitFor(() => expect(screen.queryByTestId('measuring.run.stands')).toBeNull());
+    expect(reads).toHaveLength(before + 1);
+  });
+
+  it.each([
+    ['en', 'The hub refused a list of the repository'],
+    ['de', 'Der Hub hat eine Liste des Repositorys abgelehnt'],
+  ] as const)('names a refused list (%s)', async (locale, text) => {
+    const refused = runRow(RUN, { state: 'failed', reason: 'lists_refused', number: null });
+    await open(runPage([refused]), {}, locale);
+    expect(await screen.findByTestId('measuring.run')).toHaveTextContent(text);
   });
 
   it('shows the five newest runs and leads to every one', async () => {
@@ -393,6 +452,33 @@ describe('the page of the measuring runs', () => {
     expect(pulls()).toEqual(['4', '3', '2']);
     fireEvent.change(order, { target: { value: 'repo' } });
     await waitFor(() => expect(pulls()).toEqual(['3', '2', '4']));
+  });
+
+  it('orders by repository once the last page is read: a late and a failed page keep the order of the hub', async () => {
+    const api = { repo: null, alias: 'api' };
+    const waiting: { answer: (page: unknown) => void; fail: () => void }[] = [];
+    const late = () =>
+      new Promise((resolve, reject) =>
+        waiting.push({ answer: resolve, fail: () => reject(new HubError('unavailable', 503)) }),
+      );
+    const first = [runRow(RUN, { number: 4 }), runRow(OLDER, { repo: null, alias: 'bot', number: 3 })];
+    await open(runPage(first, { next_before: OLDER }), {}, 'en', '/runs/all', late);
+    const pulls = () => screen.getAllByTestId('measuring.run').map((run) => /#(\d)/.exec(run.textContent)?.[1]);
+    fireEvent.change(await screen.findByTestId('measuring.all.sort'), { target: { value: 'repo' } });
+    // the last page is late: the runs stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('measuring.all.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(pulls()).toEqual(['4', '3']);
+    // it fails: still no order over a part of the list, and nothing is asked for again by itself
+    await act(async () => waiting[0]!.fail());
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(pulls()).toEqual(['4', '3']);
+    expect(waiting).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer(runPage([runRow(OLDEST, { ...api, number: 2 })])));
+    await waitFor(() => expect(pulls()).toEqual(['2', '3', '4']));
+    expect(screen.queryByTestId('measuring.all.reading')).toBeNull();
   });
 
   it('reads further pages, reads again and keeps the runs when a read fails', async () => {

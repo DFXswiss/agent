@@ -82,7 +82,7 @@ INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft,
   fact_digest, seq, as_of, written_at, source)
 SELECT r.github_id * 10000 + p.number, 'dfxswiss', r.github_id, p.number, 'open', false, false,
   7001 + p.number %% {owners.OWNERS_MAX}, 'owner-' || p.number %% {owners.OWNERS_MAX}, 'feature', p.head_sha,
-  'develop', repeat('c', 40), '{{}}', '{{}}', %(now)s, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
+  'develop', repeat('c', 40), '{{}}', '{{}}', p.created_at, false, '{{}}', 1, decode(repeat('00', 32), 'hex'),
   decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
 FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
@@ -890,7 +890,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
     quiet(migrated_db, "hub.core_repo", "hub.core_default_answer")
     case = "of pushes" if number == "NULL" else "of open pull requests"
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4589)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)), now=now)
+        first = time.perf_counter() - started
         assert len(ask.bases) == heads.BASES_PER_READ
         opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
         with connection.transaction(force_rollback=True):
@@ -903,9 +906,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
         print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
         report(
             {
-                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": every_call(
-                    lambda: heads.wanted(connection, UUID(str(repo)), now=now)
-                )
+                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": [
+                    first,
+                    *every_call(lambda: heads.wanted(connection, UUID(str(repo)), now=now)),
+                ]
             }
         )
 

@@ -532,13 +532,17 @@ def rule_runs_sql(page: str) -> str:
     )
 
 
-def task_runs(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:
-    """`GET /v1/tasks/{task}/rule-runs?before&limit`: the runs of every rule on a task the caller reads (the route
-    checked `task:read`), newest first."""
-    page, values = _before(before)
+def task_runs(
+    connection: Connection, task: Any, *, before: UUID | None, limit: int, oldest: bool = False
+) -> dict[str, Any]:
+    """`GET /v1/tasks/{task}/rule-runs?before&limit&sort`: the runs of every rule on a task the caller reads (the route
+    checked `task:read`), newest first or with `oldest` the other way round (`automation_run_task`, read forwards or
+    backwards); `next_before` is the ID of the page's last run."""
+    side, way = (">", "ASC") if oldest else ("<", "DESC")
+    page = "" if before is None else f" AND id {side} %(before)s"
     rows = connection.execute(
-        f"SELECT {_RUN} FROM hub.automation_run WHERE task_id = %(task)s{page} ORDER BY id DESC LIMIT %(limit)s",
-        {"task": task.id, "limit": limit + 1, **values},
+        f"SELECT {_RUN} FROM hub.automation_run WHERE task_id = %(task)s{page} ORDER BY id {way} LIMIT %(limit)s",
+        {"task": task.id, "limit": limit + 1, "before": before},
     ).fetchall()
     runs, after = _page(rows, limit, run_json)
     return {"runs": runs, "next_before": after}

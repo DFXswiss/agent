@@ -120,7 +120,7 @@ class Page:
                 NUMBER,
                 self.desk.org,
                 head,
-                Jsonb({"fork": found, "heavy_rows_v2": "success"}),
+                Jsonb({"fork": found, "heavy_rows_v2": "success", "rules_files": "none"}),
             ),
         )
 

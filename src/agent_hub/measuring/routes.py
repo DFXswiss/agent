@@ -20,6 +20,7 @@ Once the VM is there it repeats the start with `sources` until it gets the downl
 `refused` (no VM ever existed). `taken` false says that the report does not fit the job any more; either way the device
 is done with it. Both write only the job and its rows, which are their own record with every change in `hub.row_history`
 (`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
+What moved a run, or ended it, is sent as the signal `measuring.moved` after the commit (`agent_hub.measuring.signals`).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from agent_hub import signals
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
@@ -41,7 +43,7 @@ from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, settings, sources, store
-from agent_hub.measuring.rules import MAX_ROWS
+from agent_hub.measuring.rules import MAX_ROWS, MOVED
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
 from agent_hub.stream.publish import hint
@@ -223,6 +225,7 @@ async def stop_run(
     answer = await _run(context, work)
     for device in told:
         hint(device, "reconcile")
+    signals.emit(MOVED, run_id=run)
     return answer
 
 
@@ -267,16 +270,23 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
     def work(connection: Any) -> dict[str, Any]:
         claim = path_id(body.claim)
         if body.sources:
-            return {"order": None, "sources": sources.ask(connection, placement, claim, now)}
+            source = sources.ask(connection, placement, claim, now)
+            moved.append(source["state"] == sources.WAITING)  # the first request of a VM is answered so
+            return {"order": None, "sources": source}
         claimed = store.claim(connection, placement, claim, now)
         if claimed is None:
+            moved.append(True)  # a runner that restarted lost its VM
             return {"order": None}
         order = orders.order(connection, placement.job_id, first=claimed == "first")
         if order is None:
             store.refused(connection, placement, "no_order", now)
         return {"order": order}
 
-    return await _run(context, work)
+    moved: list[bool] = []
+    answer = await _run(context, work)
+    if any(moved):
+        signals.emit(MOVED, job_id=placement.job_id)
+    return answer
 
 
 @router.post("/v1/device/measuring-jobs/{id}/end", auth="device", right="device", max_body=EVENT_BATCH_BYTES)
@@ -295,4 +305,7 @@ async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevi
             taken = store.finished(connection, placement, rows, now, changes)
         return {"taken": taken}
 
-    return await _run(context, work)
+    answer = await _run(context, work)
+    if answer["taken"] and body.outcome != "refused":
+        signals.emit(MOVED, job_id=placement.job_id)
+    return answer

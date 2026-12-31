@@ -22,7 +22,7 @@
   "plaintext_allowed": [
     "repo_id"
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["core_check_changed", "O", ["row", "insert", "update"], "core_pull_changed_by"]
   ],
