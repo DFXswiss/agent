@@ -1902,19 +1902,39 @@ def _awaited(connection: Connection, task_id: UUID, state: machine.State) -> boo
     return bool(cast(tuple[bool], connection.execute(_AWAITED, named).fetchone())[0])
 
 
-def _released(
-    connection: Connection, task_id: UUID, read: machine.Facts | None, before: machine.State, kept: Kept, now: datetime
+def _begun(
+    connection: Connection,
+    task_id: UUID,
+    before: machine.State,
+    read: machine.Facts | None,
+    *,
+    kept: Kept,
+    now: datetime,
 ) -> tuple[machine.State, bool]:
-    """The state the task's newest pull request is decided from when it changed hands, and whether it did: the one of
-    the task that drove it before (`_taken_over`), or, for a task that has none left because another one drives its last
-    one, the start - its state goes among the others (`kept`, changed in place) until it is taken over."""
+    """The state the task's newest pull request is decided from, and whether it is another one than the kept one: after
+    `_swapped`, when the pull request changed hands, the one of the task that drove it before (`_taken_over`), or, for a
+    task that has none left because another one drives its last one, the start - its state goes among the others
+    (`kept`, changed in place) until it is taken over."""
+    before, swapped = _swapped(before, read, kept, now)
     if read is not None:
         taken = _taken_over(connection, task_id, read, now) if before.number is None else None
-        return (before, False) if taken is None else (taken, True)
+        return (before, swapped) if taken is None else (taken, True)
     if before.number is None or before.step == machine.CLOSED or not _awaited(connection, task_id, before):
-        return before, False
+        return before, swapped
     kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
     return machine.State(), True
+
+
+def _of_other(
+    connection: Connection, task_id: UUID, found: machine.Facts, kept: Kept, *, now: datetime
+) -> tuple[machine.State, bool]:
+    """The state another open pull request of the task is decided from, and whether one was kept: the task's own, else
+    the one of the task that drove it before (`_taken_over`)."""
+    own = kept.get(key_of(found.repo, found.number))
+    if own is not None:
+        return machine.State.of(own), True
+    taken = _taken_over(connection, task_id, found, now)
+    return (machine.State(), False) if taken is None else (taken, True)
 
 
 def step(
@@ -1941,9 +1961,7 @@ def step(
     task = TaskRow(*row[1:7])
     main = newest_main(connection, task_id)
     stored_keys = set(stored_others)
-    before, swapped = _swapped(before, None if read is None else read[0], kept, now)
-    before, changed_hands = _released(connection, task_id, None if read is None else read[0], before, kept, now)
-    swapped = swapped or changed_hands
+    before, swapped = _begun(connection, task_id, before, None if read is None else read[0], kept=kept, now=now)
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
     wakes = {"online_seconds": online_seconds, "effects": effects}
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
@@ -1954,10 +1972,9 @@ def step(
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
-        taken = None if key in kept else _taken_over(connection, task_id, found, now)
-        was = machine.State.of(kept.get(key)) if taken is None else taken
+        was, known = _of_other(connection, task_id, found, kept, now=now)
         decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
-        if key not in kept and taken is None:
+        if not known:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(
