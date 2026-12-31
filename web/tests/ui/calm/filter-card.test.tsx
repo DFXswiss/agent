@@ -1,13 +1,13 @@
 // The filter card behind the magnifier in the head of a page (06-web.md section 12.3a, "Filter card"): closed it renders
 // nothing, the button opens and closes it by pointer and keyboard, Escape closes it, the focus goes to the search field
 // and back, and a filter set while it is closed shows as a mark and in the name of the button.
-import { fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Locale } from '../../../src/core/i18n';
 import { FilterPanel, FilterToggle, useFilterCard } from '../../../src/ui/calm/FilterCard';
-import { PageHead } from '../../../src/ui/calm/Page';
+import { HEAD_LAST_TOOL, PageHead } from '../../../src/ui/calm/Page';
 import { mount } from './harness';
 
 /** A page with a filter card whose one filter is the text of its search. */
@@ -55,7 +55,21 @@ describe('the filter card', () => {
     expect(screen.queryByTestId('probe.mark')).toBeNull();
     // on the line of the heading, before the tools and not among them, so it stays there where the tools wrap
     expect(screen.getByTestId('head.title').nextElementSibling).toBe(toggle());
-    expect(toggle().nextElementSibling).toBe(screen.getByTestId('head.tools'));
+    expect(toggle().parentElement!.nextElementSibling).toBe(screen.getByTestId('head.tools'));
+  });
+
+  it('takes its 44 px below md from empty space, and leaves a head without it as it is', () => {
+    // jsdom has no layout: the widths are measured by e2e/volume/milestones.spec.ts, this pins what they rest on
+    show();
+    expect(toggle().parentElement).toHaveClass('max-md:-mr-4', 'max-w-full', 'grow');
+    expect(screen.getByTestId('head.tools')).toHaveClass('max-md:-mr-7', 'max-w-full');
+    // 16 px of the gap, and 28 px at the end of the last tool: 24 px behind it and 4 px of its padding
+    expect(HEAD_LAST_TOOL.split(' ')).toEqual(['max-md:mr-6', 'max-md:px-1']);
+    cleanup();
+    mount(<PageHead title="Page" tools={<button type="button">Add</button>} testId="head" />);
+    expect(screen.getByTestId('head.title').parentElement).toBe(screen.getByTestId('head'));
+    expect(screen.getByTestId('head.title').nextElementSibling).toBe(screen.getByTestId('head.tools'));
+    expect(screen.getByTestId('head.tools')).not.toHaveClass('max-md:-mr-7');
   });
 
   it('opens with a click and gives the search the focus; a second click closes it and takes the focus back', () => {

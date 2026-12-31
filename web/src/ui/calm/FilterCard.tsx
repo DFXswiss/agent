@@ -52,7 +52,8 @@ export function useFilterCard(active: number): FilterCardState {
   };
 }
 
-/** The magnifier in the head of the page: a 44 px target that never makes its line higher. */
+/** The magnifier in the head of the page: a 44 px target that never makes its line higher. Below `md`, where it may
+ *  stand directly beside a tool, its ground is drawn 4 px inside the target. */
 export function FilterToggle({ card, testId }: { readonly card: FilterCardState; readonly testId: string }) {
   const { t } = useI18n();
   const { open, active, panelId, button, toggle, onKeyDown } = card;
@@ -62,7 +63,7 @@ export function FilterToggle({ card, testId }: { readonly card: FilterCardState;
     <button
       ref={button}
       type="button"
-      className={`${HEADER_ICON_BUTTON} -my-2 aria-expanded:bg-gray-100 aria-expanded:text-gray-900`}
+      className={`${HEADER_ICON_BUTTON} -my-2 aria-expanded:bg-gray-100 aria-expanded:text-gray-900 max-md:bg-clip-content max-md:p-1`}
       aria-label={label}
       title={label}
       aria-expanded={open}

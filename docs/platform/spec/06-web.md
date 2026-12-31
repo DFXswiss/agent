@@ -7606,7 +7606,8 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 - **Filter card.**
   An overview may keep its filter card behind a magnifier in its head (`ui/calm/FilterCard.tsx`); the overview of the milestones does (`/o/:org/milestones`).
   Closed, which is the default, the card takes no height and leaves no gap.
-  The magnifier is an icon button of 44 × 44 px between the heading and the tools; it stays on the heading's line where the tools wrap, and it never makes that line higher.
+  The magnifier is an icon button of 44 × 44 px between the heading and the tools; it stays on the heading's line where the tools wrap.
+  At every width the head is exactly as high as without the magnifier: below `md` its 44 px come from the gap before the tools and the empty end of the last tool (`HEAD_LAST_TOOL` of `ui/calm/Page.tsx`), so the tools wrap where they wrap without it.
   Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
   A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
 - **Type.**

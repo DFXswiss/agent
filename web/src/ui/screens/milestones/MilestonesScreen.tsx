@@ -55,7 +55,7 @@ import {
   useMilestoneName,
 } from './parts';
 import { Info } from '../../calm/Info';
-import { PAGE, PageHead } from '../../calm/Page';
+import { HEAD_LAST_TOOL, PAGE, PageHead } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
@@ -357,7 +357,7 @@ export function MilestonesScreen() {
                 {t('milestone.create')}
               </Link>
             )}
-            <Link className={GHOST_LINK} to={every()} data-testid="milestones.every">
+            <Link className={`${GHOST_LINK} ${HEAD_LAST_TOOL}`} to={every()} data-testid="milestones.every">
               {t('milestone.all.title')}
             </Link>
           </>

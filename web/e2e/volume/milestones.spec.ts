@@ -4,6 +4,7 @@
 // request of the volume workgroup (the first row of its "Pull requests" view), the small task and one checklist item, so
 // the page of the milestone and its lists have rows.
 import { expect, type Page } from '@playwright/test';
+import { headHeights } from '../helpers/head-height.ts';
 import { orgPath, test, type VolumeUser } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -23,6 +24,10 @@ export const COVERS = [
 ];
 
 const TITLE = 'Volume milestone';
+/** The widths the head of the overview is measured at: phones, a tablet, desktops, the breakpoint `md` (861 px) and both
+ *  sides of the widths at which its tools begin to stand in one line and beside the heading (323 and 509 px in English,
+ *  355 and 564 px in German). */
+const HEAD_WIDTHS = [320, 322, 323, 354, 355, 390, 508, 509, 560, 563, 564, 600, 620, 768, 860, 861, 1280];
 
 /** The address of the first milestone of the full list; one is created through the form while there is none. */
 async function aMilestone(volume: VolumeUser): Promise<string> {
@@ -84,10 +89,10 @@ test('route:/o/:org/milestones', async ({ volume }, info) => {
   expect(await gap()).toBeCloseTo(16, 0);
   const { width, height } = (await toggle.boundingBox())!;
   expect([width, height]).toEqual([44, 44]);
-  const withButton = (await boxOf('milestones.head')).height;
-  await toggle.evaluate((node) => (node.style.display = 'none'));
-  expect((await boxOf('milestones.head')).height).toBe(withButton);
-  await toggle.evaluate((node) => (node.style.display = ''));
+  // at no width does the button make the head higher, or lower, or cover what stands beside it
+  for (const read of await headHeights(page, HEAD_WIDTHS)) {
+    expect(read, `${read.locale} at ${read.width} px`).toMatchObject({ withButton: read.without, clear: true });
+  }
   await toggle.click();
   await expect(card).toBeVisible();
   await expect(page.getByTestId('milestones.filter.search')).toBeFocused();
