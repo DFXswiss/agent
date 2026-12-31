@@ -22,7 +22,8 @@ and the statements of the hub's merge
 `outside_merge.BUILD_DUE` and `outside_merge.ROW` again while every pull request ready for the merge is one of a person
 whose pull requests the hub merges at once (`owners.OUTSIDE`, `owners.NAMED_SINCE`, #3829), most held for a person;
 and the statements that look for an `off` of any link of a pull request (`requests.OUTSIDE_OFF`, #4723), with a named
-link per pull request and `UNNAMED` unnamed links of the task every row belongs to.
+link per pull request and `UNNAMED` unnamed links of the task every row belongs to, once more while one of those
+unnamed links alone holds every held row, and the whole request of a setting that takes back `FAN` - 1 other links.
 Every request and every statement must hold the bound, no percentile
 (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: it runs only in a
 measuring run."""
@@ -518,7 +519,8 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
-    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` over every row held for an `off` (Review 1 of #4723), the settings of
+    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` and `requests.RELEASE_DUE` over every row held for an `off` (Review 1
+    of #4723), the settings of
     50 links as a report reads them (`store.links`) and a person's take-back (`store._TAKE_BACK_NAMED`), each on another
     pull request per round."""
     task, _session = ops.session()
@@ -549,8 +551,11 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
             due = {"org": ops.desk.org, "stale": stale, "limit": outside_merge.PER_PASS}
             found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
-            assert round_ > 0 or found.fetchall() == []  # the first round before any take-back: every `off` stands
+            assert found.fetchall() == []
             took.setdefault("build due, all held", []).append(ms)
+            found, ms = _timed(partial(connection.execute, requests.RELEASE_DUE, {"org": ops.desk.org}))
+            assert round_ > 0 or found.fetchall() == []  # the first round before any take-back: every `off` stands
+            took.setdefault("release due, all held", []).append(ms)
             keys = [(key[0], key[1], key[2]) for key in links[round_ * 50 : round_ * 50 + 50]]
             shown, ms = _timed(partial(store.links, connection, keys))
             assert len(shown) == 50
@@ -559,10 +564,120 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             setting = {"setting": "inherit", "user": ops.scene.writer.id, "now": now}
             _cursor, ms = _timed(partial(connection.execute, store._TAKE_BACK_NAMED, {**setting, **key}))
             took.setdefault("take back", []).append(ms)
+            _cursor, ms = _timed(partial(connection.execute, requests.RELEASE_LINK, key))
+            took.setdefault("release link", []).append(ms)
+    _within(took)
+
+
+def _within(took: dict[str, list[float]]) -> None:
+    """Print the figures and hold each call to the bound."""
     for case, times in took.items():
         print(f"{case}: {len(times)} calls, slowest {max(times):.1f} ms, median {sorted(times)[len(times) // 2]:.1f}")
     slowest = max(max(times) for times in took.values())
-    assert slowest <= BOUND_MS, f"a statement took {slowest:.1f} ms ({took})"
+    assert slowest <= BOUND_MS, f"a call took {slowest:.1f} ms ({took})"
+
+
+ONE_UNNAMED = (
+    "UPDATE hub.pr_link_auto_merge SET setting = 'inherit' WHERE setting = 'off'",
+    "UPDATE hub.pr_link_auto_merge SET setting = 'off' WHERE (wg_id, epoch, tag) ="
+    " (SELECT wg_id, epoch, tag FROM hub.pr_link WHERE epoch = 2 ORDER BY tag DESC LIMIT 1)",
+)
+"""No named link is `off` any more; of the task's `UNNAMED` unnamed links the last one alone is."""
+
+
+@pytest.mark.timing
+def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #4723: every pull request held for an `off` rests on one of the `UNNAMED` unnamed links of the task
+    they share, the case in which each row's own search walks all of them; measured are the statements that ask it of
+    one row and those that ask it of all of them (`requests.RELEASE_DUE`, `RELEASE_LINK` of the link itself)."""
+    task, _session = ops.session()
+    tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    for statement in LINK_SEED:
+        owner.execute(statement, {**params, "tasks": tasks, "count": LINK_TASKS, "user": ops.scene.writer.id})
+    for statement in ONE_UNNAMED:
+        owner.execute(statement)
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
+    held = owner.execute(
+        "SELECT repo, number FROM hub.pull_record_pull WHERE merge_failure = 'held:opt_out' ORDER BY number"
+    ).fetchall()
+    assert len(held) > 1000
+    unnamed = owner.execute("SELECT wg_id, epoch, tag FROM hub.pr_link_auto_merge WHERE setting = 'off'").fetchall()
+    assert len(unnamed) == 1
+    key = dict(zip(("wg", "epoch", "tag"), unnamed[0], strict=True))
+    due = {
+        "org": ops.desk.org,
+        "stale": now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        "limit": outside_merge.PER_PASS,
+    }
+    took: dict[str, list[float]] = {}
+    with ops.hub.pool.connection() as connection:
+        for repo, number in held[:ROUNDS]:
+            found, ms = _timed(partial(connection.execute, outside_merge.ROW, (ops.desk.org, repo, number)))
+            row = found.fetchone()
+            assert row is not None
+            assert row[outside_merge.OFF] is True
+            took.setdefault("one unnamed: row", []).append(ms)
+            for case, statement, values in (
+                ("build due", outside_merge.BUILD_DUE, due),
+                ("release due", requests.RELEASE_DUE, {"org": ops.desk.org}),
+                ("release link", requests.RELEASE_LINK, key),
+            ):
+                found, ms = _timed(partial(connection.execute, statement, values))
+                assert found.fetchall() == []  # the one `off` holds them all
+                took.setdefault(f"one unnamed: {case}", []).append(ms)
+    _within(took)
+
+
+FAN = 200
+"""The links of one pull request under as many key epochs, each set `off` (`FAN_SEED`)."""
+FAN_SEED = (
+    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %(wg)s, 10 + n,"
+    " substr(md5(n::text) || md5((n + 9)::text), 1, 42) || 'A', %(task)s, gen_random_uuid(), %(now)s"
+    f" FROM generate_series(1, {FAN}) n",
+    "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+    " SELECT wg_id, epoch, tag, %(org)s, %(repo)s, 1, 'device', %(now)s FROM hub.pr_link WHERE epoch > 10",
+    "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+    " SELECT wg_id, epoch, tag, 'off', '{}', %(user)s, %(now)s FROM hub.pr_link WHERE epoch > 10",
+)
+
+
+@pytest.mark.timing
+def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #4723: the whole request of a person's `inherit` that takes back the `off` of `FAN` - 1 other links
+    of the pull request, each audited under the shared audit lock; the first test's take-back found no other link."""
+    task, _session = ops.session()
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    for statement in FAN_SEED:
+        owner.execute(statement, {**params, "repo": REPO, "user": ops.scene.writer.id})
+    seeded = (*SEEDED, "hub.pr_link", "hub.pr_link_pull", "hub.pr_link_auto_merge")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
+    [(wg, epoch, link_tag)] = owner.execute("SELECT wg_id, epoch, tag FROM hub.pr_link WHERE epoch = 11").fetchall()
+    path = f"/v1/workgroups/{wg}/pr-links/{epoch}/{link_tag}/auto-merge"
+    put = partial(ops.scene.writer.browser.put, path, json={"setting": "inherit"})
+    left = "SELECT count(*) FROM hub.pr_link_auto_merge WHERE setting = 'off'"
+    took: dict[str, list[float]] = {}
+    for _round in range(ROUNDS):
+        assert owner.execute(left).fetchone() == (FAN,)
+        answer, ms = _timed(put)
+        assert (answer.status_code, answer.json()["setting"]) == (200, "inherit")
+        took.setdefault(f"take back {FAN - 1}, the whole request", []).append(ms)
+        assert owner.execute(left).fetchone() == (0,)
+        owner.execute("UPDATE hub.pr_link_auto_merge SET setting = 'off'")
+    _within(took)
 
 
 def _report(
