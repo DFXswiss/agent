@@ -199,7 +199,7 @@ The first passes after the release bring the stored tasks to the new states, and
 | `attention/pulls.py` | read only for an `idle` task: a waiting task claims nothing about its pull requests |
 | `tasks/completion.py`: `agent_done`, `pending_reports` | need `idle` |
 | `tasks/completion.py`: `pulls_ended`, `complete_all` | need a record of `done` or `blocked`, and never close a task that is `pending` or `unknown` |
-| `orchestration/events.py` | no record of `pending` or `unknown` is an event, also not one with the word `paused`; the pass that looks for watched tasks still going on counts both |
+| `orchestration/events.py` | no record of `pending` or `unknown` is an event; the pass for watched tasks still going on counts both |
 | `supervision/facts.py`, `supervision/rules.py` | an open operation still means wait; `needs_decision/model_refused` is supervised as `blocked/model_refused` was |
 | `notifications/rules.py`, `notifications/signals.py` | `task.idle` needs `idle` and is not sent while something is pending |
 | `notifications/steps.py` (ADR-4685) | wakes by the ended step and the main session's state: a `pending` task is woken as a working one |

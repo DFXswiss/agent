@@ -571,7 +571,8 @@ def test_an_operation_that_joined_a_placed_run_hears_whether_it_runs(scene: dict
                 await until(lambda: OP_ONE in active.operations and len(said) > 1)
                 assert said == [(OP_TWO, "running"), (OP_ONE, "running")]
                 goes_on.set()
-                return await asyncio.wait_for(asyncio.gather(own, joined, late), 60)
+                async with asyncio.timeout(60):
+                    return [await own, await joined, await late]
 
     results = asyncio.run(main())
     assert [result["state"] for result in results] == ["passed"] * 3
