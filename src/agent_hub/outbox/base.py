@@ -16,8 +16,9 @@ work that needs a connection of its own after the commit - a write, or reads kep
 
 A push runs in consecutive parts, each in one transaction (`agent_hub.outbox.process`, rule 2); what is said of a push
 here holds for each part, a `PushContext` is one part's. Lock order inside it (`agent_hub.events.store`,
-`agent_hub.sessions.taskstate`): a handler that may wait for a lock never shares its part with an event, so none waits
-while the push holds a scope head; the handlers run in `origin_seq` order; a handler locks task rows before session rows
+`agent_hub.sessions.taskstate`): a part takes its scope heads after its handlers ran, so none waits for a lock while the
+push holds a head, and a part with events and items that write audit rows takes the audit lock before the first
+handler; the handlers run in `origin_seq` order; a handler locks task rows before session rows
 and writes its audit rows last. The rows
 the items leave with `item.together` are written after everything else, so a push holds them only for its
 commit and never waits for another lock while it does. A handler
@@ -105,6 +106,10 @@ class PushContext:
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
     """Whether the part holds events and takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    arriving: dict[str, tuple[int, str, str]] = field(default_factory=dict)
+    """The new events of a part that stores them after its items (`agent_hub.outbox.process`, rule 2a), all checked: by
+    ID the `origin_seq`, the kind and the `ref`. An item that names an event before it in the queue finds it here while
+    it is not stored yet; when it cannot be stored after all, the part is rolled back with the item."""
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""

@@ -58,6 +58,7 @@ ALLOWED_FROM = {
     "failed": frozenset({"accepted", "executing"}),
     "expired": frozenset({"received", "accepted", "executing"}),
 }
+RESULT_KIND = "operation.result"
 RELEASES_SLOT = frozenset({"failed", "expired"})
 ROW_COLUMNS = (
     "id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code, retryable, duplicate_of,"
@@ -108,8 +109,13 @@ def operation_row(connection: Connection, operation_id: UUID | str) -> dict[str,
 
 
 def _check_result_event(item: ItemContext, event_id: str, operation_id: UUID) -> None:
+    """The result event is the device's own, of this operation, and came before the step: stored already, or earlier in
+    the same part, which stores it with the step (`PushContext.arriving`)."""
+    arriving = item.push.arriving.get(event_id)
+    if arriving is not None and arriving[0] < item.origin_seq and arriving[1:] == (RESULT_KIND, str(operation_id)):
+        return
     row = item.connection.execute("SELECT kind, author_id, ref FROM hub.event WHERE id = %s", (event_id,)).fetchone()
-    if row is None or tuple(row) != ("operation.result", item.device, str(operation_id)):
+    if row is None or tuple(row) != (RESULT_KIND, item.device, str(operation_id)):
         raise HubError("request_invalid")
 
 
