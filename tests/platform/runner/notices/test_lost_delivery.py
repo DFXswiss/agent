@@ -15,7 +15,7 @@ import asyncio
 import io
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -23,10 +23,13 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
+from agent_runner.credentials import session_state as credentials_state
 from agent_runner.github import events
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.notices import delivery, session_state, tasks
 from agent_runner.sessions import records
+from agent_runner.sessions.consume import VmJournal
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.modes.support import MAIN
 from tests.platform.runner.modes.test_drivers import Env, _run
@@ -35,6 +38,7 @@ from tests.platform.runner.notices.test_early_stop_hand_over import (
     LINE,
     PROMPT,
     TEXT,
+    VM,
     Locking,
     _accepted,
     _context,
@@ -82,12 +86,17 @@ class Once(Env):
         self.answers = answers
         self.refused = 0
         self.held: dict[str, str] = {}
+        self.attempts: list[str | None] = []
+        """The attempt each registration named (`guest_features.JOBS_ATTEMPT`)."""
 
     async def client(self, row: Any) -> Any:
         guest = await super().client(row)
         take = guest.register_prompt
 
-        async def register_prompt(session_id: str, prompt_id: str, text: str, line: str | None = None) -> None:
+        async def register_prompt(
+            session_id: str, prompt_id: str, text: str, line: str | None = None, *, attempt: str | None = None
+        ) -> None:
+            self.attempts.append(attempt)
             async with self.pool.connection() as conn:
                 cursor = await conn.execute(
                     "SELECT accepted_at FROM runner.platform_prompt WHERE prompt_id = %s", (prompt_id,)
@@ -474,15 +483,15 @@ def test_a_job_of_the_text_the_guest_still_holds_is_never_handed_twice(store_dsn
         env = Once(pool, answers=False)
         rig(Locking(env))
         late = _jobs(LATE, prompt=LATE)
-        found = hub([_jobs(KEY, LATE), _jobs(KEY), late, late], [{"state": "open"}, {"state": "open"}, TAKEN])
+        found = hub([_jobs(KEY, LATE), _jobs(KEY), late, late], [{"state": "open"}, TAKEN])
         await _idle(pool)
         ctx = _context()
         for _fetch in range(3):
             assert await delivery.run_once(ctx) == 1
-        assert _reported(found) == [("held", [KEY, LATE]), ("held", [KEY])]
+        assert _reported(found) == [("held", [KEY, LATE])]  # the same outcome is told once
         await _ended(pool)
         assert await delivery.run_once(ctx) == 1
-        assert _reported(found)[2:] == [("delivered", [LATE])]
+        assert _reported(found)[1:] == [("delivered", [LATE])]
         assert (len(env.prompts), env.refused) == (1, 1)
 
     _run(store_dsn, body)
@@ -498,7 +507,7 @@ def test_a_job_is_handed_again_when_no_answer_tells_which_text_the_guest_holds(
         env = Once(pool, answers=False)
         rig(Locking(env))
         listings = [_jobs(KEY, LATE), _jobs(KEY), _jobs(LATE, prompt=LATE)]
-        found = hub(listings, [{"state": "open"}, {"state": "open"}, TAKEN])
+        found = hub(listings, [{"state": "open"}, TAKEN])
         await _idle(pool)
         ctx = _context()
         assert await delivery.run_once(ctx) == 1
@@ -506,7 +515,7 @@ def test_a_job_is_handed_again_when_no_answer_tells_which_text_the_guest_holds(
         assert await delivery.run_once(ctx) == 1
         env.answers, env.failure = True, None
         assert await delivery.run_once(ctx) == 1
-        assert _reported(found)[2:] == [("delivered", [LATE])]
+        assert _reported(found)[1:] == [("delivered", [LATE])]
         assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
 
     _run(store_dsn, body)
@@ -578,18 +587,36 @@ def _pending(monkeypatch: pytest.MonkeyPatch, hub: Any) -> tuple[Any, list[float
 ANSWERS = {True: "prompt_accepted", False: "prompt_refused"}
 
 
-async def _observe(conn: AsyncConnection[Any], ctx: Any, record: dict[str, Any]) -> None:
-    """The journal hands the guest's record to the observer, in the transaction of its page."""
+async def _observe(conn: AsyncConnection[Any], ctx: Any, record: dict[str, Any]) -> VmJournal:
+    """The journal hands the guest's record to the observer, in the transaction of its page; the caller tells the
+    journal once that is committed (`VmJournal.committed`)."""
     found = await records.get(conn, MAIN)
     assert found is not None
-    await session_state.observe(SimpleNamespace(env=SimpleNamespace(context=ctx)), conn, found, record)
+    env: Any = SimpleNamespace(context=ctx)
+    page = VmJournal(env, cast(Any, SimpleNamespace(id=VM)), handlers={})
+    await session_state.observe(page, conn, found, record)
+    return page
 
 
 async def _state(pool: AsyncConnectionPool[Any], ctx: Any, state: str) -> None:
     """The guest reports that the session works or rests."""
     async with pool.connection() as conn, conn.transaction():
         await records.update(conn, MAIN, state=state)
-        await _observe(conn, ctx, {"state": state})
+        page = await _observe(conn, ctx, {"state": state})
+    page.committed()
+
+
+async def _refusal(pool: AsyncConnectionPool[Any], ctx: Any, attempt: str | None) -> None:
+    """The journal reads the guest's refusal of `PROMPT`, which names the registration it refused, or none."""
+    record = {"state": "prompt_refused", "prompt_id": PROMPT, "reason": "delivery_failed"}
+    if attempt is not None:
+        record["attempt"] = attempt
+    async with pool.connection() as conn, conn.transaction():
+        found = await records.get(conn, MAIN)
+        assert found is not None
+        await credentials_state.observe(None, conn, found, record)
+        page = await _observe(conn, ctx, record)
+    page.committed()
 
 
 async def _until(reached: Callable[[], bool]) -> None:
@@ -697,6 +724,123 @@ def test_two_short_rests_with_a_turn_between_add_up(
     _run(store_dsn, body)
 
 
+def test_the_loop_hands_the_job_in_a_short_rest_without_a_tick_and_without_a_hint(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session rested almost long enough and then works: its next rest needs only the few seconds that are left. No
+    tick ever comes; the beginning of that rest wakes the loop, which then sleeps exactly those seconds."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        _found, clock = _pending(monkeypatch, hub)
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        slept: list[float] = []
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            if seconds >= events.TICK_S:
+                await asyncio.Event().wait()
+            clock[0] += seconds
+
+        host = SimpleNamespace(sleep=sleep)
+        ctx = SimpleNamespace(log=io.StringIO(), stopping=asyncio.Event(), host=host)
+        task = asyncio.ensure_future(delivery.run(ctx))
+        try:
+            await _until(lambda: len(slept) == 1)
+            delivery.wake(ctx)  # the listing that begins the wait
+            await _until(lambda: len(slept) == 2)  # the loop sleeps again
+            assert "notice_waits" in ctx.log.getvalue()
+            clock[0] += delivery.PENDING_S - 5
+            await _state(pool, ctx, "working")
+            clock[0] += delivery.PENDING_S
+            assert len(env.prompts) == 1
+            await _state(pool, ctx, "idle")
+            await _until(lambda: len(env.prompts) == 2)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert [seconds for seconds in slept if seconds < events.TICK_S] == [5]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
+def test_the_refusal_of_an_earlier_registration_releases_no_job_of_the_newer_one(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """The guest refused the first registration, whose answer was lost, and took the second one; the runner reads that
+    refusal only now. The second job, listed under an ID of its own by now, still waits for the newer registration: only
+    its own refusal releases it, and with a guest that names no attempt the end of the wait."""
+
+    async def current(_conn: Any, vm_id: str | None, feature: Any) -> bool:
+        assert (vm_id, feature) == (VM, guest_features.JOBS_ATTEMPT)
+        return named
+
+    monkeypatch.setattr(delivery, "current_guest", current)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        both, late = _jobs(KEY, LATE), _jobs(LATE, prompt=LATE)
+        hub([both, both, late, late], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        for _fetch in range(2):
+            assert await delivery.run_once(ctx) == 1
+        first, newest = env.attempts
+        await _refusal(pool, ctx, first)
+        assert await delivery.run_once(ctx) == 1
+        assert len(env.prompts) == 2  # both of `PROMPT`
+        if named:
+            assert first is not None and newest is not None and first < newest
+            await _refusal(pool, ctx, newest)
+        else:
+            assert (first, newest) == (None, None)
+            clock[0] += delivery.PENDING_S
+        env.answers = True
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+def test_a_registration_the_guest_refused_itself_leaves_the_earlier_attempt_bound(
+    store_dsn: str, rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest still holds the first text (`id_conflict`), so the refusal of the first registration still counts."""
+
+    async def current(_conn: Any, _vm_id: str | None, _feature: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(delivery, "current_guest", current)
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        await _idle(pool)
+        ctx = _context()
+        for jobs in ((KEY, LATE), (KEY,)):
+            notice = delivery.notice_of(_jobs(*jobs)[0])
+            assert notice is not None
+            assert await delivery.hand(ctx, notice) == delivery.HELD
+        first, second = env.attempts
+        assert env.refused == 1
+        query = "SELECT notice_attempt::text, refused_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s"
+        await _refusal(pool, ctx, second)
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, False)
+        await _refusal(pool, ctx, first)
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, True)
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
 def test_the_guest_s_answer_to_the_other_prompt_ends_the_wait_at_once(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, accepted: bool
@@ -724,7 +868,8 @@ def test_the_guest_s_answer_to_the_other_prompt_ends_the_wait_at_once(
                     await acting.prompt_accepted(conn, MAIN, PROMPT)
                 else:
                     await acting.prompt_refused(conn, MAIN, PROMPT)
-                await _observe(conn, ctx, {"state": ANSWERS[accepted], "prompt_id": PROMPT})
+                page = await _observe(conn, ctx, {"state": ANSWERS[accepted], "prompt_id": PROMPT})
+            page.committed()
             await _until(lambda: len(found.reports) == 2)
         finally:
             task.cancel()
@@ -764,14 +909,33 @@ def test_the_wait_for_a_lost_prompt_goes_on_when_the_hub_names_the_jobs_anew(
 
 
 @pytest.mark.parametrize("query", ["_TAKEN", "_PENDING"])
-def test_the_prompts_of_a_job_are_read_by_an_index(store_dsn: str, query: str) -> None:
+def test_the_prompts_of_a_job_are_read_by_the_job_however_long_the_history_of_the_session(
+    store_dsn: str, query: str
+) -> None:
+    """One session with many prompts, the planner as it is: the read touches the one prompt that holds the job and drops
+    no other one of the session."""
+
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         values = {"prompt": PROMPT, "session": MAIN, "covers": [KEY]}
-        async with pool.connection() as conn, conn.transaction():
-            await conn.execute("SET LOCAL enable_seqscan = off")
-            plan = await (await conn.execute("EXPLAIN " + getattr(delivery, query), values)).fetchall()
-        assert "platform_prompt_covers" in str(plan)
-        assert "Seq Scan" not in str(plan)
+        read = getattr(delivery, query)
+        async with pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, notice_covers, accepted_at)"
+                " SELECT gen_random_uuid(), %s, 'mode', ARRAY[gen_random_uuid(), gen_random_uuid()],"
+                " CASE WHEN item %% 2 = 0 THEN now() END FROM generate_series(1, 20000) item",
+                (MAIN,),
+            )
+            await conn.execute(
+                "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, notice_covers, accepted_at)"
+                " VALUES (%s, %s, 'mode', ARRAY[%s, %s]::uuid[], CASE WHEN %s THEN now() END)",
+                (LATE, MAIN, KEY, LATE, query == "_TAKEN"),
+            )
+            await conn.execute("ANALYZE runner.platform_prompt")
+            assert len(await (await conn.execute(read, values)).fetchall()) == 1
+            plan = str(await (await conn.execute("EXPLAIN (ANALYZE) " + read, values)).fetchall())
+        assert "platform_prompt_jobs" in plan
+        assert "Seq Scan" not in plan
+        assert "Rows Removed" not in plan
 
     _run(store_dsn, body)
 

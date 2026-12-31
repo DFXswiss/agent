@@ -103,7 +103,7 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - A review may start on a head its author pushes over later in the same turn; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
-- No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
+- The guest changes in one point only (the attempt of a registration, below): a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
   Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
   While such a prompt is registered and neither accepted nor refused, a prompt with another ID that holds one of its jobs waits (`agent_runner.notices.delivery.pending`).
   The acceptance or refusal wakes the fetch as soon as the runner stored it (`agent_runner.notices.session_state`), so the job waits for no tick.
@@ -111,6 +111,14 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
   The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+  A session that begins to rest while a job waits wakes the fetch, so a rest shorter than the tick is not missed.
+  The rest counted so far changes only with a committed transaction of the journal (`agent_runner.sessions.consume.VmJournal.after_commit`).
+  The jobs are found by the job and not by the session (index `platform_prompt_jobs`), so a session with a long history costs no more.
+- A refusal belongs to one registration (guest change `COORDINATOR-ATTEMPT`, added on 2027-01-01).
+  The runner can read the refusal of an earlier registration after it registered the same prompt again; counted for the prompt, it released jobs the guest holds, and a second prompt brought them twice.
+  Each registration therefore carries an attempt that the guest names in its refusal, and only the refusal of the newest one releases the jobs.
+  A guest without the change names none: after a second registration no refusal releases the jobs, so they wait for the acceptance or for the 15 minutes of rest.
+  The place in the guest's journal is no substitute for the attempt, because the guest can refuse the earlier registration between the runner's look at the journal and the new registration.
 - The same prompt can be registered again with another list, when the answer to its first registration was lost.
   The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
   With `2xx` it holds the new text; with `id_conflict` it still holds the earlier one.

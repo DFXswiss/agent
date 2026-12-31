@@ -295,13 +295,17 @@ async def prompt_refused(
     (`agent_runner.notices.delivery.settled`, #2335). `attempt`: the identity of the registration the guest refused
     (guest change `WORK-THROUGH-HANDOVER`); while the continuation is bound with another one
     (`platform_prompt.notice_attempt`), the refusal is of an earlier attempt and marks nothing, so it never settles a
-    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none,
-    and one of a prompt bound with none, marks it as before. An ID that is no UUID names no such prompt or attempt."""
+    registration the guest created anew after it (Review 2 of #2335 at 25f020d, finding 3). A refusal that names none
+    marks a continuation as before, and so does any refusal of a prompt bound with none. A prompt with jobs of the
+    coordinator (no notice bound) that is bound with an attempt is marked only by a refusal that names it: of a guest
+    that names none nothing tells which registration it refused, and a job released by the refusal of an earlier one
+    would be done twice (`notices.delivery._keeping`, #4786). An ID that is no UUID names no such prompt or attempt."""
     if not _UUID_RE.fullmatch(prompt_id) or (attempt is not None and not _UUID_RE.fullmatch(attempt)):
         return
     await conn.execute(
         "UPDATE runner.platform_prompt SET refused_at = now() WHERE prompt_id = %s AND session_id = %s"
-        " AND accepted_at IS NULL AND (%s::uuid IS NULL OR notice_attempt IS NULL OR notice_attempt = %s::uuid)",
+        " AND accepted_at IS NULL AND (notice_attempt IS NULL OR notice_attempt = %s::uuid"
+        " OR (%s::uuid IS NULL AND notice_id IS NOT NULL))",
         (prompt_id, session_id, attempt, attempt),
     )
 
