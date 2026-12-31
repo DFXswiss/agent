@@ -15,11 +15,13 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import UTC
 from typing import cast
 
 from agent_hub.automerge import ignores
 from agent_hub.automerge.rules import database_notice
 from agent_hub.automerge.rules.checks import HEAVY_ROWS
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import light, machine
 from .machine import Order
@@ -261,8 +263,8 @@ PARALLEL = (
     " subagent yourself, as the job says. A job `conflict`: do its merge yourself, as the job says. Every other job:"
     " give it whole and unchanged to a subagent of its pull request, which does it and pushes; while one already works"
     " on that pull request, to that one, so that two never write one branch. At most one test run of this task runs at"
-    " a time, over all its subagents: who finds one running does everything else first. A review never waits for a"
-    " test run."
+    " a time, over all its subagents: who finds one running does everything else first. A review job never waits"
+    " for a test run: the hub gives it only once that review is due."
 )
 """What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands
 the jobs over, so its turn is short and no pull request waits for another one's work."""
@@ -298,8 +300,9 @@ HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for {wh
 HAND_BACK_STEPS = (
     "1. The hub gives no job for this pull request ({reason}: {why}), so it hands the pull request back to you.",
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, Review 2 and Ready,"
-    " and the merge only where your task's instructions ask for it.",
+    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, the heavy runs"
+    " the change touches with their rows, Review 2 and Ready, and the merge only where your task's instructions"
+    " ask for it.",
     "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
     " wait_seconds): no job of the hub follows for this pull request, and the hub counts this task as a normal one for"
     " it from now on.",
@@ -322,10 +325,10 @@ that the hub's machine does not drive; the session's brief says the same (images
 coordinator")."""
 HAND_BACK_STEP_OUTSIDE = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
-    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
-    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
-    " comment, Ready or merge of yours."
+    " the documents it names), Review 1 until it finds no defect, the light checks, the heavy runs the change"
+    " touches with their rows and Review 2; where its repository is a listed one, also the comment of Review 1, Ready"
+    " and the merge only where your task's instructions ask for it; where the organization does not list its"
+    " repository at all, step 2a holds instead, without a review comment, Ready or merge of yours."
 )
 """Step 2 of a hand-back while the hub keeps pull requests outside the core repositories (`HAND_BACK_OUTSIDE`): it asks
 for no review comment, no Ready and no merge of a pull request outside them."""
@@ -349,10 +352,10 @@ the core repositories"); the session's rules say the same (images/harness/topics
 `pull_records_all_repositories`)."""
 HAND_BACK_STEP_OUTSIDE_HUB = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
-    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
-    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
-    " comment or merge of yours."
+    " the documents it names), Review 1 until it finds no defect, the light checks, the heavy runs the change"
+    " touches with their rows and Review 2; where its repository is a listed one, also the comment of Review 1, Ready"
+    " and the merge only where your task's instructions ask for it; where the organization does not list its"
+    " repository at all, step 2a holds instead, without a review comment or merge of yours."
 )
 """Step 2 of a hand-back while the hub also acts outside the core repositories (`HAND_BACK_OUTSIDE_HUB`): a session
 asks for Ready there and the hub decides it, so only the review comment and the merge stay out."""
@@ -535,16 +538,24 @@ RERUN_STEPS = (
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 OUTSIDE_STEP = (
-    " For a failure the change did not cause, write the failed check, its cause and the line of the log that proves it"
-    " into the pull request's text. Then make one new head for that cause: bring the base in with github.merge_base,"
-    " commit with merge: true and push; when it answers up_to_date, commit with allow_empty: true instead and push. The"
-    " clean reviews are carried over to such a head and its checks start anew. When the text names the same cause"
-    " already, that head was made: make no second one, but repair the cause itself on the branch. Only when that is"
-    " technically impossible for you, say so with the cause in your answer."
+    " For a failure the change did not cause, write the failed check, the full SHA of this failed head, its cause and"
+    " the line of the log that proves it into the pull request's text. Then make one new head for that cause: bring the"
+    " base in with github.merge_base, commit with merge: true and push; when it answers up_to_date, commit with"
+    " allow_empty: true instead and push. The clean reviews are carried over to such a head when the merge conflicted"
+    " in nothing or in nothing but Markdown and CSV files and you edited no other file. After a conflict in any other"
+    " file they are not: the reduced review of the resolution is due (topic reduced-review). The checks start anew in"
+    " either case. When the text names the same cause already, the text alone does not prove that this head was made:"
+    " read the commits with github.list_commits. When the named SHA is an earlier commit than this head, or no longer"
+    " among them, it was made: make no second one, but repair the cause itself on the branch. When the named SHA is"
+    " this head, an earlier job stopped before its push: make the new head now. When the text names no SHA, add this"
+    " head's and make the new head once. Only when the repair is technically impossible for you, say so with the cause"
+    " in your answer."
 )
 """What a fix job says of a red check the change did not cause where no session may re-run it: one new head per cause,
-never a loop. The hub starts a run that a runner or GitHub ended once more by itself (`machine.Facts.timed_out`); a
-merge of the base and an empty commit keep the clean reviews (`agent_hub.pulls.review_carry`)."""
+never a loop. The text names the failed SHA, so a job that stopped between the text and the push is no proof of a new
+head. The hub starts a run that a runner or GitHub ended once more by itself (`machine.Facts.timed_out`). An empty
+commit keeps the clean reviews, and so does a merge of the base unless it conflicted in a file other than Markdown or
+CSV (`agent_hub.pulls.review_carry`, ADR-2930, ADR-3588); that resolution gets the reduced review (ADR-3099)."""
 PLATFORM_FIX_STEP = (
     "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
     " re-run a GitHub run." + OUTSIDE_STEP
@@ -938,6 +949,22 @@ def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
     return "an explicit model_id"
 
 
+OWN_REVIEW = (
+    "When a review subagent you started yourself for this run of this head at {since} UTC or later runs already, start"
+    " no second one: it is the answer to this job, so skip step 1. This job replaces one you started earlier: stop"
+    " that one with subagent.stop and do step 1."
+)
+"""The job came at the moment the session started the review itself (topic `mode-coordinator`); one no session got yet
+is withdrawn instead (`machine._beside`, whose bound `since` names: an older review was known when the job was ordered,
+which then comes to replace it, `machine.REVIEW_WAIT`)."""
+
+
+def _own_review(order: Order) -> str:
+    """`OWN_REVIEW` of the job, to the full second before the bound, so the text excludes no review the bound allows."""
+    since = (order.at - DELIVERY_BOUND).astimezone(UTC)
+    return OWN_REVIEW.format(since=since.strftime("%Y-%m-%d %H:%M:%S"))
+
+
 def _review(order: Order, repo: str, number: int, classes: bool = False) -> list[str]:
     run = cast(int, order.run)
     prompt = review_prompt(order, repo, number, classes=classes)
@@ -973,6 +1000,8 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     chosen = _chosen(order, repo, number, model)
+    if order.leads:
+        steps.append(_own_review(order))
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'

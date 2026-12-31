@@ -329,6 +329,20 @@ def _release_reviews(inputs: Inputs, facts: Facts) -> Rule:
     return _rule("release_reviews", "unknown" if facts.review1 is None else "fail")
 
 
+def branch_rules(inputs: Inputs) -> tuple[Rule, ...]:
+    """The rules of a release that the names of the two branches and the hub's own approval policy answer without any
+    facts of the head: whether the policy admits the head branch for the base, and that the base asks for no reviews
+    where it asks for none. Only for a base the policy names; which bases a repository allows for its other pull
+    requests stands in its trusted configuration, which comes with the facts. Shown only
+    (`agent_hub.evaluation.decide.view_of`), never a part of a verdict."""
+    base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
+    if base is None or base.heads is None:
+        return ()
+    if base.reviews == "none":
+        return (_release_head(inputs), _rule("release_reviews", "not_applicable"))
+    return (_release_head(inputs),)
+
+
 UNREAD_GATE = "The hub did not read the release gate of the base or the checks its rulesets require."
 
 

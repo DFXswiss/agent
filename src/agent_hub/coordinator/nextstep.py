@@ -13,7 +13,8 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
-   also, after 3 to 5, a finished head the machine says only a person makes Ready or merges (`person_merge`, ADR-3371);
+   also, after 3 to 5, a head the machine says only a person can go on with (`person_merge`): a finished one (ADR-3371),
+   or one in a fork whose light checks still have no run when the machine's wait for them ends (ADR-1417);
    none of it of a superseded one (`Pull.superseded`), which waits for its end and for no merge;
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
@@ -233,6 +234,8 @@ class Session:
     moved: datetime | None = None
     began: datetime | None = None
     """When the hub received its newest `working` transition."""
+    lane: bool = False
+    """A review started it (`store.Subagent.lane`)."""
 
     @property
     def runs(self) -> bool:
@@ -858,12 +861,14 @@ _OPERATIONS = (
 `operation_task_running` serves it: a task keeps thousands of ended ones. Of the tasks with a delivered job also
 those that ended within `DELIVERY_BOUND` (`store._WORK`), among the ones requested since `began`, by the index
 `operation_task`."""
-_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile"
+_OF_SESSION = "x.task_id, x.id, x.depth, x.state, x.created_at, x.agent_profile, x.parent_session_id"
 _SESSIONS = (
     "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
     " coalesce(s.agent_profile ->> 'name' = 'review', false),"
     " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
-    " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')"
+    " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'),"
+    " CASE WHEN s.depth > 1 AND s.agent_profile ->> 'name' = 'review' THEN coalesce((SELECT p.agent_profile ->> 'name'"
+    " = 'review' FROM hub.session p WHERE p.id = s.parent_session_id), false) ELSE false END"
     f" FROM (SELECT {_OF_SESSION} FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
     " AND x.state NOT IN ('stopped', 'failed') WHERE x.state <> ALL(%(quiet)s) UNION ALL"
     f" SELECT {_OF_SESSION} FROM hub.session x WHERE x.id = ANY(%(named)s) AND x.task_id = ANY(%(tasks)s)"
@@ -874,7 +879,8 @@ _SESSIONS = (
 """The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or an operation
 names, by their key; each with its newest state change and its newest `working` one. Of the tasks with a delivered
 job also the main sessions and the subagents that moved within `machine.FIX_WAIT`, the longest an end holds such a
-job."""
+job. The last column is `store.Subagent.lane`: the review that started one may rest and be no row here, so its profile
+is read by its key, and only for a review below another subagent."""
 _LINKS = (
     "SELECT k.task, w.* FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL ("
     + store.LINKS.format(task="k.task", roles="%(roles)s")
@@ -929,7 +935,9 @@ class Task:
     ) -> Task:
         """The task with its work: `written` the links of what its sessions wrote, `links` of what they read."""
         subagents = {
-            session.id: store.Subagent(session.created_at, session.runs, session.reviews, session.moved)
+            session.id: store.Subagent(
+                session.created_at, session.runs, session.reviews, session.moved, lane=session.lane
+            )
             for session in sessions.values()
             if not session.main
         }
@@ -998,18 +1006,24 @@ class Task:
         """The subagent for which the machine holds the first job of a review run of the pull request `key`, with the
         pull request it is tied to (`Kept.held`, `machine._review_running`): the newest one that runs, created since
         the step began; where the hub leads the workgroup only a review of exactly this pull request
-        (`store.Work.reviewing_since`). Never an operation."""
+        (`store.Work.reviewing_since`), or one the session started itself (`store.Work.own_review_since`). Never an
+        operation."""
+        working = self.working
+        if working is None or kept.since is None:
+            return None
         found = [
             (item.subagent.at, item.pull == key, item)
-            for item in ([] if self.working is None else self.working.items)
+            for item in working.items
             if item.began is None and item.subagent is not None and item.subagent.runs
         ]
-        if kept.hub:
-            found = [(at, here, item) for at, here, item in found if here and item.reviews]
+        found = [
+            (at, here, item)
+            for at, here, item in found
+            if (at >= kept.since and (not kept.hub or (here and item.reviews)))
+            or (kept.hub and working.own_review(item, key))
+        ]
         newest = max(found, key=lambda entry: entry[:2], default=None)
-        if newest is None or kept.since is None or newest[0] < kept.since:
-            return None
-        return newest[2].pull, _worker(newest[2])
+        return None if newest is None else (newest[2].pull, _worker(newest[2]))
 
     def tied(self, kept: Kept | None, key: str, lives: Sequence[Work]) -> Live | None:
         """The most telling running work tied to the pull request `key`. While a review holds its first job

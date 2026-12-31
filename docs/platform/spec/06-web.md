@@ -1117,10 +1117,12 @@ It shows, in this order, and nothing else:
 The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
 It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
 Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
-A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of the balance, and a large one in German leaves less (ADR-4707 decision 4).
+A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of its words, and a large balance in English and already a small one in German leave less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
+The end of the loading of the page leaves an open menu and the focus in it alone.
+A width that changes the form closes the menu and moves a focus in the control to the form then shown: to the chosen range, or to the button.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
@@ -7626,6 +7628,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   At every width the head is exactly as high as without the magnifier, stays inside the inset of the page, and its tools wrap where they wrap without it (`filter-head` of `src/index.css`).
   This is the one exception to the spacing steps: below `md`, where heading, magnifier and tools share a line that is up to 28 px too short for all of them, the horizontal padding of the last tool gives way, from 16 px down to 2 px, and the tools stand up to 28 px further right.
   Below `md` the magnifier stands beside the tools without the gap of 16 px, its ground drawn 4 px inside its target; at every other width the tools have their full padding and their place.
+  The (i) of the heading keeps its own target of 44 × 44 px beside the magnifier, and the two never overlap: below `md` its target reaches 12 px towards the heading instead of towards the magnifier, over the last 8 px of the heading's text, and its focus ring stands around the icon.
   Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
   Escape closes the card from each of its fields, the select of the workgroup among them; open choices of a select take their own Escape first.
   A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
@@ -7679,6 +7682,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Where the bar is too narrow for it, its parts give up width in this order: from `lg` the search, from 256 px down to 160 px; then the page's control, which takes its smaller form;
   then the name in the switch and, from `sm` and below `lg`, the words of the credit, each down to 44 px.
   The bar never wraps, and its parts never overlap.
+  The place lies above the page and the bottom bar, over which its menu opens, and below every dialog.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).

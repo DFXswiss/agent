@@ -548,7 +548,7 @@
   "every.work.step.carry_pending": "Ob ein früheres Review noch zählt",
   "every.work.step.review2_unread": "Das Modell von Review 2",
   "every.work.step.silent": "Der Hub wartet ohne Grund: ein Fehler",
-  "every.work.step.person_merge": "Nur eine Person setzt ihn auf Ready oder mergt ihn",
+  "every.work.step.person_merge": "Nur eine Person kann hier weitermachen",
   "every.work.step.earlier_open": "Ein früherer Pull Request, der noch offen ist",
   "every.work.step.heavy_queue": "Die Reihe bei den langen Tests der Aufgabe",
   "every.work.step.base_red": "Die Reparatur eines auch auf der Basis roten Checks",
