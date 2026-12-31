@@ -1922,8 +1922,8 @@ class Controller:
     what a ledger from before this record does not say. By it a left retry decision knows whether it is alone (`_sole`).
     Kept while the commit is the head of an open pull request or the ledger holds something of it (`_prune_ended`)."""
     written: set[tuple[str, str, int, str]] = field(default_factory=set)
-    """What the ledger on the disk surely names of `parties` (`_named`): that of the last write or of the file read, less
-    what a write that failed since did not name any more, since the disk may hold that one."""
+    """What the ledger on the disk surely names of `parties` (`_named`): that of the last write or of the file read,
+    less what a write that failed since did not name any more, since the disk may hold that one."""
     marked: set[tuple[str, str, int]] = field(default_factory=set)
     """The pull requests of `_marks` a ledger on the disk may name: those of the last write or of the file read, and of
     every write that failed since. A restart may read one, so a report beside them waits for the ledger (`_vouched`)."""
@@ -3159,22 +3159,7 @@ class Controller:
             return True
         named, marks = self._named(), self._marks()
         try:
-            descriptor, temporary = tempfile.mkstemp(prefix=f".{LEDGER}.", dir=self.config.spool)
-            try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                    handle.write(text)
-                    handle.flush()
-                    os.fsync(handle.fileno())  # a power cut leaves the old ledger or the new one, never an empty one
-                os.replace(temporary, self.ledger)
-                directory = os.open(self.config.spool, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(directory)  # the new name as well: `_spend` starts a check on the word of this file
-                finally:
-                    os.close(directory)
-            except OSError:
-                with contextlib.suppress(OSError):
-                    os.unlink(temporary)
-                raise
+            self._replace_ledger(text)
         except OSError as error:
             self.log(f"ci.ledger_unwritable error={type(error).__name__}")
             self.ledger_text = None  # the file may be the old one or this one: only the next whole write says which
@@ -3182,6 +3167,26 @@ class Controller:
             return False
         self.ledger_text, self.written, self.marked = text, named, marks
         return True
+
+    def _replace_ledger(self, text: str) -> None:
+        """Put `text` in the place of the ledger's file as one step (`_save_ledger`); an `OSError` says it may not be
+        there."""
+        descriptor, temporary = tempfile.mkstemp(prefix=f".{LEDGER}.", dir=self.config.spool)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())  # a power cut leaves the old ledger or the new one, never an empty one
+            os.replace(temporary, self.ledger)
+            directory = os.open(self.config.spool, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)  # the new name as well: `_spend` starts a check on the word of this file
+            finally:
+                os.close(directory)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
 
     async def _settle(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Decide on the orphans of `repository` with its complete list of open pull requests: an orphan whose pull
