@@ -265,6 +265,34 @@ def test_the_green_checks_of_a_direct_change_of_main_are_those_of_its_own_rule(w
     assert (green["state"], green["refreshing"]) == (state, True)
 
 
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        (source(approvals_at=NOW), (tree.MET, "approvals_reached", False, NOW)),
+        (aged(approvals_at=AGED, approvals_fresh=False), (tree.RUNNING, "approvals_reached", True, AGED)),
+        (aged(approvals_fresh=False), (tree.RUNNING, "approvals_reached", True, AGED)),
+        (aged(approvals_at=AGED, approvals_fresh=False, approvals=0), (tree.OPEN, "approvals_short", True, AGED)),
+        (source(rules=None, approvals_at=AGED, approvals_fresh=False),
+         (tree.RUNNING, "approvals_reached", True, AGED)),
+        (source(rules=None, approvals=None, approvals_fresh=False), (tree.UNKNOWN, "never_read", False, NOW)),
+        (source(state="merged", approvals_at=AGED, approvals_fresh=False),
+         (tree.MET, "approvals_reached", False, AGED)),
+    ],
+    ids=["fresh", "aged", "a failed build since", "aged and too few", "not decided yet", "never read", "merged"],
+)  # fmt: skip
+def test_the_approvals_a_link_asks_for_are_those_of_the_kept_facts_with_their_time(
+    found: tree.Source, expected: tuple[str, str, bool, Any]
+) -> None:
+    """Review 1 of #4580: red before, approvals of facts of any age were met and read now."""
+    answered = answer(replace(found, conditions=Conditions(github_approvals=1)))
+    assert_shape(answered)
+    path = path_of(answered, "extra_approvals")
+    node, (state, code, refreshing, at) = path[-1], expected
+    assert (node["state"], node["found"]["code"], node["refreshing"]) == (state, code, refreshing)
+    assert node["read_at"] == format_time(at)
+    assert (path[-2]["state"] in tree.DONE) is (state == tree.MET), "the group counts it as its entry says"
+
+
 def test_the_groups_of_many_checks_keep_the_mark_of_what_is_read_again() -> None:
     names = tuple((f"check {index:03}", False) for index in range(40))
     found = answer(aged(shown=rules_of(tree.FEATURE, checks=RUNNING), details=tree.Details(not_started=names)))

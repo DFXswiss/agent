@@ -587,6 +587,7 @@ def test_facts_older_than_the_bound_are_measured_and_named_as_late(
 ) -> None:
     """Nothing changed since the build, so no change waits: the facts of an open draft older than `BOUND_S` are late all
     the same, by the same gauge and error; younger than `AGED_WAIT_S` they do not count at all."""
+    hubfacts.reset()
     now = scene.desk.hub.clock()
     _row(scene, support.NUMBER, draft=True)
     _kept(scene, support.NUMBER, built=now, changed=False)
@@ -596,12 +597,45 @@ def test_facts_older_than_the_bound_are_measured_and_named_as_late(
         (hubfacts.BOUND_S + 1, 1, True),
     ):
         caplog.clear()
-        hubfacts.reset()  # the ages lie closer together than `WAITING_EVERY_S`
+        hubfacts._LOOKED.clear()  # the ages lie closer together than `WAITING_EVERY_S`
         with scene.desk.hub.pool.connection() as connection, caplog.at_level(logging.ERROR, "agent_hub.automerge"):
             found = hubfacts.look(connection, now + timedelta(seconds=age), [scene.repo.id])
         assert found is not None
         assert (found.count, bool(found.late)) == (count, late), age
         assert (f"#{support.NUMBER} 121 s" in caplog.text) is late, caplog.text
+
+
+def test_a_head_with_old_facts_waits_only_since_it_became_due_again(scene: Scene) -> None:
+    """Review 1 of #4580: red before, a repository that could be read again after an hour made each of its pull requests
+    late at once, so the alert fired for one measurement. It still is late once the reader leaves it unbuilt for longer
+    than `LATE_S`; after a start of the process the wait counts from the start."""
+    now = scene.desk.hub.clock()
+    _row(scene, support.NUMBER, draft=True)
+    _kept(scene, support.NUMBER, built=now - timedelta(hours=1), changed=False)
+
+    def look(seconds: float) -> tuple[int, float, bool]:
+        with scene.desk.hub.pool.connection() as connection:
+            found = hubfacts.look(connection, now + timedelta(seconds=seconds), [scene.repo.id])
+        assert found is not None
+        return found.count, found.oldest_s, bool(found.late)
+
+    def readable(error: str | None) -> None:
+        scene.desk.execute("UPDATE hub.core_repo SET read_error = %s WHERE id = %s", error, str(scene.repo.id))
+
+    hubfacts.reset()
+    readable("forbidden")
+    assert look(0) == (0, 0.0, False)
+    readable(None)
+    assert look(30) == (1, 30.0, False)
+    assert look(120) == (1, 120.0, False)
+    assert look(150) == (1, 150.0, True)
+    readable("forbidden")
+    assert look(180) == (0, 0.0, False)
+    readable(None)
+    assert look(210) == (1, 30.0, False)
+    hubfacts.reset()
+    assert look(240) == (1, 0.0, False)
+    assert look(361) == (1, 121.0, True)
 
 
 def test_while_the_guard_is_slow_one_build_reads_at_a_time_and_the_changes_come_first(replay: Replay) -> None:

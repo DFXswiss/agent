@@ -2894,9 +2894,12 @@ whether it changed since, so its decision always names what holds it."""
 BOUND_S = 900
 """The oldest the kept facts of any open pull request whose facts are built may become in the background, a draft and
 one that cannot be merged included (ADR-2939, "Every open pull request within 900 seconds"): the page of its merge
-conditions shows them. `MAX_AGE_S` stays the bound of every decision. For 80 open pull requests that is 80 / 900 s = 5.3
-builds a minute, at 11.5 counted requests a build (measured on 2026-12-27) about 3,700 an hour, a quarter of the two
-`core` budgets of 7,850 each. While the guard is `slow` or holds the bound may break; `look` then reports it."""
+conditions shows them. `MAX_AGE_S` stays the bound of every decision. 80 open pull requests need at least 80 / 900 s =
+5.3 builds a minute for it. The job `pulls.ready` builds them already from `OVERDUE_S` on, so it makes up to 80 / 600 s
+= 8 a minute, at 11.5 counted requests a build (measured on 2026-12-27) at most about 5,500 an hour, 35 % of the two
+`core` budgets of 7,850 each, and none of them while less than half of a budget is left (`ready.RESERVE`). Below that
+the reader's turns alone build them, and while the guard is `slow` or holds hardly any: the bound may break then, and
+`look` reports it."""
 OVERDUE_S = 600
 """The kept facts of an open pull request older than this are overdue (`_OVERDUE`): 300 seconds before `BOUND_S`, two
 minutes after the aged facts of one that cannot be merged are due (`REBUILD_UNMERGEABLE_S`)."""
@@ -3041,6 +3044,12 @@ _SEEN: dict[tuple[UUID, int], datetime] = {}
 later of its change and that time, not from a change before it became due - a new task link, a merge request, a review
 record or a repository readable again makes a pull request due whose last change may be hours old (Reviews 1 and 2 of
 #2576). After a start of the process the wait of such a pull request counts from the start."""
+_AGED_SEEN: dict[tuple[UUID, int], datetime] = {}
+"""Per due pull request whose facts are older than `AGED_WAIT_S`, the last measurement that did not find it so
+(`waiting`), or the time it was found where there was none: it became due later than that, so its age before that - the
+repository could not be read, or no task named the pull request - is no wait of the reader."""
+_MEASURED: dict[UUID, datetime] = {}
+"""When `waiting` last measured each repository; one the last measurement left out has none."""
 
 
 @dataclass(frozen=True)
@@ -3179,7 +3188,8 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     """The due changes of `repos` (`_WAITING`, one statement): the heads whose kept facts are older than their newest
     change and whose build did not fail since, each waiting since its change - a pull request without any build since
     the later of its change and the time this process first found it so (`_SEEN`) -, the heads whose facts are older
-    than `AGED_WAIT_S`, each waiting since that age, and the failed builds apart."""
+    than `AGED_WAIT_S`, each waiting since the later of that age and the time it became due (`_AGED_SEEN`), and the
+    failed builds apart."""
     if not repos:
         return Waiting()
     statement = _WAITING if review_columns.records() else _WAITING.replace(_UNRECORDED, "", 1)
@@ -3190,6 +3200,12 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     unbuilt = {(cast(UUID, row[0]), int(row[1])) for row in rows if row[4] is True and row[5] is not True}
     for key in [key for key in _SEEN if key[0] in known and key not in unbuilt]:
         del _SEEN[key]
+    edge = now - timedelta(seconds=AGED_WAIT_S)
+    aged = {
+        (cast(UUID, row[0]), int(row[1])) for row in rows if row[5] is not True and row[7] is not None and row[7] < edge
+    }
+    for key in [key for key in _AGED_SEEN if key[0] in known and key not in aged]:
+        del _AGED_SEEN[key]
     ages: list[tuple[str, int, float]] = []
     failing = 0
     for repo_id, number, name, at, never, failed, lagging, built_at in rows:
@@ -3197,11 +3213,15 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
             failing += 1
             continue
         since = cast(datetime, at) if lagging is True else now
+        key = (cast(UUID, repo_id), int(number))
         if never is True:
-            since = max(since, _SEEN.setdefault((cast(UUID, repo_id), int(number)), now))
-        elif built_at is not None:
-            since = min(since, cast(datetime, built_at) + timedelta(seconds=AGED_WAIT_S))
+            since = max(since, _SEEN.setdefault(key, now))
+        elif key in aged:
+            seen = _AGED_SEEN.setdefault(key, _MEASURED.get(key[0], now))
+            since = min(since, max(cast(datetime, built_at) + timedelta(seconds=AGED_WAIT_S), seen))
         ages.append((str(name), int(number), max(0.0, (now - since).total_seconds())))
+    _MEASURED.clear()
+    _MEASURED.update(dict.fromkeys(known, now))
     ages.sort(key=lambda age: (-age[2], age[0], age[1]))
     late = tuple(age for age in ages if age[2] > LATE_S)[:LATE_SHOWN]
     return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
@@ -3306,7 +3326,8 @@ _SLOW_RENEWED: dict[str, datetime] = {}
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
     and cost (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `readied.DRAFTS`, `buildhours.BUILDS`, `_SEEN`,
-    `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`): the state a process starts with, for a test."""
+    `_AGED_SEEN`, `_MEASURED`, `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`): the state a process
+    starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
@@ -3314,6 +3335,8 @@ def reset() -> None:
     readied.DRAFTS.clear()
     buildhours.BUILDS.clear()
     _SEEN.clear()
+    _AGED_SEEN.clear()
+    _MEASURED.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
     _SLOW_RENEWED.clear()
@@ -4096,8 +4119,10 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
 OVERDUE_PER_CALL = 2
 """The most overdue facts (`_OVERDUE`) one call of `build_told` builds, and only while nothing a merge waits for is due:
 the job passes every few seconds with `CONCURRENT` builders, so two of them stay free for the next event, and with the
-reader's renewal turns, two builds a minute, it keeps `BOUND_S` for 80 open pull requests and more. None while the
-budget is `scarce`."""
+reader's renewal turns, two builds a minute, it keeps `BOUND_S` for 80 open pull requests and more. Nothing bounds them
+per minute: the facts of one are overdue again only `OVERDUE_S` after its build, so in that time each open pull request
+is built once for its age, also when all of them are overdue at once after a pause. None while the budget is
+`scarce`."""
 TOLD_POLL_S = 0.1
 """How long an idle builder of `build_told` waits before it looks again whether an event named a pull request."""
 

@@ -29,7 +29,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Only the status of a resting task reads it ([ADR-076](076-situation-view-and-attention-categories.md), rule 6a); no merge depends on it.
    Amended on 2026-12-30 (#4580, migration `20261230223000_pull_decision_shown`): the row also keeps the outcomes of the rules on the newest facts of exactly this head whatever their age (`shown_rules`) and the time of these facts (`shown_facts_built_at`).
    A decision without fresh facts stays `unknown` with the blocker `facts`; before, it overwrote the outcomes as well, and the card of the merge conditions showed almost nothing for 59 of 80 open pull requests.
-   Only that card reads the two columns, marked as being read again and never as met ([HUB-MERGE-REQUESTS](../../../contracts/changes/HUB-MERGE-REQUESTS.md)); no merge, no Ready and no other decision does.
+   Only that card reads the two columns, marked as being read again and never as met (`contracts/changes/HUB-MERGE-REQUESTS.md`); no merge, no Ready and no other decision does.
    The hub does not delete (E-66): the writer holds no DELETE, `hub.keep_row()` keeps every overwritten row, and a pass that changes only the times keeps no version.
 2. **The job `evaluation.decide`** (`agent_hub.evaluation.decide`), every 60 s while the switch is on:
    at most 100 open pull requests of the listed, coordinated core repositories per pass, after the cycle's position on the partial index `core_pull_open_number`, so every open pull request is re-assessed in every cycle, without a selection;

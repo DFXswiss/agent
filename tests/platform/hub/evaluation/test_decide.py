@@ -624,7 +624,7 @@ HOUR = timedelta(hours=1)
 
 def aged(facts: Any, **changes: Any) -> tuple[Any, ...]:
     """`row` with facts built an hour ago; `changes` by the name of a column of it."""
-    at = {"built_head": 3, "failure": 6, "built_at": 7, "source_at": 8, "changed_at": 9}
+    at = {"built_head": 3, "failure": 6, "built_at": 7, "source_at": 8, "changed_at": 9, "reader": 10}
     found = list(row(facts))
     for name, value in {"built_at": NOW - HOUR, "source_at": NOW - HOUR, **changes}.items():
         found[at[name]] = value
@@ -641,8 +641,14 @@ def aged(facts: Any, **changes: Any) -> tuple[Any, ...]:
             source_at=NOW - timedelta(minutes=1),
             changed_at=NOW,
         ),
+        aged(
+            stored(feature_facts(APP, change_class="tests", draft=True)),
+            built_at=NOW - timedelta(minutes=1),
+            source_at=NOW - timedelta(minutes=1),
+            reader="throttled",
+        ),
     ],
-    ids=["too old", "changed since"],
+    ids=["too old", "changed since", "a throttled reader"],
 )
 def test_facts_too_old_to_decide_on_are_shown_and_decide_nothing(found: tuple[Any, ...]) -> None:
     """Red before: the decision without fresh facts kept the one rule `facts`, so the page showed every condition as

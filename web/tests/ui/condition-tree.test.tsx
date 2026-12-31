@@ -94,8 +94,13 @@ describe('the tree of the merge conditions', () => {
     expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent('9 of 10 met – 1 being refreshed');
     expect(within(row('text')).getByTestId('merge.met')).toHaveTextContent('Being refreshed');
     expect(short('text')).not.toBe('');
-    expect(within(item('text')).getByTestId('merge.condition.refreshing')).toBeVisible();
     expect(within(item('text')).getByTestId('merge.condition.read_at')).toBeVisible();
+    // what "Being refreshed" means stands behind the (i) beside the time, and nowhere on the page before
+    expect(screen.queryByText(/does not count as met/)).toBeNull();
+    fireEvent.click(within(item('text')).getByTestId('merge.condition.refreshing'));
+    expect(screen.getByTestId('merge.condition.refreshing.text')).toHaveTextContent('it does not count as met');
+    fireEvent.click(screen.getByTestId('merge.condition.refreshing.close'));
+    expect(isOpen('text')).toBe(true);
     expect(screen.getByTestId('merge.conditions.facts_at')).toBeVisible();
     expect(screen.queryByTestId('merge.conditions.unjudged')).toBeNull();
     unmount();

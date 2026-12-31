@@ -11,7 +11,7 @@
 // - The entry opened last stands in the address (`?merge=<keys>`), so a link leads to it.
 // - A row whose state changed since the last answer is marked for a moment.
 // - What the hub reads again now says so ("Being refreshed") with the time of what is shown; it is counted apart from
-//   what is missing and never as met.
+//   what is missing and never as met. How that counts stands behind the (i) beside the time.
 // Nothing is judged or computed here beyond picking what is shown.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -28,6 +28,7 @@ import {
   withParents,
 } from '../../core/merges/tree';
 import { pullUrl } from '../../core/pulls/address';
+import { Info } from '../calm/Info';
 import { type RingKind, RingMark } from '../calm/ring';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useQueryParam } from '../calm/useQuery';
@@ -224,12 +225,12 @@ function Detail({ entry, place }: { readonly entry: Entry; readonly place: Place
         {entry.readAt !== null && (
           <>
             <dt className={TERM}>{t('merge.tree.detail.read')}</dt>
-            <dd className="m-0 min-w-0">
+            <dd className="m-0 flex min-w-0 items-center gap-x-1">
               <TimeLabel at={Date.parse(entry.readAt)} testId="merge.condition.read_at" />
               {entry.refreshing && (
-                <span className="block text-gray-600" data-testid="merge.condition.refreshing">
+                <Info topic={t('merge.tree.refreshing')} testId="merge.condition.refreshing">
                   {t('merge.tree.refreshing.note')}
-                </span>
+                </Info>
               )}
             </dd>
           </>

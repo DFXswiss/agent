@@ -251,10 +251,10 @@ def test_a_pull_request_the_hub_has_not_judged_yet_is_unknown_and_never_met(chec
 STATEMENTS = (conditions.PULL, conditions.CHECKS, conditions.REVIEWS, conditions.WORKGROUP, conditions.REQUESTS)
 
 
-def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop") -> str:
+def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop", minutes: int = 20) -> str:
     """The decision without fresh facts of the pull request (`unknown`, blocker `facts`) with the outcomes on facts of
-    `head` and `base` from 20 minutes ago; the time of these facts as the answer has it."""
-    built = checkpoints.outbox.hub.clock() - timedelta(minutes=20)
+    `head` and `base` from `minutes` ago; the time of these facts as the answer has it."""
+    built = checkpoints.outbox.hub.clock() - timedelta(minutes=minutes)
     decided(checkpoints, {**rules(), "rules": [["facts", "unknown", "not_read_yet"]]}, blockers=("facts",))
     shown = [*rules()["rules"], ["not_admin", "pass", None]]
     checkpoints.outbox.desk.execute(
@@ -308,6 +308,58 @@ def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: 
         "SELECT verdict, blockers FROM hub.core_pull_decision WHERE number = %s", NUMBER
     )
     assert [tuple(row) for row in kept] == [("unknown", ["facts"])], "what the page shows decides nothing"
+
+
+@pytest.mark.parametrize(("minutes", "reader"), [(20, "ok"), (1, "throttled")], ids=["aged", "a throttled reader"])
+def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_not_met(
+    checkpoints: Checkpoints, minutes: int, reader: str
+) -> None:
+    """Facts a minute old decide nothing either while the reader is throttled. Red before for the approvals a link
+    asks for (Review 1 of #4580): they were met and read now."""
+    constrained(checkpoints)
+    task = pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints, minutes=minutes)
+    desk, repo = checkpoints.outbox.desk, repo_id(checkpoints)
+    one = Jsonb({"approvals": 1})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", one, repo)
+    if reader == "throttled":
+        desk.execute(
+            "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()"
+            " WHERE id = %s",
+            repo,
+        )
+    linked = (desk.wg, "t" * 43)
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        *linked,
+        task,
+        uuid7(),
+        checkpoints.outbox.hub.clock(),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'on', %s, %s, %s, %s, %s)",
+        *linked,
+        Jsonb({"github_approvals": 1}),
+        checkpoints.scene.writer.id,
+        checkpoints.outbox.hub.clock(),
+        repo,
+        NUMBER,
+    )
+    found = read(checkpoints)
+    assert (found["facts_built_at"], found["facts_outdated"]) == (built, True)
+    kinds = ("text", "green_checks", "github_approvals", "extra_approvals")
+    shown = {kind: entry(found, kind) for kind in kinds}
+    assert {kind: (node["state"], node["found"]["code"], node["refreshing"]) for kind, node in shown.items()} == {
+        "text": ("running", "text_ok", True),
+        "green_checks": ("running", "checks_green", True),
+        "github_approvals": ("running", "approvals_reached", True),
+        "extra_approvals": ("running", "approvals_reached", True),
+    }
+    assert {node["read_at"] for node in shown.values()} == {built}
+    assert entry(found, "extra")["state"] == "running"
+    assert entry(found, "fresh_facts")["state"] == "running"
 
 
 @pytest.mark.parametrize("changes", [{"head": NEW_HEAD}, {"base": "staging"}], ids=["another head", "another base"])

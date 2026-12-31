@@ -1,5 +1,6 @@
-"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within 100 ms in the hub's
-process, on a real PostgreSQL, and every statement it runs stays below 100 ms.
+"""U-HUB-merging (timing, ADR-1191): the tree of the merge conditions answers each call within the maximum of its
+endpoint, 500 ms, in the hub's process, on a real PostgreSQL, and so does every statement it runs. The test judges both
+by the stricter `BOUND_SECONDS`, so a slower answer shows long before the maximum is reached.
 
 Volume: 20,000 pull requests of the repository, each linked to a task, with facts and a stored decision; 200,000 check
 runs, among them 20,000 successful runs of each of the measured head's running checks; 60 checks of the measured head,
@@ -157,7 +158,7 @@ def test_the_usual_time_of_a_running_check_is_read_by_its_own_index(
 
 
 @pytest.mark.timing
-def test_the_tree_and_each_of_its_statements_stay_below_100_ms(
+def test_the_tree_and_each_of_its_statements_stay_within_the_endpoints_maximum_of_500_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client

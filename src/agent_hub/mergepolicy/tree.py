@@ -390,6 +390,11 @@ class Source:
     approvals_asked: int | None = 0
     """The approvals the workgroup asks for; None while the hub does not know."""
     approvals: int | None = None
+    """The approvals the kept facts of exactly this head count, whatever their age; None while they say none."""
+    approvals_at: datetime | None = None
+    """When these facts were built; None while the hub does not know it, as after a failed build."""
+    approvals_fresh: bool = True
+    """Whether a merge could be decided on these facts now (`hubfacts.fresh`)."""
     head_at: datetime | None = None
     named_state: str = "none"
     conditions: Conditions = field(default_factory=Conditions)
@@ -971,7 +976,9 @@ class Tree:
         ]
 
     def extra(self) -> Node:
-        """The extra conditions of the pull request's links, by auto-merge's own predicates."""
+        """The extra conditions of the pull request's links, by auto-merge's own predicates. The approvals are those of
+        the kept facts, so they carry the time of these facts and are read again while nothing may be decided on them;
+        the named checks are the rows of now, and the quiet time counts from the commit itself."""
         source, wanted = self.source, self.source.conditions
         facts = cast(
             Facts,
@@ -1001,10 +1008,17 @@ class Tree:
             misses = tests[code](facts, wanted, source.now)
             waits = missing in ("checks_pending", "quiet_waits")
             state = (RUNNING if waits else OPEN) if misses else MET
-            entries.append(
-                Node(PLACES[code], state, missing if misses else met, values=values, read_at=source.now)
-            )  # fmt: skip
+            entry = Node(PLACES[code], state, missing if misses else met, values=values, read_at=source.now)
+            entries.append(self.counted(entry) if code == "approvals" else entry)
         return group("extra", entries)
+
+    def counted(self, node: Node) -> Node:
+        """`node`, the entry of the approvals a link asks for, as the kept facts of the head say it (`extra`)."""
+        source = self.source
+        if source.approvals is None:
+            return replace(node, state=UNKNOWN, found=self.unread())
+        old = source.state == "open" and (self.aged or not source.approvals_fresh)
+        return replace(node, read_at=source.approvals_at or self.facts_at, refreshing=old)
 
     def author(self) -> Node:
         """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull

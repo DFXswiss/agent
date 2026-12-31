@@ -84,16 +84,21 @@ On that day 58 of 80 open pull requests were drafts, the facts of 51 were older 
 
 1. **The bound**: the kept facts of every open pull request are at most 900 seconds old in the background (`hubfacts.BOUND_S`).
    A merge still needs facts of at most 600 seconds (`MAX_AGE_S`); that bound did not change.
-2. **The arithmetic**: 80 pull requests in 900 seconds are 5.3 builds a minute.
-   At 11.5 counted requests per kept build (2026-12-27, below) that is about 3,700 an hour, a quarter of the two `core` budgets of 7,850 each.
-   600 seconds would need 8 builds a minute and 5,500 requests.
+2. **The arithmetic**: the bound needs at least 5.3 builds a minute for 80 pull requests (80 in 900 seconds).
+   The job of point 4 builds facts already from 600 seconds on, so it makes up to 8 a minute (80 in 600 seconds).
+   At 11.5 counted requests per kept build (2026-12-27, below) that is at most about 5,500 an hour, 35 % of the two `core` budgets of 7,850 each.
+   No limit per minute stands beside it.
+   The facts of a pull request are overdue again only 600 seconds after its build, so also after a pause, when all 80 are overdue at once, they cost one build each, about 920 requests.
+   The budget holds, because the job makes none of these builds while less than half of one of the budgets is left: they never take what the merges and the operations of the sessions need.
 3. **The turn**: facts older than 600 seconds (`OVERDUE_S`) come on the reader's turn of the renewals, every second build, after the finished and reviewed pull requests and before the mere changes, the oldest first.
    A failed build that nothing changed since is tried again on that turn as well.
 4. **The job `pulls.ready`** builds up to two of them per pass (`OVERDUE_PER_CALL`), only while nothing a merge waits for is due and never below its reserve.
    The reader alone builds one at a time, about 4.3 a minute on 2026-12-27, and only every second one is a renewal.
-5. **A low budget**: below 1,000 points the reader gives one build a minute to a renewal or to overdue facts (`SLOW_RENEW_S`), before none; below 200 points nothing is read.
-   The bound may break then.
+5. **A low budget**: below the job's reserve only the reader's turns are left, about two builds a minute.
+   Below 1,000 points the reader gives one build a minute to a renewal or to overdue facts (`SLOW_RENEW_S`), before none; below 200 points nothing is read.
+   The bound may break in all three cases.
 6. **The report**: facts nothing changed since count as waiting from 780 seconds on, so a breach of the bound shows in the same gauge, error and alert as a late change.
+   A pull request that becomes due with older facts, because its repository can be read again or a task names it again, waits from then on and not since that age; so does every one after a start of the hub.
 
 A change of `changed_at` that no merge fact stands behind still causes a build (86 of 234 repeated builds on 2026-12-27).
 None of its causes could be left out without loosening the decision:

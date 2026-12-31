@@ -267,6 +267,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         green_asked=green or not known,
         approvals_asked=approvals if known else None,
         approvals=counted if type(counted) is int else None,
+        approvals_at=built_at if failure is None else None,  # the time of a failed build is not that of its facts
+        approvals_fresh=bool(current) and hubfacts.fresh(fresh_row, now, repo=repo),
         head_at=None if head_at is None else parse_time(str(head_at)),
         named_state=_named_state(wanted.checks, checks_read is True and built_head == head, found),
         conditions=wanted,
