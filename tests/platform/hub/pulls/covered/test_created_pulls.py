@@ -443,6 +443,40 @@ def test_closed_ones_wait_for_points_and_for_no_event(scene: Scene, held: str) -
     assert of(scene, FREE) == []
 
 
+def test_one_that_is_open_again_before_github_is_asked_keeps_the_read_that_is_due(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2ce21-6761-712b-894c-6383170a1dd7): the pass chose a closed pull request, and another
+    writer stored it as open, due at once, before the pass read its turn. That read was the claim of an open row,
+    which puts the next read off by `store.CLAIM_SECONDS`. The turn of an ended row is read without a write now, and an
+    open row is left alone. Red before: the read that was due waited 300 seconds, and GitHub was asked here as well."""
+    world = scene.world
+    closed(scene, 21)
+    turn_of = store.claim_ended
+    seen: list[Any] = []
+
+    def opened_first(connection: Any, repo: store.Repo, number: int, now: Any) -> Any:
+        again = "UPDATE hub.covered_pull SET state = 'open', closed_at = NULL, due_at = %s WHERE number = %s"
+        world.writer.execute(again, (now, number))  # committed by another connection before the turn is read
+        seen.append(turn_of(connection, repo, number, now))
+        return seen[-1]
+
+    monkeypatch.setattr(store, "claim_ended", opened_first)
+    scene.run(created.REOPENED_SECONDS)
+    assert seen == [None]
+    assert of(scene, FREE) == []
+    assert world.pull(21, "state, due_at") == ("open", world.clock())
+    # one that is still ended has its turn read, and nothing of the row changes with it
+    kept = "SELECT to_jsonb(p) FROM hub.covered_pull p WHERE p.number = 21"
+    world.writer.execute("UPDATE hub.covered_pull SET state = 'closed', due_at = NULL WHERE number = 21")
+    (row,) = world.one(kept)
+    ident, github_id = world.one("SELECT id, github_id FROM hub.covered_repo WHERE full_name = %s", FREE)
+    with world.writer.transaction():
+        claim = turn_of(world.writer, store.Repo(ident, UUID(ORG), FREE, None), 21, world.clock())
+    assert claim == store.Claim(world.clock(), row["generation"], github_id)
+    assert world.one(kept) == (row,)
+
+
 # --- the ones from before
 
 

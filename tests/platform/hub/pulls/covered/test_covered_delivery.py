@@ -10,15 +10,17 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.pulls import shown
-from agent_hub.pulls.covered import delivery, repos, store
+from agent_hub.pulls import store as core_store
+from agent_hub.pulls.covered import created, delivery, repos, store
 from tests.platform.hub.pulls.covered.support import HEAD, HOME, ORG, OTHER, World, fact
 
 NAME = "invented-org/tool"
@@ -378,6 +380,76 @@ def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_i
     monkeypatch.setattr(repos, "_rows", before)
     covered.pass_(60)
     assert covered.pull(12, "state, updated_at > 'epoch'") == ("open", True)
+
+
+def registered(world: World, number: int, task: UUID, tag: str) -> None:
+    """A session of the task created the pull request `number` of `NAME` now: its link, with the name its device gave,
+    and the involvement row of the operation."""
+    world.linked(NAME, number, task, tag)
+    world.writer.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, %s, %s)",
+        (uuid4(), ORG, tag * 42 + "A", task, uuid4(), "I" * 378 + "Q", world.clock(), world.clock()),
+    )
+
+
+def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repository_before(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4657 (to-do 01a2cd99-444e-74a6-bbc2-81886faae4e9, ADR-4675): the pull requests held under a name
+    another repository took were ended, and kept that the platform created them and which task answered for them. The
+    registration, the link and the review record name the pull request by the repository's name, so the first delivery
+    of the new repository that reused the number and the head got all of it back. The row loses both now, and what
+    those tables said before the name was taken is of the repository before. Red before: `platform` stayed on the
+    ended row and came to the new pull request, with the task and the review of the one before."""
+    monkeypatch.setattr(created, "STATE", created._State())
+    monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
+    covered.facts = {NAME: fact(github_id=71)}
+    covered.reach(HOME, NAME)
+    covered.pass_()
+    before, later = covered.task(1), covered.task(2)
+    record = covered.recorded_pull(NAME, 12, before)
+    covered.review(record, 1)
+    registered(covered, 12, before, "b")
+    opened(covered)
+    row = "state, platform, responsible_task, review1_result"
+    read: Any = SimpleNamespace(number=12, base="main", head_sha=HEAD)
+
+    def review() -> Any:
+        """What a read of the pull request, whose head is `HEAD` in both repositories, takes of the review records."""
+        return store.reviews(covered.writer, covered.repo(NAME), read, [])["review1_result"]
+
+    def walked() -> None:
+        """A hub that starts walks over every registration again, and the minute job takes the tasks over."""
+        created.STATE.walks = created._State().walks
+        created.run_job(covered.context)
+        covered.pass_(60)
+
+    walked()
+    covered.writer.execute("UPDATE hub.covered_pull SET review1_result = %s, review1_head_sha = %s", (review(), HEAD))
+    assert covered.pull(12, row) == ("open", True, before, "no_defect")
+    # GitHub gives the name to another repository, and the job learns it
+    covered.facts = {NAME: fact(github_id=72)}
+    covered.reach(HOME, NAME)
+    covered.pass_(60)
+    taken = covered.clock()
+    assert covered.one("SELECT github_id, name_taken_at FROM hub.covered_repo") == (72, taken)
+    assert covered.pull(12, row + ", updated_at = 'epoch'") == ("closed", False, None, None, True)
+    # its pull request of the same number, with the same commits pushed anew
+    other = Repo("Invented-Org", "Tool", 72, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 1000))
+    assert covered.pull(12, row + ", head_sha") == ("open", False, None, None, HEAD)
+    walked()
+    assert covered.pull(12, row) == ("open", False, None, None)
+    assert review() is None
+    # what the platform registers of the repository that has the name counts as everywhere
+    covered.writer.execute("UPDATE hub.pull_record_pull SET task_id = %s, head_at = %s", (later, covered.clock()))
+    covered.review(record, 1, blockers=1)
+    registered(covered, 12, later, "c")
+    walked()
+    assert covered.pull(12, "state, platform, responsible_task") == ("open", True, later)
+    assert review() == "defects"
 
 
 def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_reader_learned(

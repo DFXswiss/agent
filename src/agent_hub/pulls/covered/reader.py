@@ -16,7 +16,15 @@ asks for no list and makes those due (`recheck`), in the same lanes, bounds and 
 closed one is open again: at its end a pass asks for at most `created.REOPENED_MAX` of those closed within
 `created.REOPENED_WINDOW` (`_read_ended`), each at the pace of the lane `QUIET` and only on an installation with at
 least `FLOOR` points left (`Budget.spare`), so it takes nothing from any other read. A failed one moves
-`asked_at` alone, which is written before GitHub is asked.
+`asked_at` alone, which is written before GitHub is asked; one that is open again by the time GitHub would be asked is
+left to the read that is due for it (`store.claim_ended`).
+
+**A read belongs to one repository.** GitHub gives the name of a renamed or deleted repository to another one, and the
+job `pulls.covered_repos` or a reconciliation writes the new ID of the name while reads of the one before are on their
+way. Every read keeps GitHub's ID the row had when it was claimed and writes nothing where the row keeps another one
+by then (`store.Claim.github_id`); a reconciliation that still waits for pull requests of the repository before is
+dropped at the start of the next pass (`Waiting.github_id`) and never completes the one that has the name now. Each
+of these writes takes the repository's row before the rows of its pull requests (`store.hold`).
 
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
@@ -164,6 +172,10 @@ class Waiting:
     again: bool = False
     """Whether a delivery was newer than this list (`store.Unread.OVERTAKEN`): the repository is then due at once when
     the reconciliation is complete, so a fresh list says what holds (`store.write_again`)."""
+    github_id: int | None = None
+    """GitHub's ID of the repository this list was of, as its answer named it. Where the row keeps another one at the
+    start of a pass, another repository took the name since: the reconciliation is dropped with what it waits for
+    (`Reader.run`), and it never completes the one that has the name now (`store.write_reconciled`)."""
 
 
 def from_list(node: Any) -> Pull | None:
@@ -232,7 +244,13 @@ class Reader:
         repos = [repo for repo in repos if repo.full_name not in core and self.scope.reaches(repo.full_name)]
         by_id = {repo.id: repo for repo in repos}
         listing = {repo.id for repo in repos if not repo.only_created}
-        self.waiting = {repo: found for repo, found in self.waiting.items() if repo in listing}
+        # a reconciliation of the repository that had the name before waits for nothing any more: the row is due
+        # again by the writer of the new ID, and this pass compares the repository that has the name now
+        self.waiting = {
+            repo: found
+            for repo, found in self.waiting.items()
+            if repo in listing and store.same(by_id[repo].github_id, found.github_id)
+        }
         done = 0
 
         def goes(repo: store.Repo) -> bool:
@@ -288,7 +306,9 @@ class Reader:
             repo = repos[ident]
             with transaction(context.pool) as connection:
                 # the turn of the row as it is now: an answer a delivery overtakes meanwhile is not written (`Claim`)
-                claim = store.claim(connection, repo, number, now)._replace(again=now)
+                claim = store.claim_ended(connection, repo, number, now)
+            if claim is None:
+                continue  # open again since it was chosen: the read that is due for it brings it, untouched here
             try:
                 pull = await self._pull(repo, number)
             except Exception as error:
@@ -298,8 +318,8 @@ class Reader:
             if pull is None:
                 continue
             with transaction(context.pool) as connection:
-                store.write_read(connection, repo, pull, asked=now, claim=claim, now=context.clock())
-                created.revive(connection, repo, context.clock())
+                if store.write_read(connection, repo, pull, asked=now, claim=claim, now=context.clock()):
+                    created.revive(connection, repo, context.clock())
         return done
 
     async def _read_due(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
@@ -375,7 +395,8 @@ class Reader:
                     raise
                 if waiting is not None and kept is store.Unread.OVERTAKEN:
                     waiting.again = True  # the list was the older word
-                self._written(connection, repo, number)
+                if kept is not store.Unread.OTHER:  # else the row is another repository's now: nothing is stored
+                    self._written(connection, repo, number)
         LOG.warning("pulls.covered repo=%s pull=%d failed: %s (%s)", repo.id, number, code, kind)
         raise Unread
 
@@ -384,6 +405,7 @@ class Reader:
         the platform created in it are due for a full read each (`_read_due`, within its bounds)."""
         started = context.clock()
         with transaction(context.pool) as connection:
+            store.hold(connection, repo)  # the repository's row before those of its pull requests (`store`)
             newest = created.mark(connection, repo, started)
             fast = budget.fast(repo.full_name, started)
             interval = lane(newest, fast=fast, now=started) if repo.state == covered.COVERED else QUIET
@@ -430,7 +452,7 @@ class Reader:
         self.outside_due = True  # the answered list ends a refusal or a failure, and may be the first complete one
         if new:
             listed_new = {number: nodes[number] for number in new}
-            self.waiting[repo.id] = Waiting(started, interval, new, listed_new, mark)
+            self.waiting[repo.id] = Waiting(started, interval, new, listed_new, mark, github_id=facts.github_id)
 
     async def _page(self, repo: store.Repo, cursor: str | None) -> tuple[Page, dict[int, Any]]:
         """One page of the repository's open pull requests, the first one with the facts of the repository, and what
@@ -455,23 +477,28 @@ class Reader:
         pull = await self._pull(repo, number)
         with transaction(context.pool) as connection:
             if pull is None:
-                store.write_gone(connection, repo, number, claim=claim, now=context.clock())
+                own = store.write_gone(connection, repo, number, claim=claim, now=context.clock())
             else:
-                store.write_read(connection, repo, pull, asked=asked, claim=claim, now=context.clock())
-            if repo.only_created:
-                created.write_answered(connection, repo, context.clock())
-            self._written(connection, repo, number)
+                own = store.write_read(connection, repo, pull, asked=asked, claim=claim, now=context.clock())
+            if own:  # else another repository took the name since the claim: the answer says nothing of this one
+                if repo.only_created:
+                    created.write_answered(connection, repo, context.clock())
+                self._written(connection, repo, number)
         self.claims.pop((repo.id, number), None)
 
     def _written(self, connection: Any, repo: store.Repo, number: int) -> None:
-        """A pull request a reconciliation lacked is stored; with the last one the reconciliation is complete."""
+        """A pull request a reconciliation lacked is stored; with the last one the reconciliation is complete, unless
+        the row keeps another GitHub ID than its list was of (`Waiting.github_id`): the repository that has the name
+        now is not read by a list of the one before. The caller's write holds the repository's row."""
         found = self.waiting.get(repo.id)
         if found is None:
             return
         found.numbers.discard(number)
         if not found.numbers:
-            store.write_reconciled(connection, repo, found.started, found.interval)
-            if found.again:
+            complete = store.write_reconciled(
+                connection, repo, found.started, found.interval, github_id=found.github_id
+            )
+            if complete and found.again:
                 store.write_again(connection, repo, found.started)
             self.outside_due = True
             del self.waiting[repo.id]
