@@ -113,7 +113,7 @@ def test_the_start_part_holds_every_step_a_start_builds_on_and_no_step_that_wait
             assert engine is not None
             starts = [step.name for step in engine.starts]
             assert starts[0] == "revoked"
-            assert starts[-2:] == ["sessions", "subagents"]
+            assert starts[-4:] == ["sessions", "subagents", "run_placements", "work_placements"]
             assert {"state", "logs", "wraps", "assignments", "task_modes", "agent_profiles", "dfx_keys"} < set(starts)
             later = {step.name for step in engine.later}
             assert {"workvm", "mac", "prompts", "central_operations", "model", "catchup", "task_wipe"} < later
@@ -171,6 +171,34 @@ def test_a_start_never_waits_for_the_rest_of_the_run_before_it(rig: Rig, monkeyp
             env.context.stopping.set()
             await asyncio.wait_for(loop, 5)
             assert split.engine.last is split.seen[-1]
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(("order", "name"), [(76, "run_placements"), (77, "work_placements")])
+def test_a_placement_never_waits_for_the_rest_of_the_run_before_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, order: int, name: str
+) -> None:
+    """The hub's hint of a placement (`reconcile`) reaches the step that follows it while a rest still goes on, here
+    one that reads credentials for longer than the lease of a placement."""
+
+    async def body() -> None:
+        async with rig.env() as env:
+            monkeypatch.setattr(env.context.host, "sleep", lambda _seconds: asyncio.Event().wait())
+            split = Split(env)
+            split.engine = Engine(
+                env.context, [ReconcileStep(70, "credentials", split.rest), ReconcileStep(order, name, split.start)]
+            )
+            env.context.reconcile_engine = split.engine
+            loop = asyncio.ensure_future(split.engine.loop(env.context.stopping))
+            await split.until(1, 1)
+            await hints.HANDLERS["reconcile"](env.context, {"type": "reconcile"})
+            await split.until(2, 1)
+            assert split.engine.runs == 0  # the first rest still goes on
+            split.gate.set()
+            env.context.stopping.set()
+            await asyncio.wait_for(loop, 5)
+            assert len(split.seen) == 2  # once for each run, never again with its rest
 
     asyncio.run(body())
 
