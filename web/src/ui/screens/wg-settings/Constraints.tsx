@@ -80,7 +80,8 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     setKept(found);
     // the failure is over once the hub holds the newest merge rules, also where only its answer was lost
     if (found.kind === 'known' && found.state === 'current') {
-      setOutcome((last) => (last?.kind === 'failed' && last.reason !== 'settings_stale' ? { kind: 'published' } : last));
+      const over = (last: Outcome) => last?.kind === 'failed' && last.reason !== 'settings_stale';
+      setOutcome((last) => (over(last) ? { kind: 'published' } : last));
     }
   }, [app, wg]);
 
@@ -157,12 +158,13 @@ export function ConstraintsNotice({
       ? t(`wg-settings.constraints.reason.${code}`)
       : error(code).title;
   // a failed publication says already that the hub merges nothing; only newer settings leave the state itself to say
-  const warned = (failure === null || superseded) && state !== null && state !== 'current' ? state : null;
-  const unread = failure === null && kept.kind === 'failed' ? kept.code : null;
+  const byState = failure === null || superseded;
+  const warned = byState && state !== null && state !== 'current' ? state : null;
+  const unread = byState && kept.kind === 'failed' ? kept.code : null;
   if (failure === null && warned === null && unread === null) return null;
   const publishable =
     writer &&
-    (failure === null || superseded
+    (byState
       ? warned === 'stale' || warned === 'unpublished'
       : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
