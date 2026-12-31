@@ -171,4 +171,5 @@ A Review 2 it carried counted for the coordinator and was missing for auto-merge
   The same holds for the scope of a later Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md), `scope.keep`).
 - A pass of the judgements reads the driver states of at most 200 tasks (`carry.LOOKED`) and the next pass goes on behind them.
   Before, a pass went through every task in the mode when all of them were judged, so its cost grew with their number ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+  The scope of a later Review 1 (`scope.due`) has the same bound.
 - The switch `coordinator_review_carry` keeps its name and its value.

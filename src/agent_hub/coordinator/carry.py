@@ -92,9 +92,9 @@ MAX_FILES = 300
 """GitHub's comparison lists at most this many files: a list that long may be cut."""
 PER_PASS = 5
 LOOKED = 200
-"""The tasks whose driver states a pass reads at most (`due`): counting the judgements reads the whole JSON of a state,
-so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks are looked at within 150
-seconds, well inside `machine.CARRY_WAIT`."""
+"""The tasks whose driver states a pass reads at most (`due`, `agent_hub.coordinator.scope.due`): finding what a state
+lacks reads its whole JSON, so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks
+are looked at within 150 seconds, well inside `machine.CARRY_WAIT`."""
 PASS_SECONDS = 30.0
 TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 """Failures that record nothing: the next pass reads again (module docstring, "Judged")."""
