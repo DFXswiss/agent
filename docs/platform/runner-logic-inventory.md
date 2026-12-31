@@ -4188,7 +4188,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, local-state
   - Where: `src/agent_runner/billing/meter.py` `metering` (204), `tick` (210), `run` (235)
-  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s; when not metering it forgets where it stood.
+  - Decides: that a platform device meters while the hub bills, any device meters towards `billing.api >= 2`, every 5 s, and reports what continues unchanged in items of 120 s; when not metering it forgets where it stood.
   - Package: -
 - ID: CR-51
   - Risk: low

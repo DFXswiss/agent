@@ -589,7 +589,8 @@
    "limit": "external"
   },
   "src/agent_hub/cicontrol/texts.py": {
-   "DESCRIPTION_MAX": "external"
+   "DESCRIPTION_MAX": "external",
+   "DEVICES_MAX": "external"
   },
   "src/agent_hub/ciplace/store.py": {
    "DUE_MAX": "page",
@@ -1211,6 +1212,10 @@
   "src/agent_hub/jobs/runner.py": {
    "JOB_WORKERS_MAX": "rate"
   },
+  "src/agent_hub/jobs/turns.py": {
+   "AGAIN_MAX_S": "time",
+   "KEPT_MAX": "rate"
+  },
   "src/agent_hub/launcher/models.py": {
    "ADDRESS_MAX": "size",
    "BOOT_MAX": "size",
@@ -1338,6 +1343,12 @@
    "PRS_MAX": "open",
    "TASKS_MAX": "open",
    "limit": "page"
+  },
+  "src/agent_hub/mirror/duty.py": {
+   "RECONNECT_MAX_SECONDS": "time"
+  },
+  "src/agent_hub/mirror/standin.py": {
+   "POOL_MAX": "rate"
   },
   "src/agent_hub/models/limits.py": {
    "LIMIT_KEY": "integer"
@@ -2192,6 +2203,7 @@
    "REPORT_MAX": "page"
   },
   "src/agent_runner/billing/meter.py": {
+   "MAX_ITEMS": "page",
    "MAX_ITEM_MS": "time"
   },
   "src/agent_runner/catchup/plan.py": {
@@ -3633,7 +3645,8 @@
    "str(text).lower()[:64]": "size"
   },
   "src/agent_hub/records/outside_write.py": {
-   "f'refused:revert_{refused.code}'[:64]": "size"
+   "f'refused:revert_{refused.code}'[:64]": "size",
+   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"

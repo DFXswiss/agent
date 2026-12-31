@@ -13,6 +13,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
+from tests.platform.hub.held_lock import brief, held
 
 
 def test_the_job_is_discovered() -> None:
@@ -132,6 +133,29 @@ def test_recheck_rederives_a_task_nobody_started_once(situation: Situation) -> N
     assert jobs.recheck(context) == 1
     assert situation.kind(task) == ("done", "unstarted")
     assert jobs.recheck(context) == 0
+
+
+def test_a_held_audit_lock_neither_holds_the_recheck_nor_loses_its_work(
+    situation: Situation, published: MemoryPublisher
+) -> None:
+    """ADR-4716 section 7: a task whose record stays needs no lock; the one that changes is left over within a moment
+    and derived by the next pass."""
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    waiting = situation.insert_task(wg, owner, state="scheduling")
+    context = situation.hub.app.state.hub
+    jobs.backfill(context)
+    with held(context.pool):
+        assert brief(lambda: jobs.recheck(context)) == 1
+        assert jobs.RECORDS.left() == {}
+        situation.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE wg_id = %s", wg)
+        assert brief(lambda: jobs.recheck(context)) == 1
+        assert [str(task) for task in jobs.RECORDS.left()] == [waiting]
+        assert situation.kind(waiting) == ("working", "queued")
+        assert attention_frames(published) == []
+    jobs.recheck(context)
+    assert situation.kind(waiting) == ("needs_decision", "device_missing")
+    assert [data["task_id"] for _, data in attention_frames(published)] == [waiting]
+    assert jobs.RECORDS.left() == {}
 
 
 def test_an_old_record_of_a_task_nobody_started_is_served_as_not_started(situation: Situation) -> None:
