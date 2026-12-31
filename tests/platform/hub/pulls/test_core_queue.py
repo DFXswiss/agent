@@ -173,7 +173,8 @@ def test_a_key_given_back_unread_comes_with_the_next_take_and_keeps_what_it_asks
     dirty.enqueue(key, "check", delay=30.0)  # an event that came meanwhile
     dirty.defer(again)
     [both] = dirty.take()
-    assert (both.reasons, dirty.age(both)) == ({"reconcile", "check"}, 0.0)
+    assert both.reasons == {"reconcile", "check"}
+    assert dirty.age(both) == 0.0
 
 
 def test_take_hands_the_earliest_first_up_to_the_limit(clock: Clock, dirty: DirtyQueue) -> None:

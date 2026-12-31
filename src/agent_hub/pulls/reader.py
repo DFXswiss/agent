@@ -544,8 +544,8 @@ class Reader:
                 )
                 if moved or differs(row):
                     # without any stored row the hub reads the repository for the first time: no event is missing
-                    unsaid = bool(stored) and _unsaid(row, listed)
-                    queued.add(self._find(repo, listed.number, Found(None if moved else differs, records, unsaid)))
+                    found = Found(None if moved else differs, records, unsaid=bool(stored) and _unsaid(row, listed))
+                    queued.add(self._find(repo, listed.number, found))
             if page.cursor is None:
                 break
             cursor = page.cursor
@@ -746,7 +746,7 @@ class Reader:
                 changed, outdated = wrote or changed, outdated | moved
                 if moved and self.beside and self.reconciles:  # the hub's reader comes here by an event alone
                     LOG.warning(
-                        "metric %s repo=%s branch=%s: the reconciliation found it moved, the event path had not said so",
+                        "metric %s repo=%s branch=%s: the reconciliation found it moved, the event path lost it",
                         LOST_METRIC,
                         repo.id,
                         branch.name,

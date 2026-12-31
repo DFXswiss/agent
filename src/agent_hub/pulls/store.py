@@ -216,6 +216,7 @@ _CLEARED = "".join(
 )
 """A successful read clears the failed read, but not one of a read beside it that failed after this one began."""
 
+
 def write_repo(
     connection: Any,
     repo: Repo,
@@ -496,10 +497,10 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         values_of.append(number)
     rows = connection.execute(statement, values_of).fetchall()
     found: dict[int, Stored] = {}
-    for number, *values in rows:
+    for stored, *values in rows:
         values[14] = tuple(values[14])  # labels
         values[-2] = tuple(values[-2])  # own
-        found[number] = Stored(*values)
+        found[stored] = Stored(*values)
     return found
 
 
