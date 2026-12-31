@@ -35,10 +35,10 @@ idle until a person wrote again, although the instruction was not done.
   A subagent's turn that ended this way stays its instruction's turn (`subagents.session_state` does not end it, and
   the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
   ended, the parent's next instruction waits like behind any running turn (`subagents.instructions.ahead`) and
-  `get_subagent_result` answers `working`; the parent ends the wait with `subagent.stop`. When the retry is given up
-  here, the turn is ended (`subagents.instructions.turn_ended`; for a child whose parent runs on another device with
-  the end mark the parent's device closes the turn on, `subagents.remote.mark_ended`) and the child fails as before
-  (`subagents.turns`).
+  `get_subagent_result` answers `idle` with the cause (`subagents.retries.turn_refused`); the parent ends the wait
+  with `subagent.stop`. When the retry is given up here, the turn is ended (`subagents.instructions.turn_ended`; for a
+  child whose parent runs on another device with the end mark the parent's device closes the turn on,
+  `subagents.remote.mark_ended`) and the child fails as before (`subagents.turns`).
 - The hub decides the schedule (ADR-4686): `model_fallback.retry` of the desired state (`policy.continuations`) names
   the wait of each attempt, the seconds the sessions are spread over (`_fraction`, a fixed place per session and
   failure, so a restart and `align` find the same time), how many continuations each error class gets, and the time a

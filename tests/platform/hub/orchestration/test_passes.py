@@ -86,13 +86,22 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for reason in reasons
     }
     assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
-    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {"failed", "stopped"}
+    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {
+        "failed",
+        "stopped",
+        None,
+    }
+    assert found["needs_decision", "model_refused"] == "question"
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task and the work itself wakes, also one that is added later
-    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {("done", "unstarted")}
+    # every reason but the start of a task, the work itself and the wait for the next try after a refusal of the model
+    # provider, which the platform ends (ADR-4686), wakes, also one that is added later
+    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {
+        ("done", "unstarted"),
+        ("blocked", "model_retry"),
+    }
 
 
 # --- the schedule ---
