@@ -160,6 +160,79 @@ def test_a_child_refused_twice_outlives_its_unit_and_takes_its_queued_instructio
     run(rig, body)
 
 
+def test_a_child_without_a_credential_keeps_its_queued_instruction_until_it_has_one(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its credential is deleted while its refused turn waits: nothing is typed into a gateway that holds nothing. With
+    the new credential its turn goes on first, then the queued instruction is handed over once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        scene = Scene(found)
+        parent, child, _first = await full_child(found)
+        await scene.created(child, 0)
+        order = [PLATFORM]
+        current = ordered.current
+        monkeypatch.setattr(
+            ordered, "current", lambda env, wanted: order[0] if wanted.session_id == child else current(env, wanted)
+        )
+        queued = await instructed(found, parent, child, delivered=False)
+        handing = asyncio.ensure_future(found.ops.pipeline.process(queued))
+        await scene.refused(child, "rate_limit")
+        due = retry.prompt_id(child, await failed_at(found, child))
+        await access.keep_held(scene.env, child, access.HELD_NONE)
+        order[0] = replace(PLATFORM, seq=2, kind=None, until=scene.now)
+        for _ in range(3):
+            scene.now += 900
+            await scene.pass_()
+        await settle_turn(found)
+        assert (prompts(found), (await found.stored(child)).state, handing.done()) == ([], "idle", False)
+
+        order[0] = replace(PLATFORM, seq=3)
+        await access.keep_held(scene.env, child, "owner:someone:a-new-record", "platform")
+        await scene.pass_()
+        assert (prompts(found), handing.done()) == ([due], False)
+        await found.state(child, "prompt_accepted", prompt_id=due)
+        await turn_ends(found, child)
+        await until(handing.done, "the queued instruction handed over")
+        assert (await found.ops.op(queued)).state == "succeeded"
+        await scene.pass_()
+        assert prompts(found) == [due, queued]
+
+    run(rig, body)
+
+
+def test_a_suspended_child_whose_order_waits_takes_an_instruction_once_it_names_an_access(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A resume without an access would end the child, and with it the instruction."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        found.env.clock.now += 60
+        await found.tick()
+        assert (await found.stored(child)).state == "suspended"
+        order = [replace(PLATFORM, seq=2, kind=None, until=found.ops.kit.session_env.wall() - 1)]
+        current = ordered.current
+        monkeypatch.setattr(
+            ordered, "current", lambda env, wanted: order[0] if wanted.session_id == child else current(env, wanted)
+        )
+        given = await instructed(found, parent, child, delivered=False)
+        op = await found.ops.op(given)
+        turns = found.controller.turns
+        assert await turns._hand_over(op, parent, child, "Go on.") is None
+        assert ((await found.stored(child)).state, prompts(found)) == ("suspended", [])
+        order[0] = replace(PLATFORM, seq=3)
+        assert await turns._hand_over(op, parent, child, "Go on.") == {"session_id": child, "instruction_id": given}
+        assert ((await found.stored(child)).state, prompts(found)) == ("resuming", [given])
+
+    run(rig, body)
+
+
 def test_a_waiting_child_is_not_suspended_for_a_near_try_or_under_a_terminal(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

@@ -86,7 +86,14 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).
   It is not resumed while its access order waits or names no access, because the resume would fail it.
-- A running subagent whose only released subscriptions need a login gets an order that waits, looked at again every 15 minutes, instead of an order without an access, on which its runner would end it (`agent_hub.models.access._awaits_login`).
+- A running subagent that nothing serves gets an order that waits, looked at again every 15 minutes, instead of an order without an access, on which its runner would end it (`agent_hub.models.access._awaits_login`).
+  That is so when a released subscription or the owner's own one needs a login or was refused, and when the credential it ran on last was deleted.
+  The order carries the reason `model_access_unavailable`, because no quota is used up.
+  A subscription that is still stored but no longer released is no such case: a person ended its use.
+- A deleted credential leaves the gateway of a subagent at once, as before.
+  A subagent whose refused turn is still continued is not ended for it: nothing runs that needs an access.
+  Its runner continues nothing while the gateway is empty, delivers the access of a later order in place, and then continues the turn before the instructions behind it (`agent_runner.model.gateways._rests`, `agent_runner.model.retry._emptied`).
+  An instruction to a suspended subagent whose order waits without an access waits too.
 - The refusal of a subagent's login tells the person at once (`session.login_refused`, `agent_hub.sessions.model_wake.tell_child`), because its task may go on working and then no job finds it standing still.
 
 ### 4. A wait for the provider is not work
@@ -121,7 +128,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A subagent is continued by its runner alone; when the runner gives up, its turn ends and its parent is told.
 - A subagent that works when its unit reaches 8 hours is still ended in the middle of its turn; only a waiting one is suspended before.
 - A suspended subagent goes on after a renewed login when its next try is due, up to 30 minutes later, because it holds no gateway that shows the renewal.
-- While the order of a subagent waits for a login, no try is made and none is counted, so this wait ends with the login, with the subagent's stop or with its task.
+- A subagent that works at the moment its credential is deleted still ends at once, and its parent is told.
+  A subagent that has not started and a main session get no order that waits; a main session is continued by the hub once a credential is stored.
+- A deleted credential gives no notification: its owner deleted it, and no record is left that could name a person.
+- While the order of a subagent waits for a login or a credential, no try is made and none is counted, so this wait ends with the access, with the subagent's stop or with its task.
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
 - `get_subagent_result` still answers `working` for a refused subagent on another device, whose retry the parent's device does not know.
 - The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.

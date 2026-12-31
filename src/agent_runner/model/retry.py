@@ -63,7 +63,8 @@ idle until a person wrote again, although the instruction was not done.
   (`waiting`: the pause counts it as interrupted, `model.fallback`, and marks the row handed over with its sentence,
   `handed_over`, so the turn is not continued twice); a credit pause records an idle session as not interrupted and
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
-  row due for the next run, also while the session it resumed is still `resuming`.
+  row due for the next run, also while the session it resumed is still `resuming`. So does a subagent whose access was
+  withdrawn meanwhile (`_emptied`: a deleted credential, ADR-4686), until a later order's access is in its gateway.
 - **A refused sign-in of a subagent** (`LOGIN`, ADR-4686). A main session goes on by `model.revocation` and by the
   hub's wake. A subagent had neither: its instruction ended with the refusal, the next waiting one was handed over and
   refused as well, and after the last one the child failed with `agent_exited`. Where the hub's schedule names
@@ -593,9 +594,22 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime, str] |
             return None
     if credit.deferred(env, session):
         return None  # a credit or model pause holds the session: the row stays due (module docstring)
-    if session.state == "suspended" and await _wake(deliverer, session) != RESUMED:
-        return None
+    if session.state == "suspended":
+        if await _wake(deliverer, session) != RESUMED:
+            return None
+    elif await _emptied(env, session):
+        return None  # nothing serves it yet: the row stays due until its gateway holds an access again
     return found[0], found[1], found[3]
+
+
+async def _emptied(env: Any, session: LocalSession) -> bool:
+    """The gateway of a subagent holds nothing, or may hold nothing, since its access was withdrawn while its refused
+    turn waits (`gateways._rests`): a request now would be refused by the gateway itself and end the child."""
+    if session.depth == 0 or env.context is None:
+        return False
+    if session.id in access.provisions(env.context).resting:
+        return True
+    return await access.held(env, session.id) == access.HELD_NONE  # also after a restart of the daemon
 
 
 async def _wake(deliverer: Any, session: LocalSession) -> str | None:

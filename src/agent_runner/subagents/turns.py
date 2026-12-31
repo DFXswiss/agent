@@ -11,7 +11,8 @@ answers of `get_subagent_result`.
   it and waits for its turn: it is handed over only when every earlier live instruction of the child was accepted and
   its turn ended and the child is not working (`HANDABLE`; one instruction per turn, in the order of creation). A
   suspended child is resumed first (`prompts.resume.Resumer`, with the child's limits and harness line,
-  `controller.Subagents.resume_request`). The prompt is registered at the child's guest with the child's sender line
+  `controller.Subagents.resume_request`); while its order waits and names no access the instruction waits with it,
+  because a resume without an access ends the child (ADR-4686). The prompt is registered at the child's guest with the child's sender line
   (`speaker.for_child`: written by the parent, which works on an instruction of the operation's acting user) and
   prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before), also
   after a restart of the daemon, which takes the operation up again (PR 3021). One that failed for good is not handed
@@ -57,12 +58,21 @@ from typing import Any
 from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.model import ordered
 from agent_runner.model import pauses as model_pauses
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, RETRY, TERMINAL_WAKE, Resumer, vm_running
+from agent_runner.prompts.resume import (
+    PLATFORM_WAKE,
+    RESUMED,
+    RETRY,
+    TERMINAL_WAKE,
+    Resumer,
+    desired_of,
+    vm_running,
+)
 from agent_runner.sessions import records
 from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
@@ -290,6 +300,9 @@ class Turns:
         if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
             return None
         if child.state in SUSPENDED:
+            order = ordered.current(self.env, desired_of(self.env, child))
+            if order is not None and order.kind is None and order.until is not None:
+                return None  # the order waits and names no access (ADR-4686): a resume now would end the child
             async with self.lock(TASK_LOCK + child.task_id):
                 # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)

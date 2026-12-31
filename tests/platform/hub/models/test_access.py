@@ -1103,7 +1103,7 @@ def test_a_running_child_waits_for_the_login_of_its_only_subscription(keys: Keys
         T0,
         keys.device.id,
     )
-    waits = Order(wait_until=T0 + limits.PROBE, reason=access.QUOTA)
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)  # no quota is used up
     assert _decide(keys, child, T0, trigger=access.CHILD) == waits
     assert _candidates(keys, child)[only]["reason"] == "token"
     # decided again before that time, also by a restarted hub: the same time stands
@@ -1114,6 +1114,69 @@ def test_a_running_child_waits_for_the_login_of_its_only_subscription(keys: Keys
     # the login works again: the child goes on where it ran
     keys.execute("DELETE FROM hub.subscription_need")
     assert _decide(keys, child, T0 + timedelta(minutes=6)) == Order("subscription", SHARED, only)
+
+
+def test_a_running_child_waits_for_its_refused_own_login(keys: Keys) -> None:
+    """ADR-4686: the shared subscription the child ran on is gone, and the owner's own login, the only other access,
+    was refused. The order waits with the true reason instead of naming nothing."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    _record(keys, writer, "claude_subscription")
+    session = _session(keys)
+    child = _child(keys, session, model_access="subscription")
+    new = _child(keys, session, model_access=None)
+    _limit(keys, limits.own_key(writer), "blocked", session)
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    assert _decide(keys, child, T0) == waits
+    assert _candidates(keys, child)["own"]["reason"] == "blocked"
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    assert _decide(keys, new, T0, trigger=access.CHILD) == Order(reason=access.UNAVAILABLE)
+    # the login was renewed: the child goes on
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s", T0)
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == Order("subscription", "own")
+
+
+@pytest.mark.parametrize("held", ["subscription", "api_key", "shared"])
+def test_a_running_child_waits_for_its_deleted_credential(keys: Keys, held: str) -> None:
+    """ADR-4686: the credential the child ran on is deleted and nothing else serves. The order waits, so the runner
+    keeps the child with its queued instructions, and names an access again once a credential is stored."""
+    writer = keys.bill.scene.writer.id
+    kind = "api_key" if held == "api_key" else "subscription"
+    _settings(keys, kind)
+    session = _session(keys)
+    child = _child(keys, session, model_access=kind)
+
+    def store() -> Order:
+        if held == "shared":
+            return Order(kind, SHARED, _further(keys, writer, 5))
+        _record(keys, writer, "anthropic_api_key" if held == "api_key" else "claude_subscription")
+        return Order(kind, "own")
+
+    # nothing to wait for before the child ever had an access
+    assert _decide(keys, child, T0) == Order(reason=access.UNAVAILABLE)
+    given = store()
+    assert _decide(keys, child, T0) == given
+    keys.execute("DELETE FROM hub.subscription_use")
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s", writer)
+    waits = Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
+    assert _decide(keys, child, T0) == waits
+    assert _decide(keys, child, T0 + timedelta(minutes=5)) == waits
+    # a main session gets no access, as before
+    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    given = store()
+    assert _decide(keys, child, T0 + timedelta(minutes=6)) == given
+
+
+def test_a_running_child_does_not_wait_for_a_release_a_person_ended(keys: Keys) -> None:
+    """The shared record is still stored, but no longer released: a decision of its owner, not a lost credential."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")
+    only = _further(keys, writer, 5)
+    child = _child(keys, _session(keys), model_access="subscription")
+    assert _decide(keys, child, T0) == Order("subscription", SHARED, only)
+    keys.execute("DELETE FROM hub.subscription_use")
+    assert _decide(keys, child, T0) == Order(reason=access.UNAVAILABLE)
 
 
 def test_an_own_subscription_used_up_for_an_unknown_time_is_a_wait(keys: Keys) -> None:

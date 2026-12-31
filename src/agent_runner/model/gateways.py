@@ -29,7 +29,10 @@ A session's gateway holds the credential it was provisioned with at the start (`
   pause stays open and a later run resumes the session on the hub's next order (`model.ordered.attempt`: never
   waited for inside the step); an order that waits gives a `wait` pause with
   the hub's `until`. Without an order, with an order without an access, for a subagent and for a session that is
-  still starting it fails.
+  still starting it fails. A subagent whose refused turn the platform still continues is the exception (ADR-4686,
+  `_rests`): it does nothing that needs an access until that continuation, so its gateway is emptied all the same,
+  but it is neither ended nor continued (`Provisions.resting`, `model.retry`) until the hub's next order names an
+  access, which the renewal delivers in place (`refresh`); an order that names neither an access nor a wait ends it.
 - **Served across families** (ADR-791 section 5): before a renewal, and for a `suspended` session at every run, a
   session whose gateway refused a model of another provider family (`model.usage`), or whose binding names another
   family than its access or a model of the other family (a session served across families before the binding
@@ -37,7 +40,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   never stays idle swallowing prompts; a new prompt starts a new session of the task.
 - Renewal and withdrawal of one session run under one lock (`Provisions.lock`, `session_lock`) and a withdrawn
   session is never renewed again, so a renewal that decrypted the old record before the purge cannot put it back
-  afterwards (until a resume provisioned its order anew, `model.ordered.attempt`). A purge decides each session under
+  afterwards (until a resume provisioned its order anew, `model.ordered.attempt`, or, for a resting subagent, a
+  renewal that began after the withdrawal). A purge decides each session under
   its lock on the provisioning installed then, and a purge listener inside one session's renewal takes no other
   session's lock (`on_purge`, `Provisions.later`).
 - **Lost credential** (`credential_missing`, AUD-01 A-04): the gateway's credential lives in the memory of the guest's
@@ -122,6 +126,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, credential_n
 from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation, served
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
+from agent_runner.prompts import queue
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
@@ -168,6 +173,15 @@ pool whose holder is not known keeps what it holds unless an order or a verified
 upgrade)."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED, HOLDER_UNKNOWN})
 """The targets that take the access away at once without a deleted record."""
+DELETED = "credential_deleted"
+"""The cause of a withdrawal whose record was deleted."""
+LOST = "credential_missing"
+"""The cause of a withdrawal whose record was found deleted while the gateway asked for its credential again
+(`reprovision`)."""
+RESTS = frozenset({DELETED, LOST, ENDED, REFUSED})
+"""The causes of a withdrawal the hub answers with another order: a subagent whose refused turn is still continued
+waits for it (`_rests`). An order that names nothing (`ORDERED`) or what the gateway cannot take (`MOVED`) is that
+answer already, and a holder that is not known is never kept."""
 PROGRAM_SQL = "SELECT agent_program FROM runner.session WHERE id = %s"
 
 
@@ -962,10 +976,17 @@ async def _transition(env: SessionEnv, session: LocalSession, kind: str, cause: 
     until it is stored and safe to repeat (`finish_withdrawal`): the holder `HELD_NONE` when the guest took the
     withdrawal (`access.keep_held`, the same value again), then the pause for its order (`_paused`, `pauses.record`
     carries an open pause on) or the failure with its guest stopped; dropped from `Provisions.transitions` once
-    stored (Review 2 of #2375 at d796df62, finding 2)."""
-    pending = provisions(env.context).transitions
+    stored (Review 2 of #2375 at d796df62, finding 2). A subagent that `_rests` gets neither."""
+    found = provisions(env.context)
+    pending = found.transitions
     if delivered:
         await access.keep_held(env, session.id, access.HELD_NONE)  # the guest took the withdrawal: it holds nothing
+    if delivered and cause in RESTS and await _rests(env, session):
+        pending.pop(session.id, None)
+        found.resting.add(session.id)
+        _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} waits=true")
+        return
+    found.resting.discard(session.id)
     # after an undelivered change of the holder (`_renew`), and for a holder that is not known (`reprovision`), a guest
     # that did not take the withdrawal either may still hold the former credential: never paused then - the session
     # fails and its guest is stopped
@@ -997,6 +1018,17 @@ async def finish_withdrawal(env: SessionEnv, session: LocalSession) -> None:
             held.transitions.pop(session.id, None)
             return
         await _transition(env, current, *pending)
+
+
+async def _rests(env: SessionEnv, session: LocalSession) -> bool:
+    """A subagent the hub decides the access of is idle on a refused turn the platform still continues (ADR-4686,
+    `model.retry`): ending it would lose that turn and every instruction behind it, although nothing runs that needs
+    an access now. One that works, or whose last turn ended for good, does not rest."""
+    if session.depth == 0 or read_order(env, session)[1] is None:
+        return False
+    async with env.transaction() as conn:
+        current = await records.get(conn, session.id)
+        return current is not None and current.state == "idle" and await queue.continuation_due(conn, session.id)
 
 
 async def _paused(env: SessionEnv, session: LocalSession) -> bool:
@@ -1071,16 +1103,26 @@ async def check_binding(env: SessionEnv, session: LocalSession) -> None:
 
 
 async def refresh(env: SessionEnv, session: LocalSession) -> None:
+    """Provision, keep or withdraw what the session's gateway holds (`target`), under its lock. A withdrawn session is
+    left alone, except a subagent that waits with an emptied gateway (`Provisions.resting`): while nothing serves it
+    nothing is put, the access of a later order is delivered, and an order that names none ends it (`_transition`). It
+    rests until the delivery is confirmed, so its turn is not continued on a gateway that may still be empty
+    (`model.retry`)."""
     found = provisions(env.context)
     async with session_lock(env.context, session.id):
-        if session.id in found.withdrawn or await _ended_misbound(env, session):
+        rests = session.id in found.withdrawn and session.id in found.resting
+        if (session.id in found.withdrawn and not rests) or await _ended_misbound(env, session):
             return
         read = read_order(env, session)
         wanted = await target(env, session, read)
+        if rests:
+            if wanted is None or (isinstance(wanted, str) and wanted in RESTS | {KEEP}):
+                return  # nothing serves it yet, and its gateway is empty already
+            found.withdrawn.discard(session.id)
         if session.id in found.withdrawn:
             return  # a purge of the record `target` fetched withdrew it meanwhile (`on_purge` under this lock)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
-            await _withdraw_marked(env, session, "credential_deleted" if wanted is None else str(wanted))
+            await _withdraw_marked(env, session, DELETED if wanted is None else str(wanted))
             return
         if wanted != KEEP:
             assert not isinstance(wanted, str)
@@ -1088,6 +1130,8 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
             await _renew(env, session, *wanted)
             if session.id in found.withdrawn:
                 return  # an undelivered change of the holder withdrew it (`_renew`)
+            if session.id in found.stamps:
+                found.resting.discard(session.id)
             note_order(env, await taken(env, session, wanted[0], read, before), wanted[0], read)
 
 
@@ -1236,6 +1280,7 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
     for stale in [sid for sid in found.locks if sid not in keep and not found.locks[sid].locked()]:
         del found.locks[stale]
     found.withdrawn &= keep
+    found.resting &= keep
     _prune_kept(found, keep)
     orders.forget(env.context, keep, env.desired)
     await operator.prune(env.context, keep)
@@ -1433,7 +1478,7 @@ async def _purge_one(
         if kind not in await _kinds_now(env, current) or await family_of_session(env, current) != family:
             return
         now = current if current.model_access == kind else replace(current, model_access=kind)
-        await _withdraw_marked(env, now, "credential_deleted")
+        await _withdraw_marked(env, now, DELETED)
 
 
 async def _other_held(env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str) -> bool:
@@ -1615,7 +1660,7 @@ async def reprovision(env: SessionEnv, session_id: str) -> None:
         if session_id in found.withdrawn:
             return  # a purge of the record `target` fetched withdrew it meanwhile (`on_purge` under this lock)
         if wanted is None or (isinstance(wanted, str) and wanted in WITHDRAWALS):
-            await _withdraw_marked(env, session, "credential_missing" if wanted is None else str(wanted))
+            await _withdraw_marked(env, session, LOST if wanted is None else str(wanted))
             return
         if isinstance(wanted, str):
             await _not_now(env, session, known)

@@ -827,7 +827,7 @@ Deleted credentials
 (`404`) are purged from cache and from all guest gateways (`PUT …/credential` with access removed → session
 gets `model_access_unavailable` on the next request and is stopped with that reason), unless the session is a running
 main session that another access allowed now takes over: then it is moved there (§10.7 running sessions, ADR-081 §4
-point 9).
+point 9), or a subagent whose refused turn is still continued: then it waits without an access (§10.7 "A removed own record", ADR-4686).
 
 ## 3. VM management (ADR-009)
 
@@ -4704,7 +4704,7 @@ what the runner does: it carries the order out and reports facts.
   take in place and orders a wait instead (ADR-818 §6).
   The runner takes a subagent's access away - and ends it
   with `model_access_unavailable` - only for an order it cannot carry out in place: no access and no wait, a check
-  of its own that fails, or such a kind arriving all the same; it never keeps the former token silently
+  of its own that fails (unless its refused turn is still continued, "A removed own record" below), or such a kind arriving all the same; it never keeps the former token silently
   (`model.gateways.ordered_target`).
   A session
   without an order - a hub that sends none, or a session the device state does not list - is left as it is.
@@ -4724,6 +4724,9 @@ what the runner does: it carries the order out and reports facts.
   Without an order, with an order
   without an access, for a subagent and for a session that is still starting the session fails with
   `model_access_unavailable`.
+  A subagent that is `idle` on a refused turn the platform still continues is not ended (`model.gateways._rests`, ADR-4686): its gateway is emptied all the same, and neither its turn nor an instruction behind it goes on (`access.Provisions.resting`).
+  The same holds when a shared release ended or the runner's check refused the order.
+  The hub's next order decides: an access is delivered in place and the turn goes on once the guest confirmed it, a wait keeps the subagent, and an order with neither ends it.
 - **Model rate limit** (FIX-02, `model.retry`, in the same daemon task): a session (main session or subagent) whose
   turn Claude Code ended with `StopFailure` `rate_limit`, `overloaded` or `server_error` (guest `session.state idle`
   `stop_error`; since 2026-12-11 also a class that is missing or `unknown` while the hook's error text names an HTTP
@@ -6753,6 +6756,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   turn and the result answers `idle` with the cause; `subagent.stop` ends the wait.
   A child that waits so is suspended once its unit has run 7 of its 8 hours, unless the next try is due within 2 minutes or a person's terminal is on its pane, and it is resumed in a new unit when the try is due (`Turns.rest_waiting`, `model.retry`, ADR-4686).
   It is resumed only while its access order names an access and does not wait.
+  An instruction to a suspended child whose order waits and names no access waits as well, because the resume would end the child.
   An idle child is suspended after the hub's decision `idle.session_s` (ADR-820)
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's

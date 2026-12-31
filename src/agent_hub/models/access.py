@@ -174,8 +174,9 @@ session not at all (`model_quota_exhausted`); without a release time, or when on
 could be waited for, the session gets no access (`model_access_unavailable`). A subscription that serves the session
 but is used up, blocked or refused by the runner for a time nobody knows (`HELD`) has a release time for this rule: the
 time of its next try after
-`limits.PROBE` (`pool`, `own_step`). A running child also waits that long for a released subscription that only needs a
-login (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running child keeps its
+`limits.PROBE` (`pool`, `own_step`). A running child also waits that long, with the reason `model_access_unavailable`,
+for a released subscription that only needs a login, for the owner's own one that is refused, and for a credential it
+ran on that was deleted (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running child keeps its
 gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
 `agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
 like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
@@ -3228,20 +3229,52 @@ def _walked(
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
     order = order_of(out, depth=facts.depth, credit_exhausted=exhausted, binds=facts.obeys and not facts.bound)
-    if order == Order(reason=UNAVAILABLE) and _awaits_login(facts, reader):
+    if order == Order(reason=UNAVAILABLE) and _awaits_login(connection, facts, reader):
+        # the reason stays the true one: no quota is used up
         until = recheck(facts.now, limits.PROBE, facts.waiting)
-        order = Order(wait_until=until, dfx_choice=out.choice and not exhausted, reason=QUOTA)
+        order = Order(wait_until=until, dfx_choice=out.choice and not exhausted, reason=UNAVAILABLE)
     return _pinned_order(facts, order)
 
 
-def _awaits_login(facts: Facts, reader: Reader) -> bool:
-    """A running child nothing serves now although a released subscription only needs a login (`TOKEN`): it waits for
-    that login like for a blocked subscription (ADR-4686). Without an access its runner would end it, and with it the
-    instructions queued behind its turn. A main session and a child that has not started get no access as before: the
-    next prompt, or the parent's next request, starts them on the renewed login."""
+LAST_ACCESS = (
+    "SELECT kind, source, chosen FROM hub.access_decision WHERE session_id = %s AND kind IS NOT NULL"
+    " ORDER BY seq DESC LIMIT 1"
+)
+"""The newest order of a session that named an access, by the unique index of the log."""
+RECORD_STORED = "SELECT 1 FROM hub.credential WHERE id = %s::uuid"
+
+
+def _awaits_login(connection: Connection, facts: Facts, reader: Reader) -> bool:
+    """A running child nothing serves now, although a login or a stored credential would (ADR-4686): it waits for that
+    like for a blocked subscription. Without an access its runner would end it, and with it the instructions queued
+    behind its turn. That is so while
+
+    - a released subscription only needs a login (`TOKEN`), or the owner's own one is refused or needs one (`REFUSED`);
+    - the credential it ran on last was deleted: it may be stored again (`_deleted`).
+
+    A main session and a child that has not started get no access as before: the next prompt, the attempt after a stored
+    credential (`agent_hub.sessions.model_kinds`) or the parent's next request starts them."""
     if facts.depth == 0 or reader.gateway is None:
         return False
-    return any(candidate.reason == TOKEN and candidate.source == SHARED for candidate in reader.listed())
+    if any(candidate.reason == TOKEN and candidate.source == SHARED for candidate in reader.listed()):
+        return True
+    own = {step: found.state for step, found in reader.seen.items() if step in OWN_STEPS and reader.serves(step)}
+    return REFUSED in own.values() or _deleted(connection, facts.session, own)
+
+
+def _deleted(connection: Connection, session: UUID, own: Mapping[str, str]) -> bool:
+    """The credential of the session's last access is stored no more: the owner's own one, whose step the walk found
+    without a record (`own`: the state of each own step), or the record its order named. A record that is still stored
+    but no longer released is no such case: a person ended its use."""
+    row = connection.execute(LAST_ACCESS, (session,)).fetchone()
+    if row is None:
+        return False
+    kind, source, key = row
+    if source == OWN:
+        return own.get(kind) == MISSING
+    if source != SHARED or not limits.RECORD_RE.fullmatch(key or ""):
+        return False
+    return connection.execute(RECORD_STORED, (key,)).fetchone() is None
 
 
 def _pinned_order(facts: Facts, order: Order) -> Order:
