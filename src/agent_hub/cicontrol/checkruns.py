@@ -14,7 +14,10 @@ ends it: two writes in this order, never the end alone. Until the budget has roo
 
 **Nothing is made twice.** `hub.ci_report` holds a row for each check run, stored before the request goes out
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
-GitHub's deliveries (`_ADOPT`) and sent again only when none arrived within `SETTLED`.
+GitHub's deliveries (`_FIND`). It is sent again only once the mirror proves that it made none, by the one rule that also
+holds for a device's controller (`cireports.missing`): two minutes passed, no stored delivery of the repository waits
+for the projector, and none sent since that creation is lost. Without a proof nothing is sent, however long that takes:
+the name keeps what GitHub shows, and the head is looked at again until the mirror is whole or the head is over.
 
 **No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the
 head is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the
@@ -44,14 +47,11 @@ from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import ci_checks, display
+from agent_hub.ghmirror import cireports
 from agent_hub.prflow import live
 from agent_hub.prflow.checkrun import DONE, GONE, SENDING, UNCLEAR, stamp
 
 LOG = logging.getLogger("agent_hub.cicontrol")
-SETTLED = timedelta(minutes=2)
-"""How long the delivery of a creation without an answer is waited for."""
-SKEW = timedelta(minutes=1)
-"""How far GitHub's time of a check run may lie before the hub's own time of its creation."""
 PATIENCE = timedelta(hours=1)
 """How old an unfinished check run is before `close` ends it on the head of an open pull request the hub does not check:
 the hub may take that head yet."""
@@ -82,17 +82,21 @@ _KEEP = (
     "UPDATE hub.ci_report SET check_run_id = %(ident)s, phase = %(phase)s, said = %(said)s, ended_at = %(ended)s,"
     " failure = %(failure)s WHERE id = %(id)s"
 )
-_ADOPT = (
-    "SELECT c.id FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
-    " JOIN hub.gh_repo m ON m.full_name = r.full_name AND m.owner = split_part(r.full_name, '/', 1)"
-    " JOIN hub.gh_check_run c ON c.repository_id = m.id AND c.head_sha = h.head_sha AND c.owner = m.owner"
-    " WHERE h.id = %(head)s AND c.app_id = %(app)s AND c.name = %(name)s AND c.as_of >= %(since)s"
-    " AND c.id > COALESCE((SELECT max(o.check_run_id) FROM hub.ci_report o WHERE o.head_id = h.id"
-    "   AND o.name = c.name), 0)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1"
+_FIND = (
+    "SELECT (SELECT c.id FROM hub.gh_check_run c WHERE c.repository_id = g.id AND c.head_sha = %(sha)s"
+    "   AND c.owner = g.owner AND c.app_id = %(app)s AND c.name = %(name)s AND c.as_of >= %(since)s"
+    "   AND c.id > COALESCE((SELECT max(o.check_run_id) FROM hub.ci_report o WHERE o.head_id = h.id"
+    "     AND o.name = c.name), 0)"
+    "   AND NOT EXISTS (SELECT 1 FROM hub.ci_report o WHERE o.check_run_id = c.id) ORDER BY c.id DESC LIMIT 1),"
+    f" r.coordinated AND r.unlisted_at IS NULL AND NOT g.deleted AND {cireports.WHOLE}, {cireports.LOST_AT}"
+    " FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
+    " JOIN hub.gh_repo g ON g.full_name = r.full_name AND g.owner = split_part(r.full_name, '/', 1)"
+    " CROSS JOIN hub.gh_position p WHERE h.id = %(head)s AND p.name = 'projector'"
+    " ORDER BY g.deleted, g.as_of DESC LIMIT 1"
 )
-"""The check run an unanswered creation made: the App's newest one of the name on the commit that no row names, younger
-than every one the hub knows there and than the request."""
+"""What the mirror says of an unanswered creation, in one snapshot. The check run it made: the App's newest one of the
+name on the commit that no row names, younger than every one the hub knows there and than the request. Whether the
+mirror is whole for the commit (`cireports.WHOLE`), and when the newest lost delivery was sent (`cireports.LOST_AT`)."""
 _LEFT = (
     "SELECT c.id, r.org_id::text, r.full_name, c.head_sha, c.name FROM hub.gh_check_run c"
     " JOIN hub.gh_repo m ON m.id = c.repository_id AND m.owner = c.owner"
@@ -113,7 +117,7 @@ _LEFT = (
 """The unfinished check runs of a CI controller that nobody ends (module docstring), by the partial index
 `gh_check_run_ci_open`. On the head of an open pull request one counts only once the hub's own aggregate is there, which
 is written after its checks, or after `PATIENCE`."""
-STATEMENTS = (RUNS, _ASK, _ASK_AGAIN, _KEEP, _ADOPT, _LEFT)
+STATEMENTS = (RUNS, _ASK, _ASK_AGAIN, _KEEP, _FIND, _LEFT)
 """`tests/platform/hub/cicontrol/test_checkruns_timing.py` times each."""
 
 
@@ -339,13 +343,17 @@ def _create(
 
 
 def _found(writes: Writes, target: Target, run: Run) -> Run:
-    """The row of a creation without an answer, with the check run it made; without an ID where it made none."""
-    asked = {"head": target.id, "app": display.app()[0], "name": run.name, "since": run.asked_at - SKEW}
+    """The row of a creation without an answer, with the check run it made; without an ID where the mirror proves that
+    it made none. `NotShown` while neither is known, also for a repository the mirror does not hold."""
+    asked = {"head": target.id, "sha": target.sha, "app": display.app()[0], "name": run.name}
+    asked |= {"since": run.asked_at - cireports.SKEW, **cireports.whole(writes.now)}
     with transaction(writes.pool) as connection:
-        row = connection.execute(_ADOPT, asked).fetchone()
-    if row is not None:
-        return _keep(writes, replace(run, ident=int(row[0])))
-    if run.asked_at > writes.now - SETTLED:
+        row = connection.execute(_FIND, asked).fetchone()
+    made, whole, lost_at = (None, False, None) if row is None else row
+    if made is not None:
+        return _keep(writes, replace(run, ident=int(made)))
+    waited = writes.now - run.asked_at
+    if not cireports.missing(bool(whole), lost_at, sent_at=run.asked_at, waited=waited):
         raise NotShown("unclear:no_delivery")
     return replace(run, failure="held:never_arrived")
 

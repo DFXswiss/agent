@@ -7699,7 +7699,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `settled` is true when the record is `current` and the controller runs for at least 120 seconds, so it holds everything the App wrote before.
     The hub decides what the controller does with each creation (E-76) and keeps it in `ci_creation`:
     - `adopt` with `run`: a check run of that name, newer than `known`, whose time is at most 60 seconds before the creation.
-    - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, so no check run exists.
+    - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, and no lost delivery is younger than the creation, however old both are; so no check run exists.
     - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation.
     - `stop`: that one attempt is spent and its answer did not come either; the hub still looks for the run and still grants `absent`.
     - `wait`: none of these yet.

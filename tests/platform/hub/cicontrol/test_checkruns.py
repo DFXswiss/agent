@@ -10,6 +10,7 @@ import pytest
 
 from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, checkruns, jobs, lead, statuses, store, texts
 from agent_hub.ciplace import jobs as places
+from agent_hub.ghmirror import cireports
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, document, github, scene
@@ -21,7 +22,7 @@ NEXT = "d" * 40
 OVER = "c" * 40
 """A commit that is the head of no open pull request."""
 AGAIN_S = int(statuses.AGAIN.total_seconds()) + 1
-SETTLED_S = int(checkruns.SETTLED.total_seconds()) + 1
+SETTLED_S = int(cireports.SETTLED.total_seconds())
 SILENT_S = int(lead.SILENT.total_seconds())
 REPLACED = ("error", texts.REPLACED)
 UNFINISHED = {("agent/checks", HEAD), ("agent/format", HEAD), ("agent/ci", HEAD)}
@@ -575,15 +576,74 @@ def test_a_creation_a_stopped_hub_had_sent_is_found_and_not_made_again(scene: Sc
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id IS NULL")[0][0] == 0
 
 
-def test_a_creation_that_never_arrived_is_sent_again(scene: Scene) -> None:
+def unanswered(scene: Scene, *, arrives: bool = False) -> None:
+    """The first creation of the head gets no answer: it reached GitHub, or it did not; GitHub answers again after."""
     jobs.plan(scene.context)
-    scene.github.answer, scene.github.arrives = "unclear:timeout", False
+    scene.github.answer, scene.github.arrives = "unclear:timeout", arrives
     assert scene.write() == 0
     scene.github.answer = checkrun.DONE
-    assert scene.write(AGAIN_S) == 0
-    assert scene.write(SETTLED_S) == 3
-    assert [run.name for run in scene.github.runs.values()] == ["agent/checks", "agent/format", "agent/ci"]
+
+
+@pytest.mark.parametrize(("after", "count"), [(SETTLED_S - 1, 0), (SETTLED_S, 3)])
+def test_a_creation_proven_missing_is_sent_again(scene: Scene, after: int, count: int) -> None:
+    unanswered(scene)
+    scene.whole(after)
+    assert scene.write() == count
+    assert [run.name for run in scene.github.runs.values()] == ["agent/checks", "agent/format", "agent/ci"][:count]
     assert scene.desk.rows("SELECT max(n) FROM hub.ci_report")[0][0] == 1
+
+
+def test_a_creation_delivered_right_before_the_bound_is_not_made_again(scene: Scene) -> None:
+    """Its delivery comes at 119 s and still waits for the projector at 120 s. Red on the old state: the hub asked for
+    the check run alone, so it made a second one."""
+    unanswered(scene, arrives=True)
+    [made] = scene.github.runs
+    scene.whole(SETTLED_S - 1)
+    scene.waits()
+    assert scene.write(1) == 0
+    assert list(scene.github.runs) == [made]
+    scene.mirror()
+    scene.whole(AGAIN_S)
+    assert scene.write() == 2  # the other check and the aggregate
+    assert [run.id for run in scene.github.named("agent/checks")] == [made]
+
+
+def test_a_delivery_lost_since_the_creation_is_no_proof_however_old(scene: Scene) -> None:
+    """It may be the one that named the check run. It counts until the hub has it; one from before never does."""
+    scene.kept()
+    skew = int(cireports.SKEW.total_seconds())
+    scene.lost(skew + 1)
+    unanswered(scene)
+    scene.lost(skew)
+    for later in (SETTLED_S, 2 * int(cireports.LOST_WITHIN.total_seconds())):
+        scene.whole(later)
+        assert scene.write() == 0
+    assert scene.github.runs == {}
+    scene.desk.execute(
+        "UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored' WHERE delivery_id = %s", f"lost-{skew}"
+    )
+    scene.whole(AGAIN_S)
+    assert scene.write() == 3
+
+
+@pytest.mark.parametrize(
+    "spoiled",
+    [
+        "DELETE FROM hub.gh_repo",
+        "UPDATE hub.gh_repo SET deleted = true",
+        "UPDATE hub.gh_hook_health SET compared_at = compared_at - interval '91 seconds'",
+        "UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'",
+        "UPDATE hub.core_repo SET coordinated = false",
+    ],
+)
+def test_without_a_proof_nothing_is_ever_sent_again(scene: Scene, spoiled: str) -> None:
+    unanswered(scene)
+    sent = len(scene.github.sent)
+    for later in (SETTLED_S, 600, 3600, 86_400):
+        scene.whole(later)
+        scene.desk.execute(spoiled)
+        assert scene.write() == 0
+    assert len(scene.github.sent) == sent
 
 
 def test_a_change_without_an_answer_is_sent_again(scene: Scene) -> None:
@@ -612,13 +672,12 @@ def test_a_check_run_github_ended_itself_is_followed_by_a_new_one(scene: Scene) 
 
 
 def test_a_check_run_made_after_its_answer_was_given_up_is_ended(scene: Scene) -> None:
-    """Its delivery comes after the hub made another one: no row names it, so `checkruns.close` ends it."""
-    jobs.plan(scene.context)
-    scene.github.answer = "unclear:timeout"
-    scene.write()
-    scene.github.answer = checkrun.DONE
+    """GitHub delivers it only after the hub made another one, and nothing told the hub of a delivery before: no row
+    names it, so `checkruns.close` ends it."""
+    unanswered(scene, arrives=True)
     [late] = scene.github.runs.values()
-    assert scene.write(SETTLED_S) == 3
+    scene.whole(SETTLED_S)
+    assert scene.write() == 3
     scene.mirror(ago=SILENT_S)
     assert scene.write() == 1
     assert late.shown == ("error", texts.LEFT)

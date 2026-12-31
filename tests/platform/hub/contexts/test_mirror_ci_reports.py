@@ -283,6 +283,25 @@ def test_the_record_proves_a_creation_missing_once_it_is_whole_and_settled(scene
     assert scene.decided(again) == [ABSENT]
 
 
+def test_a_delivery_lost_since_the_creation_is_no_proof_after_an_hour_either(scene: Reports) -> None:
+    """It may be the one that named the run. Red on the old state: it counted for an hour, so then the run was made a
+    second time as proven missing. One from before the creation holds up nothing."""
+    asked = creation(age=0)
+    assert scene.decided(asked) == [WAIT]
+    lost(scene, "check_run", scene.moment, repository=scene.double.id)
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+    again = {**asked, "attempts": 2}
+    assert scene.decided(again) == [WAIT]
+    scene.later(2 * cireports.LOST_WITHIN.total_seconds())
+    assert scene.current()
+    assert scene.decided(again) == [STOP]
+    younger = creation(age=0)
+    assert scene.decided(younger) == [WAIT]
+    scene.later(SETTLED)
+    assert scene.decided(younger) == [ABSENT]
+
+
 def rows(scene: Reports) -> list[tuple[Any, ...]]:
     found = scene.owner.execute("SELECT attempts, granted, reason, unproven_at IS NOT NULL FROM hub.ci_creation")
     return found.fetchall()

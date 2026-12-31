@@ -67,7 +67,7 @@ It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-379
    It leads once no device's controller has asked for its starts for 5 minutes ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a), and points 2, 3 and 7 hold for it.
    Every reader takes check runs, so it needs no setting.
    - It keeps its check runs in `hub.ci_report`, one row each, stored before the request goes out.
-     A creation without a usable answer is looked up in the mirror of GitHub's deliveries for two minutes and sent again only when none arrived.
+     A creation without a usable answer is looked up in the mirror of GitHub's deliveries for two minutes and sent again only when none arrived (amendment 2, point 6: only when the mirror proves it).
    - A commit status goes out only for a name of which one stands on the head already.
      `agent/migrations` stays a commit status there: it says `success` or `failure` and never waits.
    - Each write takes its room from the one budget of the hub's writes to GitHub (`agent_hub.prflow.live`, at most 380 an hour).
@@ -244,6 +244,7 @@ The review of #4629 found that the device still decided when to repeat a creatio
    `current` is false while any stored delivery of the repository, or one whose repository is not known, waits for the projector, however short it waits.
    Before, one that waited less than 10 seconds did not count, so a creation delivered 119 seconds after it was sent could be declared missing.
    A delivery that never reached the hub shows only in the ledger's next comparison; the 2 minutes are longer than its 90 seconds.
+   Such a lost delivery counts against a creation for good when it was sent after that creation, not only for an hour: it may be the one that named the run.
 3. **Without a decision nothing is created.**
    A hub from before this route, or one that does not answer, leaves the check run of a lost creation out until it decides; before, the controller repeated it by itself after 10 minutes.
 4. **The build of the merge facts stores what the page shows for the migrations** (`migrations_shown`: `passed`, `failed`, `pending`), and the route of a pull request reads that one field.
@@ -251,3 +252,9 @@ The review of #4629 found that the device still decided when to repeat a creatio
    They are built anew with the next change of the head, or with the regular rebuild.
 5. **A rerun of `agent/ci` that began while the pass wrote that it waits is shown running** (`cicontrol/checkruns.py`).
    The row of a run that waits holds the time before the read it stands on, so a start after that read is later than it.
+6. **The hub's own controller goes by the same proof** (`cicontrol/checkruns.py`, `cireports.missing`; it replaces "for two minutes and sent again only when none arrived" of point 9 of the decision).
+   Before, it asked for the run alone, so one whose delivery waited for the projector or was lost was made a second time after two minutes.
+   - It gets no creation without a proof, not even one: the hub holds the mirror itself, and a mirror that is behind catches up.
+   - Until then the name keeps what GitHub shows, and the hub asks the mirror again every minute.
+     A delivery sent after the creation that GitHub can never deliver again leaves the head so until a new commit or a new definition.
+     The merge waits then; it never passes by it.
