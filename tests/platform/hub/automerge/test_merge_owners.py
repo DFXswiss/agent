@@ -636,7 +636,7 @@ def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Chec
     assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
 
 
-@pytest.mark.parametrize("reason", ["policy_changed","assessment_unavailable", "assessment_failed", "switch_off"])
+@pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])
 def test_a_refusal_that_passes_lets_a_new_request_follow_at_most_three_times(
     checkpoints: Checkpoints, reason: str
 ) -> None:
