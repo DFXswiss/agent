@@ -43,7 +43,7 @@
   "constraints.reason.settings_unread": "Dieser Browser kann die Einstellungen nicht verwenden, die beim Hub die neuesten sind. Speichere die Einstellungen neu.",
   "constraints.unread": "Ob der Hub die Merge-Regeln der neuesten Einstellungen hat, liess sich nicht lesen: {reason}",
   "constraints.read-again": "Erneut versuchen",
-  "merge.legend":"Regeln für das Mergen (freiwillig)",
+  "merge.legend": "Regeln für das Mergen (freiwillig)",
   "merge.hint": "Standardmässig aus: dann entscheiden nur die Regeln von GitHub. Die Merges des Hubs müssen jede hier gesetzte Regel erfüllen; kein Agent und keine Session merget.",
   "merge.verdicts": "Nötige bestandene Prüfurteile von Review-Sessions",
   "merge.profile": "Profil dieser Sessions",

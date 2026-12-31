@@ -43,7 +43,7 @@
   "constraints.reason.settings_unread": "This browser cannot use the settings the hub holds as the newest. Save the settings again.",
   "constraints.unread": "Whether the hub holds the merge rules of the newest settings could not be read: {reason}",
   "constraints.read-again": "Try again",
-  "merge.legend":"Merge rules (optional)",
+  "merge.legend": "Merge rules (optional)",
   "merge.hint": "Off by default: then only GitHub's own rules decide. The hub's merges must meet every rule set here; no agent or session merges.",
   "merge.verdicts": "Passed verdicts of review sessions needed",
   "merge.profile": "Profile of those sessions",
