@@ -203,7 +203,7 @@ For every row a person can close the task at once, and the close by the hub foll
 |---|---|---|
 | The quiet time | the delivered result | time, 15 minutes after the end of the turn |
 | A prompt that is not delivered | every rule | the device, once it hands it over; no limit while the device is away |
-| An operation under way | every rule | the machine that runs it. The hub ends one nobody decided after 10 minutes, one nobody began after 30 minutes, and one that is `executing` after 4 hours, a test run after 10 hours, a type that waits for a subagent, a person or an ordered machine after 24 hours (ADR-4685 section 3), also one of an ended session; no limit for `executing` in the mode `coordinator` |
+| An operation under way | every rule | the machine that runs it, or the hub after the times below the table |
 | A session that runs or starts, subagents included | every rule | the session itself, or the start's own time limits |
 | A refusal of the model provider | every rule | the retry the platform makes, or a prompt of a person once it gave up; no limit |
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
@@ -211,7 +211,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
 | `ended_early`: the turn stopped before its work was finished | delivered result, ended pull requests | the next turn, or the check's decision that the end was legitimate; no limit |
 | `end_unchecked`: nobody checked the end of the turn | the delivered result | the next checked turn; no limit |
-| `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives up after 22 minutes while the device is online and after one hour while it is offline, at most about 90 minutes when it changes; no limit while the session holds its prompts on purpose (credit, budget, model quota) |
+| `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives the wake up after the times below the table |
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
 | `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
 | `pull_missing` | every later close | a pull request of the task; no limit |
@@ -219,8 +219,8 @@ For every row a person can close the task at once, and the close by the hub foll
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
 | `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
-| `files_unknown`, a live subagent | every later close | the end of the subagent: `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
-| `files_unknown`, the device cannot say: an older runner or guest, a guest without the export route, a conversation and a workspace that both cannot be read, a VM that is gone before it answered | every later close | the next turn on an updated device; no limit |
+| `files_unknown`, a live subagent | every later close | `subagent.stop`, the end of its parent or the runtime limit; a subagent at rest without a limit has none |
+| `files_unknown`, the device cannot say (the cases are below the table) | every later close | the next turn on an updated device; no limit |
 | An open to-do | every rule | the task, woken for it at most twice for one input of a person; then `pulls_unfinished` shows it to people, no limit |
 | An open pull request, or one whose link is not known yet | every rule | its merge or its close, and the report of its link; no limit |
 | An obligation of a merge | every rule | the review or the fix it asks for; no limit |
@@ -230,6 +230,12 @@ For every row a person can close the task at once, and the close by the hub foll
 | A session that never worked, or a main session that ended | the delivered result | a prompt; no limit |
 | A working mode but `auto_merge`, a hosted orchestrator, a process analysis | the delivered result | the end of the mode or of the analysis; an orchestrator's task is not meant to end |
 
+- The hub ends an operation nobody decided after 10 minutes, one nobody began after 30 minutes and one that is `executing` after 4 hours.
+  A test run gets 10 hours, and a type that waits for a subagent, a person or an ordered machine 24 hours (ADR-4685 section 3).
+  This holds for an operation of an ended session too; there is no limit for `executing` in the mode `coordinator`.
+- The hub gives up a wake after 22 minutes while the device is online and after one hour while it is offline, at most about 90 minutes when it changes.
+  There is no limit while the session holds its prompts on purpose (credit, budget, model quota).
+- The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, or when the VM is gone before it answered.
 - "Every later close" are the three rules of section 8; the booking of the agent's own report at the end of its turn asks none of these questions.
 - The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
 
