@@ -675,8 +675,10 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
-        " review did not happen ({code}), so it is still a draft. The hub asks for it again while the head stays"
-        " finished; nothing is left to do for it, so say in your answer that it was still a draft."
+        " review did not happen ({code}), so it is still a draft. If the hub marks this pull request ready by itself,"
+        " it asks for it again while the head stays finished, and nothing is left to do for it. If you asked for it"
+        " because the hub does not, as for a pull request of no admin, the hub does not repeat it: mark it ready once"
+        " more (github.update_pull_request with draft false). Say in your answer that it was still a draft."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""

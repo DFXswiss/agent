@@ -111,10 +111,13 @@ export const OUTSIDE_HOLDS = [
   'not_admin',
   'person',
   'asked',
+  'opt_out',
   'no_checks',
   'base_moved',
   'base_unread',
   'out_of_scope',
+  'ready_refused',
+  'light_refused',
 ] as const;
 
 /** The key of the words of such a hold; every other code reads as a blocker of the stored decision. */

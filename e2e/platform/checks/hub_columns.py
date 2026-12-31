@@ -610,6 +610,7 @@ auto_merge_release: corepulls | wg_id:uuid org_id:uuid enabled:flag identity_id:
 auto_merge_state: corepulls | wg_id:uuid epoch:number tag:code state:code reason:code head_key:code facts_key:code
   attempt:uuid refusals:number updated_at:time restarted:flag classed:flag dispatched:code method:code readied:code
   told_key:code ordered:uuid reason_detail:clear head_sha:code class_reason:code handed:uuid untold:clear
+  noted:codes
 automation_cursor: automations | id:number seq:number at:time paused:flag held_seq:number held_tries:number
 automation_offer: automations | id:uuid rule_id:uuid run_id:uuid org_id:uuid wg_id:uuid task_id:uuid offered_to:uuid
   created_at:time state:code answered_by:uuid answered_at:time
@@ -651,7 +652,7 @@ ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
-  priority:number result:json
+  priority:number result:json waits:json
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
@@ -735,12 +736,14 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   closed_at:time mergeable:code mergeable_current:flag ci:code rollup:code comments:number review1_result:code
   review1_head_sha:code review1_on_head:flag review2_result:code review2_head_sha:code review2_on_head:flag
   merge_ready:flag release:flag responsible_task:uuid changed_at:time read_at:time asked_at:time due_at:time
+  platform:flag
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
   created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
+  only_created:flag
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number

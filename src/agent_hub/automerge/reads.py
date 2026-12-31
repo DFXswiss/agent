@@ -103,6 +103,9 @@ class Read:
     the hub merges at once (`agent_hub.automerge.owners`), read by the same statement: either lifts `not_admin`."""
     review2_after: str | None = None
     """The base Review 2 follows into by the organization's setting (`agent_hub.automerge.mergerules.FACT`)."""
+    head_sha: str | None = None
+    """The current head by the reader's row: whether a reason the hub stored still speaks of it
+    (`agent_hub.automerge.store._holds_draft`)."""
 
 
 NOT_TIED = Read(mapped=False)
@@ -202,7 +205,7 @@ _ROWS = (
     " p.review1_on_head IS TRUE AND p.review1_result = 'no_defect' IS TRUE,"
     " p.review2_on_head IS TRUE AND p.review2_result = 'no_defect' IS TRUE,"
     " p.ci, p.mergeable_current AND p.mergeable = 'conflict',"
-    f" CASE WHEN p.id IS NOT NULL THEN {owners.ADMIN_OR_OWNER} END, {mergerules.FACT}"
+    f" CASE WHEN p.id IS NOT NULL THEN {owners.ADMIN_OR_OWNER} END, {mergerules.FACT}, p.head_sha"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)
