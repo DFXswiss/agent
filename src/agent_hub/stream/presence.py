@@ -95,8 +95,9 @@ NAMED_KEPT_SECONDS = 45
 every 15 s, in whichever frame of the heartbeat; one it has no more goes after this time."""
 BACK = "back"
 """The entry of `reported_states` that no frame wrote (`[null, time]`): the device connected then after the hub had
-heard nothing of it for the online window. It goes after `NAMED_KEPT_SECONDS`, like every other entry. After a shorter gap a
-kept word lasts until the first heartbeat of the new connection: the window and the 15 s to that one are no longer."""
+heard nothing of it for the online window. It goes after `NAMED_KEPT_SECONDS`, like every other entry. After a shorter
+gap a kept word lasts until the first heartbeat of the new connection: the window and the 15 s to that one are no
+longer."""
 KEPT_SESSIONS = 2_000
 """How many sessions `reported_states` and `worked_at` hold at most, the ones named last: two full frames (03-api.md
 section 6.2). A device names its sessions itself and the hub does not check them here, so without a bound a faulty one
