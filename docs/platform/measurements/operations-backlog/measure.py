@@ -379,6 +379,12 @@ def fill(database: Any, org: str, wg: str, events: int) -> None:
         volume.seed(admin, now=now)
         if events:
             volume.seed_events(admin, 1, events, now=now, org=org, wg=wg)
+            # production's events have their audit rows; else each pass of `audit.event_batch` reads all of these again
+            # and fails, as their authors are no device's ID
+            admin.execute(
+                "INSERT INTO hub.event_audit_cover (scope_id, covered_seq) SELECT scope_id, seq FROM hub.scope_head"
+                " WHERE seq > 0 ON CONFLICT (scope_id) DO UPDATE SET covered_seq = EXCLUDED.covered_seq"
+            )
         admin.execute("VACUUM ANALYZE")
 
 
