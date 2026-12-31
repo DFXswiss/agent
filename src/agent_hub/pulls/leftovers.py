@@ -29,8 +29,7 @@ PREFIX = "agent/"
 no leftover, so nothing is asked for it."""
 
 _OF_PULL = (
-    f"SELECT f.facts -> '{KEY}' FROM hub.core_pull_facts f"
-    " WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
+    f"SELECT f.facts -> '{KEY}' FROM hub.core_pull_facts f WHERE f.repo_id = %s AND f.number = %s AND f.head_sha = %s"
 )
 _OF_HEAD = (
     f"SELECT f.facts -> '{KEY}' FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
