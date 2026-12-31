@@ -67,7 +67,8 @@ def test_list_shows_an_old_result_grey(tool: Tool, hub: HubFake, account: User) 
     assert shown["truncated"] is False
     assert shown["sources"][0]["items"] == [fresh, {**old, "state": "outdated", "colour": "grey"}, none]
     wrong: list[dict[str, Any]] = [{"sources": {}, "truncated": False}, {"sources": []}]
-    for answer in wrong:  # the hook above answers what the name holds now
+    for malformed in wrong:
+        answer = malformed  # the hook above answers what the name holds now
         assert tool.run("platform", "source", "list")[1]["reason"] == "response_invalid"
 
 
