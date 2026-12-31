@@ -1459,6 +1459,12 @@ machine-id at first boot (cloud-init new instance-id).
   While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   When the task volume does not open, it answers as every other tool does, with the message of section 12.2d, also for a VM of the session's own device.
+  A tool call waits for the task volume only as long as its guest waits for the call, but at least 10 s (`VOLUME_LEAST`); a VM that gave no answer by then is named in the message as well (`WorkVms._volume_for_call`).
+  A guest that waits less than that, 5 s for `wait_seconds` 0, may be gone when the opening fails: the next call within 120 s hears that failure, once, before the volume is opened anew.
+  A call that finds a stopped VM on another device waits for its start within the same time and leaves those 10 s for the volume.
+  A start that takes longer goes on without the call, which answers `unavailable` and says so; it started nothing, and the next call joins the start (`WorkVms._resume_within`).
+  When that start fails and no call waits for it, the next call within 120 s hears why, once, before the VM is started anew.
+  `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
   So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
   Its device refuses a start that did not reach its ready VM within 60 s after the call came, counted from before the call's files were opened there.
@@ -1975,6 +1981,8 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   The device reports `started`, and the first request of the session's device to open the volume is answered with the code of that failure (`placed_target.PlacedTarget._opened`).
   A resume waits 60 s for the VM to open it (`REOPEN_SECONDS`), so the answer comes while the session's device still waits for the resume (180 s).
   A placed test run whose volume does not open ends `error` with the reason `start_failed`, and the message is its tail (`runplace.target.Target._closed`); no other device takes it.
+  That holds also when its order or workspace does not arrive or is refused: nothing of it runs, and the result goes sealed to the verified key of the session's device alone.
+  Without that key the run ends `error` without a result (`runplace.target._unread`).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
   An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.

@@ -10,7 +10,7 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    touched. Else `accepted`; from here a report every `REPORT_SECONDS` keeps the attempt's lease.
    A VM whose task volume does not open is no refusal, which the hub would answer with another start nobody hears of:
    the run starts by step 3 and ends `error` before its command, and its tail names the VM, this device and whether to
-   ask again (`_closed`, `manager.volume_message`).
+   ask again (`_closed`, `manager.volume_message`), also when its order or workspace fails step 2 (`_unread`).
 2. **Workspace**: over the stream `workspace` in the role `target` (on the daemon's device socket,
    `agent_runner.runplace.stream`): the order's signature is checked against the
    source's key from this runner's verified logs and the order opened with this device's key, every part opened
@@ -454,13 +454,17 @@ class Target:
         its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer never keeps the VM beyond it -
         `(True, None)`, and the caller deletes the VM before it gives the attempt up `lifetime` (a report the hub
         records as a refusal, or answers as gone when the start already counted, which its lease then ends): no report
-        to a hub that is away holds the VM. A run whose VM stays `closed` (`_closed`) asks for no model access."""
+        to a hub that is away holds the VM. A run whose VM stays `closed` (`_closed`) asks for no model access, and an
+        order or workspace that does not arrive or is refused does not turn it into a refusal (`_unread`): the hub would
+        start it on another device, and nobody would hear of the volume."""
 
         async def steps() -> tuple[Mapping[str, object], modelaccess.Access | str | None] | None:
             accepted = await self._report(placement, "accepted")
             if accepted.get("state") != "accepted":  # ended, refused, lost - or running under an earlier daemon
                 return None
             received = await self._receive(order, exported)
+            if received is None and closed is not None:
+                received = _unread(order)
             if received is None:
                 await self._report(placement, "refused", reason="transfer_refused")
                 return None
@@ -983,6 +987,14 @@ def _cut_off(outcome: Any) -> None:
     """The run ends unstarted: a restart of this device came before its command (`CUT_OFF`)."""
     outcome.end("error", reason="start_failed")
     outcome.note, outcome.job_id = CUT_OFF, None
+
+
+def _unread(order: Mapping[str, Any]) -> dict[str, object]:
+    """What stands for the source's order in a run that ends before its command (`Target._closed`) and whose order was
+    not received or not proven: nothing of the source's, no command, no vault item and no result file. The result is
+    sealed to the source's verified key alone (`Target._sealed`); without that key nobody reads it, and the run ends
+    `error` at the hub."""
+    return {"kind": "none", "command": "", "cwd": "/", "cpus": order["cpus"], "timeout_seconds": 0, "vault": []}
 
 
 async def _unopened(outcome: Any, said: str) -> None:

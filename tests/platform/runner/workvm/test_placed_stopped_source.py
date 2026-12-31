@@ -17,8 +17,9 @@ import pytest
 
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal
+from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm import jobs, placed_source, records, remote
 from agent_runner.workvm import manager as manager_module
-from agent_runner.workvm import placed_source, records, remote
 from agent_runner.workvm.manager import ASK_AGAIN_S, NOT_THERE, STILL_ENDING, CallFailed, WorkVms
 
 from .kit import SESSION, START, World, session
@@ -196,6 +197,99 @@ def test_a_vm_that_does_not_start_again_stays_stopped_and_says_so(
         monkeypatch.setattr(placed_source, "RESUME_SECONDS", wait)
         assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
         assert hub.cancelled == []
+
+    world.run(body)
+
+
+@pytest.fixture
+def _short(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tool call waits 0.3 s for a resume instead of 20 s, and leaves 0.1 s for the task volume."""
+    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.1)
+    monkeypatch.setattr(manager_module, "GUEST_MAX", manager_module.ANSWER_RESERVE + 0.4)
+
+
+def slow_start(hub: Keeping) -> asyncio.Event:
+    """The hub says that the resumed VM runs once the event is set."""
+    runs = asyncio.Event()
+
+    async def starts() -> None:
+        await runs.wait()
+
+    hub.on_poll = {len(hub.asked) + 1: starts}
+    return runs
+
+
+async def refused(vms: WorkVms) -> str:
+    with pytest.raises(CallFailed) as caught:
+        await vms.call(None, session(), "workvm_exec", RUN)
+    assert caught.value.error == "unavailable"
+    return caught.value.message
+
+
+@pytest.mark.usefixtures("_short")
+@pytest.mark.parametrize("by", ["call", "request"])
+def test_a_resume_that_outlasts_its_call_goes_on_and_the_next_one_joins_it(world: World, by: str) -> None:
+    """Review 2 of #4639: the device may take longer than the guest waits, whose call then ended without a cause."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        runs = slow_start(hub)
+        for _ in range(2):
+            assert await refused(vms) == manager_module.RESUMING
+            assert await placed.settle(vms) == []  # the pass leaves a resume that goes on alone
+        assert (rows(world)[0][0], hub.told, world.started) == ("starting", ["stop", "resume"], [])
+        assert vms._start_in_flight(await vms._scoped_vm(session()) or pytest.fail("no VM"))
+        asyncio.get_running_loop().call_later(0.1, runs.set)
+        if by == "call":
+            await vms.call(None, session(), "workvm_exec", RUN)
+        else:
+            assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        assert (rows(world), hub.told) == ([("running", None, PLACEMENT, True)], ["stop", "resume"])
+        assert len(world.started) == (by == "call")
+        assert (vms.resumes.running, vms.resumes.waiting, vms.resumes.unheard) == ({}, {}, {})
+
+    world.run(body)
+
+
+@pytest.mark.usefixtures("_short")
+def test_a_failed_resume_nobody_waited_for_is_told_to_the_next_call_once(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        runs = slow_start(hub)
+        assert await refused(vms) == manager_module.RESUMING
+        hub.answers = [answer("stopped", reason="workvm_unavailable")]
+        resume = vms.resumes.running[ID]
+        runs.set()
+        await asyncio.wait({resume})
+        assert (rows(world), hub.told) == ([KEPT], ["stop", "resume", "stop"])
+        assert await refused(vms) == f"The stopped work VM could not start yet: {NOT_THERE}"
+        assert hub.told == ["stop", "resume", "stop"]  # said before anything is started anew
+        await vms.call(None, session(), "workvm_exec", RUN)
+        assert (rows(world)[0][0], hub.told[-1]) == ("running", "resume")
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(("code", "again"), [(jobs.CRYPT_FAILED, False), (EXIT_TIMEOUT, True)])
+def test_a_request_that_resumes_a_vm_says_that_its_volume_does_not_open(world: World, code: int, again: bool) -> None:
+    """Review 2 of #4639: the resume succeeded and the request answered that the VM runs. The VM keeps its disk."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        wire(world, vms, hub)
+        vm = await recorded(vms)
+        await vms.stop(vm, reason="credit_exhausted")
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        said = manager_module.VOLUME_UNANSWERED if again else manager_module.VOLUME_FAILED
+        where = f"the work VM {ID} on the device {vm.remote_target}"
+        assert (caught.value.message, caught.value.retryable) == (said.format(where=where), again)
+        assert (rows(world), hub.cancelled) == ([("running", None, PLACEMENT, True)], [])
 
     world.run(body)
 

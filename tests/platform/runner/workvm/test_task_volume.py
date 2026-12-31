@@ -4,6 +4,8 @@ image is used as before and logged, a refused opening writes nothing."""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import jobs, records, remote
+from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, VOLUME_UNANSWERED, CallFailed, WorkVms
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -178,6 +181,108 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
             await vms.call(None, session(), "workvm_status", {})
         assert (unread.value.error, unread.value.message) == ("unavailable", VOLUME_FAILED.format(where=here(row.id)))
         assert len([call for call in world.shell_calls if call[1] == "list"]) == listed
+
+    world.run(body)
+
+
+def hanging(vms: WorkVms, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The VM takes the opening of its volume and never answers it; the time each opening was given."""
+    kit, given = vms.deps.shell_for, list[float]()
+
+    def shell_for(vm: records.WorkVm) -> Any:
+        async def call(argv: Any, **options: Any) -> Any:
+            if list(argv[3:4]) == ["crypt"]:
+                given.append(float(options["timeout"]))
+                await asyncio.Event().wait()
+            return await kit(vm)(argv, **options)
+
+        return call
+
+    monkeypatch.setattr(vms.deps, "shell_for", shell_for)
+    return given
+
+
+@pytest.mark.parametrize("tool", ["workvm_status", "workvm_exec"])
+def test_a_volume_that_never_answers_is_named_while_the_guest_still_waits(
+    world: World, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """The guest waits 33 s at most. The call gives up in time for it (here after 0.4 s) and names VM and device."""
+    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.1)
+    monkeypatch.setattr(manager_module, "VOLUME_GRACE", 0.1)
+    monkeypatch.setattr(manager_module, "GUEST_MAX", 3.3 + (manager_module.LIST_SECONDS if "status" in tool else 0.0))
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        given = hanging(vms, monkeypatch)
+        vms.volumes.opened.clear()
+        arguments = {"cpus": 4, "command": "make test"} if tool == "workvm_exec" else {}
+        for _ in range(2):  # the guest heard the first one, so the second call asks the VM anew
+            began = time.monotonic()
+            with pytest.raises(CallFailed) as refused:
+                await vms.call(None, session(), tool, arguments)
+            assert time.monotonic() - began < 3.3
+            assert refused.value.error == "unavailable"
+            assert refused.value.message == VOLUME_UNANSWERED.format(where=here(vm.id))
+        assert len(given) == 2
+        assert all(0.1 <= seconds <= 0.3 for seconds in given)
+
+    world.run(body)
+    assert world.started == []
+
+
+def test_a_volume_failure_the_guest_no_longer_waited_for_is_told_to_the_next_call(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guest of a call with `wait_seconds` 0 waits 5 s, less than the volume gets. It hears nothing of the call, and
+    its next one says why, once and without a word to the VM."""
+    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.2)
+    monkeypatch.setattr(manager_module, "VOLUME_GRACE", 0.1)
+    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.1)
+    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.05)
+    run = {"cpus": 4, "command": "make test", "wait_seconds": 0}
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        given = hanging(vms, monkeypatch)
+        for asked in (1, 1, 2):
+            with pytest.raises(CallFailed) as refused:
+                await vms.call(None, session(), "workvm_exec", run)
+            assert refused.value.message == VOLUME_UNANSWERED.format(where=here(vm.id))
+            assert len(given) == asked
+        assert vm.id in vms.volumes.unheard
+        assert await vms.delete(vm, reason="released")
+        assert vms.volumes.unheard == {}
+
+    world.run(body)
+    assert world.started == []
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+@pytest.mark.parametrize(("code", "again"), [(jobs.CRYPT_FAILED, False), (EXIT_TIMEOUT, True)])
+def test_a_request_for_a_vm_that_exists_says_that_its_volume_does_not_open(
+    world: World, stopped: bool, code: int, again: bool
+) -> None:
+    """Review 2 of #4639: `workvm.request` answered that the VM runs. The VM stays: the task's files are on it."""
+
+    async def body(vms: WorkVms) -> None:
+        made = await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        if stopped:
+            assert await vms.stop(vm, reason="session_paused")
+        else:
+            vms.volumes.opened.clear()  # a restarted runner
+        world.helper_fail["crypt"] = ShellResult(code, b"", False)
+        with pytest.raises(OperationFailed) as refused:
+            await vms.request(session(), {"cpus": 4})
+        said = VOLUME_UNANSWERED if again else VOLUME_FAILED
+        assert (refused.value.code, refused.value.cause) == ("workvm_unavailable", "volume_failed")
+        assert (refused.value.message, refused.value.retryable) == (said.format(where=here(vm.id)), again)
+        assert [(row.id, row.state) for row in await records.live(vms.deps.db)] == [(vm.id, "running")]
+        world.helper_fail.clear()
+        found = await vms.request(session(), {"cpus": 4})
+        assert (found["workvm_id"], found["created"]) == (made["workvm_id"], False)
 
     world.run(body)
 
