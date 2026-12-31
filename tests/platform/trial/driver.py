@@ -98,6 +98,8 @@ class Driver:
         self.passes: dict[str, Passes] = {}
         self.errors: list[str] = []
         self.failures: Counter[str] = Counter()
+        self.failed_at: list[tuple[float, str]] = []
+        """The first failure of each label with its time."""
         self.events = 0
         self.most_at_once = 0
         self.deaths = 0
@@ -178,6 +180,8 @@ class Driver:
     def failed(self, label: str) -> None:
         """Keep the exception that is handled now under `label`."""
         with self._lock:
+            if label not in self.failures:
+                self.failed_at.append((self.clock.elapsed(), label))
             self.failures[label] += 1
             if len(self.errors) < KEPT_ERRORS:
                 self.errors.append(f"{self.clock.elapsed():.0f}s {label}: {traceback.format_exc(limit=-6)}")

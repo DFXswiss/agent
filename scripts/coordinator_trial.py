@@ -14,7 +14,7 @@ and a database of its own: that shows more pull requests in less time, not the l
 `--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only. `--beside`
 says that other trials run on the same machine: the times are shown and not judged.
 
-The result is one JSON file and a short table.
+The result is one JSON file and a table, with `--report` also a text of at most `REPORT_BYTES`.
 """
 
 from __future__ import annotations
@@ -41,6 +41,9 @@ from tests.platform.trial.process import HubProcess  # noqa: E402
 
 HISTORIES = 6
 """How many histories of pull requests the table shows: first those that broke a limit."""
+REPORT_BYTES, REPORT_BYTES_ALL, FEW = 1_950, 3_800, 10
+"""The most bytes of the short report of a trial with at most `FEW` effects to show, and of one with more (`report`): so
+the reports of all trials of the set `proof` fit into the last 60 KiB of its output."""
 
 
 def author(tree: dict[str, str]) -> str:
@@ -80,6 +83,7 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         found = figures.result(driver, process, crew)
         found["cut_by_real_time"] = time.perf_counter() > limit
         broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
+        criteria = invariants.criteria(found, crew.planned, crew.repo, beside=options.beside)
         if options.without:
             found["simplified"] += list(selfled.ASSUMED)
         found |= {
@@ -96,6 +100,8 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
             "real_seconds_per_pull": round(real / max(1, len(crew.planned)), 2),
             "verdict": "fail" if broken else "pass",
             "broken": broken,
+            "criteria": [str(one) for one in criteria],
+            "first_cause": invariants.first_cause(found, crew.planned, broken),
             "histories": {work.name: work.history for work in crew.planned},
             "open_states": _open(crew, process),
         }
@@ -198,6 +204,34 @@ def table(found: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def report(found: dict[str, Any]) -> str:
+    """The proof of one trial in few bytes: the verdict, on a failure the first cause and the broken limits, how often
+    each disturbance had its effect, every criterion with its value and its bound, and then, as far as there is room,
+    the end of the history of the pull request the first cause or a broken limit names. The whole text has at most
+    `REPORT_BYTES`."""
+    if "shards" in found:
+        return "\n".join(report(part) for part in found["shards"])
+    broken, cause = found["broken"], found["first_cause"]
+    effects = [f"{effect} {found['effects'].get(effect, 0)}x" for effect in found["expected"]]
+    lines = [
+        f"verdict: {found['verdict']}; {found['pulls']['published']} of {found['pulls']['planned']} pull requests"
+        f" published, {found['virtual_hours']} h virtual in {found['real_seconds']} s"
+        f"{', CUT BY REAL TIME' if found['cut_by_real_time'] else ''}"
+    ]
+    if broken:
+        lines += [f"first cause: {str(cause)[:250]}", f"broken lines: {len(broken)}"]
+        lines += [f"  {line[:100]}" for line in broken[:2]]
+    lines.append(f"disturbances: {'; '.join(effects) or 'none'}")
+    lines.append(f"criteria: {'; '.join(one[:120] for one in found['criteria'])}")
+    named = [name for line in (cause, *broken) for name in found["histories"] if f" {name} " in f" {line} "]
+    size = REPORT_BYTES if len(effects) <= FEW else REPORT_BYTES_ALL
+    if broken and named:
+        room = size - len("\n".join(lines).encode()) - len(named[0]) - 20
+        if room > 0:
+            lines.append(f"{named[0]} at last: {'; '.join(found['histories'][named[0]])[-room:]}")
+    return "\n".join(lines).encode()[:size].decode(errors="ignore")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--profile", choices=sorted(disturbances.PROFILES), default="fast")
@@ -211,10 +245,13 @@ def main() -> int:
     parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")
     parser.add_argument("--beside", action="store_true", help="others run on the machine: show its times, judge none")
     parser.add_argument("--out", type=Path, help="the file of the JSON result")
+    parser.add_argument("--report", type=Path, help="the file of the short report")
     options = parser.parse_args()
     found = shards(options) if options.shards > 1 else trial(options)[0]
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=1, default=str) + "\n", encoding="utf-8")
+    if options.report is not None:
+        options.report.write_text(report(found) + "\n", encoding="utf-8")
     print(table(found))
     return 0 if found["verdict"] == "pass" else 1
 

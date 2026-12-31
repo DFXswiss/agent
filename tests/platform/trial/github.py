@@ -47,6 +47,16 @@ JOBS: Mapping[str, tuple[str, ...]] = {
     "platform-static.yml": ("static",),
 }
 """The jobs of each light workflow, the names of their check runs."""
+LOST_RUNNER = (
+    "The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually"
+    " started runner is canceled.",
+    "The operation was canceled.",
+)
+"""GitHub's annotations of a job whose runner ended (`agent_hub.coordinator.checks.RUNNER_LOST`); only by them the hub
+tells such a run from one somebody cancelled."""
+REPLACED_RUN = ("Canceling since a higher priority waiting request for the same branch exists",)
+CANCELLED_RUN = (f"The run was canceled by @{BOT}.",)
+FAILED_STEP = ("Process completed with exit code 1.",)
 OUTSIDE = f"{LOGIN}/outside"
 """An invented repository of the installation that is no core repository of the hub."""
 KEPT_FILES = (
@@ -122,6 +132,8 @@ class Check:
     run: int | None = None
     output: dict[str, Any] = field(default_factory=dict)
     external_id: str = ""
+    notes: tuple[str, ...] = ()
+    """The messages of its annotations."""
 
 
 @dataclass
@@ -533,7 +545,7 @@ class GitHub:
         sha = repo.branches[branch]
         for old in repo.runs.values():
             if (old.file, old.branch, old.status) == (file, branch, "in_progress"):
-                self.end_run(repo, old, "cancelled")
+                self.end_run(repo, old, "cancelled", REPLACED_RUN)
         run = Run(self.next_id(), sha, branch, file, event, self.next_id(), self.clock(), pull=pull)
         repo.runs[run.id] = run
         self._jobs(repo, run)
@@ -564,18 +576,20 @@ class GitHub:
             pull.body, pull.updated = body, self.clock()
             self.changed(repo, pull.number, "pull_request")
 
-    def end_run(self, repo: Repo, run: Run, conclusion: str, failed: str | None = None) -> None:
-        """End a run; `failed` names the job a failure is of (default the last)."""
+    def end_run(self, repo: Repo, run: Run, conclusion: str, notes: tuple[str, ...] = ()) -> None:
+        """End a run; a failure is one of its last job. `notes` are the annotations of the jobs that did not pass, by
+        default a failed step's."""
         with self.lock:
             if run.status == "completed":
                 return
             run.status, run.conclusion = "completed", conclusion
-            names = JOBS[run.file]
-            blamed = {failed or names[-1], names[-1]}
+            last = JOBS[run.file][-1]
             for check in repo.checks[run.sha]:
                 if check.id in run.checks:
                     check.status, check.completed = "completed", self.clock()
-                    check.conclusion = conclusion if conclusion != "failure" or check.name in blamed else "success"
+                    check.conclusion = conclusion if conclusion != "failure" or check.name == last else "success"
+                    if check.conclusion != "success":
+                        check.notes = notes or FAILED_STEP
             if run.file == "platform-pr-check.yml" and conclusion in ("success", "failure"):
                 context = "platform-static / static (workflow_dispatch)"
                 creator = "github-actions[bot]"
@@ -1046,7 +1060,7 @@ def _rest_check(check: Check) -> dict[str, Any]:
         "completed_at": _iso(check.completed),
         "app": dict(check.app),
         "check_suite": {"id": check.suite},
-        "output": {"title": None, "summary": None, "annotations_count": 0, **check.output},
+        "output": {"title": None, "summary": None, "annotations_count": len(check.notes), **check.output},
         "details_url": f"https://github.com/{REPO}/actions/runs/{check.run or 0}/job/{check.id}",
         "html_url": f"https://github.com/{REPO}/actions/runs/{check.run or 0}/job/{check.id}",
     }
@@ -1392,7 +1406,11 @@ def _get_check_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Aske
 
 @route("GET", r"/check-runs/(?P<ident>\d+)/annotations")
 def _get_annotations(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) -> Answer:
-    return 200, []
+    held = [check for checks in repo.checks.values() for check in checks if check.id == int(found["ident"])]
+    if not held:
+        return NOT_FOUND
+    place = {"path": ".github", "start_line": 1, "end_line": 1, "annotation_level": "failure", "title": ""}
+    return asked.listed([{**place, "message": note} for note in held[0].notes])
 
 
 @route("GET", "/actions/runs")
@@ -1434,7 +1452,7 @@ def _post_run(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     running = run.status != "completed"
     effect = running if verb == "cancel" else not running
     if effect and verb == "cancel":
-        github.end_run(repo, run, "cancelled")
+        github.end_run(repo, run, "cancelled", CANCELLED_RUN)
     elif effect:
         github.rerun(repo, run)
     github._wrote(f"run_{verb}", f"{repo.name}@{run.sha}", f"{run.id}:{run.attempt}", effect)
@@ -1452,8 +1470,9 @@ def _dispatch(github: GitHub, repo: Repo, found: re.Match[str], asked: Asked) ->
     again = any(run.status != "completed" or run.conclusion == "success" for run in held)
     pull = int(inputs["pr"]) if str(inputs.get("pr") or "").isdigit() else None
     run = github.start_run(repo, file, branch, "workflow_dispatch", pull)
-    if inputs.get("head") not in (None, sha):
-        github.end_run(repo, run, "failure")
+    if inputs.get("head") not in (None, sha):  # the first step of the light workflows refuses another head
+        moved = f"the branch moved after the gate's check ({inputs['head']} -> {sha})"
+        github.end_run(repo, run, "failure", (moved,))
     github._wrote("dispatch", f"{repo.name}@{sha}", f"{sha}:{file}", not again)
     return 204, None
 

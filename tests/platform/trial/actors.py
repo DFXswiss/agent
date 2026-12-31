@@ -26,7 +26,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.coordinator import machine
+from agent_hub.coordinator import failing, machine
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.queue import QUEUE, Key
@@ -39,7 +39,7 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import item
 from tests.platform.hub.seeding import seeding
 from tests.platform.trial.driver import Driver
-from tests.platform.trial.github import DEFAULT, REPO, GitHub, Pull, Repo, Run
+from tests.platform.trial.github import DEFAULT, LOST_RUNNER, REPO, GitHub, Pull, Repo, Run
 from tests.platform.trial.process import HubProcess
 
 SIMPLIFIED = (
@@ -55,8 +55,12 @@ SIMPLIFIED = (
     "sessions run no program: only their transitions, their records and their pushes exist",
     "the times of turns, reviews, fixes and checks are assumed ranges, not measurements",
     "the review results are planned per pull request, no text is reviewed",
+    "while GitHub is down nobody reaches it, neither the hub nor a session nor a person; runs that run go on to their"
+    " end, and a review needs nothing of GitHub",
 )
 Range = tuple[float, float]
+Span = tuple[float, float]
+"""From and until when something lasts, in virtual seconds."""
 STARTUP = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
 LIVE = ("working", "idle", "suspended")
 """The states of a session that can take a job."""
@@ -83,6 +87,14 @@ than its rule says fails."""
 REPLACED = 60 * 60.0
 """The seconds within which a crashed main session explains that nobody does the work the hub names: the hub's own bound
 for a job no session takes (`machine.TAKE_WAIT`)."""
+READ_AGAIN = 5 * 60.0
+"""The seconds after GitHub refused the hub in which the hub may still not have read what happened meanwhile: the
+longest interval of its reader."""
+JUST_BEFORE = 60.0
+"""The seconds before GitHub began to refuse the hub in which a change may not have reached it: a delivery, a pass."""
+UNREAD = frozenset({"not_read_yet", "read_failed", "read_throttled"})
+"""The hub's reasons for a task none of whose pull requests it has read; its state then names no pull request
+(`agent_hub.coordinator.store.start_reason_of`)."""
 OTHER_HEAD = re.compile(r"\b(stale_head|head_not_seen)\b")
 """The hub's refusals of a record because the pull request has another head (`agent_hub.operations.review_records`)."""
 
@@ -146,6 +158,8 @@ class Given:
     """Whether the pull request still had the head of the job then."""
     worked: bool = False
     """Whether the session did something for it, beyond reading it."""
+    unread: bool = False
+    """Its head was replaced, and the hub could not know it (`Crew.unread`): the session has nothing to do for it."""
 
 
 def _left_alone(earlier: list[Given], at: float) -> bool:
@@ -193,22 +207,32 @@ class Work:
     longest_idle: float = 0
     """Virtual seconds the hub named work nobody did (`WORKED`), in one stretch no crash, hang or lost device explains
     (`Crew.trouble`)."""
+    began: dict[str, float] = field(default_factory=dict)
+    """When the longest stretch `unnamed` and `idle` began, and the first `doubled` step was seen."""
+    seen: bool = False
+    """The hub kept a state of it at some time."""
 
     @property
     def open(self) -> bool:
         return self.published is not None and self.ended is None
 
+    def double(self, at: float, text: str) -> None:
+        """A step was done twice."""
+        self.began.setdefault("doubled", at)
+        self.doubled.append(text)
+
     def give(self, given: Given) -> None:
-        """Keep a delivery; one more of the same job is a doubled step unless the one before came to nothing, or it is a
-        question nobody worked on and the hub's pause since then is over (`_left_alone`)."""
+        """Keep a delivery; one more of the same job is a doubled step unless the one before came to nothing, its result
+        is a head the hub cannot read (`Given.unread`), or it is a question nobody worked on and the hub's pause since
+        then is over (`_left_alone`)."""
         key = (given.kind, given.reason, given.head)
         before = [one for one in self.given if (one.kind, one.reason, one.head) == key]
         stands = [one for one in before if one.lost is None]
         name = f"the job {given.kind}{'' if given.reason is None else f' ({given.reason})'} for {given.head[:8]}"
         if any(one.order == given.order for one in before):
-            self.doubled.append(f"{name} was delivered twice")
-        elif stands and not (given.kind == machine.ASK and _left_alone(stands, given.at)):
-            self.doubled.append(f"{name} was given again though no session lost it")
+            self.double(given.at, f"{name} was delivered twice")
+        elif stands and not given.unread and not (given.kind == machine.ASK and _left_alone(stands, given.at)):
+            self.double(given.at, f"{name} was given again though no session lost it")
         self.given.append(given)
 
 
@@ -360,6 +384,12 @@ class Crew:
         self.effects: Counter[str] = Counter()
         self.mixed: set[str] = set()
         """Each sign that the hub took a pull request for another one."""
+        self.failing: dict[str, tuple[float, str]] = {}
+        """Each decision of the hub that failed `failing.LIMIT` times in a row: when it was seen, and the error."""
+        self.hub_refused: list[Span] = []
+        """When GitHub answers the hub nothing: it is down, or a limit of the App is used up."""
+        self.github_away: list[Span] = []
+        """When GitHub answers nobody."""
         self.other_notices: Counter[str] = Counter()
         self.samples: list[int] = []
         self.reviews: list[int] = []
@@ -385,6 +415,23 @@ class Crew:
 
     def refuse(self, text: str) -> None:
         self.refusals.append((self.driver.clock.elapsed(), text))
+
+    def away(self) -> bool:
+        """Whether nobody reaches GitHub now: whoever wants something of it tries again a minute later."""
+        now = self.driver.clock.elapsed()
+        return any(first <= now < last for first, last in self.github_away)
+
+    def _hidden(self, at: float) -> bool:
+        """Whether the hub may still not know what happened on GitHub at `at`, since GitHub refused it then."""
+        now = self.driver.clock.elapsed()
+        return any(first - JUST_BEFORE <= at < last and now < last + READ_AGAIN for first, last in self.hub_refused)
+
+    def unread(self, work: Work, head: str | None) -> bool:
+        """Whether `head`, which the hub names, was replaced and the hub cannot know it. What it could know by itself -
+        a record, the end of a turn or of a session - excuses nothing."""
+        if head is None or not work.pushed or head == self.repo.head_of(self.repo.pulls[work.number]):
+            return False
+        return self._hidden(work.pushed[-1][0])
 
     @property
     def devices(self) -> tuple[Actor, Actor]:
@@ -481,9 +528,9 @@ class Crew:
     # --- publishing ---
 
     def publish(self, task: Task, place: int) -> None:
-        """The main session opens its next pull request as a draft; without a live session it waits for the next."""
+        """The main session opens its next pull request as a draft; without a live session or GitHub it waits."""
         session = self.main_of(task)
-        if session is None or session.hangs or session.device.id in self.lost:
+        if session is None or session.hangs or session.device.id in self.lost or self.away():
             self.driver.after(120, "publish", lambda: self.publish(task, place))
             return
         work = task.works[place]
@@ -665,6 +712,7 @@ class Crew:
             work.orders[order.kind] += 1
             given = Given(str(order.id), order.kind, order.reason, order.head, at=self.driver.clock.elapsed())
             given.current = order.head == self.repo.head_of(self.repo.pulls[number])
+            given.unread = self.unread(work, order.head)
             work.give(given)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
@@ -704,6 +752,13 @@ class Crew:
         if not work.open:
             self.finished(session)
             return
+        if given is not None and given.unread:
+            self.other_notices["a job came for a head whose end the hub could not read"] += 1
+            self.finished(session)
+            return
+        if order.kind == machine.RERUN and self.away():
+            self.driver.after(60, "turn", lambda: self.act(session, work, order))
+            return
         if order.kind in (machine.REVIEW_1, machine.REVIEW_2):
             self.review(session, work, 1 if order.kind == machine.REVIEW_1 else 2, order.head, given)
         elif order.kind in (machine.FIX_REVIEW, machine.FIX_CHECKS):
@@ -741,7 +796,7 @@ class Crew:
         whether the session made it so now."""
         pull = self.repo.pulls[work.number]
         clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
-        if not pull.draft or clean != {1, 2}:
+        if not pull.draft or clean != {1, 2} or self.away():
             return False
         self.github.set_draft(self.repo, pull, False, self.author)
         self.note(work, "the session made it Ready")
@@ -766,14 +821,14 @@ class Crew:
     # --- reviews and fixes ---
 
     def review(self, parent: Session, work: Work, run: int, head: str, given: Given | None = None) -> None:
-        helper = self.helper(parent, "review")
-        work.started.setdefault(run, self.driver.clock.elapsed())
+        helper, now = self.helper(parent, "review"), self.driver.clock.elapsed()
+        work.started.setdefault(run, now)
         self.note(work, f"Review {run} begins")
         if (run, head) in work.reviewing:
-            work.doubled.append(f"Review {run} of {head[:8]} began while one of the same head ran")
+            work.double(now, f"Review {run} of {head[:8]} began while one of the same head ran")
         for _at, _run, _head, result in work.reviewed:
             if (_run, _head) == (run, head):
-                work.doubled.append(f"Review {run} of {head[:8]} began though its record says {result}")
+                work.double(now, f"Review {run} of {head[:8]} began though its record says {result}")
         piece = helper.begin(Piece(work, "review", given, (run, head)))
         span = self.draw(f"{work.name}/review{run}", self.times.review)
         self.driver.after(span, "review", lambda: self.verdict(helper, piece, run, head, 0))
@@ -839,7 +894,8 @@ class Crew:
         self.note(work, f"{what} begins")
         beside = [kind for kind in ("fix", "conflict") if work.busy[kind] > 0]
         if beside:
-            work.doubled.append(f"{what} began while a {beside[0]} of the same pull request ran")
+            text = f"{what} began while a {beside[0]} of the same pull request ran"
+            work.double(self.driver.clock.elapsed(), text)
 
     def fix(self, parent: Session, work: Work, kind: str, given: Given | None = None) -> None:
         helper = self.helper(parent, "development")
@@ -850,6 +906,9 @@ class Crew:
 
     def push(self, helper: Session, piece: Piece, why: str) -> None:
         work = piece.work
+        if helper.state == "working" and self.away():
+            self.driver.after(60, "fix", lambda: self.push(helper, piece, why))
+            return
         piece.over()
         if helper.state != "working":
             return
@@ -875,9 +934,12 @@ class Crew:
         self.driver.after(span, "conflict", lambda: self.merged_base(session, piece))
 
     def merged_base(self, session: Session, piece: Piece) -> None:
-        work = piece.work
+        work, works = piece.work, session.state == "working" and not session.hangs
+        if works and self.away():
+            self.driver.after(60, "conflict", lambda: self.merged_base(session, piece))
+            return
         piece.over()
-        if session.state != "working" or session.hangs:
+        if not works:
             return
         pull = self.repo.pulls[work.number]
         if work.open and self.repo.conflicts(pull):
@@ -904,7 +966,7 @@ class Crew:
         def end() -> None:
             if run.attempt == attempt and run.status != "completed":
                 conclusion = self.checks_end(repo, run)
-                self.github.end_run(repo, run, conclusion)
+                self.github.end_run(repo, run, conclusion, LOST_RUNNER if conclusion == "cancelled" else ())
                 if work is not None:
                     self.note(work, f"run {run.file} ended {conclusion}")
                     self.told(work, "checks")
@@ -940,13 +1002,20 @@ class Crew:
 
     def sample(self) -> None:
         """What each open pull request waits for now, by the hub's own state of it, and how many are worked on."""
+        now = self.driver.clock.elapsed()
         states: dict[int, machine.State] = {}
+        unread: dict[str, machine.State] = {}  # the state of a task none of whose pull requests the hub has read
         kept = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
         for task, value in self.process.rows(kept):
+            self._failures(task, value or {})
             for state in states_of(value or {}):
                 self._told_apart(task, state)
-                if state.number is not None and (state.repo or REPO).lower() == REPO.lower():
-                    states[state.number] = state
+                if state.number is None and state.start_reason in UNREAD:
+                    unread[task] = state
+                elif state.number is not None and (state.repo or REPO).lower() == REPO.lower():
+                    # beside the machine's own state of a pull request a hand-back that is ending says nothing
+                    if state.step != machine.HANDED_BACK or state.number not in states:
+                        states[state.number] = state
         active: Counter[str] = Counter()
         reviews: Counter[str] = Counter()
         for number, work in self.works.items():
@@ -954,15 +1023,20 @@ class Crew:
             if not work.open:
                 continue
             active[work.task] += sum(work.busy.values()) > 0
-            reason = self.reason(states.get(number), work)
-            if reason is not None and reason.endswith(IDLE) and self.trouble(self.tasks[work.task]) is None:
+            work.seen = work.seen or number in states
+            found = states.get(number) or unread.get(work.task)
+            reason = self.reason(found, work)
+            idle = reason is not None and reason.endswith(IDLE) and self.trouble(self.tasks[work.task]) is None
+            if idle and not self.unread(work, None if found is None else found.head):
                 work.idle += self.times.sample
-                work.longest_idle = max(work.longest_idle, work.idle)
+                if work.idle > work.longest_idle:
+                    work.longest_idle, work.began["idle"] = work.idle, now - work.idle
             else:
                 work.idle = 0
             if reason is None:
                 work.unnamed += self.times.sample
-                work.longest_unnamed = max(work.longest_unnamed, work.unnamed)
+                if work.unnamed > work.longest_unnamed:
+                    work.longest_unnamed, work.began["unnamed"] = work.unnamed, now - work.unnamed
             else:
                 work.unnamed = 0
                 work.waits[reason] += int(self.times.sample)
@@ -975,8 +1049,8 @@ class Crew:
 
     def trouble(self, task: Task) -> str | None:
         """What explains now that nobody does the work the hub names: the main session crashed and the hub still has
-        time to replace it (`REPLACED`), its turn hangs, or its device is away. Nothing else does, an outage of GitHub
-        neither: the hub then names work that is long done."""
+        time to replace it (`REPLACED`), its turn hangs, or its device is away. An outage of GitHub does not: a session
+        that wants to push then is still at work, and only a new head the hub cannot read excuses it (`unread`)."""
         main = None if task.main is None else self.sessions[task.main]
         if main is None:
             return None
@@ -985,6 +1059,15 @@ class Crew:
         if main.hangs:
             return "hang"
         return "lost device" if main.device.id in self.lost else None
+
+    def _failures(self, task: str, value: Mapping[str, Any]) -> None:
+        """The decisions of the task the hub shows as failing (`agent_hub.coordinator.failing`, `step_failed`)."""
+        kept = value.get(failing.FAILED)
+        for key in kept if isinstance(kept, Mapping) else ():
+            shown = failing.shown(kept, [key])
+            if shown is not None:
+                name = self.tasks[task].id_key if task in self.tasks else task
+                self.failing.setdefault(f"{name} {key}", (self.driver.clock.elapsed(), shown.error))
 
     def _told_apart(self, task: str, state: machine.State) -> None:
         """Whether the hub keeps `state` for the task that published its pull request, and leaves one outside the core
@@ -1009,6 +1092,8 @@ class Crew:
         found = reason_of(state, work, self.driver.clock())
         if found is None and main is not None and main.device.id in self.lost:
             return "disturbance: the device is away"
+        if state is None and not work.seen and work.published is not None and self._hidden(work.published):
+            return "disturbance: GitHub refuses the hub, which never read the pull request"
         named = None if found is None else found.removeprefix("wait: ")
         if named in WORKED and found is not None and found != named and sum(work.busy.values()) == 0:
             at_work = main is not None and main.state == "working" and not main.hangs
@@ -1018,10 +1103,11 @@ class Crew:
 
 
 def states_of(value: Mapping[str, Any]) -> list[machine.State]:
-    """The states of a driver state: the newest pull request's, then those of the task's other open ones."""
-    own = {key: item for key, item in value.items() if key != "others"}
-    found = [machine.State.of(own)] if own else []
-    return found + [machine.State.of(item) for item in (value.get("others") or {}).values()]
+    """The states of a driver state: the newest pull request's, then those of the task's other open ones. One the hub
+    itself cannot read is none, as for the hub (`failing.readable`); its pull request then has no reason."""
+    own = {key: item for key, item in value.items() if key not in ("others", failing.FAILED)}
+    kept = [*([own] if own else []), *(value.get("others") or {}).values()]
+    return [state for state in map(failing.readable, kept) if state is not None]
 
 
 def reason_of(state: machine.State | None, work: Work, now: datetime) -> str | None:

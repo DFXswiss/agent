@@ -1,13 +1,15 @@
 """The named limits of a trial: it passes when none is broken, and every breach names what broke it.
 
-`broken` judges the pull requests (`steps`), the merges (`unreviewed`), the disturbances (`unproven`, `unexplained`),
-the writes, and the times (`slow`). Each criterion has a test that breaks it on purpose (`test_trial.py`).
+`criteria` judges the pull requests (`steps`), the merges (`unreviewed`), the disturbances (`unproven`, `unexplained`),
+the writes, and the times (`slow`), each with its value and its bound; `broken` has the lines of those that failed.
+Each criterion has a test that breaks it on purpose (`test_trial.py`).
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from tests.platform.trial.actors import Explained, Work
@@ -132,15 +134,19 @@ def unproven(expected: Mapping[str, str], effects: Mapping[str, int]) -> list[st
     ]
 
 
+def left(said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[tuple[float, str]]:
+    """The refusals or errors with their times that no disturbance explains."""
+    return [(at, text) for at, text in said if not any(one.covers(at, text) for one in explained)]
+
+
 def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequence[Explained]) -> list[str]:
     """The refusals or errors no disturbance that ran then brings with it, each text once with its count and first
     time."""
     first: dict[str, float] = {}
     counts: Counter[str] = Counter()
-    for at, text in said:
-        if not any(one.covers(at, text) for one in explained):
-            counts[text] += 1
-            first.setdefault(text, at)
+    for at, text in left(said, explained):
+        counts[text] += 1
+        first.setdefault(text, at)
     return [f"{what}: {text} ({count} times, first at {first[text] / 60:.0f}m)" for text, count in counts.items()]
 
 
@@ -164,19 +170,103 @@ def slow(load: Mapping[str, Any]) -> list[str]:
 # --- all together ---
 
 
+@dataclass(frozen=True)
+class Criterion:
+    """One named limit: what was measured, what is allowed, and a line for each breach."""
+
+    name: str
+    value: str
+    bound: str
+    lines: tuple[str, ...] = ()
+    judged: bool = True
+
+    def __str__(self) -> str:
+        said = " NOT JUDGED" if not self.judged else " BROKEN" if self.lines else ""
+        return f"{self.name}: {self.value} (max {self.bound}){said}"
+
+
+STEPS = (
+    ("never published", "never published: "),
+    ("never ends", "never ends: "),
+    ("merged without clean reviews and green checks", "merged without "),
+    ("doubled steps", "doubled step: "),
+)
+"""The limits of `steps` that are counted, each with the begin of its lines."""
+
+
+def _none(name: str, lines: Iterable[str]) -> Criterion:
+    """A limit of which not one breach is allowed."""
+    found = tuple(lines)
+    return Criterion(name, str(len(found)), "0", found)
+
+
+def _times(load: Mapping[str, Any], *, judged: bool) -> list[Criterion]:
+    """The limits of `slow`: the statements, the slowest call and the longest pass beside its interval."""
+    lines = slow(load)
+    routes = [line for line in lines if line.startswith("route ")]
+    passes = [line for line in lines if line.startswith("a pass ")]
+    slowest = max(((taken["max"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
+    timed = {job: taken for job, taken in load["job_pass_ms"].items() if taken["interval"] > 0}
+    longest = max(((taken["max"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
+    statements = tuple(line for line in lines if line not in routes and line not in passes)
+    return [
+        Criterion(f"statements over {CALL_MS} ms", str(load["statements_over_100_ms"]), "0", statements, judged),
+        Criterion("slowest call", f"{slowest[0]} ms, {slowest[1]}", f"{CALL_MS} ms", tuple(routes), judged),
+        Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", tuple(passes), judged),
+    ]
+
+
+def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, beside: bool = False) -> list[Criterion]:
+    """Every named limit with its value and its bound. A trial `beside` others waits for their share of the machine, so
+    its times are shown and not judged (`slow`)."""
+    own = [line for work in works for line in steps(work, repo)]
+    unnamed = max((work.longest_unnamed for work in works), default=0) / 60
+    idle = max((work.longest_idle for work in works), default=0) / 60
+    unnamed_lines = tuple(line for line in own if line.startswith("waits without "))
+    idle_lines = tuple(line for line in own if line.startswith("nobody does "))
+    missing = unproven(result["expected"], result["effects"])
+    failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
+    return [
+        *(_none(name, (line for line in own if line.startswith(begins))) for name, begins in STEPS),
+        Criterion("longest unnamed wait", f"{unnamed:.0f} min", f"{UNNAMED_MINUTES} min", unnamed_lines),
+        Criterion("longest wait for work nobody does", f"{idle:.0f} min", f"{IDLE_MINUTES} min", idle_lines),
+        _none("failing decisions of the hub", (f"decision fails: {one}" for one in result["step_failed"])),
+        _none("doubled writes", (f"doubled write: {line}" for line in result["doubled_writes"])),
+        _none("writes outside", (f"write outside the core repositories: {line}" for line in result["writes_outside"])),
+        _none("mixed up", (f"mixed up: {line}" for line in result["mixed_up"])),
+        _none("network calls", (f"network: {line}" for line in result["network"][:20])),
+        _none("unknown routes", (f"unknown route: {name}" for name in result["unknown_routes"])),
+        _none("failed jobs and actors", failures),
+        Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
+        _none("unexplained errors", result["unexplained"]),
+        *_times(result["load"], judged=not beside),
+    ]
+
+
 def broken(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, beside: bool = False) -> list[str]:
-    """Every broken limit as one line. A trial `beside` others waits for their share of the machine, so its times are
-    shown and not judged (`slow`)."""
-    found = [line for work in works for line in steps(work, repo)]
-    found += [f"doubled write: {line}" for line in result["doubled_writes"]]
-    found += [f"write outside the core repositories: {line}" for line in result["writes_outside"]]
-    found += [f"mixed up: {line}" for line in result["mixed_up"]]
-    found += [f"network: {line}" for line in result["network"][:20]]
-    found += [f"unknown route: {name}" for name in result["unknown_routes"]]
-    found += [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
-    found += unproven(result["expected"], result["effects"])
-    found += result["unexplained"]
-    return found if beside else found + slow(result["load"])
+    """Every broken limit as one line."""
+    found = criteria(result, works, repo, beside=beside)
+    return [line for one in found if one.judged for line in one.lines]
+
+
+def first_cause(result: Mapping[str, Any], works: Sequence[Work], lines: Sequence[str]) -> str | None:
+    """The earliest breach that has a time, else the first of the broken `lines`; None without any. What follows from
+    a fault breaks more limits later, so the earliest one is where the search begins."""
+    timed: list[tuple[float, str]] = [(at, text) for at, text in result["first_breaches"]]
+    for work in works:
+        name = f"{work.name} #{work.number}"
+        if work.longest_unnamed > UNNAMED_MINUTES * 60:
+            timed.append((work.began.get("unnamed", 0), f"{name} begins to wait without a named reason"))
+        if work.longest_idle > IDLE_MINUTES * 60:
+            timed.append((work.began.get("idle", 0), f"{name} begins to wait for named work nobody does"))
+        if work.doubled:
+            timed.append((work.began.get("doubled", 0), f"{name}: {work.doubled[0]}"))
+    if not lines:
+        return None
+    if not timed:
+        return lines[0]
+    at, text = min(timed)
+    return f"{at / 60:.1f}m {text}"
 
 
 def outside(target: str) -> bool:

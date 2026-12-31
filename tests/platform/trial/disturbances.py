@@ -56,9 +56,12 @@ LATE_WEBHOOK = 20.0
 ON_ITS_WAY = 35.0
 """The minutes a review that began before a person pushed or closed can still take: the turn that reads its job, the
 longest review and the minutes its record is given again (`actors.Times`)."""
-OF_GITHUB = r"^agent_hub\.(pulls|prflow|merging|automerge|dfx_app|cistart|github\w*)\b|\b(late|head_not_seen)\b"
-"""The errors and refusals a trouble of GitHub explains: of what reads, writes and merges there, a late start, and a
-head the hub could not read yet."""
+OF_GITHUB = (
+    r"^agent_hub\.(pulls|prflow|merging|automerge|dfx_app|cistart|github\w*)\b"
+    r"|\b(late|light_late|review_late|head_not_seen)\b"
+)
+"""The errors and refusals a trouble of GitHub explains: of what reads, writes and merges there, a late start of the
+light checks or of a review, and a head the hub could not read yet. A decision of the hub that fails is none of them."""
 OF_TOKENS = r"\b(401|unauthorized|token_refused)\b"
 OF_LIGHT_STARTS = r"\b(dispatch|light_late|502)\b"
 OF_MERGES = r"^agent_hub\.merging\S* merging\.execute .*\bfailed\b|\b502\b"
@@ -84,7 +87,8 @@ REACHED: Mapping[str, tuple[str, ...]] = {
 publishing turn that goes on over several pull requests and holds the first review (G11, the wait `turn_open`), and the
 turn of each closing job (G16, in the turns per pull request)."""
 NOT_REACHED = (
-    "G6: an error in one pull request that stops the others of its task",
+    "G6: an error in one pull request that stops the others of its task: repaired, and no such error is provoked here;"
+    " a decision of the hub that fails three times in a row fails the trial",
     "G7: switching the hub's lead off for a whole workgroup",
     "G8: an open pull request of a closed task",
     "G12: what a session does by itself when the hub orders nothing: a session of the trial acts only on jobs",
@@ -96,7 +100,7 @@ NOT_REACHED = (
     "G22: a refused start of a review for want of a device",
     "G23: a held back job that is audited as undelivered: the trial reads no audit row",
     "G24: a wait for a person that is really one for a session: it is counted under the hub's name and not judged",
-    "G25: the head of a fork",
+    "G25: the head of a fork, whose wait the hub ends after 15 minutes: the trial has no fork",
     "G26: a change of the responsible task",
     "G27: the missing alert on a late or silent step: the trial has no monitoring, it judges the waits itself",
     "G28: a delivery of a webhook that always fails",
@@ -128,7 +132,9 @@ def _within(crew: Crew, window: tuple[float, float]) -> bool:
 
 
 def _explain(crew: Crew, name: str, window: tuple[float, float]) -> None:
+    """GitHub refuses the hub in the window (`Crew.hub_refused`), which explains the errors of `OF_GITHUB`."""
     first, last = window
+    crew.hub_refused.append((first * MINUTE, last * MINUTE))
     crew.explained.append(Explained(name, OF_GITHUB, first * MINUTE, (last + AFTERWARDS) * MINUTE))
 
 
@@ -298,8 +304,11 @@ def _expired_tokens(crew: Crew, _alone: bool) -> None:
 
 
 def _down(name: str, effect: str) -> Callable[[Crew, bool], None]:
+    """GitHub is down for everybody: also a session and a person wait with what they want of it (`Crew.away`)."""
+
     def begin(crew: Crew, alone: bool) -> None:
         window = _window(name, alone)
+        crew.github_away.append((window[0] * MINUTE, window[1] * MINUTE))
 
         def answer(_request: httpx.Request) -> httpx.Response | None:
             return httpx.Response(503, json={"message": "Unavailable"}) if _within(crew, window) else None
@@ -417,6 +426,8 @@ def _moving_base(crew: Crew, _alone: bool) -> None:
     moved = {"count": 0}
 
     def move() -> None:
+        if crew.away():
+            return
         moved["count"] += 1
         name = f"src/other/change_{moved['count']}.py"
         with crew.github.lock:
@@ -452,16 +463,19 @@ def _red_base(crew: Crew, alone: bool) -> None:
         failing = run.file == "platform-pr-check.yml" and run.branch == DEFAULT and _within(crew, window)
         return "failure" if failing else None
 
-    def push(text: str) -> None:
+    def push(text: str) -> bool:
+        if crew.away():
+            return False
         with crew.github.lock:
             crew.repo.push(DEFAULT, {"src/other/base.py": text}, "Change the base.", STRANGER)
             crew.github.pushed(crew.repo, DEFAULT)
         crew.github.start_run(crew.repo, "platform-pr-check.yml", DEFAULT, "push")
+        return True
 
     _ends(crew, "a run of a pull request failed for the red base", conclusion)
     _ends(crew, "the run of the base failed", own)
-    crew.driver.after(window[0] * MINUTE, "base", lambda: push("BROKEN = 1\n"))
-    crew.driver.after(window[1] * MINUTE, "base", lambda: push("BROKEN = 0\n"))
+    _when(crew, window[0], "base", lambda: push("BROKEN = 1\n"))
+    _when(crew, window[1], "base", lambda: push("BROKEN = 0\n"))
 
 
 def _runner_failure(crew: Crew, _alone: bool) -> None:
@@ -519,7 +533,7 @@ def _mutual_order(crew: Crew, _alone: bool) -> None:
 
     def name() -> bool:
         found = works()
-        if len(found) < 2 or not all(work.open for work in found):
+        if len(found) < 2 or not all(work.open for work in found) or crew.away():
             return False
         for work, other in (found, found[::-1]):
             text = body_of(work.name).replace(NO_ORDER, f"- Merge order: after #{other.number}")
@@ -531,7 +545,7 @@ def _mutual_order(crew: Crew, _alone: bool) -> None:
     def free() -> bool:
         found = works()
         waited = _wait_for_each_other(crew, found)
-        if all(work.open for work in found) and not waited:
+        if crew.away() or (all(work.open for work in found) and not waited):
             return False
         crew.effects["two pull requests waited for each other"] += waited
         if found[0].open:
@@ -549,7 +563,7 @@ def _outside(crew: Crew, _alone: bool) -> None:
     def publish() -> bool:
         session = crew.main_of(_task(crew, 0))
         repo = crew.github.repos[OUTSIDE.lower()]
-        if session is None or not crew.repo.pulls:
+        if session is None or not crew.repo.pulls or crew.away():
             return False
         repo.branches["outside"] = repo.branches[DEFAULT]
         repo.push("outside", {"src/outside.py": "OUTSIDE = 1\n"}, "Change outside.", crew.author)
@@ -603,7 +617,7 @@ def _person(crew: Crew, _alone: bool) -> None:
     def on(place: int, effect: str, does: Callable[[Work], str | None]) -> Callable[[], bool]:
         def act() -> bool:
             work = own.works[place] if place < len(own.works) else None
-            said = does(work) if work is not None and work.open else None
+            said = does(work) if work is not None and work.open and not crew.away() else None
             if work is None or said is None:
                 return False
             crew.note(work, f"a person {said}")

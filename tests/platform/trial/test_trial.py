@@ -23,8 +23,8 @@ import pytest
 
 from agent_hub.audit import chain
 from agent_hub.automerge import hubfacts
+from agent_hub.coordinator import checks, failing, machine, noted
 from agent_hub.coordinator import jobs as coordinator_jobs
-from agent_hub.coordinator import machine, noted
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app
@@ -42,6 +42,7 @@ from tests.platform.trial.actors import (
     Times,
     Work,
     reason_of,
+    states_of,
 )
 from tests.platform.trial.clock import START, VirtualClock
 from tests.platform.trial.driver import Driver
@@ -49,6 +50,7 @@ from tests.platform.trial.github import (
     ACTIONS,
     BOT,
     DEFAULT,
+    LOST_RUNNER,
     OUTSIDE,
     REPO,
     Check,
@@ -299,6 +301,8 @@ def _result(**changed: Any) -> dict[str, Any]:
         "network": [],
         "unknown_routes": {},
         "failures": {},
+        "step_failed": [],
+        "first_breaches": [],
         "expected": {},
         "effects": {},
         "unexplained": [],
@@ -457,12 +461,13 @@ class _Hub:
         self.kept: dict[str, list[machine.State]] = {}
         self.told: list[tuple[str, str]] = []
         self.record: dict[str, Any] = {}
+        self.failed: dict[str, Any] = {}
 
     def rows(self, _query: str, *params: object) -> list[tuple[Any, ...]]:
         found = []
         for task, (first, *others) in self.kept.items():
             value = {**first.json(START), "others": {str(one.number): one.json(START) for one in others}}
-            found.append((task, value))
+            found.append((task, {**value, failing.FAILED: self.failed} if self.failed else value))
         return [(value,) for task, value in found if task == params[0]] if params else found
 
     def transition(self, session: str, state: str, _reason: str | None = None, **_device: object) -> None:
@@ -492,6 +497,7 @@ class _Alone(Crew):
         self.lost, self.mixed = set(), set()
         self.refusals, self.explained, self.samples, self.reviews = [], [], [], []
         self.effects, self.other_notices = Counter(), Counter()
+        self.failing, self.hub_refused, self.github_away = {}, [], []
 
     def helper(self, parent: Session, profile: str) -> Session:
         return Session("h", parent.task, parent.device, parent=parent.id)
@@ -664,10 +670,149 @@ def test_a_review_recorded_twice_fails() -> None:
             "disturbance without effect: crash: it broke",
         ),
         ({"unexplained": ["refused: x"]}, "refused: x"),
+        ({"step_failed": ["x: ValueError"]}, "decision fails: x: ValueError"),
     ],
 )
 def test_each_criterion_of_the_whole_trial_fails(changed: dict[str, Any], line: str) -> None:
     assert _verdict(*_merged(CLEAN), **changed) == [line]
+
+
+def test_the_states_of_a_task_leave_out_the_failures_and_what_the_hub_cannot_read() -> None:
+    """Red before: the count of failures was taken for a part of the newest pull request's state, or for a state."""
+    entry = {"count": 1, "error": "ValueError", "since": "2026-12-01T00:00:00.000Z"}
+    own = machine.State(repo=REPO, number=5001).json(START)
+    assert states_of({failing.FAILED: {"newest": entry}}) == []
+    kept = {**own, failing.FAILED: {f"{REPO}#5002": entry}, "others": {f"{REPO}#5002": {"step": 1}}}
+    assert [state.number for state in states_of(kept)] == [5001]
+
+
+@pytest.mark.parametrize(("count", "fails"), [(failing.LIMIT - 1, False), (failing.LIMIT, True)])
+def test_a_decision_that_keeps_failing_fails_the_trial(count: int, fails: bool) -> None:
+    crew, _work, _repo = _led(machine.CHECKS_PENDING)
+    crew.hub.failed = {f"{REPO}#5001": {"count": count, "error": "ValueError", "since": None}}
+    crew.wait(1)
+    assert [error for _at, error in crew.failing.values()] == ["ValueError"] * fails
+
+
+def _replaced(shown: str | None = "a" * 40) -> tuple[_Alone, Work, Repo]:
+    """A fix was pushed in the second minute of 25 in which GitHub refuses the hub, whose state has the head `shown`
+    (None: the new one)."""
+    crew, work, repo = _led(machine.FIX_RUNNING)
+    head = repo.head_of(repo.pulls[work.number])
+    [state] = crew.hub.kept["task"]
+    crew.hub.kept["task"] = [replace(state, head=shown or head)]
+    work.pushed = [(60.0, machine.FIX_REVIEW, head)]
+    crew.hub_refused = [(0.0, 25 * 60.0)]
+    return crew, work, repo
+
+
+def test_a_new_head_the_hub_cannot_read_explains_idle_work_until_it_can_read_again() -> None:
+    crew, work, repo = _replaced()
+    crew.wait(29 + 20)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["21 minutes"]
+
+
+def test_an_outage_explains_no_idle_work_at_a_head_the_hub_has_read() -> None:
+    crew, work, repo = _replaced(None)
+    crew.wait(21)
+    assert _judged(work, repo) == ["21 minutes"]
+
+
+def test_a_job_for_a_head_the_hub_could_not_know_replaced_is_no_doubled_step_and_no_work() -> None:
+    crew, work, repo = _replaced()
+    order = _order(machine.FIX_REVIEW)
+    assert crew.unread(work, order.head)
+    work.give(Given("one", order.kind, None, order.head))
+    work.give(Given(str(order.id), order.kind, None, order.head, unread=True))
+    session = crew.sessions["s"]
+    session.state, session.open = "working", 1
+    crew.act(session, work, order)
+    assert (session.state, work.busy["fix"], work.doubled) == ("idle", 0, [])
+    work.give(Given(str(order.id), order.kind, None, order.head, unread=True))
+    assert len(_judged(work, repo)) == 1
+
+
+def test_a_session_pushes_only_once_github_is_back() -> None:
+    """Red before: a session pushed while GitHub answered nobody, so the hub named work that was long done."""
+    crew, github, repo = _disturbed("github_down_long")
+    crew.author = "dev-one"
+    _branch(repo, "trial/one", {"one.py": "1\n"})
+    work = Work("one", "task", Plan(), github.open_pull(repo, "trial/one", "One", "", "dev-one").number, 0.0)
+    crew.works = {work.number: work}
+    crew.driver.clock.advance(30 * 60)
+    crew.fix(crew.sessions["s"], work, machine.FIX_REVIEW)
+    crew.driver.run(140 * 60, lambda: False)
+    assert (work.pushed, work.busy["fix"]) == ([], 1)
+    crew.driver.run(150 * 60, lambda: False)
+    [(at, _why, _sha)] = work.pushed
+    assert 145 * 60 <= at <= 146 * 60
+    assert (work.busy["fix"], dict(crew.driver.failures)) == (0, {})
+
+
+def test_the_annotations_tell_a_lost_runner_from_a_run_a_newer_one_replaced() -> None:
+    """Red before: the stand-in had no annotations, so the hub took every lost runner for a failed check."""
+    _clock, github, repo = _world()
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    github.open_pull(repo, BRANCH, "One", "", "dev-one")
+    old, new = (github.start_run(repo, "platform-static.yml", BRANCH, "workflow_dispatch") for _ in range(2))
+    github.end_run(repo, new, "cancelled", LOST_RUNNER)
+
+    def outside(ident: int) -> bool:
+        notes = _ask(github, "GET", f"/repos/{REPO}/check-runs/{ident}/annotations").json()
+        return checks.outside("cancelled", [note["message"] for note in notes])
+
+    assert (outside(old.checks[-1]), outside(new.checks[-1])) == (False, True)
+
+
+def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
+    work, repo = _merged(CLEAN)
+    work.longest_unnamed = 11 * 60
+    found = [str(one) for one in invariants.criteria(_result(), [work], repo, beside=True)]
+    assert "longest unnamed wait: 11 min (max 10 min) BROKEN" in found
+    assert "longest wait for work nobody does: 0 min (max 20 min)" in found
+    assert "slowest call: 0 ms, no call (max 100 ms) NOT JUDGED" in found
+    assert (len(found), len({line.partition(":")[0] for line in found})) == (18, 18)
+
+
+def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:
+    work, _repo = _merged(CLEAN)
+    assert invariants.first_cause(_result(), [work], []) is None
+    assert invariants.first_cause(_result(), [work], ["never ends: x"]) == "never ends: x"
+    work.longest_idle, work.began["idle"] = 21 * 60, 600.0
+    name = f"t1p1 #{work.number}"
+    line = f"10.0m {name} begins to wait for named work nobody does"
+    assert invariants.first_cause(_result(first_breaches=[(700.0, "refused: x")]), [work], ["x"]) == line
+    assert invariants.first_cause(_result(first_breaches=[(300.0, "refused: x")]), [work], ["x"]) == "5.0m refused: x"
+
+
+def test_the_short_report_has_every_criterion_and_the_first_cause_within_its_size() -> None:
+    source = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial.py"
+    spec = importlib.util.spec_from_file_location("coordinator_trial_script", source)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    work, repo = _merged(CLEAN)
+    named = [str(one) for one in invariants.criteria(_result(), [work], repo)]
+    broken = [f"never ends: t1p1 #{work.number} {'x' * 400}" for _ in range(50)]
+    effects = disturbances.DISTURBANCES["person"].effects
+    found = {
+        **_result(expected=dict.fromkeys(effects, "person"), effects={effects[0]: 3}, broken=broken, criteria=named),
+        **{"verdict": "fail", "first_cause": broken[0], "virtual_hours": 24.0, "real_seconds": 720.0},
+        **{"pulls": {"planned": 15, "published": 15}, "cut_by_real_time": True},
+        "histories": {"t1p1": [f"{minute}.0m something happened" for minute in range(900)]},
+    }
+    text = script.report(found)
+    assert len(text.encode()) <= script.REPORT_BYTES
+    assert text.startswith("verdict: fail; 15 of 15 pull requests published")
+    assert f"first cause: never ends: t1p1 #{work.number}" in text
+    assert all(line in text for line in named)
+    assert f"{effects[0]} 3x" in text
+    assert f"{effects[1]} 0x" in text
+    assert text.endswith("899.0m something happened")
 
 
 def test_an_effect_that_happened_breaks_nothing() -> None:
@@ -715,6 +860,17 @@ def test_a_refused_start_explains_only_what_follows_it() -> None:
     assert not _covered(crew, DISPATCH, -1)
     assert not _covered(crew, DISPATCH, 21)
     assert not _covered(crew, "agent_hub.coordinator.jobs task=x head=ab502cd failed")
+
+
+@pytest.mark.parametrize("late", ["review_late", "light_late"])
+def test_an_outage_explains_a_late_step_but_no_failed_decision(late: str) -> None:
+    """Red before: the pattern had `late` as a word of its own, which neither of the hub's two texts has."""
+    crew, _github, _repo = _disturbed("github_down")
+    text = f"agent_hub.coordinator coordinator task=x pull=y {late} cause=z"
+    assert not _covered(crew, text)
+    crew.driver.clock.advance(21 * 60)
+    assert (_covered(crew, text), _covered(crew, text, 20)) == (True, False)
+    assert not _covered(crew, "agent_hub.coordinator coordinator task=x pull=y failed ValueError('z')")
 
 
 def test_a_failed_merge_call_explains_the_merge_of_that_minute_only() -> None:

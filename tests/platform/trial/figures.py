@@ -12,7 +12,7 @@ from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
 from tests.platform.trial.github import GitHub
-from tests.platform.trial.invariants import outside, unexplained
+from tests.platform.trial.invariants import left, outside, unexplained
 from tests.platform.trial.process import HubProcess
 
 
@@ -142,6 +142,18 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     }
 
 
+def first_breaches(driver: Driver, process: HubProcess, crew: Crew) -> list[tuple[float, str]]:
+    """The earliest breach of each kind that has a time of its own, for `invariants.first_cause`."""
+    kinds = {
+        "refused": left(crew.refusals, crew.explained),
+        "logged error": left(process.notes.errors, crew.explained),
+        "decision fails": [(at, f"{name}: {error}") for name, (at, error) in crew.failing.items()],
+        "doubled write": [(w.at, f"{w.kind} {w.target}") for w in crew.github.writes if not w.effect],
+        "failed": driver.failed_at,
+    }
+    return [(at, f"{kind}: {text}") for kind, found in kinds.items() if found for at, text in [min(found)]]
+
+
 def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     """Everything a trial measured; the limits are judged by `invariants`."""
     works = crew.planned
@@ -172,6 +184,8 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
             *unexplained("refused", crew.refusals, crew.explained),
             *unexplained("logged error", process.notes.errors, crew.explained),
         ],
+        "step_failed": [f"{name}: {error} (at {at / 60:.0f}m)" for name, (at, error) in crew.failing.items()],
+        "first_breaches": first_breaches(driver, process, crew),
         "expected": dict(crew.expected),
         "effects": dict(crew.effects),
         "mixed_up": sorted(crew.mixed),
