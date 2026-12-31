@@ -1078,14 +1078,14 @@ The two routes with the filter Platform name no repository and stay as they are.
 
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
-| `GET /device/github-mirror/{pull}` (as `pulls/{number}`) | `ghmirror/routes.py:251` | text and state of a pull request | Device |
-| `GET /device/github-mirror/{owner}/{name}/issues/{number}/comments` | `ghmirror/routes.py:274` | comments | Device |
-| `GET /device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | `ghmirror/routes.py:305` | reviews | Device |
-| `GET /device/github-mirror/{owner}/{name}/checks` | `ghmirror/routes.py:357` | checks of a commit | Device |
-| `GET /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:404` | names and results of the App's own checks of a commit | Device |
-| `POST /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:423` | the same, and what becomes of the device's own creations there | Device |
-| `GET /device/github-mirror/{owner}/{name}/actions/runs` | `ghmirror/routes.py:397` | workflow runs | Device |
-| `GET /device/github-mirror/{owner}/{name}/pulls` | `ghmirror/routes.py:438` | list of pull requests | Device |
+| `GET /device/github-mirror/{pull}` (as `pulls/{number}`) | `ghmirror/routes.py:283` | text and state of a pull request | Device |
+| `GET /device/github-mirror/{owner}/{name}/issues/{number}/comments` | `ghmirror/routes.py:306` | comments | Device |
+| `GET /device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | `ghmirror/routes.py:337` | reviews | Device |
+| `GET /device/github-mirror/{owner}/{name}/checks` | `ghmirror/routes.py:389` | checks of a commit | Device |
+| `GET /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:407` | names and results of the App's own checks of a commit | Device |
+| `POST /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:426` | the same, and what becomes of the device's own creations there | Device |
+| `GET /device/github-mirror/{owner}/{name}/actions/runs` | `ghmirror/routes.py:460` | workflow runs | Device |
+| `GET /device/github-mirror/{owner}/{name}/pulls` | `ghmirror/routes.py:501` | list of pull requests | Device |
 | `GET /device/core-repos` | `contexts/routes.py:995` | names of all coordinated and all installed repositories | Device |
 | `GET /device/core-pulls/{pull}` | `contexts/routes.py:1047` | title, branches, checks | Device |
 | `GET /device/core-reviews/{owner}/{name}/{head}` | `contexts/routes.py:1088` | reviews of a head | Device |

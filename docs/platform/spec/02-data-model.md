@@ -1310,11 +1310,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     The row is stored before the request goes out, so a hub that stops in between makes none twice.
     Never deleted (E-66); an overwritten row is kept in `row_history`, but for a creation that is only sent again
 - Table: `ci_creation` (migration `20261231083000_ci_creation`, [ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md), amendment 2)
-  - Columns: `id` PK (the controller's own ID of the creation), `device_id` → `device`, `repo` (`owner/name`, lower case), `head_sha`, `name` (`agent/<check>`, `agent/ci` or `agent/migrations`), `sent_at`,
-    `attempts`, `attempted_at` (when the hub first heard of the newest attempt), `granted` (how often it may be sent), `reason` NULL (`absent`, `unproven`: why the last one was granted), `unproven_at` NULL
+  - Columns: `id` PK (the controller's own ID of the creation), `org_id` (for which the device serves the repository), `device_id` → `device` (the one that asked last), `repo` (`owner/name`, lower case), `head_sha`, `name` (`agent/<check>`, `agent/ci` or `agent/migrations`), `sent_at`,
+    `attempts`, `attempted_at` (when the hub first heard of the newest attempt), `granted` (how often it may be sent), `reason` NULL (`absent`, `unproven`: why the last one was granted),
+    `unproven` (the reports a creation without a proof was granted for)
   - Keys: CHECK `granted` >= `attempts`
   - Notes: one check run creation of a device's CI controller whose answer never came (`agent_hub.ghmirror.cireports`).
-    The hub alone authorizes another attempt: any number of times once its record proves that no check run exists, and once per row without a proof (`unproven_at`).
+    The hub alone authorizes another attempt: any number of times once its record proves that no check run exists, and once per row and report without a proof (`unproven`).
+    Only a device that serves the repository gets a row; one of the same organization takes over the row of another, as after a new enrollment.
     Never deleted (E-66); every overwritten row is kept in `row_history`
 - Table: `ci_wait` (migration `20261230110000_measuring_capacity_bound`)
   - Columns: (`source_id` → `device` on delete cascade, `wg_id`, `cpus` 1-64) PK, `asked_at`

@@ -43,8 +43,8 @@ SELECT 9000000 + k, 7, %(sha)s, 'agent/check-' || mod(k, 40), 'success',
 ASKED = 25
 """Rounds of four questions with `CREATIONS_MAX` creations each."""
 CREATED = """
-INSERT INTO hub.ci_creation (id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted)
-SELECT gen_random_uuid(), %(device)s, %(repo)s, %(sha)s, 'agent/check-' || mod(k, 40), now(), 2, now(), 2
+INSERT INTO hub.ci_creation (id, org_id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted)
+SELECT gen_random_uuid(), %(org)s, %(device)s, %(repo)s, %(sha)s, 'agent/check-' || mod(k, 40), now(), 2, now(), 2
   FROM generate_series(1, 100000) k
 """
 """The creations kept from before: the hub deletes none (E-66)."""
@@ -79,7 +79,8 @@ def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
         late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
     # the question with as many creations as one may name: each is new, then granted once more, then answered alone
     device = scene.ops.device.id
-    scene.owner.execute(CREATED.encode(), {"device": device, "sha": HEAD, "repo": NAME.lower()})
+    kept = {"org": scene.ops.scene.org, "device": device, "sha": HEAD, "repo": NAME.lower()}
+    scene.owner.execute(CREATED.encode(), kept)
     quiet(migrated_db, "hub.ci_creation")
     scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
     for sha, runs in ((HEAD, cireports.RUNS_MAX), (NEXT_HEAD, 0)):

@@ -7,8 +7,10 @@
 -- `agent_hub.ghmirror.cireports`). `id` is the controller's own, given before it sent the creation. `attempts` is how
 -- often the controller sent it, `attempted_at` when the hub first heard of the newest of them, `granted` how often it
 -- may send it, `reason` why the last of these was granted (`absent`: the record proved that no check run exists;
--- `unproven`: it did not) and `unproven_at` when the one creation without a proof was granted. So the hub alone decides
--- on a second creation (KONZEPT E-76), and an authorization outlasts a restart of either side.
+-- `unproven`: it did not) and `unproven` the reports a creation without a proof was granted for, each once. So the hub
+-- alone decides on a second creation (KONZEPT E-76), and an authorization outlasts a restart of either side. `org_id` is
+-- the organization for which the device served the repository; only a device that serves it for the same one takes the
+-- creation over, and the row then names that device.
 --
 -- The hub does not delete (E-66): the writer holds no DELETE and an overwritten row is kept by `hub.keep_row()`.
 --
@@ -20,6 +22,7 @@
 
 CREATE TABLE hub.ci_creation (
   id            uuid        PRIMARY KEY,
+  org_id        uuid        NOT NULL,
   device_id     uuid        NOT NULL REFERENCES hub.device (id),
   repo          text        NOT NULL CHECK (length(repo) <= 140),
   head_sha      text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
@@ -29,7 +32,8 @@ CREATE TABLE hub.ci_creation (
   attempted_at  timestamptz NOT NULL,
   granted       integer     NOT NULL,
   reason        text        CHECK (reason IN ('absent', 'unproven')),
-  unproven_at   timestamptz,
+  unproven      text[]      NOT NULL DEFAULT ARRAY[]::text[]
+    CHECK (unproven <@ ARRAY['queued', 'in_progress', 'success', 'failure', 'cancelled', 'neutral']),
   CHECK (granted >= attempts),
   CHECK (granted = 1 OR attempts > 1 OR reason IS NOT NULL)
 );

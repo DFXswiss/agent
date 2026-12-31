@@ -1615,8 +1615,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_creation": (
             "record",
             "one per check run creation of a device's CI controller whose answer never came (ADR-4550,"
-            " 20261231083000_ci_creation), never deleted (E-66): grows with GitHub's failures alone, by at most one per"
-            " report of a check; a question names at most CREATIONS_MAX (50) and reads each by its key",
+            " 20261231083000_ci_creation), never deleted (E-66): grows with GitHub's failures alone, by one per name of"
+            " a head until the hub settled it; a question names at most CREATIONS_MAX (50) and reads each by its key",
         ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),

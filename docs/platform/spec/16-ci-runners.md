@@ -2392,6 +2392,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's.
    After a creation without an answer the controller asks the hub (`POST /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and does what the hub decides: it takes up the run the hub names, waits, or sends the creation once more.
    It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
+   That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
+   Where the hub does not decide for the device (`403 forbidden`, `409 id_conflict`), the report goes out as a commit status (`ci.check_run_undecided`).
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
@@ -2682,7 +2684,8 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
 5. **Write**: the check runs `agent/<check>` and `agent/ci`, the status `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
    A check that waits is `queued`, one that runs `in_progress`, and one that ended `completed` ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status of one of these names is written only where one stands on the head already.
    A start and an end wake the job that writes them (`jobs.wake`), so a check that ran is shown as running with its real start, however short it was; the pass every 5 seconds is the net.
-   A creation whose answer never came is sent again only once the mirror proves that it made no check run, by the rule that also holds for a device's controller (`cireports.missing`); until then the hub asks the mirror again every minute and creates nothing for that head.
+   A creation whose answer never came is sent again only once the mirror proves that it made no check run, by the rule that also holds for a device's controller (`cireports.missing`); the two minutes count from the end of the request.
+   Until then the hub asks the mirror again every minute and holds back that name and `agent/ci`; the other checks of the head are reported as always.
    `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
 
 ### 18.2 Release `develop` → `main`

@@ -3,7 +3,7 @@
 double, as GitHub's deliveries feed the hub. GitHub sends one for the creation and the end of a check run and for each
 commit status, and none when a run only changes its text. What is decided is the hub's own `cireports.decide`; only its
 row (`hub.ci_creation`) is kept here, as `HEAR` and `GRANT` write it; the hub decides on nothing else, so a restart of
-the hub changes nothing (`tests/platform/hub/contexts/test_mirror_ci_reports.py` asks a new process of it)."""
+the hub changes nothing (`tests/platform/hub/contexts/test_mirror_ci_reports.py` checks that row)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ class Record:
         """False: the hub does not mirror the repository; it decides on the creations all the same."""
         self.old = False
         """The hub is one from before it decided: the runner's answer names no decision (`ci.reports`)."""
+        self.refused = False
+        """The hub does not decide for this device (`ci.reports.REFUSED`)."""
         self.down = False
         """The runner or the hub does not answer."""
         self.lose = False
@@ -85,17 +87,17 @@ class Record:
         heard = self.rows.get(asked.id)
         if heard is None:
             sent = now - timedelta(seconds=asked.age)
-            heard = cireports.Heard(sent, asked.attempts, now, asked.attempts, None, None)
+            heard = cireports.Heard(sent, asked.attempts, now, asked.attempts, None, ())
         elif heard.attempts < asked.attempts:
             granted = max(heard.granted, asked.attempts)
             heard = replace(heard, attempts=asked.attempts, attempted_at=now, granted=granted)
         decision, run, reason = cireports.decide(asked, heard, found, now)
-        if decision == "create" and heard.granted <= asked.attempts:
-            unproven_at = now if reason == "unproven" else heard.unproven_at
-            heard = replace(heard, granted=heard.attempts + 1, reason=reason, unproven_at=unproven_at)
+        if decision == "create" and heard.granted <= heard.attempts:
+            unproven = (*heard.unproven, asked.report) if reason == "unproven" else heard.unproven
+            heard = replace(heard, granted=heard.attempts + 1, reason=reason, unproven=unproven)
         self.rows[asked.id] = heard
         self.decided.append((decision, reason))
-        return {"id": item["id"], "attempts": asked.attempts, "decision": decision, "run": run, "reason": reason}
+        return {"id": item["id"], "attempts": heard.attempts, "decision": decision, "run": run, "reason": reason}
 
     async def read(self, _repo: str, sha: str, age: int, creations: list[dict[str, Any]]) -> dict[str, Any] | None:
         now = self.wall()
@@ -104,6 +106,8 @@ class Record:
             return None
         if self.old:
             return {"kept": False}
+        if self.refused:
+            return {"kept": False, "refused": True}
         found, moment = self._found(sha, now), datetime.fromtimestamp(now, UTC)
         decisions = [self._decide(item, found, moment) for item in creations]
         if self.unheard:

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner decides by itself when the creation of a check run without an answer is sent again, so a commit may get the same check run twice"}

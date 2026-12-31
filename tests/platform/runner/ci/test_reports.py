@@ -29,7 +29,16 @@ RUN = {
     "as_of": "2026-12-31T02:00:00.000Z",
 }
 IDENT = "01a2c799-91c2-7f6d-a505-a03c691cf5f3"
-CREATION = {"id": IDENT, "name": "agent/unit", "age": 5, "attempts": 1, "known": 0, "given_up": False}
+CREATION = {
+    "id": IDENT,
+    "name": "agent/unit",
+    "age": 5,
+    "attempts": 1,
+    "known": 0,
+    "given_up": False,
+    "sent": "queued",
+    "report": "in_progress",
+}
 DECIDED = {"id": IDENT, "attempts": 1, "decision": "adopt", "run": 9, "reason": None}
 ANSWER: dict[str, Any] = {
     "kept": True,
@@ -70,6 +79,17 @@ def test_a_hub_from_before_the_route_is_left_alone_for_a_while() -> None:
         assert asyncio.run(area.handle("reports", BODY)) == {"kept": False}
     assert len(hub.calls) == 1
     clock[0] = OFF_S
+    assert asyncio.run(area.handle("reports", BODY)) == ANSWER
+
+
+@pytest.mark.parametrize("error", [HubRefusal(403, "forbidden"), HubRefusal(409, "id_conflict")])
+def test_a_hub_that_does_not_decide_is_told_apart_from_one_that_does_not_answer(error: Exception) -> None:
+    """And the next question is asked at once: another repository may be served."""
+    hub = FakeHub()
+    hub.answers = [error, ANSWER]
+    area = _area(hub, [0.0])
+    refused = asyncio.run(area.handle("reports", BODY))
+    assert reports_of(refused) == Reports(False, False, (), {}, {}, refused=True)
     assert asyncio.run(area.handle("reports", BODY)) == ANSWER
 
 

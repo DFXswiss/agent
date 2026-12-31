@@ -63,13 +63,16 @@ class Creation:
     known: int = 0
     """The newest run of the name the controller knew when it sent it."""
     sent: Word | None = None
-    """The report the newest attempt carried."""
+    """The report the newest attempt carried, None where the hub knows of a newer one than the file."""
     unproven: bool = False
     """The hub let it be sent again without a proof that the attempts before made no run: one of theirs may turn up."""
+    over: bool = False
+    """The hub settled nothing for a day, or does not decide for this device. Nothing is created for it either way; it
+    may be forgotten once nobody follows its commit."""
 
     def entry(self) -> dict[str, Any]:
         sent = None if self.sent is None else self.sent.entry()
-        counts = {"attempts": self.attempts, "known": self.known, "unproven": self.unproven}
+        counts = {"attempts": self.attempts, "known": self.known, "unproven": self.unproven, "over": self.over}
         return {"id": self.id, "at": self.at, "sent": sent, **counts}
 
 
@@ -97,7 +100,8 @@ class Place:
     @property
     def open(self) -> bool:
         """The newest run is unfinished, or may be."""
-        return self.asked is not None or (self.run is not None and self.phase != "completed")
+        waits = self.asked is not None and not self.asked.over
+        return waits or (self.run is not None and self.phase != "completed")
 
     @property
     def settled(self) -> bool:
@@ -146,8 +150,8 @@ def _creation_of(value: object, at: object, sent: object) -> Creation | None:
         since = _time_of(entry.get("at"))
         counted = type(attempts) is int and attempts > 0 and type(known) is int and known >= 0
         if counted and since is not None and is_uuid7(ident):
-            word, unproven = _word_of(entry.get("sent")), entry.get("unproven") is True
-            return Creation(str(ident), since, entry["attempts"], entry["known"], word, unproven)
+            word, unproven, over = _word_of(entry.get("sent")), entry.get("unproven") is True, entry.get("over") is True
+            return Creation(str(ident), since, entry["attempts"], entry["known"], word, unproven, over)
         value, at, sent = True, entry.get("at"), entry.get("sent")  # the hub cannot know it: as from before
     since = _time_of(at) if value is True else _time_of(value)
     if value is not True and since is None:
@@ -225,7 +229,9 @@ class Book:
         place = self.places.pop(key, None) or Place()
         self.places[key] = place
         if len(self.places) > self.kept:
-            done = [other for other, found in self.places.items() if found.settled and other != key]
+            done = [
+                other for other, found in self.places.items() if found.settled and found.asked is None and other != key
+            ]
             for other in done[: len(self.places) - self.kept]:
                 del self.places[other]
         return place

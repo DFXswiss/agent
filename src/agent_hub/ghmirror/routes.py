@@ -43,7 +43,8 @@ The read of a device's CI controller (ADR-4550, `agent_hub.ghmirror.cireports`),
 two statements: the device's view and `cireports.READ`. It names no session, since the controller works for none, and
 it carries no text of GitHub. A controller without an answer waits; it never reads GitHub instead.
 `POST` of the same path takes the controller's creations without an answer as well and decides on each of them
-(`cireports.judged`): the device's view, then in one transaction at most four statements, by the primary key of
+(`cireports.judged`): the device's view, then in one transaction at most five statements: whether the device may ask
+about the repository (`cireports.SERVED`, else `403 forbidden` and nothing is stored), three by the primary key of
 `hub.ci_creation` and `cireports.READ`. Its audit is the write log's row (`agent_hub.audit.readwait.CI_REPORTS_ROUTE`).
 """
 
@@ -52,7 +53,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Annotated, Any, Final, NamedTuple, cast
+from typing import Annotated, Any, Final, Literal, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import Path
@@ -108,6 +109,8 @@ class CiCreation(BaseModel):
     attempts: Annotated[StrictInt, Field(ge=1, le=1_000_000)]
     known: Annotated[StrictInt, Field(ge=0, le=RUN_MAX)]
     given_up: StrictBool
+    sent: Literal["queued", "in_progress", "success", "failure", "cancelled", "neutral"] | None
+    report: Literal["queued", "in_progress", "success", "failure", "cancelled", "neutral"]
 
 
 class CiReportsRequest(BaseModel):
@@ -425,7 +428,7 @@ async def post_mirror_ci_reports(
 ) -> dict[str, Any]:
     repo, enabled = _repo(owner, name), ci.enabled_in(context.config.features)
     creations = [
-        cireports.Asked(UUID(one.id), one.name, one.age, one.attempts, one.known, one.given_up)
+        cireports.Asked(UUID(one.id), one.name, one.age, one.attempts, one.known, one.given_up, one.sent, one.report)
         for one in body.creations
     ]
     if len({one.id for one in creations}) != len(creations):

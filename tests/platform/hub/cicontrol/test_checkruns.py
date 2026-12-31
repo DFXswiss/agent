@@ -568,10 +568,10 @@ def test_a_creation_a_stopped_hub_had_sent_is_found_and_not_made_again(scene: Sc
     [made] = github.runs
     [row] = scene.desk.rows("SELECT failure, check_run_id FROM hub.ci_report")
     assert tuple(row) == (checkrun.SENDING, None)
-    assert scene.write(AGAIN_S) == 0  # no delivery yet: nothing is sent
-    assert list(github.runs) == [made]
-    scene.mirror(ago=AGAIN_S)
-    assert scene.write(AGAIN_S) == 2  # the other check and the aggregate
+    assert scene.write(AGAIN_S) == 1  # no delivery yet: only the other check goes on, no aggregate before both
+    assert [run.name for run in github.runs.values()] == ["agent/checks", "agent/format"]
+    scene.mirror(github.runs[made], ago=AGAIN_S)
+    assert scene.write(AGAIN_S) == 1  # the aggregate
     assert [run.id for run in github.named("agent/checks")] == [made]
     assert scene.desk.rows("SELECT count(*) FROM hub.ci_report WHERE check_run_id IS NULL")[0][0] == 0
 
@@ -584,13 +584,37 @@ def unanswered(scene: Scene, *, arrives: bool = False) -> None:
     scene.github.answer = checkrun.DONE
 
 
-@pytest.mark.parametrize(("after", "count"), [(SETTLED_S - 1, 0), (SETTLED_S, 3)])
-def test_a_creation_proven_missing_is_sent_again(scene: Scene, after: int, count: int) -> None:
+@pytest.mark.parametrize(
+    ("after", "made"),
+    [(SETTLED_S - 1, ["agent/format"]), (SETTLED_S, ["agent/checks", "agent/format", "agent/ci"])],
+)
+def test_a_creation_proven_missing_is_sent_again(scene: Scene, after: int, made: list[str]) -> None:
+    """Until then the other check goes on, and the aggregate waits. Red on the old state: the whole head waited."""
     unanswered(scene)
     scene.whole(after)
-    assert scene.write() == count
-    assert [run.name for run in scene.github.runs.values()] == ["agent/checks", "agent/format", "agent/ci"][:count]
+    assert scene.write() == len(made)
+    assert [run.name for run in scene.github.runs.values()] == made
     assert scene.desk.rows("SELECT max(n) FROM hub.ci_report")[0][0] == 1
+
+
+def test_the_two_minutes_count_from_the_sending_and_not_from_the_start_of_the_pass(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The creation goes out 90 s after the pass began. Red on the old state: it was sent again 30 s after it."""
+    real = scene.github.send
+
+    def slow(*args: Any) -> tuple[str, int | None]:
+        scene.hub.clock.advance(90)
+        return real(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "send", slow)
+        unanswered(scene)
+    scene.whole(SETTLED_S - 1)
+    assert scene.write() == 1
+    assert scene.github.named("agent/checks") == []
+    scene.whole(AGAIN_S)
+    assert scene.write() == 2
 
 
 def test_a_creation_delivered_right_before_the_bound_is_not_made_again(scene: Scene) -> None:
@@ -600,11 +624,11 @@ def test_a_creation_delivered_right_before_the_bound_is_not_made_again(scene: Sc
     [made] = scene.github.runs
     scene.whole(SETTLED_S - 1)
     scene.waits()
-    assert scene.write(1) == 0
-    assert list(scene.github.runs) == [made]
-    scene.mirror()
+    assert scene.write(1) == 1  # the other check
+    assert [run.id for run in scene.github.named("agent/checks")] == [made]
+    scene.mirror(scene.github.runs[made])
     scene.whole(AGAIN_S)
-    assert scene.write() == 2  # the other check and the aggregate
+    assert scene.write() == 1  # the aggregate
     assert [run.id for run in scene.github.named("agent/checks")] == [made]
 
 
@@ -615,15 +639,15 @@ def test_a_delivery_lost_since_the_creation_is_no_proof_however_old(scene: Scene
     scene.lost(skew + 1)
     unanswered(scene)
     scene.lost(skew)
-    for later in (SETTLED_S, 2 * int(cireports.LOST_WITHIN.total_seconds())):
+    for later, count in ((SETTLED_S, 1), (2 * int(cireports.LOST_WITHIN.total_seconds()), 0)):
         scene.whole(later)
-        assert scene.write() == 0
-    assert scene.github.runs == {}
+        assert scene.write() == count  # the other check, once
+    assert [run.name for run in scene.github.runs.values()] == ["agent/format"]
     scene.desk.execute(
         "UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored' WHERE delivery_id = %s", f"lost-{skew}"
     )
     scene.whole(AGAIN_S)
-    assert scene.write() == 3
+    assert scene.write() == 2
 
 
 @pytest.mark.parametrize(
@@ -638,12 +662,11 @@ def test_a_delivery_lost_since_the_creation_is_no_proof_however_old(scene: Scene
 )
 def test_without_a_proof_nothing_is_ever_sent_again(scene: Scene, spoiled: str) -> None:
     unanswered(scene)
-    sent = len(scene.github.sent)
-    for later in (SETTLED_S, 600, 3600, 86_400):
+    for later, count in ((SETTLED_S, 1), (600, 0), (3600, 0), (86_400, 0)):
         scene.whole(later)
         scene.desk.execute(spoiled)
-        assert scene.write() == 0
-    assert len(scene.github.sent) == sent
+        assert scene.write() == count  # the other check, once
+    assert [run.name for run in scene.github.runs.values()] == ["agent/format"]
 
 
 def test_a_change_without_an_answer_is_sent_again(scene: Scene) -> None:

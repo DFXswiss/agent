@@ -778,15 +778,20 @@ What to expect and to look for:
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
-  - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good.
+  - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good for this state of the check.
     The first run is ended if it turns up within a day.
   - The message goes on for longer than ten minutes: the answer to that creation got lost as well, and the hub grants no other one without a proof.
-    The next change of the check's state gets a check run of its own.
-    What the hub granted is in `hub.ci_creation`: `attempts`, `granted`, `reason` (`absent` or `unproven`) and `unproven_at`.
+    The next state of the check may get one more by the hub's grant, again after ten minutes.
+    What the hub granted is in `hub.ci_creation`: `attempts`, `granted`, `reason` (`absent` or `unproven`) and `unproven`, the states granted without a proof.
     Look at why the mirror proves nothing: the projector's backlog, a delivery known as lost, or the comparison of the ledger.
 - **`cicontrol.statuses head=<id> not_written=unclear:no_delivery`** in the hub's log, every minute: a creation of the hub's own controller got no answer, and the mirror neither names its check run nor proves that there is none.
   The hub makes no second one; the causes to look at are the same as in the point before.
+  It holds back that check and `agent/ci`; the other checks of the head are reported.
   When GitHub cannot deliver the lost delivery again, a new commit gets check runs of its own.
+- **`ci.check_run_undecided context=<name>`** in `agent-ci.log`, with **`runner.ci reports_refused code=<code>`** in the runner's log: the hub does not decide on check runs for this device, and the result went out as a status.
+  - `forbidden`: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository. Assign the device or list the repository.
+  - `id_conflict`: the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
+  - The check runs come back by themselves once the hub decides again.
 - **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).
   It is asked again after 5 minutes, and until then a check run whose creation got no answer is not created again.
   Release the hub first.

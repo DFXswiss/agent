@@ -17,6 +17,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops
 from tests.platform.hub.contexts.test_mirror_session_checks import Checks
 from tests.platform.hub.contexts.test_mirror_session_read import NAME, Database
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.ghmirror.support import HEAD, NEXT_HEAD, Sent, stored
 from tests.platform.hub.ghmirror.test_checks import run, status
 from tests.platform.hub.operations.support import Ops
@@ -248,7 +249,7 @@ def test_a_question_that_names_no_commit(scene: Reports, sha: str | None) -> Non
 
 def creation(attempts: int = 1, **change: Any) -> dict[str, Any]:
     found = {"id": new_id(), "name": "agent/lint", "age": 5, "attempts": attempts, "known": 0, "given_up": False}
-    return {**found, **change}
+    return {**found, "sent": "queued", "report": "queued", **change}
 
 
 SETTLED, GIVEN_UP = (int(bound.total_seconds()) for bound in (cireports.SETTLED, cireports.GIVEN_UP))
@@ -303,7 +304,7 @@ def test_a_delivery_lost_since_the_creation_is_no_proof_after_an_hour_either(sce
 
 
 def rows(scene: Reports) -> list[tuple[Any, ...]]:
-    found = scene.owner.execute("SELECT attempts, granted, reason, unproven_at IS NOT NULL FROM hub.ci_creation")
+    found = scene.owner.execute("SELECT attempts, granted, reason, unproven FROM hub.ci_creation")
     return found.fetchall()
 
 
@@ -318,20 +319,58 @@ def test_one_creation_without_a_proof_is_granted_for_good(scene: Reports, monkey
     assert scene.decided(asked) == [WAIT]
     scene.later(1)
     assert [scene.decided(asked), scene.decided(asked)] == [[UNPROVEN]] * 2
-    assert rows(scene) == [(1, 2, "unproven", True)]
+    assert rows(scene) == [(1, 2, "unproven", ["queued"])]
     again = {**asked, "attempts": 2}
     assert scene.decided(again) == [WAIT]
     for _ in range(3):
         scene.later(GIVEN_UP)
         assert scene.decided(again) == [STOP]
-    assert rows(scene) == [(2, 2, "unproven", True)]
+    for _ in range(3):  # a day and longer: still none
+        scene.later(cireports.LATE.total_seconds())
+        assert scene.decided(again) == [DONE]
+    assert rows(scene) == [(2, 2, "unproven", ["queued"])]
     scene.write("UPDATE hub.gh_position SET checks_since = 0 WHERE name = 'projector'")
     assert scene.decided(again) == [ABSENT]  # a proof grants more
-    assert rows(scene) == [(2, 3, "absent", True)]
+    assert rows(scene) == [(2, 3, "absent", ["queued"])]
 
 
-def test_a_repository_the_hub_does_not_mirror_gets_decisions_all_the_same(scene: Reports) -> None:
-    scene.repository(coordinated=False)
+def test_a_later_phase_gets_one_creation_without_a_proof_of_the_same_one(scene: Reports) -> None:
+    """What the check says by now goes out under the open creation, and the hub decides on it."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+    asked = {**asked, "attempts": 2, "report": "in_progress"}
+    assert scene.decided(asked) == [WAIT]  # not at once: the newest attempt is waited for
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+    asked = {**asked, "attempts": 3, "sent": "in_progress"}
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert [scene.decided({**asked, "report": report}) for report in ("in_progress", "queued")] == [[STOP]] * 2
+    assert rows(scene) == [(3, 3, "unproven", ["queued", "in_progress"])]
+
+
+def test_fewer_attempts_than_the_hub_knows_get_no_grant_that_was_spent(scene: Reports) -> None:
+    """An older file was put back. Red on the old state: the grant of the second attempt was answered again."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+    assert scene.decided({**asked, "attempts": 2}) == [WAIT]
+    scene.later(GIVEN_UP)
+    for _ in range(2):
+        [told] = scene.post(asked).json()["creations"]
+        assert (told["decision"], told["attempts"]) == ("wait", 2)
+    assert rows(scene) == [(2, 2, "unproven", ["queued"])]
+    assert scene.decided({**asked, "attempts": 2}) == [STOP]
+
+
+def test_a_mirror_that_cannot_tell_is_no_missing_right(scene: Reports, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The device serves the repository, and the hub mirrors no checks: it decides, and nothing is proven."""
+    monkeypatch.setattr(ci, "enabled_in", lambda _features: False)
     asked = creation()
     assert scene.decided(asked, age=SETTLED) == [WAIT]
     body = scene.post(asked, age=SETTLED).json()
@@ -353,11 +392,13 @@ NOW = datetime(2026, 12, 31, 6, tzinfo=UTC)
 
 def heard(seconds: float, *, granted: int = 1, reason: str | None = None, unproven: bool = False) -> cireports.Heard:
     since = NOW - timedelta(seconds=seconds)
-    return cireports.Heard(since, 1, since, granted, reason, since if unproven else None)
+    return cireports.Heard(since, 1, since, granted, reason, ("queued",) if unproven else ())
 
 
-def listed(number: int, name: str = "agent/lint", ago: float = 0.0) -> tuple[int, str, str, str | None, datetime]:
-    return number, name, "queued", None, NOW - timedelta(seconds=ago)
+def listed(
+    number: int, name: str = "agent/lint", ago: float = 0.0, ended: str | None = None
+) -> tuple[int, str, str, str | None, datetime]:
+    return number, name, "queued" if ended is None else "completed", ended, NOW - timedelta(seconds=ago)
 
 
 DAY = int(cireports.LATE.total_seconds())
@@ -376,6 +417,11 @@ SKEW = int(cireports.SKEW.total_seconds())
         ({}, heard(5, granted=2, reason="unproven", unproven=True), False, (), UNPROVEN),
         ({}, heard(GIVEN_UP, unproven=True), False, (), STOP),
         ({}, heard(DAY, unproven=True), False, (), DONE),
+        ({"report": "success"}, heard(DAY, unproven=True), False, (), UNPROVEN),  # granted for another report only
+        ({"sent": "success"}, heard(5), True, (listed(9, ended="success"),), ("adopt", 9, None)),
+        ({"sent": "failure"}, heard(5), True, (listed(9, ended="success"),), WAIT),  # not the one that was sent
+        ({"sent": "failure"}, heard(SETTLED), True, (listed(9, ended="success"),), ABSENT),
+        ({"sent": None}, heard(5), True, (listed(9, ended="success"),), WAIT),
         ({"given_up": True}, heard(SETTLED - 1), True, (listed(9),), WAIT),
         ({"given_up": True}, heard(SETTLED), True, (listed(9),), DONE),  # the controller ends what the record names
         ({"given_up": True}, heard(GIVEN_UP), False, (), WAIT),
@@ -393,13 +439,95 @@ def test_the_decision(
     assert cireports.decide(asked, row, cireports.Record(True, current, runs), NOW) == decision
 
 
-def test_an_id_stands_for_one_creation_of_one_device(scene: Reports) -> None:
+CONFLICT = (409, {"error": "id_conflict"})
+
+
+def owners(scene: Reports) -> list[str]:
+    return [str(row[0]) for row in scene.owner.execute("SELECT device_id FROM hub.ci_creation").fetchall()]
+
+
+def test_an_id_stands_for_one_creation_of_one_organization(scene: Reports) -> None:
     asked = creation()
     assert scene.decided(asked) == [WAIT]
-    assert error(scene.post({**asked, "name": "agent/ci"})) == (409, {"error": "id_conflict"})
-    assert error(scene.post(asked, head_sha=NEXT_HEAD)) == (409, {"error": "id_conflict"})
-    scene.write("UPDATE hub.ci_creation SET device_id = (SELECT id FROM hub.device WHERE id <> device_id LIMIT 1)")
-    assert error(scene.post(asked)) == (409, {"error": "id_conflict"})
+    assert error(scene.post({**asked, "name": "agent/ci"})) == CONFLICT
+    assert error(scene.post(asked, head_sha=NEXT_HEAD)) == CONFLICT
+    assert error(scene.post({**asked, "attempts": 5}, creation(), head_sha=NEXT_HEAD)) == CONFLICT
+    assert rows(scene) == [(1, 1, None, [])]  # and nothing of such a question is kept
+    scene.write("UPDATE hub.ci_creation SET org_id = gen_random_uuid()")
+    assert error(scene.post(asked)) == CONFLICT
+    assert owners(scene) == [str(scene.ops.device.id)]
+
+
+def test_a_new_enrollment_over_the_same_file_goes_on_with_the_creation(scene: Reports) -> None:
+    """The device that asks owns it from then on, with the attempts and the grants it had. Red on the old state: every
+    question about the commit was a `409`, and the controller waited for good."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked, first = creation(), scene.client
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+    second = scene.ops.scene.other_device
+    scene.client = scene.ops.fleet.client(second)
+    assert scene.decided(asked) == [UNPROVEN]  # the same grant, not another one
+    assert (owners(scene), rows(scene)) == ([str(second.id)], [(1, 2, "unproven", ["queued"])])
+    again = {**asked, "attempts": 2}
+    assert scene.decided(again) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert scene.decided(again) == [STOP]
+    scene.client = first  # the device before asks once more: it gets no spent grant either
+    assert scene.decided({**asked, "attempts": 2}) == [STOP]
+    kept = scene.owner.execute("SELECT count(*) FROM hub.row_history WHERE table_name = 'ci_creation'").fetchone()
+    assert kept is not None
+    assert kept[0] >= 3
+
+
+FORBIDDEN = (403, {"error": "forbidden"})
+
+
+def foreign(scene: Reports, *, assigned: bool) -> Any:
+    """The client of a device that has nothing to do with the repository: `assigned` to a workgroup of an organization
+    of its own, or to none at all."""
+    fleet = scene.ops.fleet
+    device = fleet.org_device(stored_org(fleet.world)) if assigned else fleet.platform_device()[0]
+    return fleet.client(device)
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["no_workgroup", "its_own_organization", "taken_over", "overview_only", "no_longer_listed", "unknown_repository"],
+)
+def test_a_device_that_does_not_serve_the_repository_gets_nothing_and_leaves_nothing(scene: Reports, why: str) -> None:
+    """Security: red on the old state, where only the read was bound to the device's organizations, so that each of
+    these was stored and granted a creation after ten minutes."""
+    name = NAME
+    if why in ("no_workgroup", "its_own_organization"):
+        scene.client = foreign(scene, assigned=why == "its_own_organization")
+    elif why == "taken_over":  # the repository is one of another organization
+        scene.write("UPDATE hub.core_repo SET org_id = gen_random_uuid() WHERE id = %s", scene.repo_id)
+    elif why == "overview_only":
+        scene.repository(coordinated=False)
+    elif why == "no_longer_listed":
+        scene.repository(unlisted_at=scene.now)
+    else:
+        name = "invented-org/unknown"
+    asked = creation()
+    for wait in (0, GIVEN_UP, cireports.LATE.total_seconds()):
+        scene.later(wait)
+        assert error(scene.post(asked, name=name)) == FORBIDDEN
+    assert error(scene.post(name=name)) == FORBIDDEN  # also a question without a creation
+    assert rows(scene) == []
+
+
+@pytest.mark.parametrize("assigned", [True, False])
+def test_a_creation_is_not_taken_over_by_a_device_without_the_right(scene: Reports, assigned: bool) -> None:
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    first, scene.client = scene.client, foreign(scene, assigned=assigned)
+    scene.later(GIVEN_UP)
+    assert error(scene.post({**asked, "attempts": 3})) == FORBIDDEN
+    assert (owners(scene), rows(scene)) == ([str(scene.ops.device.id)], [(1, 1, None, [])])
+    scene.client = first
+    assert scene.decided(asked) == [ABSENT]
 
 
 @pytest.mark.parametrize(
@@ -409,6 +537,8 @@ def test_an_id_stands_for_one_creation_of_one_device(scene: Reports) -> None:
         {"age": -1},
         {"creations": [{**creation(), "name": "test"}]},
         {"creations": [{**creation(), "attempts": 0}]},
+        {"creations": [{**creation(), "report": "completed"}]},
+        {"creations": [{**creation(), "report": None}]},
         {"creations": [creation(id="01a2c799-91c2-7f6d-a505-a03c691cf5f3")] * 2},
         {"creations": [creation() for _ in range(cireports.CREATIONS_MAX + 1)]},
     ],

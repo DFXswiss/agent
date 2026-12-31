@@ -231,14 +231,27 @@ The review of #4629 found that the device still decided when to repeat a creatio
    | `adopt` | The record names a run that is newer than those the controller knew | takes the run up |
    | `wait` | Neither the record nor a bound says more | creates nothing and asks again |
    | `create`, `absent` | The record is current 2 minutes after the hub first heard of the attempt and names no run | sends the creation once more |
-   | `create`, `unproven` | 10 minutes passed without a proof, and none was granted before | sends it once more and still looks for the first run |
-   | `stop` | The one creation without a proof is spent | does not send this report again; another report is a creation of its own |
-   | `done` | An earlier creation is proven missing, or a day passed | forgets it |
+   | `create`, `unproven` | 10 minutes passed without a proof, and none was granted for this report before | sends it once more and still looks for the first run |
+   | `stop` | The one creation of this report without a proof is spent | creates nothing and asks again |
+   | `done` | An earlier creation is proven missing, or `stop` for a day | creates nothing; it may forget the creation once it follows the commit no more |
 
    - The bounds are only in the hub (`agent_hub.ghmirror.cireports`), and they count by the hub's clock.
    - The hub keeps each creation with the attempts it heard of and those it granted in `hub.ci_creation`.
      The same grant is answered until the controller names one attempt more, so neither a lost answer nor a restart of either side makes a second one.
    - The controller sends an attempt again only after its file says so.
+   - **Only a device that serves the repository may ask:** it is assigned to a workgroup of the organization that lists the repository and has the hub coordinate it.
+     Every other one gets `403 forbidden` before anything is stored, the same for a repository the hub does not know, so the answer tells nothing.
+     Before, only the read was bound to the device's organizations, and an unrelated device got a grant after 10 minutes.
+     "The mirror cannot tell" is another answer: `kept` false with decisions.
+   - **A creation keeps its ID until it is settled:** the hub names its run, or GitHub answers a creation the hub granted.
+     A later state of the check is no creation of its own: the controller names what it sent (`sent`) and what it has to say (`report`), and the hub decides.
+     It grants one creation without a proof per report, so at most six for good; none at all would leave a check that ended shown as waiting.
+     Before, the device compared the states itself, and after `done` it began anew with a new ID.
+   - A run that ended otherwise than the controller sent it is not taken up: it is an older one of the same name.
+   - **Fewer attempts than the hub knows** come from an older file: the hub answers `wait` with its own number, and the controller goes on with that one.
+   - **After a new enrollment** the open creations belong to the device that asks, when it serves the repository for the same organization; the row before stays in the history.
+     An ID of another organization or another creation is `409 id_conflict`.
+   - Where the hub refuses to decide (`403`, `409`), the controller does not send the open creation again and reports that check as a commit status until the hub decides again, so no commit waits for good.
    - The route is a `POST` beside the `GET`, which stays for older runners, because a read may not record what it grants.
 2. **A delivery that waits is no proof.**
    `current` is false while any stored delivery of the repository, or one whose repository is not known, waits for the projector, however short it waits.
@@ -255,6 +268,9 @@ The review of #4629 found that the device still decided when to repeat a creatio
 6. **The hub's own controller goes by the same proof** (`cicontrol/checkruns.py`, `cireports.missing`; it replaces "for two minutes and sent again only when none arrived" of point 9 of the decision).
    Before, it asked for the run alone, so one whose delivery waited for the projector or was lost was made a second time after two minutes.
    - It gets no creation without a proof, not even one: the hub holds the mirror itself, and a mirror that is behind catches up.
+   - The two minutes count from the end of the request, not from the start of the pass that sent it.
+     After a restart in between they count from when the new process first saw the open creation.
    - Until then the name keeps what GitHub shows, and the hub asks the mirror again every minute.
+     Only that name and the aggregate `agent/ci`, which must not pass before it, are held back; the other checks of the head go on.
      A delivery sent after the creation that GitHub can never deliver again leaves the head so until a new commit or a new definition.
      The merge waits then; it never passes by it.

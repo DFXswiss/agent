@@ -7707,22 +7707,31 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Since #4670 only a runner from before the `POST` asks it
 - Endpoint: `POST /v1/device/github-mirror/{owner}/{name}/ci-reports` **(ADR-4550 amendment 2, #4670)**
   - Right: device:wg
-  - Request → Response: `{head_sha,age,creations:[{id,name,age,attempts,known,given_up}]}` → the answer of the `GET` with `settled` and `creations:[{id,attempts,decision,run,reason}]`.
+  - Request → Response: `{head_sha,age,creations:[{id,name,age,attempts,known,given_up,sent,report}]}` → the answer of the `GET` with `settled` and `creations:[{id,attempts,decision,run,reason}]`.
+    Only a device that is assigned to a workgroup of the organization that lists the repository and has the hub coordinate it may ask.
+    Every other one gets `403 forbidden`, also for a repository the hub does not know; nothing is stored and nothing granted for it.
     The CI controller of a device sends the commit, how many seconds it runs (`age`) and at most 50 check run creations whose answer never came:
     their own ID, the name of the check run, the seconds since the first attempt, the number of attempts, the newest check run of the name it knows (0 for none) and `given_up` once it no longer waits for that creation.
+    `sent` is what the newest attempt said (`queued`, `in_progress`, `success`, `failure`, `cancelled`, `neutral`; null where the controller does not know), `report` what the controller has to say now.
+    A creation keeps its ID until it is adopted or a creation the hub granted got GitHub's answer, so a later state of the check goes out only on a `create` for that ID.
     `settled` is true when the record is `current` and the controller runs for at least 120 seconds, so it holds everything the App wrote before.
     The hub decides what the controller does with each creation (E-76) and keeps it in `ci_creation`:
-    - `adopt` with `run`: a check run of that name, newer than `known`, whose time is at most 60 seconds before the creation.
+    - `adopt` with `run`: a check run of that name, newer than `known`, whose time is at most 60 seconds before the creation; one that ended only when it ended as `sent` says.
     - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, and no lost delivery is younger than the creation, however old both are; so no check run exists.
-    - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation.
-    - `stop`: that one attempt is spent and its answer did not come either; the hub still looks for the run and still grants `absent`.
+    - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation and `report`.
+    - `stop`: the attempt without a proof for this `report` is spent and its answer did not come either.
+      The controller creates nothing and asks again; the hub still looks for the run and still grants `absent`.
     - `wait`: none of these yet.
-    - `done`: a creation that is `given_up` is proven missing, or nothing settled a creation for a day.
+    - `done`: a creation that is `given_up` is proven missing; or `stop` after a day.
+      The controller creates nothing either then, and may forget the creation once it no longer follows the commit.
 
     A granted `create` is answered again until the controller names one more attempt, so neither a lost answer nor a restart of the hub or the controller grants a second one.
-    `kept` false answers `creations` too: then nothing is ever adopted or proven.
-    An ID of another device or another creation is `409 id_conflict`, a malformed body or an ID named twice `400 request_invalid`.
+    `attempts` of the answer is the number the hub knows. A controller that names fewer has an older file: it gets `wait` and never a spent grant, and goes on with the hub's number.
+    `kept` false answers `creations` too: then the mirror cannot tell, and nothing is ever adopted or proven.
+    A creation of another device of the same organization belongs to the device that asks from then on, as after a new enrollment over the same file.
+    An ID of another organization or another creation is `409 id_conflict`, and nothing of that question is stored; a malformed body or an ID named twice `400 request_invalid`.
     A runner from before #4670 asks the `GET` and holds these times itself; a hub from before it answers `404 not_found`, and the controller creates nothing again and asks later.
+    After `403 forbidden` or `409 id_conflict` it does not send the open creation again and reports that check as a commit status until the hub decides again.
     Audit: the write log's row `request.write`, which waits for its place while the audit lock is held (`readwait.CI_REPORTS_ROUTE`)
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
   - Right: device:wg

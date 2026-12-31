@@ -79,6 +79,8 @@ CALLS: dict[str, Call] = {
                     "attempts": 1,
                     "known": 0,
                     "given_up": False,
+                    "sent": "queued",
+                    "report": "queued",
                 }
             ],
         },

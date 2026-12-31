@@ -15,9 +15,11 @@ ends it: two writes in this order, never the end alone. Until the budget has roo
 **Nothing is made twice.** `hub.ci_report` holds a row for each check run, stored before the request goes out
 (`checkrun.SENDING`). A creation without a usable answer, also one a stopped hub had sent, is looked up in the mirror of
 GitHub's deliveries (`_FIND`). It is sent again only once the mirror proves that it made none, by the one rule that also
-holds for a device's controller (`cireports.missing`): two minutes passed, no stored delivery of the repository waits
-for the projector, and none sent since that creation is lost. Without a proof nothing is sent, however long that takes:
-the name keeps what GitHub shows, and the head is looked at again until the mirror is whole or the head is over.
+holds for a device's controller (`cireports.missing`): two minutes passed since it was sent (`_SENT`), no stored
+delivery of the repository waits for the projector, and none sent since that creation is lost. Without a proof nothing
+is sent for that name, however long that takes: it keeps what GitHub shows, and the head is looked at again until the
+mirror is whole or the head is over. The other checks of the head go on meanwhile; the aggregate waits with the one
+check, so it never says more than the checks do (`statuses._say`).
 
 **No check run stays unfinished.** What the hub wrote it ends itself: with the result, with a new phase, and when the
 head is over (`statuses.write`). What nobody ends any more is ended by `close` as `cancelled`, never as passed: the
@@ -61,6 +63,14 @@ PAGE = 100
 """The check runs one pass of `close` reads."""
 _TRIED: dict[int, datetime] = {}
 """The check runs this process closed, until when they are left alone. No fact: after a restart one is closed again."""
+_SENT: dict[UUID, datetime] = {}
+"""When the newest creation of a row (`hub.ci_report`) that got no answer had been sent, by the clock after its request:
+a pass may last, so its own time (`Writes.now`, `Run.asked_at`) lies before that. No fact: a process that did not send
+it counts from when it first saw it, which only waits longer (`_waited`)."""
+SENT_FOR = timedelta(days=1)
+"""How long `_SENT` keeps an entry."""
+UNPROVEN = "unclear:no_delivery"
+"""The mirror neither names the check run of a creation nor proves that there is none."""
 RUNS = (
     "SELECT r.head_id, r.id, r.name, r.n, r.check_run_id, r.phase, r.said, r.asked_at, r.failure, r.ended_at"
     " FROM hub.ci_report r WHERE r.head_id = ANY(%s::uuid[])"
@@ -196,6 +206,7 @@ class Writes:
     def __init__(self, context: Any, writer: Any, budget: live.Pace, *, read_at: datetime) -> None:
         """`read_at`: a time before the read the writes stand on."""
         self.pool, self.writer, self.budget, self.read_at = context.pool, writer, budget, read_at
+        self.clock = context.clock
         self.now: datetime = context.clock()
         self.count = 0
 
@@ -335,11 +346,22 @@ def _create(
     body["head_sha"] = target.sha
     if phase == IN_PROGRESS:
         body["started_at"] = stamp(writes.now if began is None else began)
-    outcome, made = writes.send(target.org, target.repo, None, body)
+    try:
+        outcome, made = writes.send(target.org, target.repo, None, body)
+    finally:
+        _SENT[run.id] = writes.clock()
     if outcome != DONE:
         _keep(writes, run, failure=outcome)
         raise NotShown(outcome)
+    del _SENT[run.id]
     return _keep(writes, replace(run, ident=made))
+
+
+def _waited(writes: Writes, run: Run) -> timedelta:
+    """How long the creation has been waited for at least (`_SENT`)."""
+    for ident in [ident for ident, sent in _SENT.items() if sent <= writes.now - SENT_FOR and ident != run.id]:
+        del _SENT[ident]
+    return writes.now - _SENT.setdefault(run.id, writes.now)
 
 
 def _found(writes: Writes, target: Target, run: Run) -> Run:
@@ -350,11 +372,12 @@ def _found(writes: Writes, target: Target, run: Run) -> Run:
     with transaction(writes.pool) as connection:
         row = connection.execute(_FIND, asked).fetchone()
     made, whole, lost_at = (None, False, None) if row is None else row
+    waited = _waited(writes, run)
     if made is not None:
+        del _SENT[run.id]
         return _keep(writes, replace(run, ident=int(made)))
-    waited = writes.now - run.asked_at
     if not cireports.missing(bool(whole), lost_at, sent_at=run.asked_at, waited=waited):
-        raise NotShown("unclear:no_delivery")
+        raise NotShown(UNPROVEN)
     return replace(run, failure="held:never_arrived")
 
 
