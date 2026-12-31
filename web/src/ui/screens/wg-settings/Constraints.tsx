@@ -196,9 +196,7 @@ export function ConstraintsNotice({
   if (failure === null && warned === null && unread === null) return null;
   const publishable =
     writer &&
-    (byState
-      ? warned === 'stale' || warned === 'unpublished'
-      : !NEEDS_SAVE.has(failure) && state !== 'disputed');
+    (byState ? warned === 'stale' || warned === 'unpublished' : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
       role="alert"
