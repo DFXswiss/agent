@@ -448,6 +448,7 @@ def view_of(
     base: str,
     built_at: datetime | None,
     kept: Kept,
+    *,
     checks: Sequence[tree.Check] = (),
 ) -> View:
     """The view the page shows of the pull request (`tree.view`, `tree.refreshed`) and the time of the facts behind it
@@ -482,7 +483,7 @@ def _new_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], d
     if decision.shown is not None and tree.excuses(decision.shown):
         read = {**keys, "head": head_sha, "built": built_at, "fresh": not decision.aged, "changed": row[9]}
         checks = tuple(tree.Check(*found) for found in connection.execute(_EXCUSED, read).fetchall())
-    return view_of(decision, head_sha, base, built_at, cast(Kept, kept), checks)
+    return view_of(decision, head_sha, base, built_at, cast(Kept, kept), checks=checks)
 
 
 def _kept_view(connection: Any, repo_id: UUID, number: int, row: Sequence[Any], _decision: Decision) -> View:

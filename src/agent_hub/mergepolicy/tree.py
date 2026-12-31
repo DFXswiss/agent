@@ -491,8 +491,8 @@ NOT_ASKED = frozenset({"not_applicable", UNASKED})
 STILL_RUNNING = frozenset({"pending"})
 """The words of a failing rule whose fact is still on its way."""
 Excused = Mapping[tuple[str, int, str, str | None], tuple[str, str]]
-"""The stored outcome and finding of each check a passed rule excused (`excused`), by the check's kind, GitHub ID, status
-and conclusion."""
+"""The stored outcome and finding of each check a passed rule excused (`excused`), by the check's kind, GitHub ID,
+status and conclusion."""
 
 
 # ---------------------------------------------------------------------------------------------- the stored view

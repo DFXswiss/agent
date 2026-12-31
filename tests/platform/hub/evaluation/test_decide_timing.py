@@ -8,9 +8,9 @@ of every open one, and `ENDED_LIVE` live decisions of closed pull requests that 
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, of the view its page shows and of the checks this view excuses, the write of its decision
-(a changed verdict, so its history row is written too) and the end of the ended decisions - every call, never an average.
-The reads of the switch `records_decide` join the
-organization's freeze and its revision by its key (ADR-2363) and are measured without a freeze row, frozen and thawed.
+(a changed verdict, so its history row is written too) and the end of the ended decisions - every call, never an
+average. The reads of the switch `records_decide` join the organization's freeze and its revision by its key (ADR-2363)
+and are measured without a freeze row, frozen and thawed.
 The write of the switch off is the one from before; with the switch on, the guarded write, which compares the inputs it
 was computed from with the current ones by their keys (the pull request, its repository's revision, its facts and the
 organization's freeze revision) and with the stored decision's own, is measured when it replaces the decision, when its
@@ -104,7 +104,8 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " github_id, read_at) SELECT gen_random_uuid(), %s, %s, h.sha, 'check_run', 'CI', 'check-' || c, 'completed',"
         " CASE WHEN c %% 2 = 0 THEN 'success' ELSE 'failure' END, n * 100 + h.place * 50 + c, %s"
         " FROM generate_series(%s::integer, %s::integer) AS n CROSS JOIN generate_series(1, %s::integer) AS c"
-        " CROSS JOIN LATERAL (VALUES (0, lpad(to_hex(n), 40, '0')), (1, md5(n::text) || repeat('1', 8))) h (place, sha)",
+        " CROSS JOIN LATERAL (VALUES (0, lpad(to_hex(n), 40, '0')), (1, md5(n::text) || repeat('1', 8)))"
+        " AS h (place, sha)",
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHECKS_OF_A_COMMIT),
     )
     # a live decision of every open pull request and of the `ENDED_LIVE` newest closed ones

@@ -762,6 +762,7 @@ def _broken(*_args: Any, **_named: Any) -> Any:
 def test_an_error_while_the_view_is_built_neither_loses_nor_changes_the_decision(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    *,
     module: Any,
     name: str,
     found: tuple[Any, ...],
