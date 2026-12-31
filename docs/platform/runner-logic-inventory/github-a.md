@@ -422,7 +422,7 @@
 - risk: medium
 
 ### GA-29  Writing through the identity's fork, creating it, and opening the pull request from it
-- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (56), `changes_here` (80), `_in_fork` (102)
+- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (68), `changes_here` (97), `_place` (124)
 - names: `agent_runner.github.branch_home:writes_here`, `agent_runner.github.branch_home:changes_here`, `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`.
   Also `agent_runner.github.fork:app_writes_itself`.
   Constants: `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`

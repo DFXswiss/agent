@@ -401,11 +401,11 @@ async def commit_result(
 
 async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
-) -> bool:
+) -> bool | None:
     """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
     branch goes on (`github.branch_home`). This device's rows first (`records.branch_fork`), else the attested signed
     results of the pushes on another device (`_attested_results`). Those name the branch and where it was pushed, not
-    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. False without
+    the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps it. None without
     any, and when the hub does not answer."""
     async with store_session(pool) as conn:
         found = await records.branch_fork(conn, task_id, repo, branch)
@@ -423,4 +423,4 @@ async def branch_fork(
         match = _PUSH_URL_RE.match(str(result["url"]))
         if result["branch"] == branch and match is not None and match.group(1).lower() == name:
             return "fork" in result
-    return False
+    return None

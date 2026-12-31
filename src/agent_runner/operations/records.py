@@ -488,6 +488,19 @@ async def branch_fork(conn: AsyncConnection[Any], task_id: str, repo: str, branc
     return None if row is None else bool(row[0])
 
 
+async def pull_opener(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> str | None:
+    """The record the task opened the pull request with **on this device** (`github.create_pull_request`, not one it
+    found open), None without such an operation (`github.branch_home.changes_here`)."""
+    cur = await conn.execute(
+        "SELECT checked->'data'->>'github_identity' FROM runner.operation WHERE task_id = %s"
+        " AND type = 'github.create_pull_request' AND state = 'succeeded' AND lower(params->>'repo') = lower(%s)"
+        " AND result->>'number' = %s AND result->'existing' IS NULL ORDER BY id DESC LIMIT 1",
+        (task_id, repo, str(number)),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
 async def pull_read(conn: AsyncConnection[Any], task_id: str, repo: str, number: int) -> tuple[str, str] | None:
     """The task's newest succeeded `github.get_pull_request` of the pull request **on this device** and the head it
     showed (`REFERENCES`), one range of the index `operation_pull_state`; None without one. A read the hub hears nothing

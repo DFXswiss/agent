@@ -4,6 +4,7 @@ in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -90,17 +91,18 @@ def pulled(ops: Ops, repo_id: str, *, fork: bool, author: str = "someone") -> No
     )
 
 
-def wrote(ops: Ops, repo_id: str, task: str, branch: str = "feature") -> None:
-    """A task wrote `branch` of the repository itself."""
+def wrote(ops: Ops, repo_id: str, task: str, branch: str = "feature", *, at: float = 0) -> None:
+    """A task wrote `branch` of the repository itself, `at` seconds after the hub's time."""
     ops.desk.execute(
         "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, now())",
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
         new_id(),
         ops.scene.org,
         task,
         repo_id,
         branch,
         SHA,
+        ops.hub.clock() + timedelta(seconds=at),
     )
 
 
@@ -130,7 +132,7 @@ def test_the_hub_names_the_platforms_app_that_reaches_the_core_repository(ops: O
     assert error(client.get(path(session))) == named(min(first, second))
     assert released not in (first, second)
     assert error(client.get(path(session, REPO.upper(), branch="work"))) == named(min(first, second))
-    assert error(client.get(path(session, act="pull", branch="work"))) == named(min(first, second))
+    assert error(client.get(path(session, act="pull", branch="work", here=1))) == named(min(first, second))
     # the installation does not reach the repository
     reach(ops, "example-org/other")
     assert error(client.get(path(session))) == none("no_writer")
@@ -164,9 +166,29 @@ def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_itsel
     assert error(client.get(path(session, act="pull", branch="work", chosen=1, fork=1))) == none("fork")
 
 
+def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknown(ops: Ops, core_org: CoreOrg) -> None:
+    """A person may have pushed it into a fork alone: the device looks. A commit or a push makes its branch."""
+    repo_id = core(ops, core_org)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    assert error(client.get(ask)) == none("no_writer")
+    writer = record(ops)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1")) == named(writer)
+    assert error(client.get(path(session, branch="feature"))) == named(writer)
+    pulled(ops, repo_id, fork=True)  # another account's fork
+    assert error(client.get(ask)) == none("unknown")
+    ops.desk.execute("UPDATE hub.core_pull_facts SET facts = '{\"fork\": false}' WHERE repo_id = %s", repo_id)
+    assert error(client.get(ask)) == named(writer)  # an open pull request from the repository
+    wrote(ops, repo_id, task, "other")
+    assert error(client.get(path(session, act="pull", branch="other"))) == named(writer)
+
+
 def test_a_branch_of_a_fork_stays_there(ops: Ops, core_org: CoreOrg) -> None:
-    """What the device made in a fork, and the head of an open pull request from a fork that no task wrote in the
-    repository, or whose responsible task is the asking one."""
+    """What the device made in a fork, and the head of an open pull request from a fork that the acting account opened
+    while no task wrote the branch in the repository, or that is the asking task's own until the task writes the
+    branch in the repository."""
     repo_id = core(ops, core_org)
     writer = record(ops)
     client = ops.fleet.client(ops.device)
@@ -175,15 +197,24 @@ def test_a_branch_of_a_fork_stays_there(ops: Ops, core_org: CoreOrg) -> None:
     assert error(client.get(path(session, branch="feature", fork=1))) == none("fork")
     assert error(client.get(ask)) == named(writer)
     pulled(ops, repo_id, fork=True)
-    assert error(client.get(ask)) == none("fork")
-    assert error(client.get(path(session, act="pull", branch="feature"))) == none("fork")
+    assert error(client.get(ask)) == named(writer)  # another account's fork
+    assert error(client.get(f"{ask}&login=other")) == named(writer)
+    mine = f"{ask}&login=SomeOne"
+    assert error(client.get(mine)) == none("fork")
+    assert error(client.get(path(session, act="pull", branch="feature", login="someone"))) == none("fork")
+    assert error(client.get(f"{mine}&here=1")) == named(writer)
     assert error(client.get(path(session))) == named(writer)  # a new branch
     assert error(client.get(path(session, branch="other"))) == named(writer)
     # a branch of the same name a task wrote in the repository: a fork's pull request of another one decides nothing
-    wrote(ops, repo_id, task)
-    assert error(client.get(ask)) == named(writer)
+    wrote(ops, repo_id, task, at=-60)
+    assert error(client.get(mine)) == named(writer)
     link(ops, repo_id, 7, task, role="created", at=1)
     assert error(client.get(ask)) == none("fork")
+    # another task's later write leaves it there; the task's own later one takes the branch into the repository
+    wrote(ops, repo_id, new_id(), at=30)
+    assert error(client.get(ask)) == none("fork")
+    wrote(ops, repo_id, task, at=60)
+    assert error(client.get(ask)) == named(writer)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = now() WHERE repo_id = %s", repo_id)
     assert error(client.get(ask)) == named(writer)
 
@@ -205,8 +236,13 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
     writer = record(ops)
     opener = record(ops, app=OTHER_APP, slug="other-app")
     assert error(client.get(ask)) == none("author")  # the hub does not keep it
+    # until it does, the record the task opened it with counts, one the workgroup may use
+    assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")
+    for other in (new_id(), record(ops, app=None), record(ops, enabled=False)):
+        assert error(client.get(f"{ask}&opened={other}")) == none("author")
     pulled(ops, repo_id, fork=True)
     assert error(client.get(ask)) == none("author")  # a person opened it: no writer takes its place
+    assert error(client.get(f"{ask}&opened={opener}")) == none("author")  # the author the hub keeps counts
     for author, expected in (
         ("Other-App[bot]", named(opener, "other-app[bot]")),
         (LOGIN, named(writer)),
@@ -234,6 +270,9 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
         ({"act": "change", "number": "2147483648"}, ["/number"]),
         ({"fork": "0"}, ["/fork"]),
         ({"chosen": "yes", "session": ""}, ["/session", "/chosen"]),
+        ({"here": "0"}, ["/here"]),
+        ({"login": "octo-app[bot]"}, ["/login"]),
+        ({"opened": "x"}, ["/opened"]),
     ],
 )
 def test_a_malformed_request_is_refused(ops: Ops, query: dict[str, str], pointers: list[str]) -> None:

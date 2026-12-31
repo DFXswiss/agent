@@ -10,7 +10,8 @@ the fork is as before and says what will not run (`fork.notice`). A branch the t
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ import pytest
 from agent_runner.credentials import cache, identities
 from agent_runner.github import branch_home, fork, identity
 from agent_runner.github.branch_home import ISSUE_TYPE, PULL_TYPE, UPDATE_TYPE
+from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
@@ -44,6 +46,7 @@ CREATE = {"repo": REPO, "branch": "work", "from": "main"}
 PULL = {"repo": REPO, "head": "work", "base": "main", "title": "Change", "body": SUMMARY}
 BRANCH_TYPE, COMMIT_TYPE, PUSH_TYPE = "github.create_branch", "github.commit", "github.push"
 CORE_WRITER = f"/v1/device/core-writer/{REPO}"
+READER_LOGIN = FORK.partition("/")[0]
 
 
 @dataclass
@@ -56,8 +59,6 @@ class WriterHub:
     refusal: tuple[int, dict[str, Any]] | None = None
     raw: dict[str, Any] | None = None
     """An answer sent without the contract check (a hub that breaks the contract)."""
-    opened: set[str] = field(default_factory=set)
-    """The numbers of the pull requests the App opened."""
     asked: list[dict[str, str]] = field(default_factory=list)
 
     def install(self) -> WriterHub:
@@ -75,7 +76,8 @@ class WriterHub:
 
     def answer(self, query: dict[str, str]) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-core-writer.request.json", query)
-        self.asked.append({name: value for name, value in query.items() if name != "session"})
+        self.asked.append({name: value for name, value in query.items() if name not in ("session", "login")})
+        assert query.get("login") == (READER_LOGIN if "branch" in query else None)
         if self.refusal is not None:
             return self.refusal
         if self.raw is not None:
@@ -90,12 +92,14 @@ class WriterHub:
 
     def reason(self, query: dict[str, str]) -> str | None:
         if query["act"] == "change":
-            return None if query["number"] in self.opened and self.writer is not None else "author"
+            return None if self.writer is not None and query.get("opened") == self.writer else "author"
         if "fork" in query:
             return "fork"
         if query["act"] == "pull" and "chosen" in query:
             return "chosen"
-        return "no_writer" if self.writer is None else None
+        if self.writer is None:
+            return "no_writer"
+        return "unknown" if query["act"] == "pull" and "here" not in query else None
 
 
 async def started(r: R10) -> tuple[Kit, str, str, WriterHub]:
@@ -138,9 +142,9 @@ def test_every_step_goes_to_the_repository_with_the_app(
         assert {acted(op) for op in (made, commit, push, pull)} == {company}
         assert hub.asked == [
             {"act": "branch"},
-            {"act": "branch", "branch": "work"},
-            {"act": "branch", "branch": "work"},
-            {"act": "pull", "branch": "work"},
+            {"act": "branch", "branch": "work", "here": "1"},
+            {"act": "branch", "branch": "work", "here": "1"},
+            {"act": "pull", "branch": "work", "here": "1"},
         ]
         assert refs(github, FORK) == forks
         # where the branch goes costs no read of a fork (E-93)
@@ -229,7 +233,8 @@ def test_a_branch_the_task_has_in_its_fork_stays_there(
 
 
 def test_a_branch_the_fork_only_copied_is_the_repositorys(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """A fork holds copies of the repository's branches: a branch the task did not make there is no fact of it."""
+    """A fork holds copies of the repository's branches: a branch a person pushed into the repository is found there,
+    whatever the fork holds."""
     github = start_github(world=forked_world())
     advance(github, REPO, "topic", {"later.txt": "later\n"})
     assert "refs/heads/topic" in refs(github, FORK)
@@ -239,6 +244,29 @@ def test_a_branch_the_fork_only_copied_is_the_repositorys(store_dsn: str, start_
         op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
         assert "fork" not in ok(op, PULL_TYPE)
         assert acted(op) == company
+        asked = {"act": "pull", "branch": "topic"}
+        assert hub.asked == [asked, {**asked, "here": "1"}]
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def test_a_branch_only_the_fork_holds_opens_its_pull_request_from_there(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """A person, or another task, pushed it into the fork: the task made nothing there and the hub knows nothing of it.
+    The pull request is opened from the fork as before, and the answer says what will not run for it."""
+    github = start_github(world=forked_world())
+    advance(github, REPO, "topic", {"later.txt": "later\n"})
+    there = github.double.world.repo("octo-org", "hello")
+    assert there is not None
+    del there.refs["refs/heads/topic"]
+
+    async def body(r: R10) -> None:
+        _kit, company, sid, hub = await started(r)
+        op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
+        made = ok(op, PULL_TYPE)
+        assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
+        assert acted(op) != company
         assert hub.asked == [{"act": "pull", "branch": "topic"}]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
@@ -453,12 +481,11 @@ def test_the_app_changes_and_only_it_the_pull_request_it_opened(
     async def body(r: R10) -> None:
         kit, company, sid, hub = await started(r)
         opened = ok(await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"}), PULL_TYPE)["number"]
-        hub.opened.add(str(opened))
         change = {"repo": REPO, "number": opened, "title": "Another title"}
         op = await r.run(sid, UPDATE_TYPE, change)
         assert ok(op, UPDATE_TYPE)["title"] == "Another title"
         assert acted(op) == company
-        assert hub.asked[-1] == {"act": "change", "number": str(opened)}
+        assert hub.asked[-1] == {"act": "change", "number": str(opened), "opened": company}
 
         hub.writer = None
         ok(await r.run(sid, BRANCH_TYPE, CREATE), BRANCH_TYPE)
@@ -553,6 +580,15 @@ class Answers:
         return self.body
 
 
+@asynccontextmanager
+async def no_store(_pool: Any) -> AsyncIterator[None]:
+    yield None
+
+
+async def no_opener(_conn: Any, _task: str, _repo: str, _number: int) -> None:
+    """The task opened no pull request on this device."""
+
+
 def with_hub(
     monkeypatch: pytest.MonkeyPatch,
     hub: Answers,
@@ -562,12 +598,14 @@ def with_hub(
 ) -> None:
     monkeypatch.setattr(identity, "current", lambda: SimpleNamespace(chosen=False))
     monkeypatch.setattr(branch_home, "runtime", lambda _context: SimpleNamespace(client=hub))
+    monkeypatch.setattr(branch_home, "store_session", no_store)
+    monkeypatch.setattr(records, "pull_opener", no_opener)
     client = SimpleNamespace(company_app=None, web_url="https://github.example")
     request = SimpleNamespace(
         operation=SimpleNamespace(type=op_type),
         params={"number": 7, **params},
-        session=SimpleNamespace(id=RECORD),
-        context=None,
+        session=SimpleNamespace(id=RECORD, task_id=TASK),
+        context=SimpleNamespace(pool=None),
     )
 
     async def run() -> None:

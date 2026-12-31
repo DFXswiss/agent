@@ -1199,13 +1199,16 @@ async def get_core_writer(
     branch: str | None = None,
     number: str | None = None,
     fork: str | None = None,
+    here: str | None = None,
     chosen: str | None = None,
+    login: str | None = None,
+    opened: str | None = None,
 ) -> dict[str, Any]:
     """The company account that writes a core repository in place of the acting account of the device's session
     `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
     names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
-    `branch` and `change` needs `number`. `fork` and `chosen` are absent or `1`. Anything else is `400
-    request_invalid` with its pointer."""
+    `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login and
+    `opened` the ID of a record. Anything else is `400 request_invalid` with its pointer."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
@@ -1219,7 +1222,10 @@ async def get_core_writer(
         "/branch": named,
         "/number": numbered,
         "/fork": fork in (None, "1"),
+        "/here": here in (None, "1"),
         "/chosen": chosen in (None, "1"),
+        "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
+        "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
     }
     wrong = [pointer for pointer, valid in checks.items() if not valid]
     if wrong:
@@ -1230,7 +1236,10 @@ async def get_core_writer(
         branch=branch,
         number=None if number is None else int(number),
         fork=fork is not None,
+        here=here is not None,
         chosen=chosen is not None,
+        login=login,
+        opened=None if opened is None else UUID(opened),
     )
     core_org = context.config.core_repos_org
     return await _device_read(

@@ -826,7 +826,7 @@ def test_whether_a_branch_was_pushed_to_a_fork_comes_from_this_device_or_from_th
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`results.branch_fork`: this device's newest write of the branch without a hub read, else the newest attested
-    push of it on another device to a repository of the same name; False without one and when the hub answers
+    push of it on another device to a repository of the same name; None without one and when the hub answers
     nothing."""
 
     async def body(env: Any) -> None:
@@ -851,17 +851,17 @@ def test_whether_a_branch_was_pushed_to_a_fork_comes_from_this_device_or_from_th
 
         monkeypatch.setattr(device_api, "succeeded_operations", hub)
 
-        async def found(branch: str) -> bool:
+        async def found(branch: str) -> bool | None:
             key = env.sync.storage_key
             return await results.branch_fork(None, env.pool, TASK, repo, branch, wg_id=WG, storage_key=key)
 
         assert await found("work") is True
         assert asked == [("github.push",)]
         assert await found("back") is False  # its newest push went to the repository
-        assert await found("else") is False  # a repository of another name
-        assert await found("none") is False
+        assert await found("else") is None  # a repository of another name
+        assert await found("none") is None
         answer.clear()
-        assert await found("work") is False  # the hub answers nothing
+        assert await found("work") is None  # the hub answers nothing
         asked.clear()
         for result, expected in ((here, False), ({**here, **forked}, True)):
             local = await kit_.request(sid, "github.push", {"repo": repo.lower(), "branch": "work"})
