@@ -162,6 +162,24 @@ describe('the answer of the hub', () => {
     ]);
   });
 
+  it('reads the place of a pull request in the queue for the heavy runs, where the hub names one', async () => {
+    const t = await taskWorld();
+    const queued = { ...ROW.work, step: 'unknown', unknown: 'heavy_queue', place: 2 };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: null,
+      uncounted: 0,
+      pulls: [{ ...ROW, work: queued }, ROW],
+      more: false,
+      next: null,
+    }));
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(page.pulls.map((pull) => [pull.work?.step, pull.work?.place])).toEqual([
+      ['heavy_queue', 2],
+      ['review_2', undefined],
+    ]);
+    expect(page.pulls[1]?.work).not.toHaveProperty('place');
+  });
+
   it('keeps the total as the hub gives it: none is null, never the number of its rows', async () => {
     const t = await taskWorld();
     let total: number | null = null;
@@ -211,6 +229,7 @@ describe('the answer of the hub', () => {
         { ...ROW.work, by: 'hub' },
         { ...ROW.work, by: { kind: 'someone', id: null } },
         { ...ROW.work, by: { kind: 'hub', id: 7 } },
+        { ...ROW.work, step: 'heavy_queue', place: 'first' },
       ].map((work) => ({ total: 1, uncounted: 0, pulls: [{ ...ROW, work }], more: false, next: null })),
       { total: 1, uncounted: 0, pulls: [7], more: false, next: null },
     ];

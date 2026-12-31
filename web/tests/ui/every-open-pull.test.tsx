@@ -237,6 +237,22 @@ describe('the row of an open pull request', () => {
     );
   });
 
+  it('shows the place of a pull request that waits for its turn, and none beside another step', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const by = { kind: 'hub', id: null };
+    serve(t, [
+      row(1, { work: work('waiting', 'unknown', { unknown: 'heavy_queue', by, place: 2 }) }),
+      row(2, { work: work('waiting', 'unknown', { unknown: 'base_red', by }) }),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    const [queued, red] = (await rowsOf(2)) as [HTMLElement, HTMLElement];
+    expect(within(queued).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'heavy_queue');
+    expect(within(queued).getByTestId('pulls.every.work.place')).toHaveTextContent('Place 2 in the queue');
+    expect(within(red).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'base_red');
+    expect(within(red).queryByTestId('pulls.every.work.place')).toBeNull();
+  });
+
   it('has a text for every state, blocker, step and actor in every language', async () => {
     const [en, de] = await Promise.all([
       import('../../src/core/i18n/lazy/pulls.en.json'),

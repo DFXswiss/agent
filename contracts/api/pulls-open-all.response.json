@@ -122,6 +122,8 @@
                       "silent",
                       "person_merge",
                       "earlier_open",
+                      "heavy_queue",
+                      "base_red",
                       "session_asked",
                       "review_waits_device",
                       "parked",
@@ -174,7 +176,12 @@
                   "until": {
                     "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
                   },
-                  "overdue": { "type": "boolean" }
+                  "overdue": { "type": "boolean" },
+                  "place": {
+                    "description": "only with the word heavy_queue in step or unknown: the place in the queue for the heavy runs of the task, 1 for the next one",
+                    "type": "integer",
+                    "minimum": 1
+                  }
                 },
                 "required": ["kind", "step", "unknown", "by", "since", "until", "overdue"],
                 "additionalProperties": false

@@ -346,6 +346,8 @@
   "tree.found.driver_waits_merge_pending": "Fertig, wartet auf den Merge",
   "tree.found.driver_waits_person_merge": "Fertig, nur eine Person kann mit dem Merge weitermachen",
   "tree.found.driver_waits_earlier_open": "Fertig, wartet auf einen früheren Pull Request",
+  "tree.found.driver_waits_heavy_queue": "Wartet auf die Reihe bei den langen Tests",
+  "tree.found.driver_waits_base_red": "Wartet: derselbe Check ist auf dem Basis-Branch rot",
   "tree.found.driver_waits_session_asked": "Wartet auf den Agenten, der einen anderen Ausweg sucht",
   "tree.found.driver_waits_review_waits_device": "Wartet: Das Review hat noch kein freies Gerät",
   "tree.found.driver_waits_change_unread": "Wartet, bis die Änderung gelesen ist",

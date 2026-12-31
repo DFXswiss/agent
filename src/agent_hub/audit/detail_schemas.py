@@ -5361,6 +5361,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "silent",
                         "person_merge",
                         "earlier_open",
+                        "heavy_queue",
+                        "base_red",
                         "review_late",
                         "light_late",
                         "session_asked",

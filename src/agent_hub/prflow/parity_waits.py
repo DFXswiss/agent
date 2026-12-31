@@ -187,6 +187,11 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     ),
     # this one also names a check run that goes hours after any fix was given (`_unpushed`)
     machine.CHECKS_PENDING: (_held("review_2"), {machine.FIXING: _held("review_2", OWN), machine.CONFLICT: EVERY}),
+    # every red check is red on the base as well (`_on_red_base`): neither the re-run nor the fix comes
+    machine.BASE_RED: (_held("fix_checks", RETRY), {}),
+    # its turn for the rows of its heavy runs (`coordinator.heavyqueue`): the fix of a light check is no such job, and
+    # no row says which of the two an order `fix_checks` is
+    machine.HEAVY_QUEUE: (_held(unsure={"fix_checks"}), {}),
     # a finished head, a wait without a named reason, and what is no wait of a pull request the coordinator drives
     **dict.fromkeys(
         (

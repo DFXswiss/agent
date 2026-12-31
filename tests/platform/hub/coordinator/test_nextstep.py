@@ -544,6 +544,20 @@ def test_a_delivered_job_nobody_works_on_is_idle(minutes: int, given: Session | 
             machine.FIX_WAIT,
         ),
         ("done", {"wait_reason": "earlier_open"}, "hub", ago(minutes=5), None),
+        (
+            "checks",
+            {"wait_reason": "heavy_queue", "queued_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            None,
+        ),
+        (
+            "checks",
+            {"wait_reason": "base_red", "base_since": format_time(ago(hours=2))},
+            "hub",
+            ago(hours=2),
+            machine.CHECKS_WAIT,
+        ),
         ("done", {"wait_reason": "ready_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "merge_pending"}, "hub", ago(minutes=5), None),
         ("done", {"wait_reason": "other_job"}, "hub", ago(minutes=5), None),
@@ -850,6 +864,16 @@ def test_a_job_of_a_workgroup_the_hub_does_not_lead_never_comes_again(kind: str,
     assert derive(led, finished, None, NOW).until is None
 
 
+def test_the_place_in_the_queue_is_shown_only_while_the_head_waits_for_its_turn() -> None:
+    since = ago(minutes=5)
+    queued = state("checks", since, wait_reason="heavy_queue", queued_since=format_time(since), queue_place=2)
+    assert derive(Pull(HEAD), queued, None, NOW).json(NOW)["place"] == 2
+    for value in (None, 0, True, "2"):
+        assert "place" not in derive(Pull(HEAD), {**queued, "queue_place": value}, None, NOW).json(NOW)
+    red = {**queued, "wait_reason": "base_red"}
+    assert "place" not in derive(Pull(HEAD), red, None, NOW).json(NOW)
+
+
 UNBOUNDED = {
     # it ends with the work or the pull request it waits for
     "work": "work of the session without a job of the machine",
@@ -858,6 +882,7 @@ UNBOUNDED = {
     "quick_checks": "a job of before ADR-3486, withdrawn at the next pass",
     "other_job": "the running turn of the session, or the job of another pull request",
     "earlier_open": "the merge of an earlier pull request",
+    "heavy_queue": "the job another pull request of the task has",
     # the hub's own next pass or read
     "head_unread": "the next pass of the machine",
     "not_read_yet": "the next read",

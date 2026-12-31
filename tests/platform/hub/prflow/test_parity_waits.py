@@ -139,6 +139,8 @@ WAITS: tuple[Wait, ...] = (
     ),
     # and so does the re-run of a red check, which comes before the first Review 1 like its fix
     Wait(delivered(_given(RETRY)), {"ci": "failure", "rerun": ((5, 1),)}, kinds=("review_1", RETRY)),
+    # every red check is red on the base as well
+    Wait(State(), {"review1": clean(1), "base_checks": (("tests", "red"),)}, kinds=CHECKED),
     # the checks of the head are pending again while the fix of a red one runs
     *(
         Wait(delivered(_given("fix_checks")), {**AGAIN, "wait": (why, None, ())}, MINUTE, CHECKED)
@@ -282,7 +284,7 @@ def _reasons(before: State, shows: dict[str, Any], later: timedelta, *, leads: b
 
 def test_only_a_hub_that_leads_names_a_reason_that_proves_it() -> None:
     """Also one that ceased to lead and still holds a state with such a reason names none in a new row."""
-    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB}
+    undecided = {machine.QUICK_RUNNING, machine.WORK_RUNNING, machine.OTHER_JOB, machine.HEAVY_QUEUE}
     assert set(machine.NAMED) - undecided == parity_led.PROOFS
     named, unled = set(), set()
     finished: dict[str, Any] = {"review1": clean(1), "review2": clean(2), "ci": "success"}

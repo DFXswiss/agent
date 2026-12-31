@@ -92,6 +92,9 @@ LATER_STEPS = frozenset(
         "session_updating",
         "session_offline",
         "no_device",
+        "heavy_queue",
+        "base_red",
+        "rounds_pause",
     }
 )
 """The steps of `work` added since the page checks the word it gets (`_work`): a page loaded before one of them refuses

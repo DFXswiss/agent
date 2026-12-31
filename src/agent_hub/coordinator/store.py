@@ -118,7 +118,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit_row, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, given, hubleads, light, light_begun, machine, texts, untaken
+from . import basemerge, given, heavyqueue, hubleads, light, light_begun, machine, texts, untaken
 
 LOG = logging.getLogger("agent_hub.coordinator")
 Connection = psycopg.Connection[Any]
@@ -1443,7 +1443,7 @@ def _facts_of(
         merge_last=mergeable if pull[27] else None,
         unreadable=unreadable,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
-        **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
+        **({} if work is None else _led(connection, work, pull, kept, merge, red=ci == "failure")),
     )
     first = found.review1
     if found.leads and (
@@ -1549,12 +1549,18 @@ def light_absent(
     return delivered.light_missing(repo)
 
 
-def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
-    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the
-    fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`),
-    `work` the task's work on it."""
-    conflict = merge == "conflict"
+def _led(
+    connection: Connection, work: Work, pull: Any, kept: dict[str, Any] | None, merge: str, *, red: bool
+) -> dict[str, Any]:
+    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads`, the
+    fields after it, `unfit` and `base_checks`); `kept` the usable facts of the head, `red` whether its checks are,
+    `merge` its merge state (`machine.Facts.mergeable`), `work` the task's work on it."""
+    from . import basered, finish  # noqa: PLC0415 - the merge area and the flow read the coordinator
+
+    conflict, failed = merge == "conflict", kept if red else None
     return {
+        "unfit": None if kept is None else finish.unfit(kept),
+        "base_checks": basered.read(connection, pull[10], str(pull[4]), str(pull[23]), failed),
         "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": work.operated_at,
@@ -1562,7 +1568,7 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
         "may_work": work.may_work,
         "untied": work.untied,
         "held": personwaits.waits(connection, pull[0]),
-        "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
+        "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), failed),
     }
 
 
@@ -2077,8 +2083,7 @@ def _older(rest: list[machine.Facts], kept: Kept, left_alone: Collection[str], n
             # None: seen first while its session's turn runs, kept from a decision that judges it
             decided = None if key in left_alone else first_seen(cast(machine.State, decided), found)
         if decided is not None:
-            hides = machine.hidden(found, decided)
-            decisions.append(Decision(key, {"number": found.number}, was, decided, hidden=hides))
+            decisions.append(_decision(key, was, decided, found))
     return decisions
 
 
@@ -2143,7 +2148,7 @@ def step(
         after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    decisions = [Decision(None, {}, before, after, hidden=read is not None and machine.hidden(read[0], after))]
+    decisions = [_decision(None, before, after, None if read is None else read[0])]
     # every other open pull request of the task: decided with its own state, its rows naming its number
     rest = [] if read is None else others(connection, task_id, switches, now, read[0], leads=leads, once=once)
     decisions += _older(rest, kept, left_alone, now)
@@ -2163,9 +2168,9 @@ def step(
     busy = {key for key, state in left.items() if key != newest and _delivered(state) and running(state)}
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
     # them whose new job must wait keeps its state, it is never dropped
-    decisions = _followed(
-        _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
-    )
+    busy_keys = busy | {cast(str, item.key) for item in held}
+    keys = set(kept) | set(handed)
+    decisions = _followed(_one_job(decisions, keys, running, busy_keys, turn=now if leads else None))
     close = partial(_closed, connection, task_id, switches=switches, now=now, leads=leads, once=once)
     ended = _left(left, busy, now, partial(_states_of, connection, task_id), close) + held
     _log_silent(task_id, decisions)
@@ -2198,6 +2203,15 @@ def step(
         append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+def _decision(key: str | None, before: machine.State, after: machine.State, read: machine.Facts | None) -> Decision:
+    """The decision of one pull request with what its facts say of it (`Decision.hidden`, `Decision.distance`)."""
+    if read is None:
+        return Decision(key, {}, before, after)
+    extra = {} if key is None else {"number": read.number}
+    hidden, distance = machine.hidden(read, after), machine.distance(read, after)
+    return Decision(key, extra, before, after, hidden=hidden, distance=distance)
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
@@ -2329,10 +2343,16 @@ def _running(connection: Connection, state: machine.State, *, now: datetime) -> 
 
 
 def _one_job(
-    decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool], busy: set[str]
+    decisions: list[Decision],
+    kept: set[str],
+    running: Callable[[machine.State], bool],
+    busy: set[str],
+    *,
+    turn: datetime | None = None,
 ) -> list[Decision]:
     """At most one job of a pull request whose turn may still run at a time; the jobs of the task's other pull requests
-    are given beside it, in the same pass (ADR-3486; before it the bound was one job of the task).
+    are given beside it, in the same pass (ADR-3486; before it the bound was one job of the task) - but those for the
+    rows of the heavy runs, which take turns while the hub leads (`turn`, the time of the pass; `heavyqueue.turns`).
     One rule keeps a delivered job whose turn may still run (`_delivered` and `running`): a decision that does not keep
     that job (`_keeps`) is not taken, its state stays as it was, whatever `machine.decide` did with the job - dropped by
     `closed` (closed or merged), by a new head or by facts it cannot read (the start), or replaced by a new job of its
@@ -2347,12 +2367,21 @@ def _one_job(
     unkept, and the next pass decides it again; it holds no job of the machine."""
     started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
     held = {item.key for item, run in zip(decisions, started, strict=True) if run and not item.hidden} | busy
+    # a decision that drops or replaces a delivered job whose turn may still run - whatever `machine.decide` decided
+    # (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
+    stays = [
+        run and _delivered(item.before) and not _keeps(item.before, item.after)
+        for item, run in zip(decisions, started, strict=True)
+    ]
+    decisions = [
+        replace(item, after=item.before) if stay else item for item, stay in zip(decisions, stays, strict=True)
+    ]
+    if turn is not None:
+        decisions = _in_turn(decisions, turn)
     found: list[Decision] = []
-    for item, run in zip(decisions, started, strict=True):
-        if run and _delivered(item.before) and not _keeps(item.before, item.after):
-            # the decision drops or replaces a delivered job whose turn may still run - whatever `machine.decide`
-            # decided (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
-            found.append(replace(item, after=item.before))
+    for item, stay in zip(decisions, stays, strict=True):
+        if stay:
+            found.append(item)
             continue
         order = item.after.order
         back = order is not None and order.kind == machine.HAND_BACK and _new(item.before.order, order)
@@ -2366,6 +2395,16 @@ def _one_job(
             held.discard(item.key)
         found.append(item)
     return found
+
+
+def _in_turn(decisions: list[Decision], now: datetime) -> list[Decision]:
+    """The decisions with one job for the rows of the heavy runs at a time (`heavyqueue.turns`); one that waits for its
+    turn holds no job, so stale facts hide none of it."""
+    states = heavyqueue.turns([(item.before, item.after, item.distance) for item in decisions], now)
+    return [
+        item if state is item.after else replace(item, after=state, hidden=item.hidden and state.waiting)
+        for item, state in zip(decisions, states, strict=True)
+    ]
 
 
 def _behind(item: Decision) -> machine.State:
@@ -2382,8 +2421,9 @@ def _behind(item: Decision) -> machine.State:
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
-    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), and
-    whether stale facts hide its job from the device (`machine.hidden`)."""
+    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), whether
+    stale facts hide its job from the device (`machine.hidden`), and how far it is from its merge
+    (`machine.distance`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2392,6 +2432,7 @@ class Decision:
     follows: str | None = None
     started: bool = False
     hidden: bool = False
+    distance: int = 0
 
 
 def _started(before: machine.State, after: machine.State) -> bool:

@@ -248,10 +248,10 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G12**: A session has no way to go on when the hub orders nothing for a finished head.
 - **G13**: The rest of a person's instruction is not continued once a job of the hub was delivered.
 - **G14**: After a restart of the runner, jobs that shared one prompt can be handed out twice.
-- **G15**: A task has no queue for heavy runs, so ten green pull requests get ten jobs while one run at a time is allowed.
+- **G15** (repaired by [ADR-3486](adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md), amendment of 2026-12-31): A task has no queue for heavy runs, so ten green pull requests get ten jobs while one run at a time is allowed.
 - **G16**: The closing job is a turn without work, because the hub writes the record and Ready itself.
-- **G17**: A base that is red itself gives one useless job per pull request every 2 hours.
-- **G18**: A migration that no longer fits the base is found after both reviews, and its rename loses them.
+- **G17** (repaired by ADR-3486, amendment of 2026-12-31): A base that is red itself gives one useless job per pull request every 2 hours.
+- **G18** (repaired by ADR-3486, amendment of 2026-12-31): A migration that no longer fits the base is found after both reviews, and its rename loses them.
 - **G19**: Two pull requests that name each other in `Merge order` wait without an end.
 - **G20** (repaired by ADR-4700): A review subagent that waits for a device counts as a running review, and a second one is ordered beside it after 4 hours.
 - **G21**: Two rules carry a review to a new head, one of the mode and one of both ways, and they can disagree.

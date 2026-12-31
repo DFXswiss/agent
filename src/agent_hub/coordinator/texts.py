@@ -1029,6 +1029,13 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     gets the one step that removes what holds it instead (`HOLD_REPAIR`, ADR-3371)."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
     repair = HOLD_REPAIR.get(cast(str, order.reason))
+    if repair is not None and order.run is not None:  # migrations before a review (`machine.Facts.unfit`)
+        return [
+            f"1. This head cannot be merged as it is: {reason}. The hub orders Review {order.run} only for the new"
+            " head, because the repair would end it. Ask nothing and decide yourself how it goes on.",
+            f"2. {repair}",
+            "3. The new head starts the steps again; order no review of this head yourself.",
+        ]
     if repair is not None:
         return [
             f"1. The reviews and the checks of this head are done; one thing keeps it from its merge: {reason}. Ask"
