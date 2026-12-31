@@ -1754,6 +1754,20 @@ describe("the words and the behaviour of the section on the card and its full li
     expect(screen.getByTestId('orgkas.org')).not.toHaveTextContent('(private)');
   });
 
+  it('orders the full list by the names, which only the browser knows', async () => {
+    const w = await kasWorld();
+    const own = (await addOrg(w, true, 'mine')).org;
+    mount(w.t, [{ path: KAS_ALL_PATH, element: <OrgKasAllPage /> }], KAS_ALL_PATH);
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(2));
+    const names = () => screen.getAllByTestId('orgkas.row').map((row) => /Alpha|Zebra/.exec(row.textContent!)?.[0]);
+    nameOrg(w, w.t.org, 'Zebra');
+    nameOrg(w, own, 'Alpha');
+    await waitFor(() => expect(names()).toEqual(['Zebra', 'Alpha']));
+    fireEvent.change(screen.getByTestId('orgkas.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(names()).toEqual(['Alpha', 'Zebra']));
+    expect(screen.getAllByTestId('orgkas.row')[0]).toHaveTextContent('Alpha (private)');
+  });
+
   it('titles the full list, names its way back and shows its remaining rows at the end', async () => {
     const w = await kasWorld();
     // more organizations than the window's 50 rows

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -29,6 +30,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _decide, _further, _log, _session, _settings
@@ -360,6 +362,54 @@ def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: p
         pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
     assert pending.drain(keys.hub) == 1
     assert looked == [UUID(session)] * 2
+
+
+def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """ADR-4716 section 7: the row the lock left over stays open as it is, without a failed attempt, and the next pass
+    decides it once."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    with held(keys.hub.pool):
+        assert brief(lambda: pending.children_left_over(keys.hub)) == 1
+    left_rows = pending.LEFT[pending.CHILDREN]
+    assert (_me(keys)["pending"], _me(keys)["failed"], len(left_rows.left())) == (1, 0, 1)
+    assert pending.LEFT[pending.DECISIONS].left() == {}
+    assert child not in _starts(keys)
+    assert pending.children_left_over(keys.hub) == 1
+    assert (_me(keys), left_rows.left(), pending._PART[pending.CHILDREN]) == (ME_NONE, {}, {})
+    assert child in _starts(keys)
+    assert _hinted(keys, published, child) == 1
+
+
+def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row of many sessions whose pass ends at a held lock decides only the rest in the next one, so it comes to its
+    end however often a lock is held."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    first, second = sorted(_placed(keys)[0] for _ in range(2))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    decided: list[str] = []
+    decide_again = access.decide_again
+
+    def once_held(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        decided.extend(str(session) for session in sessions)
+        if decided == [first, second]:
+            raise psycopg.errors.LockNotAvailable
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
+    monkeypatch.setattr(access, "decide_again", once_held)
+    assert pending.left_over(keys.hub) == 1
+    assert _me(keys)["pending"] == 1
+    assert pending.left_over(keys.hub) == 1
+    assert decided == [first, second, second]
+    assert (_me(keys), pending._PART[pending.DECISIONS]) == (ME_NONE, {})
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

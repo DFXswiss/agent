@@ -1,7 +1,8 @@
 // Every organization of the user that holds a task by its urgency now (ADR-1148 section 7.3), the list page
-// `/subscriptions/paused` below "My subscriptions": the most held tasks first, as the hub orders them, read page by page
-// (`part=urgency_holds` of the summary) as the list is scrolled, each the link to the paused tasks of that organization
-// (`OrgHoldsLink`). While the feature `urgency_quota_pause` is off there is no such page, as there is no such line.
+// `/subscriptions/paused` below "My subscriptions": the most held tasks first, as the hub orders them, or by name, read
+// page by page (`part=urgency_holds` of the summary) as the list is scrolled, each the link to the paused tasks of that
+// organization (`OrgHoldsLink`). While the feature `urgency_quota_pause` is off there is no such page, as there is no
+// such line.
 import '../../../core/i18n/lazy/lists';
 import { useCallback, useMemo, useState } from 'react';
 import { LIMIT } from '../../../core/org/pages';
@@ -20,6 +21,7 @@ import { useTexts } from '../../subscriptions/texts';
 import { REFRESH_MS } from '../../subscriptions/useSubscriptions';
 import { NotAvailable } from '../errors/pages';
 import { usePagedList } from '../members/usePagedList';
+import { useListSorts } from '../task/work/sorts';
 import { useDirectories } from '../tasks/hooks';
 
 interface HoldsItem {
@@ -59,6 +61,12 @@ export function UrgencyHoldsScreen() {
       })),
     [rows, directories, t],
   );
+  const sorts = useListSorts(
+    items,
+    holdsKey,
+    { given: { label: t('subscriptions.urgency.sort.most') }, name: holdsText },
+    paging,
+  );
   const view = { answer: rows, error: code, reload: again };
   if (!on) return <NotAvailable testId="subscriptions.paused.not-available" />;
   return (
@@ -76,6 +84,7 @@ export function UrgencyHoldsScreen() {
       getKey={holdsKey}
       Row={HoldsRow}
       text={holdsText}
+      sorts={sorts}
       searchLabel={t('subscriptions.urgency.search')}
       localSearch
       ready={rows !== null}
