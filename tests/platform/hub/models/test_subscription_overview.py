@@ -21,6 +21,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import Switches
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import hours, jobs, overview, summary
+from agent_hub.subscriptions.shared import KINDS
 from agent_hub.subscriptions.summary import Row, Window
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
@@ -36,6 +37,7 @@ from tests.platform.hub.models.test_admin_private_access import (
     _private_wg,
     _released,
     _role,
+    without_the_switch,
 )
 from tests.platform.hub.models.test_subscription_preview_recovery import NOW, D, H, record
 from tests.platform.hub.models.test_subscription_summary import _scene, _summary
@@ -536,6 +538,46 @@ def test_a_record_released_for_the_private_organization_counts_its_own_figure(ke
         assert (found["paused"], found["lowest_free_percent"]) == (["normal"], None)
     else:
         assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
+
+
+KIND_OF = dict(zip(("general", OPENAI), KINDS, strict=True))
+"""The kind of the subscriptions a program's figure counts."""
+
+
+def _served_private(keys: Keys, variant: str) -> str:
+    """The writer's private organization, served by the subscriptions of the scene's organization, with a kept figure of
+    5 % beside the 80 % of that organization, whose subscriptions of both programs are released for it alone."""
+    _role(keys, keys.org, keys.bill.scene.writer.id, "admin")
+    private = _private_org(keys, keys.device)
+    _admits(keys, keys.device)
+    for kind in KIND_OF.values():
+        _further(keys, keys.bill.scene.writer.id, kind=kind)
+    _kept(keys, private, 5.0, variant)
+    _kept(keys, keys.org, 80.0, variant)
+    return private
+
+
+@pytest.mark.parametrize("released", [None, "general", OPENAI])
+@pytest.mark.parametrize("variant", ["general", OPENAI])
+def test_a_private_organizations_figure_counts_only_with_a_subscription_of_its_own(
+    keys: Keys, variant: str, released: str | None
+) -> None:
+    """ADR-1907: without a subscription of that program released for the private organization itself its sessions run on
+    the organization's and are judged by its 80 %, so 5 % of its own pauses nothing (`access.figure_org`)."""
+    private = _served_private(keys, variant)
+    if released is not None:
+        _further(keys, keys.bill.scene.writer.id, orgs=[private], kind=KIND_OF[released])
+    found = _urgency(keys)
+    expected = (["low", "normal"], 5.0) if released == variant else ([], 80.0)
+    assert (found["paused"], found["lowest_free_percent"]) == (expected[0], pytest.approx(expected[1]))
+
+
+@without_the_switch
+def test_without_the_switch_a_private_organization_is_judged_by_its_own_figure(keys: Keys) -> None:
+    """No other organization serves it then, so its figure counts like every other one."""
+    _served_private(keys, "general")
+    found = _urgency(keys)
+    assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
 
 
 @switched_off
