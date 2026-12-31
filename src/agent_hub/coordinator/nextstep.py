@@ -724,32 +724,34 @@ MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_P
 """The steps of the merge itself, and the Ready before it."""
 
 
-def actor(work: Json, *, ready: bool, release: bool, task: bool) -> str:
+def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = False) -> str:
     """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
     two never contradict each other. Only where `work` names nobody it takes facts `work` does not say: whether the
-    pull request is `ready` and whether a task is responsible. The first that holds:
+    pull request is `ready`, whether only a condition of the hub's merge holds it (`held`,
+    `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: its merge is queued, runs or is due (`MERGING`);
+    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due, the hub has it;
     4. `session`: a session, a review, an operation or a test run has the step;
     5. `ci`: its checks or GitHub have it;
     6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
        own decision fails (`step_failed`), which it tries again with every pass;
-    7. nobody has it: `merge` of a ready one, `session` where the responsible task has the work, else `author`."""
+    7. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
+       else `author`."""
     step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
     if release:
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if step in MERGING:
+    if step in MERGING and not (held and step == machine.MERGE_PENDING):
         return "merge"
     if by is None and step == STEP_FAILED:
         by = HUB
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if ready:
-        return "merge"
+    if ready or held:
+        return "merge" if ready else "hub"
     return "session" if task and step != NO_TASK else "author"
 
 

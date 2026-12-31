@@ -18,10 +18,16 @@
   the next pass of `coordinator.next_steps`, which sends the frame `pulls` again. While another transaction holds the
   organization's row of `hub.core_pull_counted` (a pass in `shown.settle`, not committed yet, or any other lock) the
   first save leaves that row out and waits for it no longer than `shown.FIRST_WAIT_MS` (Review 2 of #4622, ADR-1191
-  V51); without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
-  the new setting after the save's frame whether or not anybody writes the row (Review 2 of #4651, CONTRIBUTING
-  E-105). Its size lies beside its names: the statement that writes them sets `size` (the trigger of migration
-  `20261231082400_pull_overview_size`), so these reads count nothing either (Review 2 of #4672).
+  V51). Without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
+  the new setting after the save's frame when nobody writes the row: a lock that wrote nothing, or a pass that rolled
+  back (Review 2 of #4651, CONTRIBUTING E-105). A row that exists is read as it is, and it may not hold the new
+  setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
+  a pass that held it commits from its snapshot without the new setting. Then the page reads that row until the end
+  of the first pass of `coordinator.next_steps` that begins after the save's commit: the rest of a pass that runs at
+  the save, the job's interval (`nextstore.INTERVAL_SECONDS`, 5 s) and that next pass's own time (Review 2 of #4672).
+  This gap is open; it is named in ADR-1191 V51 (`V51.PR4810.md`). Its size lies beside its names: the statement that
+  writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
+  either (Review 2 of #4672).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or

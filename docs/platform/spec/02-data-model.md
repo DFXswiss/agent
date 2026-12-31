@@ -141,7 +141,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299),
     `reported_states` jsonb NULL (session ID → `[state, at]`, the state the last frame that named it gave and its hub time, until complete heartbeats left it out and at most the 2,000 named last; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`).
     Beside them it holds `before`, the same of earlier connections with a bound of 2,000 of its own (a connect moves them there, so until its first frame it may hold 4,000), and four hub times or null:
-    `frame` of the newest frame, `back` of the first frame of the present connection's newest regular heartbeat (the one with the load measurement), `whole` of the first frame of the newest heartbeat known to be complete, and `unsteady` since when none was known to be;
+    `frame` of the newest frame, `back` of the first frame of the present connection's newest regular heartbeat (the one with the load measurement; null after one whose `sessions` was null, which does not move `frame` either), `whole` of the first frame of the newest heartbeat known to be complete, and `unsteady` since when none was known to be;
     `worked_at` jsonb NULL (session ID → the hub's time, in seconds since 1970, of the last heartbeat that named the session `working`, for 2 h and at most the 2,000 named last; a connect keeps it; read by the watchdog alone, ADR-371; migration `20261231005000_device_worked_at`)
   - Notes: online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline;
     for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row);
@@ -388,6 +388,8 @@ Size limits from `04-crypto.md` E8.
     It serves `remote_children` of the device state (`agent_hub.operations.remote.LISTING_SQL`): the device's remote children without an end and those that ended within the hour as two ranges, each parent probed by its primary key, never the sessions the device ran before nor the other devices' children (ADR-1191); built concurrently, hub migration `20261224133001_session_remote_child`.
   - Partial index `session_device_open` (`device_id`, `created_at`, `id`) WHERE `state` NOT IN ('stopped', 'failed'): the device's sessions that have not ended, in the order of their age.
     It serves the reads of the device state that start from the device's live sessions (`agent_hub.device.state.LIVE_SQL`, the profiles and the failovers), which probed every live session of the hub without it (ADR-1191); built concurrently, hub migration `20261221143853_session_device_open`.
+  - Partial index `session_child_active` (`active_at`, `id`) WHERE `parent_session_id` IS NOT NULL: the subagents by their newest transition.
+    It serves the search of the job `notifications.wake_steps` for the turns of subagents that ended within the last hour (ADR-4685); built concurrently, hub migration `20261231071100_step_wake_indexes`.
   - Partial index `session_overflowed` (`task_id`, `created_at` DESC, `id` DESC) WHERE `state` = `failed` AND `state_reason` = `context_overflow`: a task's sessions that failed for an overflowed context, newest first.
     It serves `overflowed_sessions` of the device state (`agent_hub.contexts.start_failures.OVERFLOWED_OF_SQL`, which names the state and the reason as constants), read from the index alone and never through the task's other sessions (V1, ADR-1191); built concurrently, hub migration `20261223025214_session_overflowed`.
   - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
@@ -1086,7 +1088,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`open`, `ended`, `unknown`), `reason` text NULL (null exactly while `open`; `merged` or `closed` while `ended`; `not_core`, `not_tied`, `not_read_yet` or `read_failed` while `unknown`), `counted` boolean (the link that stands for its pull request, PR-LINK-SAME),
     `person_id` uuid NULL (the responsible person, null only before the first look), `opened_at` (GitHub's opening of the pull request, else the oldest link that goes on), `age_hours` smallint (0, 24, 72, 168: the largest bound it is open for longer than),
     `kept` text NULL (`conflict`, `checking`, `clean`, `unknown`), `untold` boolean, `auto` text NULL (`waiting`, `merging`, `stopped`), `rank` smallint (the place in the order `need`), all four only of a counted open link, `obligated` boolean (its merge obligation is open), `stale` boolean (open for longer than a day),
-    `repo_id` uuid NULL and `number` integer NULL (the pull request of the reader the state was read from), `shown` jsonb NULL (what a row of the list shows besides: `watch`, `untold`, `auto_merge`, `obligation`; null only before the first look), `opened_known` boolean (`opened_at` is GitHub's opening),
+    `repo_id` uuid NULL and `number` integer NULL (the pull request of the reader the state was read from), `shown` jsonb NULL (what a row of the list shows besides: `watch`, `untold`, `auto_merge`, `obligation`, and `fork` true for an open pull request from a fork, PR-LINK-FORK; null only before the first look), `opened_known` boolean (`opened_at` is GitHub's opening),
     `task_id` uuid NULL (the link's task when the row was worked out) and `watcher_id` uuid NULL (the open task a closed task's link is watched for, ADR-608), by which the lists of the tasks select these links and their totals count them
   - Keys: partial index `pr_link_state_closed` (`wg_id`, `epoch`, `tag`) WHERE `state` = `ended` AND `reason` = `closed` (the ones that may be opened again),
     partial indexes `pr_link_state_listed` (`wg_id`, `state`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `counted` AND `state` <> `ended`, `pr_link_state_live` (`wg_id`) WHERE `state` <> `ended` OR `obligated`, `pr_link_state_obligated` (`wg_id`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `obligated`,
@@ -1823,6 +1825,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The partial index `operation_verdict` (`session_id`,`decided_at`,`id`, only `review.verdict`; hub migration `20261230142718_operation_verdict`, #4537) finds the verdict that gave a review record.
     The indexes `operation_wg_type` (`wg_id`,`type`,`state`,`created_at` DESC,`id` DESC) and `operation_wg_state` (`wg_id`,`state`,`created_at` DESC,`id` DESC), built concurrently (hub migration `20261226160743_operation_filter_indexes`, V54), list a workgroup's operations of a type or state.
     for the search of the job `operations.expire` the partial index `operation_unstarted` (`created_at`,`id`) WHERE `state` IN (`received`,`accepted`), built concurrently, hub migration `20261224193351_operation_unstarted_index`;
+    for its search of lost operations (ADR-4685) the partial index `operation_executing` (`started_at`,`id`) WHERE `state` = `executing`, built concurrently, hub migration `20261231071100_step_wake_indexes`;
     `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`);
     `mirror_target` bytea(32) NULL (check `operation_mirror_target`, hub migration `20261227150100_operation_mirror_target`)
   - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it.
@@ -1925,8 +1928,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: projection of whiteboard events (history = the events).
     Indexes (`org_id`,`level`,`wg_id`,`task_id`,`created_at` DESC,`id` DESC), and for the entries of a workgroup's tasks newest first (ADR-1191, #2893, migration `20261226201845_whiteboard_entry_tasks`, built concurrently) (`wg_id`,`created_at` DESC,`id` DESC) WHERE `level` = `task`
 - Table: `session_ping`
-  - Columns: `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL
-  - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07)
+  - Columns: `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL, `attempts` NULL (0 to 10), `next_at` NULL, `gave_up_at` NULL, `gave_up_reason` NULL CHECK in (`undelivered`,`device_offline`)
+  - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes `whiteboard.entry` rows and, for the end of a step a main session waits for, `operation.finished` and `subagent.finished` rows (ADR-4685, `agent_hub.notifications.steps`); a runner's own pings live in its `ping` table (KOR-07).
+    The four last columns (hub migration `20261231071000_step_wake`) hold how far the delivery of a step's end is and stay NULL for a whiteboard entry: the attempts made, when the job `notifications.wake_steps` looks again (`infinity`: the row waits for the task's next main session), and when and why the hub gave up.
+    Partial index `session_ping_due` (`next_at`, `id`) WHERE `next_at` IS NOT NULL, built concurrently, hub migration `20261231071100_step_wake_indexes`.
 - Table: `notification`
   - Columns: `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351),`skills.failed` (ADR-433,
     hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`),`host.waiting` (ADR-904 stage S4b, hub migration `20261212145433_host_bridge_apps`), the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
@@ -2017,6 +2022,11 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `wg_hub_leads`
   - Columns: `wg_id` PK, `org_id`, `enabled`, `set_by`, `set_at`; indexes (`org_id`) and (`wg_id`) WHERE `enabled`
   - Notes: whether the hub leads the pull requests of the workgroup (ADR-1417, addendum "Whether the hub leads is a setting of the workgroup", migration `20261228084800_wg_hub_leads`): on while `enabled` is true, off without a row; an admin of the organization switches it (`PUT /v1/workgroups/{wg}/hub-leads`), the row stays and names the last change (rule E-66), every update kept in `row_history`
+- Table: `coordinator_figures`
+  - Columns: `id` PK, `org_id`, `wg_id`, `question` text (SHA-256 of the tasks and the period), `tasks` uuid[] (1 to 50), `since`, `until`, `asked_by`, `asked_at`, `state` (`asked`, `computed`, `failed`), `attempts` smallint, `computed_at` timestamptz NULL, `figures` jsonb NULL;
+    UNIQUE (`wg_id`, `question`) WHERE `state = 'asked'`; indexes (`wg_id`, `question`, `asked_at` DESC) and (`asked_at`, `id`) WHERE `state = 'asked'`
+  - Notes: a question for the figures of the pull request process of named tasks and its answer ([coordinator-figures.md](../coordinator-figures.md), migration `20261231080000_coordinator_figures`): asked by `POST /v1/workgroups/{wg}/coordinator-figures`, answered by the job `coordinator.figures`.
+    The answer holds figures, IDs of tasks, repositories with numbers of pull requests, commit IDs and codes, never a text of a person; the row stays (rule E-66), every update kept in `row_history`
 - Table: `auto_merge_order`
   - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (lower case `owner/name`), `base` text (never `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither); indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open orders (`wg_id`, `person_id`, `repo`)
   - Notes: a merge order of a person (ADR-1433, hub migration `20261216200512_auto_merge_orders`): the hub merges every pull request of the tasks of `person_id` in `repo` into `base`, opened before `until`, once the mechanical conditions of auto-merge hold, without a class (`agent_hub.automerge.orders`).
@@ -2259,6 +2269,19 @@ The backup exports none of them: a restored hub projects its audit again.
     That binding is unverified (Review 1 of #2092): it shows that GitHub signed the delivery for an installation of this App and that a public organization named it, not that the organization owns or installed it.
     So until package S5 replaces it by GitHub's own installation facts (`gh_installation`), an `app` hook's stored deliveries are fed to the platform devices' sealed feed but never handed to the pull reader, whose rows an organization's members read (`agent_hub.webhooks.relay.APP_HOOK_HANDOFF`); the relay reads the kind with the stored row.
     A rotation ends the older hooks of the same kind and owner, for an `app` hook of the same App; the feed's hooks and the budgets' hooked owners read `owner` hooks only.
+- Table: `ops_source` **(new, ADR-4755)**
+  - Columns: `id` PK, `kind` text (`hub_env` or `live_tests`), `name` text (lower-case letters, digits and hyphens, at most 63), `origin` text NULL (set exactly for `hub_env`), `token_sha256` bytea UNIQUE (32 bytes), `created_by`, `created_at`, `retired_at` NULL; unique index `ops_source_live_name` (`name`) WHERE `retired_at` IS NULL
+  - Notes: an operations source a platform operator registered (hub migration `20261231121540_ops_sources`): a hub environment with its public origin, or the live tests of the platform.
+    Which sources exist is data only: no migration, setting or file of the repository names one.
+    The report token is answered once and only its SHA-256 is kept; retiring sets `retired_at` once and no row is deleted (E-66).
+    Not exported: a restored hub gets its sources from an operator again.
+- Table: `ops_report` **(new, ADR-4755)**
+  - Columns: (`source_id` → `ops_source`, `kind`) PK, `state` text, `colour` text (`green`, `yellow`, `red`, `grey`), `value` jsonb object, `measured_at`, `received_at`, `stale_at` (all three NULL until the first result), `changed_at`; a colour other than `grey` needs `stale_at`
+  - Kinds: `hub`, `postgres`, `tunnel`, `backup` (written by the job `ops.probe`), `host`, `log_access` and `live_tests` (written by `POST /v1/ops/reports`)
+  - Notes: the newest result per source and kind, entered grey and `not_reported` with its source (same migration).
+    An older measurement never replaces a newer one, and the job turns a row grey (`outdated`) once its `stale_at` has passed; the list answers it so from that moment on, so a missing or old result is never green.
+    History triggers `ops_report_history` and `ops_report_history_host`: replaced states, colours and values stay in `row_history`, of a `host` only a change of state, since its next report carries the figures again.
+    They are selected by the ID of the source, which no organization's export selects; not exported.
 - Table: `github_delivery`
   - Columns: `seq` bigint PK (one above the highest, under a transaction lock), `delivery_id` text UNIQUE (the replay guard), `hook_id`, `event`, `action`, `sent_at`, `received_at`, `epoch` NULL, `sealed` NULL (both or neither;
     hub migration `0102_github_delivery_sealed`, which dropped the plaintext columns `repo`, `head_sha`, `number`, `state` of `0100_github_webhooks` and rewrote the table, so its files keep none of their values); indexes (`hook_id`, `seq` DESC), (`received_at`)
@@ -2644,6 +2667,10 @@ The backup exports none of them: a restored hub projects its audit again.
     (no lock of the task's row: the hub's other writers of `hub.task` never wait for a working row; a backup restore, alone on the database, takes none: setting `agent_hub.restoring`).
     Lock order for every writer of `hub.task` and of the claims: the global audit lock (`AUDIT_LOCK`), then the task (its row, then its advisory lock), then the repositories' advisory locks (a close or reopen in the order of their keys), then the `core_pull` rows;
     a device's involvement row takes the audit lock before it writes its link (`agent_hub.contexts.involvement.register`), a close or reopen takes it in the trigger before the task's lock, the writers of a pull request or a title link take only the repository's lock and the rows.
+    The writers of a repository's heads (the reader's reconciliation and read, the hand-off of a push and of a check) take the transaction-level advisory lock `core_heads:<repo_id>` after the row of `core_repo`,
+    and before the repository's claim lock and the rows of `core_branch`, `core_pull` and `core_check` (`agent_hub.pulls.locks`, ADR-3826, third amendment).
+    The locks of the commits whose checks they write (`core_check_head:<repo_id>:<head_sha>`) come before the row of `core_repo`.
+    So nobody waits for a commit, for the heads, or for a row of `core_repo`, while holding a claim lock that a route needs; the list's sync locks its rows of `core_repo` first for that reason.
     `task=none` of the read routes checks only the titles of the open pull requests that are not claimed (`agent_hub.pulls.tasks.none_where`).
     Written by the job `pulls.read` after a full read (`written_by` `reconcile` for a read the reconciliation asked for, else `read`); the merge state and the reviews are read, the CI (`derive.rollup` of the head's checks), the class, `counted`, `merge_ready`, `release` and `on_head` are computed at write time (`agent_hub.pulls.derive`).
     Since #2451 `merge_ready` takes Review 1 and Review 2 of the head for every author (ADR-1153); it does not read the organization's merge setting and decides no merge (`docs/a38.md`, "Which reviews Ready and a merge need").
@@ -2656,7 +2683,21 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     `heavy` is written no more and a new row has its default, false: no heavy suite runs in the CI (ADR-4554).
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
-    A check run whose App contradicts itself (ADR-3794) has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
+    A check run whose App contradicts itself or that names no App's ID (ADR-3794) has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
+    Where a later answer proves the App, or takes the proof back, both writers delete the run's row under the other key and store it like a new one, so a run stands in one row; the build touches none written after it began (`DELETE` since migration `20261231023000_core_check_delete`, the row kept by `hub.keep_row()`).
+    A run with a row of its own that GitHub's list of the latest runs leaves out keeps it; the build and the reader end it once the mirror holds its end (`agent_hub.pulls.sync.end_apart`), but not where GitHub's answer names it unfinished.
+    Where that end proves the App, the run moves to the row of a proven run; where it proves a display, the row goes.
+    A run GitHub names unfinished after an end the hub knows was opened again: `updated_at` then lies one microsecond after that end, so only a later end counts (`agent_hub.pulls.sync.TICK`).
+    Of the start and the end of one run the end is newer, also where its time is the earlier one.
+    A run that has another name leaves its row like one whose proof changed, and the run it had replaced there comes back from the mirror (`agent_hub.pulls.handoff.uncover`), from the webhook route and from the build.
+    A run without a proven App gets no row where the hub posted it as a display itself, or where it is unfinished and the mirror holds its end.
+    A run that loses its proof on the webhook route gives back the row it had taken: the newest proven run of its name the mirror holds (`gh_check_run`) is stored there again.
+    The reader does not see such a contradiction, so it leaves a run in the row a delivery gave it; of a run stored without its workflow it writes the row with the workflow and deletes the other, and `updated_at` goes with the run (its end, else its start, never older than a delivery named it).
+    GitHub's answer decides over every row written before the reader asked; a newer state of a run, or a newer run of the name, that a delivery wrote after that stays, and `read_at` of the run never goes back.
+    The CI of the head counts every check of the answer, but one such a newer run supersedes.
+    Of the runs the answer leaves out it counts such a newer one, one that stands apart, and one whose place a newer run that stands apart took, since GitHub's list holds one run of a name and workflow alone.
+    A run that proves later to be a display of the hub's App (ADR-3794) loses its row on the webhook route.
+    Both take the transaction-level advisory lock of the commit's checks (`core_check_head:<repo_id>:<head_sha>`, `agent_hub.pulls.sync.lock_head`) before any row of its pull requests, branches or checks, since the route writes the check first and the reader the pull request first; the build takes it for GitHub's merge commit.
     The CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head but the hub's own statuses (`agent_hub.pulls.derive`).
     That of `core_pull` also leaves out the status of a heavy check of the base's definition where the facts of the head name it (`core_pull_facts.facts`, `heavy_checks`, [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)); a branch has no base, so there it counts.
     A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
@@ -2681,6 +2722,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
     The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`, and `reviews_on_head`: no review comment counts through the visual baseline carry of an earlier head.
     The release pull request `staging` -> `main` of DFXswiss/agent also has `ignored_checks`: GitHub's IDs of the check runs (`runs`) and of the check suites (`suites`) of the workflows the trusted lifecycle ignores, and `red_checks` without them (ADR-1821 section 12).
+    Since 2026-12-31 it also has `skipped` where the build left some out: the check runs of the skipped runs of workflows the base no longer has, never their suites (ADR-695, addendum of 2026-12-31).
     Where the platform runs a repository's light checks and the `.agent/ci.json` at the tip of the base branch names heavy ones, `heavy_checks` holds their contexts (`agent/<name>`, sorted).
     None runs in the CI, so the stored CI of the pull request, a workgroup's `checks_green` and a link's named checks leave their statuses out ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)); without the key every status counts.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
@@ -2839,11 +2881,12 @@ The backup exports none of them: a restored hub projects its audit again.
     Since `20261229140500_pull_figures` the hub neither writes nor reads it; it stays for the hub of the release before, during a deployment and after a rollback.
     Derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it: a restored hub works it out again.
 - Table: `core_pull_shown` **(new, ADR-1516 section 13)**
-  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`, `merge_hold` jsonb NULL
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
+    `merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`) is the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean (ADR-1869 section 7), null for every other.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
     This table and the next five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
@@ -2904,6 +2947,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `pull_id` PK → `covered_pull`, and the other columns of `core_pull_shown`; writer grants SELECT, INSERT, UPDATE
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`covered_pull_shown_counted`)
   - Notes: what the lists show of these pull requests, written by the job `coordinator.next_steps` as `core_pull_shown`; the next step is `not_core`, and `not_read_yet`, `read_throttled` or `read_failed` for one the platform created while its row is not GitHub's present answer (ADR-4675).
+    `merge_hold` is always null, since the hub decides no merge there.
     `core_pull_figure` counts the counted rows of both tables, and `core_pull_counted` marks such a repository with `covered`, one kept for the platform's own pull requests alone also with `only_created`.
     Derived (§2.10, class `3c`) and in no export: a restored hub works it out again.
 - Table: `covered_cursor` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
@@ -3691,6 +3735,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261214164819_routing_indexes` built it as `audit_pr_outcome`, and migration `20261215201500_audit_link_outcome` builds it again as `audit_link_outcome` and drops the old one, because no name of the hub names a pull request (KOR-33).
     The partial index `audit_task_action` (`task_id`, `action`, `seq`) holds the rows `task.placement`, of which the newest names who stored a task's device (`agent_hub.scheduler.load.task_pin`), and `task.queue_wait`, read once per task and outcome (`agent_hub.capacity.stuck.record`).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
+    The partial index `audit_task_driver` (`task_id`, `action`, `at`, `seq`) holds the rows `task.mode_driver` and `github.quota_wait`, which the figures of the pull request process read by task and period (`agent_hub.coordinator.figurestore`; migration `20261231080001_audit_task_driver`).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves an admin's list with the filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
     The partial index `audit_merge_history` (`org_id`, `target_id`, `(- seq)`, including `seq`, `at`, `wg_id` and `actor_id`) WHERE both are set, `action = 'pr.merge_request'` and `seq > 0` counts the decision history of a merge request for an admin (`agent_hub.audit.query.history_count`; migration `20261226220603_audit_merge_history`).
@@ -3808,7 +3853,7 @@ log appends (`log.<type>`), `event.append`, `task.create`, `task.close`, `sessio
 closed a device for new sessions or opened it again, ADR-075 addendum 11; the reason stays on the device row;
 `replaced` in the detail of `device.pause`: the release request whose pause the operator took over;
 with the actor `hub` and `release` and `commit` in the detail: the platform did so for a production release, addendum 12),
-`whiteboard.notify`, `ping.delivered`,
+`whiteboard.notify`, `ping.delivered`, `session.wake {step,step_id,cause,attempt,attempts}` and `session.wake_undelivered {step,step_id,reason,attempts}` (ADR-4685: the hub told a main session the end of a step, or gave that up),
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
 `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`;
 counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:
@@ -3955,6 +4000,7 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 `org_release_branches` (ADR-3800: overwritten by an admin's next change, `20261229000500_org_release_branches`),
 `pull_person_wait` (ADR-1517 section 8: overwritten once by its end, `20261227120033_pull_person_wait`),
 `wg_hub_leads` (ADR-1417 addendum of 2026-12-28: overwritten by an admin's next change),
+`coordinator_figures` (each try of its job and its end, `20261231080000_coordinator_figures`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
@@ -4085,6 +4131,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
     every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`),
+    `ops_source` (`retired_at` is set once by a retire, audited; `20261231121540_ops_sources`),
     `gh_delivery_gap` (a gap is appended once and `closed_at` and `closed_by` set once, the only columns the writer may update; `20261222182000_github_delivery_ledger`),
     `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
@@ -4285,6 +4332,7 @@ wipe never changes the identity (legacy rule).
     Runner migration `20261230131500_operation_pull_seen` (Review 2 of #4461): partial index `operation_pull_named` (`lower(params->>'repo')`, `contexts.store.BRANCH_OF`, `contexts.store.NUMBER_OF`, `task_id`) on the rows of `operation_pull_branch` whose number is a JSON number, the candidates of a branch, one index step per number.
     Partial index `operation_pull_seen` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's branch, state and head repository ID with '' for none, `task_id`, `created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`,`github.merge_base`) and a JSON number.
     It serves the rows of a candidate, a long history by its classes (`contexts.store.ENOUGH`).
+    Runner migration `20261230234500_operation_pull_unnamed` (follow-up of #4532): partial index `operation_pull_unnamed` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's state with '' for none, `created_at`) on the rows of `operation_pull_seen` that name no branch and no head repository ID, the rows of a long history the rule reads without their task (`contexts.store._PICKED`).
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`
@@ -4425,8 +4473,9 @@ limit ended and their continuation (`not_before`, migration `20261210235037_retr
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
 `not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it; migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`; migration `20261231193500_turn_retry_login_attempts`: `login_attempts`, the continuations after a refused login, apart from `attempts`, and `undecided`, a refused login read before the first device state, which names the hub's schedule), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
-usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migration `20261231130500_billing_item`):
-`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`),
+usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
+`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`)
+with the number of sessions that share its VM (`sharers`),
 and `billing_meter.began`, when the meter saw the VM first; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
 when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration
