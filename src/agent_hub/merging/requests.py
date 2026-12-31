@@ -828,16 +828,60 @@ def off_at(alias: str, repo: str, number: str) -> str:
     )
 
 
-PULL_OFF = (
-    "EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
-    + off_at("p", "r.id", "%(number)s")
+_OFF_LINK = (
+    " JOIN hub.pr_link_auto_merge fs ON fs.wg_id = {key}.wg_id AND fs.epoch = {key}.epoch AND fs.tag = {key}.tag"
+    " AND fs.setting = 'off'"
+)
+_UNNAMED_OFF = (
+    _OFF_LINK.format(key="fl")
+    + " AND fs.repo_id IS NULL WHERE fl.outcome IS DISTINCT FROM 'merged' AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull fx WHERE fx.wg_id = fl.wg_id AND fx.epoch = fl.epoch AND fx.tag = fl.tag)"
+)
+"""The link `fl` is set `off`, not `merged`, and nothing says which pull request it is: no name and no task link."""
+_NAMED = (
+    "hub.pr_link_pull fn JOIN hub.pr_link fm ON fm.wg_id = fn.wg_id AND fm.epoch = fn.epoch AND fm.tag = fn.tag"
+    " AND fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id"
+)
+"""The links `fm` named as the pull request `p`: one range of `pr_link_pull_number`."""
+OUTSIDE_OFF = (
+    # a link named as the pull request
+    "(EXISTS (SELECT 1 FROM hub.pr_link_pull fn"
+    + _OFF_LINK.format(key="fn")
+    + " JOIN hub.pr_link fl ON fl.wg_id = fn.wg_id AND fl.epoch = fn.epoch AND fl.tag = fn.tag"
+    " AND fl.outcome IS DISTINCT FROM 'merged'"
+    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id)"
+    # an unnamed link marked as the same pull request
+    " OR EXISTS (SELECT 1 FROM "
+    + _NAMED
+    + " JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND (coalesce(fl.same_epoch, fl.epoch), coalesce(fl.same_tag,"
+    " fl.tag)) = (coalesce(fm.same_epoch, fm.epoch), coalesce(fm.same_tag, fm.tag))"
+    + _UNNAMED_OFF
     + ")"
+    # an unnamed link of a task that works on it
+    " OR EXISTS (SELECT 1 FROM (SELECT p.task_id UNION SELECT fm.task_id FROM "
+    + _NAMED
+    + ") ft(task_id) JOIN hub.pr_link fl ON fl.task_id = ft.task_id"
+    + _UNNAMED_OFF
+    + "))"
+)
+"""Whether a link of the pull request `p` outside the core repositories (its row of `hub.pull_record_pull`) is set `off`
+and not `merged`: of every session, task and workgroup, under every key epoch. The setting row of such a link keeps no
+pull request (`hub.pr_link_auto_merge.repo_id` is null without a core task link), so the links are found by their names
+(`hub.pr_link_pull`, `agent_hub.pulls.linked`). A link without a name may be this pull request's as well - one made
+before its device named pull requests, or under an older key epoch -, so an `off` of it holds too while it is marked
+same as a named link (`pr_link_root`) or belongs to the row's task or to the task of a named link (`pr_link_task`): in
+doubt the hub does not merge, a person still can. A name (`agent-platform pr name`) ends that doubt."""
+PULL_OFF = (
+    "(EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND "
+    + off_at("p", "r.id", "%(number)s")
+    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.repo = %(repo)s"
+    " AND p.number = %(number)s AND " + OUTSIDE_OFF + "))"
 )
 """Whether any link the hub keeps for the pull request `repo` (its full name as the hub keeps it) `number` of the
 organization `org` is set `off`: of every session and task, under every key epoch it was tagged with (a key rotation
 never re-tags a link) - an opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22:
 DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while the newest one was
-`off`)."""
+`off`). A pull request outside the core repositories is found by its row (`pull_record_pull_key`, `OUTSIDE_OFF`)."""
 OPT_OUT = (
     f"SELECT {PULL_OFF}"
     " OR EXISTS (SELECT 1 FROM hub.pr_link_auto_merge WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s"

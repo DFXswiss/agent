@@ -515,17 +515,23 @@ class Link:
 
 
 PULL_OFF = (
-    "EXISTS (SELECT 1 FROM ("
+    "(EXISTS (SELECT 1 FROM ("
     + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
     + ") mp WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    + ")"
+    + ") OR EXISTS (SELECT 1 FROM hub.pr_link_pull na JOIN hub.pr_link_pull nb ON nb.repo = na.repo"
+    " AND nb.number = na.number AND nb.org_id = na.org_id JOIN hub.pr_link_auto_merge ns ON ns.wg_id = nb.wg_id"
+    " AND ns.epoch = nb.epoch AND ns.tag = nb.tag AND ns.setting = 'off' JOIN hub.pr_link nl ON nl.wg_id = nb.wg_id"
+    " AND nl.epoch = nb.epoch AND nl.tag = nb.tag AND nl.outcome IS DISTINCT FROM 'merged'"
+    " WHERE na.wg_id = {link}.wg_id AND na.epoch = {link}.epoch AND na.tag = {link}.tag))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
+`merging.requests.PULL_OFF`), or a link named as the same pull request (`hub.pr_link_pull`, one range of
+`pr_link_pull_number`), which is how the links of a repository outside the core list are found
+(`merging.requests.OUTSIDE_OFF`); false for a link with neither a core pull request nor a name. An opt-out
 holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
 merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
@@ -2327,17 +2333,39 @@ the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link,
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
 one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
 probe of the partial index `pr_link_auto_merge_off`."""
+_TAKE_BACK_NAMED = (
+    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM (SELECT nb.epoch, nb.tag FROM hub.pr_link_pull na JOIN hub.pr_link_pull nb ON nb.repo = na.repo"
+    " AND nb.number = na.number AND nb.org_id = na.org_id AND nb.wg_id = na.wg_id"
+    " WHERE na.wg_id = %(wg)s AND na.epoch = %(epoch)s AND na.tag = %(tag)s"
+    " UNION SELECT g.epoch, g.tag FROM hub.pr_link me JOIN hub.pr_link g ON g.wg_id = me.wg_id"
+    " AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
+    " = (coalesce(me.same_epoch, me.epoch), coalesce(me.same_tag, me.tag))"
+    " WHERE me.wg_id = %(wg)s AND me.epoch = %(epoch)s AND me.tag = %(tag)s AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull gn WHERE gn.wg_id = g.wg_id AND gn.epoch = g.epoch AND gn.tag = g.tag)) k"
+    " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
+    " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
+    " AND os.repo_id IS NULL AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
+)
+"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list): those
+named as the same pull request (`pr_link_pull_number`) and the unnamed ones marked same with the link (`pr_link_root`).
+An unnamed link that only shares the task keeps its `off`, since it may be another pull request's
+(`merging.requests.OUTSIDE_OFF`); a person sets that link itself, or names it first."""
 
 
 def _take_back_offs(
     connection: Connection, key: Key, user: UUID, setting: str, now: datetime
 ) -> list[tuple[int, str, UUID, Any]]:
-    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`): `(epoch, tag, task,
-    conditions)` of each."""
+    """Take back the `off` of the other links of the pull request in the workgroup (`_TAKE_BACK`, then
+    `_TAKE_BACK_NAMED`): `(epoch, tag, task, conditions)` of each."""
     wg, epoch, tag = key
-    rows = connection.execute(
-        _TAKE_BACK, {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
-    ).fetchall()
+    params = {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
+    rows = [
+        row
+        for statement in (_TAKE_BACK, _TAKE_BACK_NAMED)
+        for row in connection.execute(statement, params).fetchall()
+    ]
     return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
 
 
