@@ -414,9 +414,13 @@ files with the same version a release shipped.
   the base, only unreleased files moved, references rewritten, the result unique and, for numbers, gapless; the
   dependency order is stated by the pull request and checked by the review), and `scripts/new_migration.py --restamp
   --repair` makes it.
-  A test or staging database that already applied an old version is recreated, or on the hub kept with an entry in `RENUMBERED` of `agent_hub.db.migrate`: the old stem, the checksum the database applied and the stem of today.
-  The next run then gives that row the version and the checksum of today and does not run the file again; the texts of the two files may differ only in the stem of the first line.
-  An entry is allowed only while the file that kept the old ID is still pending in that database: the plan does not show the moved row, so it is that pending file that makes the release take its restore point.
+  A test or staging database that already applied an old version is recreated.
+  On the hub it can be kept instead, with an entry in `RENUMBERED` of `agent_hub.db.migrate`: the old stem, the checksum the database applied and the stem of today.
+  The next run then gives that row the version and the checksum of today and does not run the file again.
+  Such a file may differ from the applied one only in the stem of its first line.
+  The check of the repair above accepts other changes (the same bytes, or rewritten `-- requires:` lines), so a file with a rewritten `-- requires:` line cannot have an entry, and a rewritten first line needs a review instead of that check.
+  An entry is added only when the release that moves the row has at least one other migration pending in that database: the plan does not show the moved row, so it is the pending migration that makes the release take its restore point.
+  The entry stays in the list afterwards; it changes nothing in a database that holds the new version.
 
 Two files with the same ID in different series stop no loader (each sees only its own series), and the check sees only
 the new files of a pull request.
