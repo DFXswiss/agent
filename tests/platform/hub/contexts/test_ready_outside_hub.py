@@ -45,12 +45,15 @@ from agent_hub.records import outside_read, outside_ready, outside_write, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, noted, overview
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_readying_register import EveryOrg
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 from tests.platform.hub.tasks.support import audit_rows
+
+__all__ = ["core_org"]  # the fixture of the module it comes from
 
 TYPE = "github.update_pull_request"
 NUMBER = 544
@@ -89,6 +92,13 @@ def writer(monkeypatch: pytest.MonkeyPatch) -> EveryOrg:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+@pytest.fixture
+def named(ops: Ops, core_org: CoreOrg) -> None:
+    """The installation acts for the organization, so its sessions name the pull requests of their links
+    (`agent_hub.pulls.linked.name`): from them the hub knows whose one is (`agent_hub.automerge.admins.OUTSIDE`)."""
+    core_org(ops.scene.org)
 
 
 def installed(org: Any, *repos: str) -> github_access.Scope:
@@ -427,6 +437,7 @@ REFUSING = live.WriteRefused("github_403")
 """GitHub's refusal of a write in a repository the App may only read."""
 
 
+@pytest.mark.usefixtures("named")
 @pytest.mark.parametrize(("admin", "merges"), [(True, "hub"), (False, "person")])
 def test_a_repository_the_app_may_not_write_to_is_named_once_and_not_tried_again(
     ops: Ops, admin: bool, merges: str
@@ -458,6 +469,7 @@ class NoWayBack(Lifecycle):
         return super().write(write)
 
 
+@pytest.mark.usefixtures("named")
 def test_a_refused_way_back_to_draft_is_audited_as_that_and_shown_as_no_refused_ready(ops: Ops) -> None:
     """GitHub marked a newer head ready and refuses the way back: nobody refused the Ready of the decided head."""
     accepted(ops)
@@ -466,6 +478,7 @@ def test_a_refused_way_back_to_draft_is_audited_as_that_and_shown_as_no_refused_
     assert refusals_audited(ops) == [("revert_refused:github_403", "hub")]
 
 
+@pytest.mark.usefixtures("named")
 def test_a_refusal_waits_for_the_audit_lock_before_it_locks_the_row(ops: Ops) -> None:
     """A registration holds the audit lock when it writes the row. Before, the refusal locked the row first and then
     waited for the audit lock, so both waited for each other and the refusal could be lost."""

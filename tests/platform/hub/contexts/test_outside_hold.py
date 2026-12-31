@@ -21,6 +21,7 @@ from agent_hub.prflow import live
 from agent_hub.records import outside_hold, outside_read
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_core_pull_task import core_org
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -34,6 +35,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     carried,
     context,
     installed,
+    named,
     read,
     refusals_audited,
     shown,
@@ -43,6 +45,9 @@ from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, 
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_readying_register import EveryOrg
+
+__all__ = ["core_org", "named"]  # the fixtures of the modules they come from
+pytestmark = pytest.mark.usefixtures("named")
 
 ON = features.Switches("local", frozenset(features.FEATURES))
 REFUSED = ("ready_refused", "hub")

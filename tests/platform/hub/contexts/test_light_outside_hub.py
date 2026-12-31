@@ -26,6 +26,7 @@ from agent_hub.operations import limits
 from agent_hub.pulls import reader
 from agent_hub.records import outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_core_pull_task import core_org
 from tests.platform.hub.contexts.test_ready_outside_hub import (
     ANSWER,
     CLEAN,
@@ -36,6 +37,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     Installation,
     context,
     kept,
+    named,
     others,
     read,
     refusals_audited,
@@ -45,6 +47,8 @@ from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+
+__all__ = ["core_org", "named"]  # the fixtures of the modules they come from
 
 BRANCH = "feature/outside"
 LIGHT = [".github/workflows/lint.yml", ".github/workflows/unit.yml"]
@@ -245,6 +249,7 @@ def test_an_old_start_expires_and_a_refusal_of_github_is_its_outcome(ops: Ops) -
     assert lights(ops) == [(HEAD, "refused:github_422")]
 
 
+@pytest.mark.usefixtures("named")
 def test_a_refused_start_is_named_once_on_the_page_until_the_checks_are_green(ops: Ops) -> None:
     """The App may not start workflows there: the page says so, the audit names it once, and no later pass sends the
     start again."""
