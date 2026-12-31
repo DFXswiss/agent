@@ -44,17 +44,17 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, NamedTuple
+from typing import Any
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, leftovers, review_source, rules, tasks
-from agent_hub.pulls.graphql import Branch, Check, Pull, one_per_row, weight
+from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
@@ -219,85 +219,16 @@ def write_repo(
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
 
 
-class Held(NamedTuple):
-    """What the row of a check holds before a write (`HELD`)."""
-
-    status: str
-    conclusion: str | None
-    github_id: int | None
-
-
-HELD = (
-    "SELECT kind, workflow, name, status, conclusion, github_id FROM hub.core_check"
-    " WHERE repo_id = %s AND head_sha = %s"
-)
-"""The rows of the checks of a head (`Held` by kind, workflow and name)."""
-
-
-def news(check: Check, held: Held | None) -> bool:
-    """Whether a listing that holds only the first checks of a head says something new of the row `held` of `check`.
-
-    The same check with the same result is nothing new. Another check run than the one in the row is new when its GitHub
-    ID is higher, whatever its times say: it may be the re-run that replaced the one in the row, and no full read would
-    bring it while the stored CI equals GitHub's rollup.
-
-    It may also stand beside a worse, lower run beyond the listing that shares its row and that a full read stores
-    (`graphql.one_per_row`): the listing cannot tell the two apart, so there the row changes with each of them."""
-    if held is None:
-        return True
-    if check.kind != "check_run" or held.github_id is None or held.github_id == check.github_id:
-        return (held.github_id, held.status, held.conclusion) != (check.github_id, check.status, check.conclusion)
-    return check.github_id > held.github_id
-
-
-def _key(check: Check) -> tuple[str, str, str]:
-    return check.kind, check.workflow, check.name
-
-
-def _covers(held: Held | None, check: Check) -> bool:
-    """Whether the row `held` keeps its run against the listed run `check`: a higher one with a worse result, which
-    stands beyond the listing and which a full read stored (`graphql.one_per_row`)."""
-    return (
-        held is not None
-        and held.github_id is not None
-        and held.github_id > check.github_id
-        and weight(held.conclusion) > weight(check.conclusion)
-    )
-
-
-def news_of(checks: Sequence[Check], stored: Mapping[tuple[str, str, str], Held]) -> list[Check]:
-    """What is written of `checks`, a listing that holds only the first checks of a head (one per row), over its rows
-    `stored`.
-
-    The check runs of one name are written all or not at all: all with one moment when one of them is new (`news`), else
-    none, so their rows keep their `read_at`. A single one written alone would pass for later than the others of its
-    name in the same listing and supersede them, and one renewed without news would supersede a run beyond the listing,
-    each time (`derive.behind`). Only a run whose row holds a higher, worse one keeps out (`_covers`): it would hide a
-    result that GitHub may still list. Of anything else each check is written when it is new itself."""
-    names = {check.name for check in checks if check.kind == "check_run" and news(check, stored.get(_key(check)))}
-    return [
-        check
-        for check in checks
-        if (
-            check.name in names and not _covers(stored.get(_key(check)), check)
-            if check.kind == "check_run"
-            else news(check, stored.get(_key(check)))
-        )
-    ]
-
-
-def _write_checks(
-    connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime, truncated: bool = False
-) -> bool:
-    """The checks of a head (one row per kind, workflow and name, `graphql.one_per_row`); True when one is new or
-    changed. Of a `truncated` listing only what `news_of` names is written. The column `heavy` is written no more
-    (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
-    rows = connection.execute(HELD, (repo.id, head_sha)).fetchall()
-    stored = {(kind, workflow, name): Held(*held) for kind, workflow, name, *held in rows}
+def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
+    """The checks of a head (one row per kind, workflow and name); True when one is new or changed. The column `heavy`
+    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
+    rows = connection.execute(
+        "SELECT kind, workflow, name, status, conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
+        (repo.id, head_sha),
+    ).fetchall()
+    stored = {(kind, workflow, name): (status, conclusion) for kind, workflow, name, status, conclusion in rows}
     changed = False
-    found = one_per_row(checks)
-    for check in news_of(found, stored) if truncated else found:
-        held = stored.get(_key(check))
+    for check in checks:
         connection.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -320,7 +251,7 @@ def _write_checks(
                 now,
             ),
         )
-        changed = changed or held is None or (held.status, held.conclusion) != (check.status, check.conclusion)
+        changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     return changed
 
 
@@ -382,7 +313,7 @@ def write_branch(
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
         outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
         connection.execute(BASE_READ, moved)
-    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now, truncated=branch.truncated)
+    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
 
 
@@ -438,11 +369,13 @@ class Stored:
     miscounted: bool = False
     """The open pull request's stored `ci` counts what it leaves out: nothing but such entries stand behind it (a row
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
-    (written before the facts of the head named that check), also beside a failed run that a newer run written later
-    superseded (`derive.behind`). It equals GitHub's rollup, so the reconciliation reads the pull request for this alone
-    (`reader._differs`). The read writes `none`, or the state of the checks that do count with their rows, so it is not
-    repeated until a delivery or the read of a listed branch brings a later run that supersedes the one behind that
-    state."""
+    (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
+    pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    superseded_by: int | None = None
+    """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
+    or `pending`: the highest GitHub ID among the runs that supersede every check behind it (`derive.superseded_by`),
+    None when one of them is superseded by none. GitHub's rollup stays red by that status, so it does not show that the
+    stored `ci` is out of date; the reader reads the pull request for it once per run (`reader.Reader.superseding`)."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -469,14 +402,19 @@ def _words(results: frozenset[str]) -> str:
     return ", ".join(f"'{word}'" for word in sorted(results))
 
 
+_BEHIND = (
+    "(NOT s.stopped OR CASE p.ci"
+    f" WHEN 'failure' THEN COALESCE(c.conclusion, 'pending') IN ({_words(derive.FAILURE)})"
+    f" WHEN 'pending' THEN COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})"
+    " ELSE true END)"
+)
+"""Whether the counted check `c` stands behind the stored CI: any one does, but on a head with the status of a heavy
+check that did not pass (`s.stopped`) only one that gives `failure` or `pending` itself."""
 _COUNTED = (
-    "FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
-    " OR (c.kind = 'status' AND c.name <> ALL(%(own)s) AND c.name <> ALL(x.heavy)))"
+    " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
+    " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy)))"
 )
 """The checks of a pull request's head that count in its stored CI (`derive.counts_as_check`)."""
-_JUDGED = "(s.stopped AND p.ci IN ('failure', 'pending'))"
-"""Whether the status of a heavy check alone may have given the stored CI, so that not any counted check stands behind
-it: only a head with such a status that did not pass, and only the state such a status gives."""
 
 
 def _stored(records: bool) -> str:
@@ -486,8 +424,8 @@ def _stored(records: bool) -> str:
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
     checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
-    The last column holds the counted checks of a head where it matters which of them stand behind the stored CI
-    (`_JUDGED`), each with its `read_at` in microseconds, which `derive.behind` judges, and null for every other."""
+    The last column holds the counted checks of a head whose red CI `derive.superseded_by` judges
+    (`Stored.superseded_by`), null for every other one."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -499,11 +437,15 @@ def _stored(records: bool) -> str:
         " UNION ALL (SELECT DISTINCT ON (d.name) COALESCE(d.conclusion, 'pending') FROM hub.core_run_check d"
         " WHERE d.repo_id = p.repo_id AND d.head_sha = p.head_sha AND d.check_run_id IS NOT NULL"
         " ORDER BY d.name, d.check_run_id DESC)),"
-        f" CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 AND NOT {_JUDGED} THEN"
-        f" (SELECT true {_COUNTED} LIMIT 1) IS NULL ELSE false END,"
-        f" CASE WHEN p.state = 'open' AND {_JUDGED} THEN (SELECT COALESCE(jsonb_agg("
-        "jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion,"
-        f" (extract(epoch FROM c.read_at) * 1000000)::bigint)), '[]') {_COUNTED}) END"
+        " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
+        + _COUNTED
+        + " AND "
+        + _BEHIND
+        + " LIMIT 1) IS NULL ELSE false END,"
+        " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
+        " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion))"
+        + _COUNTED
+        + ") END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -512,12 +454,12 @@ def _stored(records: bool) -> str:
         " COALESCE(bool_or(c.name = ANY(x.heavy)"
         f" AND COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})), false) AS stopped"
         " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status'"
-        " AND (c.name = ANY(%(own)s) OR c.name = ANY(x.heavy))) s"
+        " AND (c.name = ANY(%s) OR c.name = ANY(x.heavy))) s"
         " CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
         + review_source.held_columns(records)
-        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %(repo)s"
+        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %s"
     )
 
 
@@ -527,16 +469,16 @@ STORED = {records: _stored(records) for records in (False, True)}
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    rows = connection.execute(STORED[records], {"own": sorted(derive.HUB_STATUSES), "repo": repo.id}).fetchall()
+    own = sorted(derive.HUB_STATUSES)
+    rows = connection.execute(STORED[records], (own, own, own, repo.id)).fetchall()
     found: dict[int, Stored] = {}
     for number, *values, checks in rows:
         values[14] = tuple(values[14])  # labels
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
-        if checks is not None and not derive.behind(
-            stored.ci, ((derive.CheckRow(*check), written) for *check, written in checks)
-        ):
-            stored = replace(stored, miscounted=True)
+        if checks is not None:
+            newest = derive.superseded_by(stored.ci, (derive.CheckRow(*check) for check in checks))
+            stored = replace(stored, superseded_by=newest)
         found[number] = stored
     return found
 

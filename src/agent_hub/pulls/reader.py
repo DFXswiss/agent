@@ -30,6 +30,7 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
+   whose red CI a run may have superseded that this reader has not read it for yet (`Reader.superseding`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -82,7 +83,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -215,6 +216,8 @@ class Reader:
     the same change is read there meanwhile, which answers this one (`_answered`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
+    superseding: dict[Key, tuple[str, int]] = field(default_factory=dict)
+    """The head and the highest superseding run this reader has read each pull request for (`_superseded`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -493,25 +496,48 @@ class Reader:
                 counting_base = derive.counting_base(repo.branches, default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
+                key, row = Key.pull(repo.id, listed.number), stored.get(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
-                if listed.number in outdated or _differs(
-                    stored.get(listed.number), listed, counting_base, models, records=records
-                ):
-                    queued.add(Key.pull(repo.id, listed.number))
-                    self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile", delay=self.found_wait)
+                differs = listed.number in outdated or _differs(row, listed, counting_base, models, records=records)
+                if differs or self._superseded(key, row):
+                    queued.add(key)
+                    if not self.queue.enqueue(key, "reconcile", delay=self.found_wait):
+                        self.superseding.pop(key, None)  # the queue is full: the next reconciliation orders it again
             if page.cursor is None:
                 break
             cursor = page.cursor
-        for number, row in stored.items():
-            if row.state == "open" and number not in seen:
+        for number, kept in stored.items():
+            if kept.state == "open" and number not in seen:
                 queued.add(Key.pull(repo.id, number))
                 self.queue.enqueue(Key.pull(repo.id, number), "reconcile", delay=self.found_wait)
+        for ended in [key for key in self.superseding if key.repo_id == repo.id and key.number not in seen]:
+            del self.superseding[ended]
         # every page is answered: complete now, or once every pull request queued here is written (`_written`)
         if queued:
             self.reconciling[repo.id] = Reconciling(now, queued)
         else:
             self._complete(context, repo, now)
         return changed
+
+    def _superseded(self, key: Key, stored: store.Stored | None) -> bool:
+        """Whether the stored red CI of a pull request may be out of date (`Stored.superseded_by`) by a run this reader
+        has not read it for yet: at another head, or a higher one than it remembers. It then remembers that run, so it
+        orders one read per superseding run, whatever GitHub's pages and the shared rows hold."""
+        if stored is None or stored.superseded_by is None:
+            return False
+        head, newest = self.superseding.get(key, ("", 0))
+        if head == stored.head_sha and stored.superseded_by <= newest:
+            return False
+        self.superseding[key] = (stored.head_sha, stored.superseded_by)
+        return True
+
+    def _read_runs(self, key: Key, head_sha: str, checks: Sequence[Check]) -> None:
+        """A full read got `checks`: of a pull request this reader remembers at that head (`_superseded`) every
+        superseding run among them is read as well, also one a stored row shows only later."""
+        head, newest = self.superseding.get(key, ("", 0))
+        if head == head_sha:
+            rows = [derive.CheckRow(one.kind, one.workflow, one.name, one.github_id, one.conclusion) for one in checks]
+            self.superseding[key] = (head, max(newest, derive.newest_superseding(rows)))
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
@@ -780,12 +806,15 @@ class Reader:
             while pending:
                 item = pending[0]
                 repo = repos.get(item.key.repo_id)
+                read = False
                 if repo is not None:
                     read = self._answered(context, item)
                     if not read:
                         read = await self._guarded(context, self._read(context, repo, item), repo, changed)
                     if read and item.key.kind == "pull":
                         self._written(context, repo, item.key)
+                if not read:
+                    self.superseding.pop(item.key, None)  # nothing was read: the next reconciliation orders it again
                 self.queue.done(pending.pop(0).key)
         finally:
             for item in pending:
@@ -842,6 +871,7 @@ class Reader:
             error = repository_error(answer)
             if error is not None:
                 self.reconciling.pop(repo.id, None)  # nothing was written: no reconciliation completes with it
+                self.superseding.pop(Key.pull(repo.id, number), None)
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
             node = pull_of(answer)
@@ -870,6 +900,7 @@ class Reader:
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        self._read_runs(Key.pull(repo.id, number), whole.head_sha, whole.checks)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
@@ -920,9 +951,8 @@ def _differs(
     that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read.
     The hub's own statuses and those a heavy check left (`agent_hub.pulls.leftovers`) alone never do: GitHub's rollup
     counts them and the stored CI does not, so the stored one is compared together with them (`derive.with_own`); a CI
-    that counts them, of an older hub or of before the facts named the heavy check, is read once, and once more for a
-    run stored since the last read began that supersedes the one behind its red CI (`Stored.miscounted`,
-    `derive.behind`)."""
+    that counts them, of an older hub or of before the facts named the heavy check, is read once
+    (`Stored.miscounted`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged

@@ -96,41 +96,34 @@ def counted_results(rows: Iterable[CheckRow]) -> list[str | None]:
     return [row.conclusion for row in found if not any(_superseded(row, other) for other in found)]
 
 
-def behind(ci: str, rows: Iterable[tuple[CheckRow, int]]) -> bool:
-    """Whether one of the counted `rows` of a head, each with the moment of its last write (`read_at`), stands behind
-    its stored CI `ci`: for `failure` and `pending` one that gives this state itself, for any other state any row. A run
-    stands behind nothing once a newer run that supersedes it was written strictly later.
+def superseded_by(ci: str, rows: Iterable[CheckRow]) -> int | None:
+    """The highest GitHub ID among the runs that supersede the counted `rows` of a head behind its stored CI `ci`,
+    `failure` or `pending`: the rows that give this state themselves. None when no row gives it, or when one of them is
+    superseded by none, so the state is justified. It says that the state may be out of date, not that it is: GitHub
+    lists two runs of one name beside each other as well, of two Apps for example, and then both count."""
+    by_name: dict[str, list[CheckRow]] = {}
+    for row in rows:
+        by_name.setdefault(row.name, []).append(row)
+    newest: int | None = None
+    for same in by_name.values():
+        for row in same:
+            gives = row.conclusion in FAILURE if ci == "failure" else row.conclusion not in SUCCESS
+            if not gives:
+                continue
+            newer = [other.github_id for other in same if _superseded(row, other)]
+            if not newer:
+                return None
+            newest = max(newest or 0, *newer)
+    return newest
 
-    So a read for this alone (`Stored.miscounted`) is not repeated without a later write: it writes the row of every run
-    GitHub lists with the moment it began, and one of these rows gives the CI it writes (`graphql.one_per_row`). Every
-    row it did not write is older, whatever its run, so it supersedes none of them; and of two runs it wrote GitHub
-    lists both, as runs of two Apps or workflows, and both count.
 
-    Two writes are later. A delivery handed over after the read began orders the next read, also one that came while
-    GitHub answered, when it has a row of its own; in a row the read writes as well, the answer from before the delivery
-    replaces it, and that run waits for the next delivery or read. And the read of a listed branch at the same head: of
-    a head with more checks than it lists it writes the runs of a name all with one moment when one of them is new, else
-    none (`store.news_of`), so it orders a read for a new run and not for the same runs again, and no run it lists
-    supersedes another one it lists.
-
-    One case repeats: a run it lists shares its row with a lower, worse one beyond the listing. The read stores the
-    worse one and the listing the other, which it takes for new each time. Where no run it lists gives the stored state
-    and each one beyond it that does is superseded so, every second reconciliation orders a read; the stored CI stays
-    what GitHub's checks give."""
-    by_name: dict[str, list[tuple[CheckRow, int]]] = {}
-    for row, written in rows:
-        by_name.setdefault(row.name, []).append((row, written))
-    results = [
-        row.conclusion or PENDING
-        for same in by_name.values()
-        for row, written in same
-        if not any(moment > written and _superseded(row, other) for other, moment in same)
-    ]
-    if ci == "failure":
-        return any(result in FAILURE for result in results)
-    if ci == PENDING:
-        return any(result not in SUCCESS for result in results)
-    return bool(results)
+def newest_superseding(rows: Iterable[CheckRow]) -> int:
+    """The highest GitHub ID of a run of `rows` that supersedes another one of them; 0 without one."""
+    by_name: dict[str, list[CheckRow]] = {}
+    for row in rows:
+        by_name.setdefault(row.name, []).append(row)
+    pairs = ((row, other) for same in by_name.values() for row in same for other in same)
+    return max((other.github_id for row, other in pairs if _superseded(row, other)), default=0)
 
 
 def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
