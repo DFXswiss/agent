@@ -70,6 +70,10 @@ Each part that lived in the memory of one process, and its form between two:
   Each process keeps its guard per installation and tells the other every reading and every hold, at most twice a second (`agent_hub.mirror.quota`).
   A word is taken by the guard's own rule for an answer, the lowest remaining of a window and the latest end of a hold, so a late or doubled word changes nothing.
   The guard pauses at 200 remaining points, more than the other process spends in half a second.
+  A word that could not be sent is sent again at the next look, and one longer than a notification of PostgreSQL (8,000 bytes) goes in parts that each stand alone.
+  A process that connected asks the others for their quota and waits for each answer, at most 2 seconds, before its lanes begin; a lock every connected process holds says how many there are, so a process that is alone does not wait.
+  The provider of the one App is built after that and gets the words before its first request.
+  The client of the reader App, which production does not use, gets them within half a second of its first use instead.
 - **The reader's client and the current reader.**
   The reconciliation has its own reader, client and queue.
   In one process it uses the guard of the hub's reader; between two the guards are exchanged as above.
@@ -81,6 +85,8 @@ Each part that lived in the memory of one process, and its form between two:
 - **Frames for browsers** go over the live bus the hub processes have already (`agent_hub.stream.bus`).
 - **The counters of GitHub requests** (`github_calls`) and the meter of the budgets are counted in the process that sends.
   The meter is written to the database by each; the counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`.
+  Of two mirror processes only the one with the duty of the reconciliation writes that file, so a standby never replaces the counters of the one that works.
+  A file per process would need a label per process and somebody who removes the files of those that are gone.
 
 **The quota.**
 Moving the reconciliation sends no other request than before.
@@ -90,7 +96,10 @@ A second process adds these, stated so that nobody has to find them:
 - The verification of the one App every 480 seconds, counted against the App and not against an installation.
   After a verification that failed it waits 300 seconds like the hub's own job, so a refused App is asked for at most 12 times an hour, with at most two requests each.
 - For an installation other than the main one, whose repositories the hub does not keep in the database, its listing 7 to 8 times an hour.
-- After a takeover the ledger's own bound of 2,040 requests in 60 minutes begins anew, as after a restart of the hub before.
+- At most 85 requests of the ledger in 60 minutes while GitHub names no remaining budget: the ledger's own bound of 2,040 is counted in memory, so each new holder begins at zero.
+  What bounds the sum of all holders is the distance of the passes, which the database keeps: the job begins a pass of a webhook only 29 seconds after the end of the last one, whichever process ran it (`ledger.REST_SECONDS`), and a pass that was cut keeps its lease for 200 seconds.
+  So any 60 minutes meet at most 125 passes with at most 17 requests each, 2,125, however often the job changes hands.
+  A count in the database would hold the 2,040 exactly, at the price of a table and a write before every request; 85 of 5,000 are not worth it.
 
 The exchanged guards bound the sum: both processes pause at the same reading.
 

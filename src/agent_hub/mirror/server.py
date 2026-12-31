@@ -14,7 +14,9 @@ It serves no request of the Agent API; without it the hub runs the same jobs its
   this process (`ready`), so a process that cannot read GitHub never takes the jobs from the hub; when the App is
   refused later, it gives them back (`agent_hub.mirror.duty`).
 - **Its own work**: it verifies the one App (`keep_verified`), writes what its GitHub clients measured
-  (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file.
+  (`github_budgets.jobs.flush_hub_meter`), and writes `agent_hub_mirror.prom` (`write_textfile`) beside the hub's file,
+  the last one only while it has the duty of the reconciliation (`FILE_DUTY`): two processes overlap at a release, and
+  the one on standby would replace the counters of the one that works.
 - **Its end**: SIGTERM and SIGINT halt the lanes, wait up to `STOP_SECONDS` for the running passes and give the duties
   back; the exit code is 0. A pass beyond its bound cannot be ended from outside its thread, so the process ends itself
   with `EXIT_STUCK`: its locks fall free, the hub or a second mirror process takes over, and the container's restart
@@ -86,7 +88,12 @@ read of the jobs has to verify first, and less often than the hub's own job, whi
 VERIFY_RETRY_SECONDS = app_jobs.INTERVAL_SECONDS
 """The wait after a verification that failed, as the hub's own job waits: a refused App is not asked for more often."""
 TEXTFILE_SECONDS = 60.0
+LEARN_SECONDS = 5.0
+"""How long the first verification waits for the quota the others know: `link.ANSWER_SECONDS` and the connect; without a
+database it goes on, since a request to GitHub is then the smaller harm than a process that never gets ready."""
 FILE_NAME = "agent_hub_mirror.prom"
+FILE_DUTY = reconciler.NAME
+"""The job whose duty makes a process the writer of the file: the lane that sends most requests to GitHub."""
 REQUESTS = "agent_hub_request"
 """The start of the names of every series about requests (`timing.prom_lines`)."""
 
@@ -168,14 +175,6 @@ def write_textfile(context: Any) -> bool:
     return True
 
 
-OWN_JOBS = (
-    Job("mirror.verify", VERIFY_LOOK_SECONDS, keep_verified),
-    Job("mirror.hub_meter", hub_meter.FLUSH_SECONDS, budget_jobs.flush_hub_meter),
-    Job("mirror.textfile", TEXTFILE_SECONDS, write_textfile),
-)
-"""What this process does for itself, whoever holds the duties."""
-
-
 class Mirror:
     """The running mirror process (module docstring)."""
 
@@ -195,7 +194,13 @@ class Mirror:
         )
         lane_jobs = apart(check_jobs(concat_sequences(JOBS)))[1] if jobs is None else jobs
         self.link = Link(self.context, duty.MIRROR)
-        self.own = [Lane(job, self.context) for job in OWN_JOBS]
+        own = (
+            Job("mirror.verify", VERIFY_LOOK_SECONDS, self.verify),
+            Job("mirror.hub_meter", hub_meter.FLUSH_SECONDS, budget_jobs.flush_hub_meter),
+            Job("mirror.textfile", TEXTFILE_SECONDS, self.textfile),
+        )
+        self.own = [Lane(job, self.context) for job in own]
+        """What this process does for itself, whoever holds the duties."""
         self.duty = Duty(
             duty.MIRROR,
             [Lane(job, self.context) for job in lane_jobs],
@@ -205,6 +210,16 @@ class Mirror:
             on_connected=self.link.connected,
             on_tick=self.link.tick,
         )
+
+    def verify(self, context: Any) -> bool:
+        """`keep_verified`, the first time once the other processes named the quota they know (`Link.learned`)."""
+        self.link.learned.wait(LEARN_SECONDS)
+        return keep_verified(context)
+
+    def textfile(self, context: Any) -> bool:
+        """`write_textfile` while this process has the duty `FILE_DUTY`; whether it wrote. One session of the database
+        holds that duty at a time, so a standby never replaces the counters of the process that works."""
+        return FILE_DUTY in self.duty.held and write_textfile(context)
 
     def start(self) -> None:
         settings.bind(self.config)

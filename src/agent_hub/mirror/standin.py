@@ -69,11 +69,13 @@ class StandIn:
         if isinstance(self._shared, HubPool):
             self.pool.carry(self._shared.carrier)
         reader.set_apart(True)
+        self.link.listen()
         self.duty.start()
 
     def stop(self) -> None:
         """End the lanes and give the duties back, at the hub's stop."""
         self.duty.stop(STOP_SECONDS)
+        self.link.unlisten()
         reader.set_apart(False)
         reconciler.reset()
         self.pool.close()

@@ -283,6 +283,60 @@ def test_its_textfile_lies_beside_the_hub_s_with_a_label_of_its_own(hub_config: 
     assert server.labelled("a_total 3") == 'a_total{process="mirror"} 3'
 
 
+def test_only_the_process_that_works_writes_the_textfile_while_two_overlap(
+    hub_config: HubConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release: the new process starts on standby beside the old one, and takes over when that one stops. The file
+    holds the old one's counters until then and the new one's afterwards, never those of the process without a duty."""
+    runs = Runs()
+    first, second = (Mirror(hub_config, jobs=noted(runs, name)) for name in ("first", "second"))
+    names = {id(first.context): "first", id(second.context): "second"}
+    file = tmp_path / server.FILE_NAME
+
+    def write(context: Any) -> bool:
+        file.write_text(names[id(context)], encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(server, "write_textfile", write)
+    assert not first.textfile(first.context)  # no duty yet
+    first.start()
+    try:
+        until(lambda: first.duty.held == ALL)
+        assert first.textfile(first.context)
+        second.start()
+        until(lambda: second.duty.present)
+        assert not second.textfile(second.context)
+        assert file.read_text(encoding="utf-8") == "first"
+    finally:
+        first.stop()
+        try:
+            until(lambda: second.duty.held == ALL)
+            assert second.textfile(second.context)
+            assert not first.textfile(first.context)
+            assert file.read_text(encoding="utf-8") == "second"
+        finally:
+            second.stop()
+
+
+def test_the_app_is_verified_only_after_the_others_named_the_quota(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    learned: list[bool] = []
+    mirror = Mirror(hub_config, jobs=[])
+
+    def verified(_context: Any) -> bool:
+        learned.append(mirror.link.learned.is_set())
+        return True
+
+    monkeypatch.setattr(server, "keep_verified", verified)
+    mirror.start()
+    try:
+        until(lambda: learned)
+    finally:
+        mirror.stop()
+    assert learned[0]
+
+
 # --- as a real process ---
 
 DELIVERIES = 400

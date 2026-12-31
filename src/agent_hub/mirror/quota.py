@@ -10,10 +10,12 @@ same reading.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from agent_hub import github_access
 from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.pulls import reader, reconciler
 from agent_hub.pulls.github_app import RateGuard
 
@@ -52,10 +54,50 @@ def word(config: Any) -> Word:
     return {"g": rows, "l": 0.0 if provider is None else provider.ledger_hold}
 
 
+def size(said: Word) -> int:
+    """The bytes of a word in a message (`agent_hub.mirror.link`), all of them ASCII."""
+    return len(json.dumps(said, separators=(",", ":")))
+
+
+def parts(said: Word, room: int) -> list[Word]:
+    """The word as words of at most `room` bytes each, itself while it is no longer than that. Each part is a word that
+    `take` understands alone, and all of them together say the same as the whole: an installation's hold stands in each
+    part that names the installation, and the hold of the ledger in every part."""
+    if size(said) <= room:
+        return [said]
+    found: list[Word] = []
+    rows: list[Any] = []
+    for installation, hold_until, windows in said["g"]:
+        pieces: list[Any] = [
+            [installation, hold_until, {name: [reading]}] for name, readings in windows.items() for reading in readings
+        ]
+        for piece in pieces or [[installation, hold_until, {}]]:
+            if rows and size({**said, "g": [*rows, piece]}) > room:
+                found.append({**said, "g": rows})
+                rows = []
+            rows.append(piece)
+    return [*found, {**said, "g": rows}]
+
+
+def holder(config: Any) -> object | None:
+    """What holds the guards of this process now, None before there is one: when it changes, the new guards know nothing
+    of the others' words yet."""
+    provider = shared.current()
+    return provider if provider is not None else next(iter(_guards(config).values()), None)
+
+
 def take(config: Any, said: Word, now: float) -> None:
     """Take what the other process's guards know into this one's (module docstring)."""
     provider = shared.current()
-    known = _guards(config)
+    _take(provider, _guards(config) if provider is None else {}, said, now)
+
+
+def take_into(provider: DfxAppProvider, said: Word, now: float) -> None:
+    """`take` for a provider this process does not use yet (`shared.before_use`)."""
+    _take(provider, {}, said, now)
+
+
+def _take(provider: DfxAppProvider | None, known: dict[int, RateGuard], said: Word, now: float) -> None:
     for installation, hold_until, windows in said["g"]:
         guard = known.get(installation) if provider is None else provider.guard_of(installation)
         if guard is None:

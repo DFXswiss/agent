@@ -447,6 +447,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: `repository` / – / `holder` (`hub`, `mirror`)
 - File `agent_hub_mirror.prom`: the mirror process writes it beside `agent_hub.prom`, each series with the label `process="mirror"`, so a sum over the server counts both processes
+  - One writer: only the process that has the duty of `pulls.reconcile` writes it, so a second mirror process on standby, as during a release, never replaces the counters of the one that works
+  - A takeover: the next holder writes its own counters within 60 seconds, which begin at its start, so `rate` and `increase` see an ordinary reset; what the last holder counted after its last write is not shown
+  - No writer: while the hub runs the jobs the file stays as it was written last, and `agent_hub_mirror_textfile_timestamp_seconds` says when
   - The counters its own jobs keep in memory: the requests to GitHub, the reads of the pull reader and the ledger's counters
   - The durations of its database statements by job (§3.1): `agent_hub_statements_total`, `agent_hub_statement_seconds_total`, `agent_hub_statements_over_budget_total`, `agent_hub_statement_duration_seconds_max`, `agent_hub_statement_info` and `agent_hub_timing_failures_total`
   - No series of requests: it answers none of the Agent API
