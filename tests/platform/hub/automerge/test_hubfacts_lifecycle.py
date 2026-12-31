@@ -359,7 +359,7 @@ def test_a_second_copy_of_an_end_before_the_start_ends_no_run_a_build_saw_opened
 
 
 def test_a_reopened_run_of_a_build_whose_end_the_mirror_alone_holds_lies_after_its_start(scene: Scene) -> None:
-    """Review 1 of #4865: the row held the start alone, an hour after the end in the mirror, and got the start's time."""
+    """Review 1 of #4865: the row held the start alone, after the end in the mirror, and got the start's time."""
     began, ended = FIXED_NOW - timedelta(minutes=30), FIXED_NOW - timedelta(hours=1)
     [(org_id,)] = scene.desk.rows("SELECT org_id FROM hub.core_repo WHERE id = %s", str(scene.repo.id))
     repo = handoff.Repo(scene.repo.id, org_id, None, frozenset())
@@ -382,6 +382,8 @@ def test_an_older_run_a_build_lists_takes_no_row_of_a_newer_failure(scene: Scene
     """Review 1 of #4865: the mirror's end proved the failed 41, and the list named the older pass 40 alone."""
     _build(scene, _run(41, None, apart=True))
     _mirrored(scene, 41, "failure", "vendor")
+    late = FIXED_NOW + timedelta(seconds=1)
+    scene.desk.execute("UPDATE hub.gh_check_run SET as_of = %s, written_at = %s", FIXED_NOW, late)
     for _ in range(2):
         _build(scene, _run(40, "success"))
         assert _kept_runs(scene) == [(41, "", "failure")]

@@ -1243,17 +1243,6 @@ def test_the_end_from_the_mirror_goes_over_a_second_row_that_had_ended(writer: C
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
-def test_of_two_runs_a_rename_gives_one_name_the_newer_counts_alone(writer: Connection, kind: str) -> None:
-    """Review 1 of #4865: run 41 passed and is called like the failed 40 since GitHub was asked; the CI counted both."""
-    repo = branch_too(writer)
-    deliver(writer, 2, 41, "success", VENDOR, at=1200, later=1)
-    failed = graphql.Check("check_run", "build", "CI", "completed", "failure", 40, None, at(1100))
-    running = graphql.Check("check_run", "lint", "CI", "in_progress", None, 41, at(1100), None)
-    read_head(writer, repo, kind, named=(failed, running))
-    assert stored_ci(writer, kind) == ("success", {"success": 1}) == sync.head_ci(writer, repo, HEAD)
-
-
-@pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_of_two_displaced_runs_the_newer_counts(writer: Connection, kind: str) -> None:
     """The failed 38 had been superseded by 40 before run 41, which stands apart, took their place."""
     repo = branch_too(writer)

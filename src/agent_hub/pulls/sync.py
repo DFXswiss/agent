@@ -150,7 +150,7 @@ END_APART = (
 """End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
 Where the row has no time but the start's, an end that came after the row was written counts, whatever its time. The row
-takes the name the end gives the run; no other row can have that key once `SPARE` ran, since the workflow is the run's."""
+takes the name the end gives the run; no other row can have that key after `SPARE`, since the workflow is the run's."""
 SPARE = (
     "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
     " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"

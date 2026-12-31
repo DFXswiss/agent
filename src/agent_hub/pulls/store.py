@@ -272,16 +272,11 @@ def _write_checks(
         newest, at, seen = _newest(check, [row for row in ran if row[6] == ident], now, again)
         times[ident], names[ident] = (at, seen), newest.name
         found.append(replace(newest, workflow=derive.apart(ident)) if ident in apart else newest)
-    keys = {check.github_id: (check.workflow, check.name) for check in found if check.kind == "check_run"}
+    checks = found
+    keys = {check.github_id: (check.workflow, check.name) for check in checks if check.kind == "check_run"}
     gone = [(row[0], row[6]) for row in ran if keys.get(row[6], (row[2], row[3])) != (row[2], row[3])]
     # a delivery may have given a run the name of another one of the answer: the newest run has their row
-    # and counts alone
     newest_of = {key: run for run, key in sorted(keys.items())}
-    checks = [
-        check
-        for check in found
-        if check.kind != "check_run" or check.github_id == newest_of[check.workflow, check.name]
-    ]
     # the proven runs with a row that the answer leaves out and no newer proven run of the name supersedes, each with
     # the runs of the answer that had a place in GitHub's list where it may stand
     unnamed = [
@@ -319,10 +314,11 @@ def _write_checks(
     }
     _take_out(connection, gone)
     # nor does an older run of the answer take the row of a displaced one that failed
-    failed = {(row[2], row[3]) for row, _ in unnamed if row[6] in displaced and row[5] in derive.FAILURE}
-    changed, taken = bool(ended or gone), {*later.values(), *failed}
+    taken = {(row[2], row[3]) for row, _ in unnamed if row[6] in displaced and row[5] in derive.FAILURE}
+    changed, taken = bool(ended or gone), taken.union(later.values())
     for check in checks:
-        if check.kind == "check_run" and (check.github_id in past or (check.workflow, check.name) in taken):
+        key = (check.workflow, check.name)
+        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
             continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
         connection.execute(
