@@ -33,7 +33,9 @@ export function readWorkStateCounts(body: Readonly<Record<string, unknown>>): Wo
   const { by_work_state: counts, done_today: today } = body;
   if (counts === undefined && today === undefined) return null;
   if (!isRecord(counts) || !isCount(today)) return undefined;
-  const entries = WORK_STATES.map((state) => [state, counts[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const);
+  const entries = WORK_STATES.map(
+    (state) => [state, counts[state] ?? (WAIT_STATES.includes(state) ? 0 : null)] as const,
+  );
   if (!entries.every(([, count]) => isCount(count))) return undefined;
   const byWorkState = Object.fromEntries(entries);
   return { byWorkState: byWorkState as Record<WorkState, number>, doneToday: today };

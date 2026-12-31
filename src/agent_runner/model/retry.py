@@ -26,7 +26,7 @@ idle until a person wrote again, although the instruction was not done.
   once -, but since 2026-12-11 (FIX-02, owner: a session sat idle after a `429` until someone prompted it, because
   nothing showed that it would go on) its time goes to the hub apart from it (`_report`: the item `session_wait` with
   the cause `model_retry` towards a hub with `model_fallback.api` `REPORT_API`; null once nothing is due any more),
-  and the task shows `working/model_retry` with that time. The device reports the time of its schedule; it decides
+  and the task shows `pending/model_retry` with that time. The device reports the time of its schedule; it decides
   nothing new (E-71).
   A subagent's turn that ended this way stays its instruction's turn (`subagents.session_state` does not end it, and
   the continuation does not bound it, `is_continuation`), so its result is the continued turn's answer. Until that turn
