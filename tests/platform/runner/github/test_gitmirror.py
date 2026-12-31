@@ -75,14 +75,15 @@ def test_a_checkout_reads_the_commit_from_the_mirror_and_not_from_github(
         assert gitmirror_facts.DATA not in r.ok.hub.requests[-1]
         expected = files(r, sid)
         hub_grants(r, mirror.url)
-        uploads = r.journal().count(UPLOAD)
+        uploads = [line.lower() for line in r.journal()].count(UPLOAD.lower())
         op = await r.run(sid, "github.checkout", {"repo": "Octo-Org/Hello"})
         assert op.state == "succeeded", op.answer
         assert op.result == {**plain.result, "repo": "Octo-Org/Hello", "source": "mirror"}
         assert SCHEMAS.errors("ops/github.checkout.result.json", op.result) == []
         assert files(r, sid) == expected
         assert r.ok.hub.requests[-1][gitmirror_facts.DATA] == {"repo": "Octo-Org/Hello"}
-        assert r.journal().count(UPLOAD) == uploads + 1  # the ref alone: refs are always resolved at GitHub
+        # the ref alone, under the name as the session spelled it: refs are always resolved at GitHub
+        assert [line.lower() for line in r.journal()].count(UPLOAD.lower()) == uploads + 1
         ((path, headers, asked),) = mirror.asked
         assert path == "/octo-org/hello.git/git-upload-pack"
         assert (headers["authorization"], headers["git-protocol"]) == (f"Bearer {TICKET}", "version=2")
@@ -113,7 +114,8 @@ def test_whatever_the_mirror_does_wrong_the_checkout_is_the_one_from_github(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     github = start_github(world=world())
-    store, main, feature = store_of(github), sha(github, "main"), sha(github, "feature")
+    store, main = store_of(github), sha(github, "main")
+    parent = store.commit(main).parents[0]  # its history lacks `main`
     whole = FakeMirror.served
     monkeypatch.setattr(gitmirror, "FIRST_BYTE_S", 0.3)
     monkeypatch.setattr(gitmirror, "IDLE_S", 0.3)
@@ -137,7 +139,7 @@ def test_whatever_the_mirror_does_wrong_the_checkout_is_the_one_from_github(
         "an error in the protocol": (lambda _m, _b: Reply(body=gitpack.error("not our ref")), "invalid"),
         "a shortened pack": (shortened, "invalid"),
         "a connection that breaks off": (broken_off, "invalid"),
-        "another commit": (lambda _m, _b: packed(store, [feature], lambda _k, data: data), "invalid"),
+        "another commit": (lambda _m, _b: packed(store, [parent], lambda _k, data: data), "invalid"),
         "another content": (lambda _m, _b: packed(store, [main], forged), "invalid"),
         "a missing content": (lambda _m, _b: packed(store, [main], without_blob), "invalid"),
         "no answer in time": (lambda _m, _b: Reply(held=True), "slow"),
@@ -211,7 +213,7 @@ def test_a_bundle_the_mirror_does_not_give_whole_comes_from_github(
     store, head, base = store_of(github), sha(github, "feature"), sha(github, "main")
     cases = {
         "a missing content": (lambda _b: packed(store, [head, base], without_blob), "invalid"),
-        "a missing base": (lambda _b: packed(store, [head], lambda _k, data: data), "invalid"),
+        "a missing head": (lambda _b: packed(store, [base], lambda _k, data: data), "invalid"),
         "a commit without its parents": (
             lambda _b: Reply(body=gitpack.answer(gitpack.pack(store, [head, base], gitpack.Limits(depth=1)))),
             "invalid",
