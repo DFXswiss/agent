@@ -287,6 +287,7 @@ FILES = {
 UNPROTECTED = {
     "name": "main",
     "protected": False,
+    "rules_files": "none",
     "protection": {
         "enabled": False,
         "required_status_checks": {"enforcement_level": "off", "contexts": [], "checks": []},

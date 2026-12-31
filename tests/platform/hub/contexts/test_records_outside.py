@@ -19,6 +19,7 @@ switch `pull_records_all_repositories`, `agent_hub.records.outside`), through th
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -26,10 +27,13 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import admins
+from agent_hub.cistart import store as cistart
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.operations import limits, review_records
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import review
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
@@ -49,6 +53,7 @@ from tests.platform.hub.operations.test_review_records import (
 )
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.records.test_store import Explaining
+from tests.platform.hub.tasks.support import audit_rows
 
 REPO = "Example-Org/Outside"
 HEAD, NEWER, REBASED = "a" * 40, "e" * 40, "f" * 40
@@ -130,6 +135,117 @@ def test_a_creation_and_a_push_keep_the_row_of_the_pull_request(ops: Ops) -> Non
     refusal = (400, {"error": "request_invalid", "detail": {"pointers": ["/pull/head_sha"]}})
     assert involve(ops, session, commented, "commented", pull=pull) == refusal
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement WHERE id = %s", commented) == [(0,)]
+
+
+def released(ops: Ops, session: str, ident: str, role: str = "created", **changes: Any) -> tuple[Any, ...]:
+    """The device's CI controller opened `REPO#544` by a release rule: the answer to its registration."""
+    given: dict[str, Any] = {"pull": {"repo": REPO, "number": 544, "head_sha": HEAD}, "release": True, **changes}
+    return involve(ops, session, ident, role, **given)
+
+
+COVERED = (
+    "SELECT r.full_name, p.number, p.head_sha, p.state, p.platform, p.responsible_task"
+    " FROM hub.covered_pull p JOIN hub.covered_repo r ON r.id = p.repo_id ORDER BY p.number"
+)
+WORK = ("pr_involvement", "pr_link", "pr_link_pull", "pull_record_pull", "core_pull_task")
+"""The tables that name a task's work on a pull request."""
+
+
+def work(ops: Ops) -> dict[str, list[tuple[Any, ...]]]:
+    """Every row of `WORK`."""
+    return {table: ops.desk.rows(f"SELECT to_jsonb(t) FROM hub.{table} t ORDER BY 1") for table in WORK}
+
+
+@pytest.fixture
+def in_core_org(ops: Ops) -> Iterator[None]:
+    """The hub whose core organization is the session's: a device's row names its pull request in the clear there."""
+    state = ops.hub.app.state
+    original = state.hub
+    state.hub = replace(original, config=replace(original.config, core_repos_org=str(ops.scene.org)))
+    yield
+    state.hub = original
+
+
+@pytest.mark.usefixtures("in_core_org")
+def test_a_release_pull_request_is_kept_without_an_operation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4675: its state with its head, once, and no row that names work of a task, since nobody works on it."""
+    _task, session = ops.session()
+    woken: list[str] = []
+    monkeypatch.setattr(created_pulls, "wake_job", woken.append)
+    ident = new_id()
+    assert involve(ops, session, ident, "created")[0] == 404  # without the field an operation has to be known
+    for replayed in (False, True):
+        assert released(ops, session, ident) == (200, {"replayed": replayed})
+    assert ops.desk.rows(COVERED) == [(REPO.lower(), 544, HEAD, "open", True, None)]
+    assert work(ops) == {table: [] for table in WORK}
+    assert woken == [created_pulls.JOB, created_pulls.READ_JOB]
+    assert len(audit_rows(ops.desk, "pr.involved")) == 1
+
+
+@pytest.mark.usefixtures("in_core_org")
+def test_a_release_registration_is_no_creation_for_the_merge_and_the_start_of_checks(ops: Ops) -> None:
+    """Finding 1 of Review 1 of #4787 at fa2b84cf: `admins.OUTSIDE` (`from_admin`) and `store.PULL_OUTSIDE` (whose
+    session created it) answer the same before and after a release was registered for a task of an admin."""
+    given = {"org": ops.desk.org, "repo": REPO.lower(), "number": 544}
+
+    def read() -> tuple[Any, ...]:
+        with ops.hub.pool.connection() as connection:
+            admin = connection.execute(f"SELECT {admins.OUTSIDE} FROM hub.pull_record_pull p").fetchall()
+            starts = [connection.execute(query, given).fetchone() for query in cistart.PULL_OUTSIDE.values()]
+        return admin, starts
+
+    task, session = ops.session()
+    ops.desk.execute(
+        "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %s)",
+        *(ops.desk.org, task),
+    )
+    _fixed, runner = ops.session()
+    # nobody works on it: the hub keeps no facts of it for either of them
+    assert released(ops, runner, new_id()) == (200, {"replayed": False})
+    assert read() == ([], [None, None])
+    # a task pushed to another one before the release rule's controller registered it
+    given["number"] = 545
+    assert noted(ops, session, "github.push", "pushed", head=NEWER, number=545) == (200, {"replayed": False})
+    rows_before, before = work(ops), read()
+    assert before[0] == [(False,)]
+    assert [found[4] for found in before[1]] == [[], []]
+    ops.hub.clock.advance(5)
+    other = {"repo": REPO, "number": 545, "head_sha": HEAD}
+    assert released(ops, runner, new_id(), pull=other) == (200, {"replayed": False})
+    assert (work(ops), read()) == (rows_before, before)
+    assert [row[1:3] for row in ops.desk.rows(COVERED)] == [(544, HEAD), (545, HEAD)]
+    # the control: an operation that created it is one for both
+    assert noted(ops, session, "github.create_pull_request", "created", number=545) == (200, {"replayed": False})
+    admin, starts = read()
+    assert admin == [(True,)]
+    assert [found[4] for found in starts] == [[UUID(ops.scene.wg)]] * 2
+
+
+@outside_off
+def test_a_release_is_refused_while_the_switch_is_off(ops: Ops) -> None:
+    """The device read `all_repositories` before the switch went off: the refusal makes it ask again, where an opaque
+    row would tell it that the hub has the pull request (finding 2 of the same review)."""
+    _task, session = ops.session()
+    refusal = (400, {"error": "request_invalid", "detail": {"pointers": ["/release"]}})
+    assert released(ops, session, new_id()) == refusal
+    assert ops.desk.rows(COVERED) == []
+    assert work(ops) == {table: [] for table in WORK}
+
+
+def test_a_release_registration_that_does_not_fit_is_refused(ops: Ops) -> None:
+    _task, session = ops.session()
+
+    def refusal(pointer: str) -> tuple[int, dict[str, Any]]:
+        return 400, {"error": "request_invalid", "detail": {"pointers": [pointer]}}
+
+    assert released(ops, session, new_id(), "pushed") == refusal("/release")
+    assert released(ops, session, new_id(), pull={"repo": REPO, "number": 544}) == refusal("/release")
+    operation = done(ops, session, "github.create_pull_request")
+    assert released(ops, session, operation) == refusal("/operation_id")
+    assert released(ops, session, new_id(), epoch=9) == refusal("/epoch")
+    assert ops.desk.rows(COVERED) == []
+    assert work(ops) == {table: [] for table in WORK}
 
 
 def test_a_repository_listed_for_the_overview_gets_no_row(ops: Ops) -> None:
