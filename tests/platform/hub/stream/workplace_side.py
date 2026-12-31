@@ -243,8 +243,9 @@ def _daemon(  # noqa: PLR0917 - what a daemon has of its own
 
 def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
     """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub with its scope, the
-    placed side, the question whether the connection announced `work.placed`, and the shell and the processes of a VM on another device.
-    The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake machine's."""
+    placed side, the question whether the connection announced `work.placed`, and the shell and the processes of a VM on
+    another device. The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake
+    machine's."""
     machine = orders.machine
     built = service.workvms_for(context)
     assert built is not None
