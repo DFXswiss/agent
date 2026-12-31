@@ -572,9 +572,12 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
   In cycles of 90 s with frames for 45 s, every pass of the watchdog fell into a protected time, each cycle began the 60 min anew, and a lost session stayed for good.
 
 ### Decision
-- **A heartbeat is complete once a frame at least 10 s after its first one came over the same connection** (`presence.APART_SECONDS`).
-  A connection delivers its frames in order, so a frame of a later heartbeat proves that every frame of the earlier one arrived.
-  Devices send a heartbeat every 15 s; an early one after a change of the VMs counts with the one before it.
+- **A heartbeat is complete once the first frame of the next regular one came over the same connection** (`presence.BACK`).
+  Only the first frame of a regular heartbeat carries the load measurement (03-api.md section 6.2), and a connection handles its frames in order.
+  So that frame proves that every frame of the heartbeat before arrived, however far apart they came.
+  Devices send a regular heartbeat every 15 s; an early one after a change of the VMs counts with the one before it.
+  The proof needs two regular heartbeats with a measurement over one connection.
+  An early heartbeat right after a connect does not count as the first of them, and a measurement that fails, as the first one after the start of a runner does, delays the proof by 15 s.
 - **A session is judged as of the newest complete heartbeat** (`presence.WHOLE`, the time of its first frame), and a connect keeps that time.
   What a complete heartbeat said stays said, however the device connects; a frame that broke off, a connect and a silence say nothing.
 - **What a frame named of a session holds until complete heartbeats left it out**: until the newest complete one is 30 s younger than that frame (`presence.NAMED_KEPT_SECONDS`, two heartbeats).
@@ -586,16 +589,44 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
 
 ### Consequences
 - A lost session of a device whose connections carry complete heartbeats is ended however often it connects; in steady contact at most about 30 s later than its limit.
-- A device whose connections all end before a second heartbeat hides a lost session up to 60 min; a session it goes on naming stays safe.
+- A device whose connections all end before a second regular heartbeat with a measurement hides a lost session up to 60 min; a session it goes on naming stays safe.
   After these 60 min a session its frames name only in part may be judged between two frames of one heartbeat.
 - A device that is away over 5 min between such connections begins the 60 min anew with each; while it is away, the rules for devices that are away count.
-- The frames of one heartbeat that arrive 10 s apart or more would count as two; the word of the frame before still holds for 30 s before the newest complete one.
+- A device that cannot measure its load proves no heartbeat complete, so it hides a lost session up to 60 min as well.
+  The placement gives it no new session either (ADR-819), except a child bound to its parent's device (`agent_hub.operations.placement`): in a test workgroup with one shared VM, or of a task with a dedicated Mac.
+  Such a child whose start hangs there unnamed is held back up to 60 min.
 - In a row a hub process of an older release wrote there is no `whole`: the watchdog then holds a session no frame names back for 45 s from the connect, as that release does.
 - One more key in the JSON of `reported_states`; no migration, no change of the runner or of the contract.
 
 ### Alternatives
-- **A mark in the frames that says which belong together**: it needs a new runner on every device, and the order of a connection already proves it.
+- **A new mark in the frames that says which belong together**: it needs a new runner on every device, and the load measurement already marks the first frame.
+- **A time between two frames, such as 10 s, as the border of two heartbeats**: the frames of one heartbeat may come further apart, for example at a hub under load, and a session at work was judged between them.
 - **Longer times**: a longer protection covers more broken heartbeats, and hides a lost session in more patterns of connections.
+
+## Sixth addendum (2026-12-31): a device that cannot read its sessions says so
+
+### Finding
+- When the read of the sessions failed on a device, its heartbeat carried an empty list.
+  The hub took it for a complete heartbeat that left every session out, so after 45 s of failed reads a session at work was judged like a lost one.
+
+### Decision
+- **`sessions` null in a heartbeat says that the device could not read its sessions** (03-api.md section 6.2, contracts/changes/HEARTBEAT-UNKNOWN.md).
+  An empty list says that it has none.
+- **Such a heartbeat takes no session's word away.**
+  It is contact, carries the load measurement and proves the regular heartbeat before it complete, but is never complete itself (`presence.BACK` stays null) and does not count as the newest frame.
+  So after such heartbeats two regular ones that name the sessions are needed again for a proof.
+- The bound of the fifth addendum stays: once no heartbeat was complete for 60 min, a session no frame named for so long is judged by the hub's own times.
+
+### Consequences
+- A device whose store fails keeps its sessions at work and hides a lost one, both for at most 60 min.
+- The hub goes out before the runners, because an older hub refuses the null and closes the connection.
+  An older runner goes on sending the empty list until its next release.
+- No migration and no new key in `reported_states`.
+
+### Alternatives
+- **No heartbeat when the read fails**: the hub would take the device for offline after 30 s and move its sessions.
+- **The list of the last read that worked**: the hub would hear old states as new ones and could not tell the failure.
+- **No bound for the unknown**: a device whose store stays broken would hide a lost session for good.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

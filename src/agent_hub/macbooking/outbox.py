@@ -100,6 +100,7 @@ def operation_ended(item: ItemContext, body: OperationTransitionBody) -> None:
             "SELECT task_id, session_id, triggered_by FROM hub.operation WHERE id = %s", (booking.operation_id,)
         ).fetchone(),
     )
+    item.push.took_shared_row()  # the charge weighs on counters other pushes write
     started = store.activate(item.connection, booking, item.now)
     charge_minimum(item, started, item.now, (task, session, None if person is None else str(person)))
 

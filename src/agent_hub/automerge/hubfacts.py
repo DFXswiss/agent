@@ -279,7 +279,7 @@ from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls import core_repos, derive, leftovers
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
-from agent_hub.pulls.sync import new_id
+from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
 from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
 from agent_hub.release import text as release_text
@@ -3661,12 +3661,53 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
     for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
-    decision (`agent_hub.merging.conditions`)."""
+    decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
+    before or the other way round, or where the run has another name. The run it had replaced there comes back
+    (`handoff.uncover`), unless GitHub lists a proven one of the name. A run with a row of its own that is not listed
+    keeps it, since GitHub lists the latest run of a name alone; where it had not ended, the mirror says whether it has
+    (`end_apart`). GitHub's list says nothing of a run whose row was written after this build began (`now`), whichever
+    row that is, since it may be older than the row; a newer run takes the row of an older one all the same.
+
+    The list names no time. A run it names unfinished that had ended before - by its row or by the mirror - was opened
+    again, so its row's time lies just after that end (`sync.TICK`) and only a later end counts, also for a build whose
+    list leaves the run out."""
+    from agent_hub.pulls import handoff  # noqa: PLC0415 - the hand-off imports auto-merge
+
     sha, runs, statuses = merged
+    lock_head(connection, pull.repo_id, sha)
+    listed = {run["id"]: run["name"] for run in runs if run.get("id") is not None}
+    doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
+    # the list says all about the runs it names
+    end_apart(connection, pull.repo_id, sha, now, besides=listed.keys())
+    held = connection.execute(
+        "SELECT id, workflow, name, github_id, read_at > %s, status, updated_at FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
+        (now, pull.repo_id, sha),
+    ).fetchall()
+    fresh = {ident for _, _, _, ident, newer, _, _ in held if newer}
+    judged = listed.keys() - fresh
+    unfinished = {run["id"] for run in runs if run.get("id") in judged and run["status"] != "completed"}
+    ends = ended_runs(connection, pull.repo_id, sha, unfinished, now)
+    times = {ident: end.again for ident, end in ends.items() if end.again is not None}
+    gone: list[UUID] = []
+    left: dict[int, set[tuple[str, str]]] = {}
+    for row_id, workflow, name, ident, _, state, at in held:
+        if ident not in judged:
+            continue
+        if at is not None:
+            kept = at + TICK if ident in unfinished and state == "completed" else at
+            times[ident] = max(kept, times.get(ident, kept))
+        apart = workflow.startswith(derive.APART)
+        if apart is not (ident in doubted) or name != listed[ident]:
+            gone.append(row_id)
+            if not apart:
+                left.setdefault(ident, set()).add((workflow, name))
+    if gone:
+        connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
     rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
-        if run.get("id") is not None:
-            workflow = derive.apart(run["id"]) if run.get(checks.APART) else ""
+        if run.get("id") in judged:
+            workflow = derive.apart(run["id"]) if run["id"] in doubted else ""
             rows[("check_run", workflow, run["name"])] = (run["status"], run["conclusion"], run["id"])
     for status in statuses:
         if status.get("id") is not None and ("status", "", status["context"]) not in rows:
@@ -3679,13 +3720,22 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     for (kind, workflow, name), (state, conclusion, ident) in rows.items():
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
-            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
-            " WHERE (k.status, k.conclusion, k.github_id)"
-            " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
-            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
-        )
+            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
+            " updated_at = CASE WHEN k.kind = 'check_run' AND k.github_id <> EXCLUDED.github_id"
+            " THEN EXCLUDED.updated_at ELSE GREATEST(k.updated_at, EXCLUDED.updated_at) END,"
+            " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
+            " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
+            " AND (k.status, k.conclusion, k.github_id, k.updated_at) IS DISTINCT FROM"
+            " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))",
+            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident,
+             times.get(ident) if kind == "check_run" else None, now),
+        )  # fmt: skip
+    proven = {name for kind, workflow, name in rows if kind == "check_run" and not workflow}
+    repo = handoff.Repo(pull.repo_id, org_id, None, frozenset())
+    for ident, places in left.items():
+        handoff.uncover(connection, repo, sha, ident, {place for place in places if place[1] not in proven}, now=now)
 
 
 _NEWER = (
@@ -3698,23 +3748,27 @@ so no stored time can hold the facts of a pull request back for ever."""
 
 
 def keep(
-    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None
-) -> bool:
+    connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None,
+    proven_at: datetime | None = None,
+) -> bool:  # fmt: skip
     """Keep the facts of a build (`built`), with the merge commit's checks as `hub.core_check` rows, or the failure
     that left none (`failure`); the facts of the last build stay beside a failure, and the decision takes no facts of
-    a row with a failure (`kept`). False when a build of a newer state is kept already (`_NEWER`): then nothing is
-    written."""
+    a row with a failure (`kept`). `proven_at`: until when the facts prove that a workflow has no run (`_proven_at`),
+    None for facts that prove nothing of it. False when a build of a newer state is kept already (`_NEWER`): then
+    nothing is written."""
     if built is not None:
         merged = built.checked.merge
         done = connection.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-            " merge_sha, failure, built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s)"
+            " merge_sha, failure, built_at, source_read_at, proven_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s, %s)"
             " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,"
             " facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, merge_sha = EXCLUDED.merge_sha,"
-            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at"
+            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at,"
+            " proven_at = EXCLUDED.proven_at"
             + _NEWER,
             (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts),
-             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at),
+             built.checked.read, None if merged is None else merged[0], now, pull.source_read_at, proven_at),
         )  # fmt: skip
         if done.rowcount and merged is not None:
             _merge_checks(connection, org_id, pull, merged, now)
@@ -4489,9 +4543,20 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     return True
 
 
+def _proven_at(job: _Job) -> datetime:
+    """Until when the facts of the build prove that a workflow of the head has no run (`prflow.plan.Assessment`). The
+    mirror answers the workflow runs only where the ledger proves them (`heldchecks.Head.flows`), and then no lost
+    delivery hides before `Mirrored.proven_at`, however long the ledger's walk took; else GitHub itself was asked, after
+    the build was taken."""
+    held = job.held
+    if isinstance(held, mirrored.Mirrored) and held.head is not None and held.head.flows:
+        return min(held.proven_at, job.at)
+    return job.at
+
+
 def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None) -> bool:
     """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
-    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure)
+    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=_proven_at(job))
     outcome = buildhours.KEPT if built is not None else buildhours.FAILED
     if failure == "moved":
         outcome = buildhours.MOVED
