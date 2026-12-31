@@ -82,7 +82,17 @@ from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import delivery, load
-from agent_hub.sessions import child_retry, failover, model_kinds, model_retry, prompts, recovery, retry, rows
+from agent_hub.sessions import (
+    child_retry,
+    child_wait,
+    failover,
+    model_kinds,
+    model_retry,
+    prompts,
+    recovery,
+    retry,
+    rows,
+)
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
@@ -438,8 +448,11 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:
     """What one stored transition needs beyond its rows (`record_all`): the orchestrator of a session that ends or is
-    suspended, the restore of a session back from a pause, the children of a session that ends on other devices."""
+    suspended, the restore of a session back from a pause, the children of a session that ends on other devices, the
+    parent's device of a child whose turn the model provider refused."""
     session, received_at = entry.session, entry.received_at
+    if entry.state == IDLE and entry.reason in MODEL_STOP_REASONS:
+        child_wait.tell_parent(connection, session.id, effects)  # ADR-4686: its parent reads what it waits for
     if ending or (entry.state == SUSPENDED and not hosted.keeps_on_suspend(connection, session.id)):
         # a suspended VM holds no orchestrator keys either: the place is never held by a dead agent (ADR-082 §9.9);
         # the hosted orchestrator keeps its keys across a pause (ADR-320 section 4), and its main session that ended by

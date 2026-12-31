@@ -1,0 +1,6 @@
+{
+  "session_id": "0193002d-0000-7000-8000-000000000042",
+  "state": "unknown",
+  "instruction_id": "01a1ee56-5e00-700a-8f1b-340691d99f0a",
+  "cause": "The hub lists the subagent as idle on another device and names nothing it waits for, so it is not known whether its instruction runs."
+}

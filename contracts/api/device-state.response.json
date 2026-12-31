@@ -2386,6 +2386,26 @@
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
                 "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device: the scheduler's typed reason of its last judgment (capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending), for the hub's next attempt as for a first child that waits since its registration (rule E-92); absent while no pass could judge it (START-CONFIRMED). Listed only to a device that announced subagent.retry"
+              },
+              "wait": {
+                "type": "object",
+                "description": "ADR-4686: what a child between two turns (idle or suspended) waits for, from the hub's stored record: the refusal of the model provider that ended its last turn (model_rate_limit, model_overloaded, model_server_error, model_authentication_failed), or the access it does not have (model_access_unavailable) or that is used up (model_quota_exhausted), since when, and until when where a time is known. Absent for every other child, and where the hub knows no wait (an older hub, or a child whose runner reports no refusal): then the device answers an open instruction of the child as unknown, never as working",
+                "properties": {
+                  "reason": {
+                    "$ref": "../common.json#/$defs/error_code"
+                  },
+                  "since": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "until": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "reason",
+                  "since"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

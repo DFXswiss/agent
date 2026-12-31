@@ -153,6 +153,18 @@ def without_vm_room(answer: Mapping[str, Any]) -> dict[str, Any]:
     return dict(answer)
 
 
+SUBAGENT_WAITING = "subagent_waits"
+"""The reason of `waiting` of a `subagent.instruct` whose subagent stands still (contracts/changes/ADR-4686.md)."""
+
+
+def without_subagent_waits(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer for a guest before `SUBAGENT_WAITS`: without a `waiting` of the reason it does not know."""
+    waiting = answer.get("waiting")
+    if isinstance(waiting, Mapping) and waiting.get("reason") == SUBAGENT_WAITING:
+        return without_waiting(answer)
+    return dict(answer)
+
+
 def older_code(code: Any) -> Any:
     """The code an older guest knows (module docstring); any other value as it is."""
     return OLDER_CODES.get(code, code) if isinstance(code, str) else code
@@ -274,7 +286,8 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_push_before` before `PUSH_BEFORE`,
+    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_subagent_waits` before `SUBAGENT_WAITS`,
+    `without_push_before` before `PUSH_BEFORE`,
     `without_sha256` before `SHA256`,
     `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before `RUN_LIFETIME`,
     `without_files` before `RUN_FILES`, `without_move_codes` without
@@ -320,6 +333,7 @@ def older_forms(
         (RUN_FILES, without_files),
         (WAITING, without_waiting),
         (VM_ROOM_WAITING, without_vm_room),
+        (SUBAGENT_WAITS, without_subagent_waits),
         (VERIFICATION, without_verification),
         (PUSH_BEFORE, without_push_before),
         (PUSH_BASE, without_push_base),
@@ -370,6 +384,9 @@ WAITING = Change("HOT-52-waiting")
 """The guest change that knows `waiting` in a `pending` operation answer (HOT-52)."""
 VM_ROOM_WAITING = Change("VM-ROOM-WAITING")
 """The guest change that knows the reason `vm_room` of that `waiting` (`VM_ROOM`)."""
+SUBAGENT_WAITS = Change("ADR-4686")
+"""The guest change that knows the reason `subagent_waits` of that `waiting` (`SUBAGENT_WAITING`) and the state
+`unknown` of a running answer of `get_subagent_result` (`subagents.retries.rests_elsewhere`)."""
 END_TURN = Change("CHECKPOINT-CAUSE")
 """The guest change that knows the control action `end_turn` and names the cause of a failed export
 (`contexts.checkpoint`)."""

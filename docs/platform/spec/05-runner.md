@@ -6801,6 +6801,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
   state) with `instruction_id` while it waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at`
   and `instruction_id` once that turn ended; `stopped` with the last turn's `final_text`; `failed`.
+  A child that waits after a refused turn or for an access is `idle` with `cause` and without `final_text`; a child on another device for which nothing names a wait or work is `unknown` (ADR-4686).
   `wait_seconds`
   (≤ 30) waits for the end of that turn or of the child.
   The text is read from the outbox (ADR-038); for a child on
@@ -6834,9 +6835,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   the child's event order ends that instruction's turn.
   A `Stop` or `StopFailure` of the child ends nothing on the
   parent's device: a turn a retryable model error ended stays the instruction's turn while the child's device continues
-  it (`model.retry`), so `get_subagent_result` answers `working` and the parent gets no ping until the continued turn
+  it (`model.retry`), so the parent gets no ping until the continued turn
   ended, and its result is the continued answer, as for a local child; a turn's outputs at or above its
   `turn_ceiling` are none of its result.
+  While the hub lists such a child `idle` or `suspended` with a `wait` (`remote_children[].wait`), `get_subagent_result` answers `idle` with the cause and the beginning.
+  Without a `wait` it answers `unknown`, never `working` (`retries.rests_elsewhere`, ADR-4686).
   The turn is closed, the parent pinged and `get_subagent_result` answered as
   above only once that end settled, since the outputs of the turn's last message may follow its end: `SETTLE_S` (2 s) after the parent's device first saw the end and a pull
   begun after that moment drained the workgroup's inbox scope, at the latest `SETTLE_MAX_S` (30 s) after the first

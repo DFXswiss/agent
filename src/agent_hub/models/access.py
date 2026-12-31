@@ -270,6 +270,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.profiles.store import effective
 from agent_hub.scheduler import settings as bound
+from agent_hub.sessions import child_wait
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
@@ -2807,6 +2808,8 @@ def decide(
         return Order(current[0], current[1], current[2])
     if judged.changed and again and effects is not None:
         effects.hint(facts.device, RECONCILE_HINT, {})
+        if facts.depth > 0 and current is not None and None in (order.kind, current[0]):
+            child_wait.tell_parent(connection, facts.session, effects)  # its parent reads what it waits for (ADR-4686)
     return order
 
 
