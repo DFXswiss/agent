@@ -5374,6 +5374,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "session_updating",
                         "session_offline",
                         "no_device",
+                        "rounds_pause",
+                        "many_rounds",
+                        "job_again",
                     ],
                 }
             ],
@@ -5419,6 +5422,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "number": [{"type": "integer", "minimum": 1}],
             "mid": [{"type": "boolean", "enum": [True]}],
+            "count": [{"type": "integer", "minimum": 1}],
         },
         "required": ["mode", "step"],
     },

@@ -56,6 +56,7 @@ PROOFS = frozenset(
         machine.PERSON_MERGE,
         machine.EARLIER_OPEN,
         machine.BASE_RED,
+        machine.ROUNDS_PAUSE,
         machine.SESSION_ASKED,
         machine.REVIEW_WAITS_DEVICE,
     }
