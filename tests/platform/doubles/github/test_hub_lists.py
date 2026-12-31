@@ -63,6 +63,20 @@ def test_the_double_names_and_reads_the_folder_of_a_list(
     assert ask(gh, lists_query(1, [0]), list0=blob, entries0=blob)["entries0"] == {}
 
 
+def test_the_double_names_and_reads_the_values_of_production_beside_a_list(
+    start_github: Callable[..., Any], seed: Callable[[], Any]
+) -> None:
+    """Without the field the hub's reader takes the whole page as invalid and reads no pull request."""
+    gh = start_github(seed())
+    lists = {f"list{index}": "refs/heads/feature:src/app.py" for index in range(3)}
+    beside = {"production1": "refs/heads/feature:src/app.py", "production2": "refs/heads/main:docs/none.csv"}
+    page = ask(gh, reconcile_query(0, 3, 0, [1, 2]), first=True, guard=False, guardPath="", **lists, **beside)
+    assert (page["production1"], page["production2"]) == (page["list1"], None)
+    sha = page["production1"]["oid"]
+    found = ask(gh, lists_query(2, (), [1]), list0=sha, list1=sha, production1=sha)
+    assert found["production1"] == {"isTruncated": False, "text": "x = 2\n"}
+
+
 def test_a_binary_file_has_no_text(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:
     world = seed()
     world["repositories"][0]["branches"][0]["commits"].append({"files": {"docs/list.csv": {"base64": "/w=="}}})

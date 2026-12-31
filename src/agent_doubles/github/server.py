@@ -2257,7 +2257,8 @@ class _Handler(DoubleHandler):
             node = self._hub_pull(repo, pull, variables)
             return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": node}}}, []
         if query.startswith("query Lists("):
-            blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
+            texts = ("list", "production")
+            blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith(texts)}
             trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
             found: dict[str, Any] = blobs | trees
         elif query.startswith("query MergeSettings("):
@@ -2341,13 +2342,12 @@ class _Handler(DoubleHandler):
                 tip = repo.branch(branch)
                 data[f"branch{index}"] = None if tip is None else {"target": {"oid": tip, "statusCheckRollup": None}}
                 index += 1
-            index = 0
-            while isinstance(variables.get(f"list{index}"), str):  # `<branch>:<path>`, the lists of ADR-2784
-                branch, _, path = str(variables[f"list{index}"]).removeprefix("refs/heads/").partition(":")
+            # `<branch>:<path>`: the lists of ADR-2784, and the values of production some of them have beside them
+            for name in [key for key in variables if re.fullmatch(r"(list|production)[0-9]+", key)]:
+                branch, _, path = str(variables[name]).removeprefix("refs/heads/").partition(":")
                 tip = repo.branch(branch)
                 found = repo.objects.files(repo.tree_of(tip)).get(path) if tip is not None else None
-                data[f"list{index}"] = None if found is None else {"oid": found.sha}
-                index += 1
+                data[name] = None if found is None else {"oid": found.sha}
             index = 0
             while isinstance(variables.get(f"entries{index}"), str):  # `<branch>:<folder>`, ADR-3245
                 branch, _, path = str(variables[f"entries{index}"]).removeprefix("refs/heads/").partition(":")
