@@ -258,6 +258,7 @@ What existed before this decision:
   It ends every queued request the facts prove at its head `merged` as the one record, whatever it waits for (`requests._PROVEN_WAITING`), and reads a merge a settlement committed before that lock as the one record (`requests._MERGED_AT`).
   A running request of the rollout's head refuses it `duplicate` for the moment, since its worker decides it.
   The one lock order: an advisory lock of the pull request or its base first, then the rows of merge requests (and the approval's own rows), the global audit lock last.
+  One pass goes the other way: `personacts.settle.collect` audits the unanswered acts first (`store.unanswered`) and only then locks rows of merge requests (`settle.DUE`), which closes no circle only because `DUE` reads `FOR UPDATE SKIP LOCKED`; a waiting row lock there would create a deadlock (Review 2 of #4464, finding 3).
   The settlements take a request's row (`personacts.settle` skips a locked one) and then audit; the release approval keeps every audit row back until its order took its row locks (`audit.chain.held`, also the rows of the device request, the exception and the person's act), so no wait closes a circle.
   Before, the settlement could commit between the rollout's reads and its insert, and the rollout wrote a second `merged` record.
   Before the second analysis, the rollout did not end a request whose lease was taken back, an uncancelled `W`, an ordinary queued one or a `P` that may still be written, and wrote a second record beside them.
@@ -285,7 +286,8 @@ What existed before this decision:
   So the proof ends a request at the next pass only within these bounds (the first row of the table, note 12; Review 2 of the follow-up of #4464).
   The executor's pass runs every 10 seconds (`merging.jobs.INTERVAL_SECONDS`) and at once when woken, `personacts.settle` every 10 seconds (`personacts.jobs.SETTLE_SECONDS`).
   - `L`: of its window a pass ends at most `executor.BASES_PER_PASS` (20) proven requests, the oldest first (`_TRIED_PROVEN`).
-    With `N` requests with an attempt the window comes round to each after at most `ceil(N / 200)` passes, and a proven one beyond the first 20 of its window waits for the window's next round.
+    With `N` requests with an attempt the window first reaches each after at most `ceil(N / 200)` passes.
+    A proven request that a pass reaches but skips - beyond the first 20 proven ones of its window, or of a base with a running request - waits a further whole round of up to `ceil(N / 200)` passes until the window reaches it again, and once more for every pass that skips it (Review 2 of #4464, finding 5).
     The window's place is kept in the process's memory, so a new process begins again at the oldest.
   - `W`, `S`: a pass takes at most `executor.BASES_PER_PASS` (20) bases with a due waiting request, the base of the oldest first, and of each base its oldest one (`_WAITING_BASES`, `_OLDEST_WAITING`).
     One looked at without a result is due again 5 seconds later (`FACTS_RECHECK_SECONDS`).
@@ -302,6 +304,8 @@ What existed before this decision:
   - without proof no request is ever recorded `merged`;
   - the uncertainty of a request ends only by the proof, by its deadline or by the person's next own order, never at once by a cancel, also one that came while its worker ran, with or without a writer;
   - every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze;
+    the one exception is a request that the former `_EXPIRED` (before the follow-up of #4452, note 12) put back as `lease_expired` with its cancel mark: it is not converted, so without a writer and without proof it does not end,
+    while the proof ends it `merged` (`_settle_tried`) and with a writer its next claim reads GitHub first and ends it or turns it into `S` (Review 2 of #4464, finding 4);
   - the executor sends no second write for a request that may have merged;
   - no approval gesture counts twice, in no encoding;
   - a valid release text can always roll a recorded merge out once every text that ordered it expired, and it adds no record;

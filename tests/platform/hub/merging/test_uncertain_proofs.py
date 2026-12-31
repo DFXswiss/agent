@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import secrets
 import struct
 import threading
 import time
@@ -69,7 +70,7 @@ from agent_hub.merging import executor, requests
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.personacts import settle
-from agent_hub.release import gate
+from agent_hub.release import approvals, gate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
@@ -489,6 +490,47 @@ def test_an_approval_the_previous_hub_writes_keeps_its_gesture(checkpoints: Chec
     answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=encoded(fresh, "wrap"))
     assert reason(answer) == (409, "conflict", "key_used")
     assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
+
+
+@pytest.mark.parametrize("unread", [approvals.UNPARSED_BOUND, approvals.UNPARSED_BOUND + 1])
+def test_unread_signatures_of_a_key_count_up_to_their_bound(checkpoints: Checkpoints, unread: int) -> None:
+    """Point 5 of the second analysis, through `POST release-approvals` (Review 2 of #4464, finding 2): the approval
+    reads the stored signatures of the key the database could not read itself, at most `approvals.UNPARSED_BOUND` (16).
+    With 16 of them a new gesture orders; with 17 the key counts as used, refused `key_used`, and nothing is written."""
+    release = Release(checkpoints)
+    _stopped(release)
+    _refused_order(release, _signature(release))
+    [(org, wg, fingerprint)] = release.desk.rows("SELECT org_id, wg_id, fingerprint FROM hub.release_approval")
+    for _ in range(unread):
+        release.desk.execute(
+            "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at, parsed)"
+            " VALUES (%s, %s, %s, %s, %s, now(), false)",
+            fingerprint,
+            secrets.token_bytes(32),
+            uuid4(),
+            org,
+            wg,
+        )
+    gestures = "SELECT count(*) FROM hub.release_gesture"
+    before = (
+        _rows(release),
+        release.rows("release_approval"),
+        release.rows("release_approval_again"),
+        release.desk.rows(gestures),
+    )
+    answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=_signature(release))
+    if unread <= approvals.UNPARSED_BOUND:
+        status, body = answer
+        assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+        return
+    assert reason(answer) == (409, "conflict", "key_used")
+    after = (
+        _rows(release),
+        release.rows("release_approval"),
+        release.rows("release_approval_again"),
+        release.desk.rows(gestures),
+    )
+    assert after == before
 
 
 def _waits_for_a_lock(release: Release, backend: int) -> bool:
