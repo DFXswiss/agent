@@ -4306,7 +4306,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
 - **Waiting for a device** (contracts/changes/CI-WAITS.md).
   Above the runs a card names the checks of the hub's own queue that no device has yet (`ui/task-tabs/ci/Waits.tsx`, `core/ci/waits.ts`): no event tells of them, and their public check run says nothing about the devices.
-  Checks of one run that wait for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
+  Checks of one run that wait since the same time for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
   "Why" is that no device can take it with the time of that judgement, that it stands behind an earlier check or that other placements went first, each since when, or that no judgement of the devices is stored: before the first round, and after a device gave the check back.
   The tab shows the first ten checks of the queue, the address of one run the first ten of its own (`waiting_run`), and with more "Show all" leads to the list page `/o/:org/t/:task/ci/waiting`, which keeps the run (`?run=`).
   The link and the page state no number, because the hub stores none of a queue that moves on ([E-101](../KONZEPT.md#e-101)).

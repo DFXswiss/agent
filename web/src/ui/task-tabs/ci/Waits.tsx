@@ -1,6 +1,6 @@
 // The checks of a task that wait for a device in the hub's own queue, above the runs of the tab "CI" (06-web.md section
-// 5.6a, contracts/changes/CI-WAITS.md): per run and reason the names and cores of the checks, since when they wait, why,
-// and each device of the workgroup by its name with what it lacks. The tab of all runs shows the first ten checks of the
+// 5.6a, contracts/changes/CI-WAITS.md): per run, time and reason the names and cores of the checks, since when they wait,
+// why, and each device of the workgroup by its name with what it lacks. The tab of all runs shows the first ten checks of the
 // queue, the address of one run the first ten of its own; with more, "Show all" leads to the list page of them
 // (`ui/screens/task/CiScreen.tsx`), which keeps the run. It has no number, because the hub stores none (E-101).
 //
@@ -32,7 +32,7 @@ export function useCiWaits(taskId: string, run: string | null, ready: boolean): 
   return list;
 }
 
-/** Checks of one run that wait for the same reason, as one row shows them. */
+/** Checks of one run that wait since the same time for the same reason, as one row shows them. */
 export interface WaitItem {
   readonly group: WaitGroup;
   readonly org: string;
