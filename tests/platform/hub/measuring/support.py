@@ -55,7 +55,8 @@ class GitHub:
     refused: dict[str, int] = field(default_factory=dict)
     writes: list[str] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
-    kept: str | None = None
+    own: str | None = None
+    text: str = ""
     seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
 
     def __post_init__(self) -> None:
@@ -71,9 +72,12 @@ class GitHub:
         self.seen = results.Seen(CORE)  # each has a client of its own
         return writer.Repository(self, name)
 
-    def keep(self, commit: str) -> None:
+    def keep(self, commit: str, text: str) -> None:
         """What the hub keeps of a pass, for the tests without its database."""
-        self.kept = commit
+        self.own, self.text = commit, text
+
+    def kept(self, commit: str, number: int) -> None:
+        self.seen.kept(commit, number)
 
     def branch(self) -> Commit:
         return self.commits[self.refs[results.BRANCH]]
