@@ -194,7 +194,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A missing, stale or inconsistent fact is a synchronization blocker shown in the database, never a reason to read.
   A user's Reload is none of these reads: it has to order the synchronizer itself to compare at once, in the background and outside the request, which is not built yet ("Hard rule: every event reaches the user in under one second, event-based" above, point 4).
   Only the responsible central executors write to GitHub, through the platform's central write operations.
-  The merge executor sends only the approved merge command for the exact checked head and, once #4680 is merged, the one merge of the base into exactly that head that #4680 describes; it confirms success only through independently synchronized database facts.
+  The merge executor sends only the approved merge command for the exact checked head and the one merge of the base into exactly that head that ADR-1660 section 4, "The base is taken in", describes; it confirms success only through independently synchronized database facts.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
   The owner's one exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
@@ -613,7 +613,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
   The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
-  Once #4680 is merged, a merge the hub makes by itself also waits where the base has since changed a file the pull request changes too: the hub first merges the base into the head, as #4680 describes, and merges the new head once its conditions hold.
+  A merge the hub makes by itself also waits where the base has since changed a file the pull request changes too: the hub first merges the base into the head (ADR-1660 section 4, "The base is taken in") and merges the new head once its conditions hold.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where Review 2 may follow the merge (**Merge** above), the hub then asks for no Review 2 before it.
