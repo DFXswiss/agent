@@ -11,8 +11,8 @@ All checks send real requests to fresh hubs that differ in nothing but the calle
   requests, and pass nowhere they must not.
 
 What the hub still keeps for the person is the list `route_parity_table.KEPT`: a case of it is a strict expected
-failure, so opening a step without taking its row out fails here, and so does a difference no row names. That every route has its
-entry is checked in the light checks (`tests/platform/test_agent_route_parity_table.py`).
+failure, so opening a step without taking its row out fails here, and so does a difference no row names.
+That every route has its entry is checked in the light checks (`tests/platform/test_agent_route_parity_table.py`).
 """
 
 from __future__ import annotations
