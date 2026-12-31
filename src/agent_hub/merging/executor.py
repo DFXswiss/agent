@@ -1098,28 +1098,40 @@ def _since_assessed(connection: Connection, row: tuple[Any, ...], assessment: As
 
 
 CONSTRAINTS_CAME = "constraints_came"
-"""What `_cleared` answers for a request whose only failing rule was `merge_criteria` when the constraints became current
-between its assessment and its end (`_came`): back to `queued` without an attempt and without a reason."""
+"""What `_cleared` answers for a request whose only failing rule was `merge_criteria` when the constraints became
+current between its assessment and its end (`_came`): back to `queued` without an attempt and without a reason."""
 
 
-def _with_cause(reasons: tuple[str, ...], cause: constraints.Cause | None) -> tuple[str, ...]:
+def _with_cause(reasons: tuple[str, ...], cause: constraints.Cause) -> tuple[str, ...]:
     """The failing rules of a refused request with, right behind `merge_criteria`, why the hub keeps no current
     constraints of the workgroup (`mergepolicy.kept.BLOCKERS`, whose sentence names the repair); unchanged when it
-    keeps them (`cause` None for a request that does not fail that rule)."""
-    if cause is None or cause.state not in kept.BLOCKERS:
+    keeps them."""
+    if cause.state not in kept.BLOCKERS:
         return reasons
     at = reasons.index(constraints.CRITERIA) + 1
     return (*reasons[:at], kept.BLOCKERS[cause.state], *reasons[at:])
 
 
-def _came(row: tuple[Any, ...], reasons: tuple[str, ...], cause: constraints.Cause | None) -> bool:
+def _came(row: tuple[Any, ...], reasons: tuple[str, ...], cause: constraints.Cause) -> bool:
     """Whether a publication made the workgroup's constraints current while the request was assessed, and nothing else
     of it failed: the refusal would name a cause that is gone, and no later publication would take it up again
     (`merging.resume`). Only for one that became current since shortly before the claim (`RECHECK_SECONDS`), so a
     request the rule refuses for any other reason is refused."""
-    if cause is None or cause.state != kept.CURRENT or cause.since is None or reasons != (constraints.CRITERIA,):
+    if cause.state != kept.CURRENT or cause.since is None or reasons != (constraints.CRITERIA,):
         return False
     return cause.since > cast(datetime, row[UPDATED]) - timedelta(seconds=RECHECK_SECONDS)
+
+
+def _ended(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...]) -> str:
+    """Settle a request a check of `_cleared` failed. One that failed `merge_criteria` names why the hub keeps no
+    current constraints (`_with_cause`), or is assessed again when they came meanwhile (`_came`)."""
+    if constraints.CRITERIA in reasons:
+        cause = constraints.settled_cause(connection, cast(UUID, row[WG]))
+        if _came(row, reasons, cause):
+            _requeue(connection, row, None, now, attempt=False)
+            return CONSTRAINTS_CAME
+        reasons = _with_cause(reasons, cause)
+    return _settle(connection, row, reason, now, reasons)
 
 
 def _cleared(
@@ -1173,17 +1185,11 @@ def _cleared(
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
-            unkept = constraints.CRITERIA in reasons
-            cause = constraints.settled_cause(connection, cast(UUID, fresh[WG])) if unkept else None
-            if _came(fresh, reasons, cause):
-                _requeue(connection, fresh, None, now, attempt=False)
-                return CONSTRAINTS_CAME
-            reasons = _with_cause(reasons, cause)
         elif reason is None and assessment is not None:
             reason = _since_assessed(connection, fresh, assessment, now)
             reasons = (BLOCKED,) if reason == FAILED else ()
         if reason is not None:
-            return _settle(connection, fresh, reason, now, reasons)
+            return _ended(connection, fresh, reason, now, reasons)
         if assessment is not None:
             # the write follows: whether it rests on a merge owner's exemption, checked again at every look in GitHub's
             # merge queue (`_look`)

@@ -428,8 +428,8 @@ def test_the_hosted_orchestrator_saves_for_its_person(checkpoints: Checkpoints) 
 
 
 EVENT = (
-    "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch, ts,"
-    " lh, header_text, ct, sig, size, received_at) VALUES (%(wg)s, %(seq)s, %(id)s, 'wg', %(wg)s, %(wg)s, %(wg)s,"
+    "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch,"
+    " ts, lh, header_text, ct, sig, size, received_at) VALUES (%(wg)s, %(seq)s, %(id)s, 'wg', %(wg)s, %(wg)s, %(wg)s,"
     " 'user', %(kind)s, '', 1, %(at)s, 0, '', '', %(sig)s, 0, %(at)s)"
 )
 KEPT = (
@@ -470,7 +470,7 @@ def kept_for(run: Callable[..., Any], wg: UUID, seq: int, minute: int, *, disput
     ],
 )
 def test_the_state_lies_stored_whichever_change_comes_first(
-    owner: psycopg.Connection[Any], kept: int | None, newest: int | None, disputed: bool, expected: str, first: str
+    owner: psycopg.Connection[Any], kept: int | None, newest: int | None, *, disputed: bool, expected: str, first: str
 ) -> None:
     """KONZEPT E-101: the row follows the settings events and the kept constraints in their own transactions, in either
     order, as the hub's own code, the previous one or a restore writes them."""
@@ -499,7 +499,7 @@ def test_the_stored_state_keeps_since_when_merges_may_have_been_refused(owner: p
 
     def stored() -> tuple[Any, ...]:
         [row] = owner.execute(STORED, (wg,)).fetchall()
-        return tuple(row[:3]) + (row[4],)
+        return (*row[:3], row[4])
 
     def at(minute: int) -> datetime:
         return AT + timedelta(minutes=minute)
@@ -520,8 +520,8 @@ def test_the_stored_state_keeps_since_when_merges_may_have_been_refused(owner: p
 
 
 def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """MIG-01 for migration `20261231214800_merge_constraints_state`: on the schema before it, a workgroup of every kind;
-    afterwards each has the state the triggers would have stored, and one without settings and publication no row."""
+    """MIG-01 for migration `20261231214800_merge_constraints_state`: on the schema before it, a workgroup of every
+    kind; afterwards each has the state the triggers would have stored, and one without settings and publication no row."""
     name = "20261231214800_merge_constraints_state"
     source = Path(migrate.__file__).with_name("migrations")
 
@@ -543,7 +543,9 @@ def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubD
             (org, wgs["never"], UUID(str(uuid7())), AT),
         )
         for wg in wgs.values():
-            owner.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 1)", (wg, org))
+            owner.execute(
+                "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 1)", (wg, org)
+            )
         took(owner.execute, wgs["lost"], 1, 1)
         took(owner.execute, wgs["lost"], 2, 2)
         kept_for(owner.execute, wgs["defaults"], 0, 3)

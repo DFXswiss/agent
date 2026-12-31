@@ -1,6 +1,5 @@
 -- 20261231214800_merge_constraints_state: what the hub's merge constraints of a workgroup are worth now, stored with every change that moves it (KONZEPT E-101, ADR-1316 D-7)
 -- requires: 20261219132049_wg_merge_constraints
--- requires: 20261219132050_event_wg_settings
 -- requires: 20261218170000_merge_requests
 --
 -- `GET /v1/workgroups/{{wg}}/merge-constraints`, the tree of the merge conditions and every merge that waits name one
@@ -27,7 +26,9 @@
 -- constraints (a publication or a dispute). An event older than the newest one known changes nothing. The writer sets
 -- `told_seq` and `held_since` only.
 --
--- The rows of the existing workgroups are filled below, after the triggers exist, from the same two tables. Nobody was
+-- The rows of the existing workgroups are filled below, after the triggers exist, from the same two tables, by
+-- the index `event_wg_settings` where the database holds rows (its migration `20261219132050` runs outside a
+-- transaction, so none inside one may require it; a new database has no workgroup to fill). Nobody was
 -- told yet of a workgroup that is stale then, so its admins are told once after the deploy.
 --
 -- `merge_request.resumed_at`: when a refused merge request was last taken up again; its wait for the hub's facts counts

@@ -229,7 +229,7 @@ def _cause(connection: Connection, wg: UUID, causes: Causes) -> str | None:
 
 
 def _told(
-    connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime, causes: Causes
+    connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime, *, causes: Causes
 ) -> None:
     """Audit why the head of the pull request waits, once per head, reason and cause (`TOLD`, `_cause`)."""
     org, wg, repo, head, pull_id = row[0], row[1], str(row[2]), str(row[4]), row[5]
@@ -329,7 +329,7 @@ def _decide_one(
     # final check does (`merging.requests.owner_hold`)
     held = "off" if off else "release_base" if released(str(base)) else "link_conditions" if conditioned else None
     if held is not None:
-        _told(connection, row, number, held, now, causes)
+        _told(connection, row, number, held, now, causes=causes)
         return False, built
     kept = hubfacts.Kept(
         repo_id,
@@ -355,11 +355,11 @@ def _decide_one(
             )
             if outcome == readying.HELD:
                 missing = "draft_hold"
-        _told(connection, row, number, missing, now, causes)
+        _told(connection, row, number, missing, now, causes=causes)
         return False, built
     reason = _hand_over(connection, row, number, now, int(attempts) + 1)
     if reason is not None:
-        _told(connection, row, number, reason, now, causes)
+        _told(connection, row, number, reason, now, causes=causes)
         return False, built
     return True, built
 
@@ -409,7 +409,7 @@ def decide(pool: Any, now: datetime, pulls: list[tuple[UUID, int]], seen: list[t
     for repo_id, number in list(dict.fromkeys(pulls))[:PER_PASS]:
         try:
             with transaction(pool) as connection:
-                ordered, built = _decide_one(connection, repo_id, number, now, causes)
+                ordered, built = _decide_one(connection, repo_id, number, now, causes=causes)
         except (AuditHeld, psycopg.errors.LockNotAvailable):
             break  # the next sweep decides it and the rest of this pass
         except Exception:  # one pull request never stops the pass

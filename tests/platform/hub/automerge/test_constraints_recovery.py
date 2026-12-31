@@ -238,6 +238,7 @@ def test_a_lost_publication_is_told_by_the_pass_when_no_merge_waits(checkpoints:
     sweep(checkpoints)
     assert len(alarms(checkpoints)) == 2  # the publication ended the telling
 
+
 def test_the_hubs_own_pass_names_a_new_cause_of_the_same_wait(checkpoints: Checkpoints) -> None:
     """A lost publication, then a dispute: the link shows the repair of the dispute without a device's report."""
     ready(checkpoints)
@@ -536,9 +537,7 @@ def test_a_pass_takes_up_a_bounded_number_and_the_next_one_the_rest(
     assert ends(checkpoints) == dict.fromkeys(requests_, ("queued", None))
     assert checkpoints.outbox.desk.rows("SELECT held_since FROM hub.wg_merge_constraints_state") == [(None,)]
     with hub.pool.connection() as connection:
-        row = connection.execute(
-            f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s", (requests_[0],)
-        ).fetchone()
+        row = connection.execute(f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s", (requests_[0],)).fetchone()
         assert row is not None
         assert executor._facts_limit(connection, row) >= executor.FACTS_WAIT_SECONDS + 3600
 
