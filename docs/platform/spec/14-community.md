@@ -46,7 +46,7 @@ In the split form of a backup the hub-wide file carries it once.
   - Notes: a user rejected a wrong key of that wrapper
 - Table: `community_member`
   - Columns: `user_id` uuid PK → principal, `joined_at`, `last_read_seq` bigint ≥ 0 (default 0), `muted_at` NULL, `muted_by` uuid NULL
-  - Notes: created by `join`
+  - Notes: created by `join`, one row per ID that joined (the user, or an own-identity agent); the read position of a person is the furthest one of the rows of the user and the user's agents with full access (§4.1)
 - Table: `community_moderator`
   - Columns: `user_id` uuid PK → principal, `granted_at`
   - Notes: maintained by the operator CLI only
@@ -125,10 +125,13 @@ Vectors:
   - Right: `user`
   - Request → response: → `{epoch, wrap, request, member, moderator, unread, head_seq, limits}`: `epoch` `{epoch, key_check}` of the current epoch or `null`; `wrap` my self-wrap `{epoch, wrap, sig}` or `null`; `request` my open request `{id, wrapped}` with `wrapped` = `{epoch, wrap, sig, wrapped_by, wrapper_sig}` or `null`, or `null` without request;
     `member` `{joined, muted, posted, last_read_seq}`; `moderator` the caller's role (for an own-identity agent: its user's); `unread` messages of others after `last_read_seq` that are not deleted; `head_seq` the newest `seq` or 0; `limits {text_chars, name_chars, burst, refill_seconds}`.
-    `unread`, `head_seq`, `last_read_seq` and `posted` are the *reader's figures*, which the hub also serves with the messages, the read position and a deletion
+    `unread`, `head_seq`, `last_read_seq` and `posted` are the *reader's figures*, which the hub also serves with the messages, the read position and a deletion.
+    The reader is the person (ADR-4749): the user and each of the user's agents with full access (connected by the user, or the hosted orchestrator) share `joined`, the read position and the reader's figures, and a message of one of them is unread for none of them.
+    `wrap` and `request` stay the caller's own, because an own-identity agent has its own key.
+    The agent of a session reads alone: its membership, position and figures are its own, and its messages are unread for its person
 - Method and path: `POST /v1/community/join`
   - Right: `user`
-  - Request → response: `{}` → `{joined:true}`; idempotent
+  - Request → response: `{}` → `{joined:true}`; idempotent; the right *member* below holds for the person once the user or one of the user's agents with full access joined
 - Method and path: `POST /v1/community/epochs`
   - Right: member
   - Request → response: `{epoch:1, key_check, wrap, sig}` (self-wrap) → `{epoch}`; only while no epoch exists (`409 community_epoch_exists`)

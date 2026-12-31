@@ -442,7 +442,7 @@ def test_the_tool_prints_the_hubs_figures_and_actions(tool: Tool, hub: HubFake, 
     assert [(m["seq"], m["actions"]) for m in shown["messages"]] == [
         (row["seq"], row["actions"]) for row in reversed(READER["messages"])
     ]
-    assert (shown["unread"], shown["head_seq"], shown["last_read_seq"]) == (3, 5, 1)
+    assert (shown["unread"], shown["head_seq"], shown["last_read_seq"]) == (2, 5, 1)
     route = ("DELETE", f"/v1/community/messages/{READER['messages'][1]['id']}")
     hub.hooks[route] = lambda body, request: (200, {"deleted": "moderator"})  # the old answer form
     assert fails(tool, "community", "delete", "--id", READER["messages"][1]["id"])["reason"] == "response_invalid"
