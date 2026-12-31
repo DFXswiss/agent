@@ -21,9 +21,10 @@ from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull
 
 UNNAMED_MINUTES = 10
 IDLE_MINUTES = 20
-"""How long the hub may name work nobody does, unless a crash, a hang or a lost device explains it (`Crew.trouble`): it
-gives such a job again after 15 minutes (`machine.REVIEW_IDLE`), and the job then needs a poll of the device and a pass
-of the hub on each side, at most a minute each, and a sample of a minute sees it."""
+"""How long the hub may name work nobody does or a run nobody has open, unless a disturbance explains it (`Crew.idles`):
+it gives such a job again after 15 minutes (`machine.REVIEW_IDLE`, `machine.RERUN_WAIT`), and the job then needs a poll
+of the device and a pass of the hub on each side, at most a minute each, and a sample of a minute sees it. An end of a
+run whose delivery was lost the hub finds sooner, by its own reading."""
 SAME = 0.001
 """The seconds two times may differ and still be the same moment: one is kept as a date, the other as a number."""
 CALL_MS = 100

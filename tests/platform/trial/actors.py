@@ -31,6 +31,7 @@ from agent_hub.coordinator import failing, machine
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.queue import QUEUE, Key
+from agent_hub.sessions.derive import DEVICE_FAILED
 from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import uuid7
@@ -55,6 +56,8 @@ SIMPLIFIED = (
     "when the hub ends right after a write, the passes beside it run to their end before it starts again; the end of a"
     " real process stops them all at once",
     "a person's instruction is only its turn of the main session, without the prompt's own delivery",
+    "a job whose delivery the hub asks to report again begins only once the hub took the report; a real session begins"
+    " it at once",
     "sessions run no program: only their transitions, their records and their pushes exist",
     "the times of turns, reviews, fixes and checks are assumed ranges, not measurements",
     "the review results are planned per pull request, no text is reviewed",
@@ -83,6 +86,10 @@ WORKED = frozenset({machine.REVIEW_RUNNING, machine.FIX_RUNNING, machine.WORK_RU
 """The hub's reasons that say somebody works on the pull request."""
 IDLE = " (nobody works on it)"
 """Behind a reason of `WORKED` while no actor does."""
+CHECKED = frozenset({machine.CHECKS_PENDING, machine.RERUN_PENDING})
+"""The hub's reasons that say a run of the head is on its way."""
+NO_RUN = " (no run of its head is open)"
+"""Behind a reason of `CHECKED` while GitHub has none: the hub missed an event, or a start that never came."""
 PAUSES = (15 * 60.0, 30 * 60.0, 60 * 60.0, 120 * 60.0)
 """The seconds the hub must leave a delivered question alone before it asks again, growing with each time it asked
 (`agent_hub.coordinator.machine`, "A job nobody works on"); written here on their own, so that a hub that asks sooner
@@ -103,8 +110,19 @@ OTHER_HEAD = re.compile(r"\b(stale_head|head_not_seen)\b")
 AGAIN = 60.0
 """The seconds after which somebody tries once more what a device, GitHub or the hub did not take."""
 TRIES = 5
-"""How often a reviewer gives a record again: longer than the hub waits for its own read of a head, three minutes."""
+"""How often a reviewer gives a record again, and a device reports a delivery again: longer than the hub waits for its
+own read of a head, three minutes, and than any lock of it may be held."""
 KEPT = "SELECT task_id::text, driver_state FROM hub.task_mode WHERE mode = 'coordinator'"
+NEWEST_MAIN = (
+    "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+MOVED = (
+    "SELECT s.state_reason, EXISTS (SELECT 1 FROM hub.session n WHERE n.failover_of = s.id AND n.depth = 0)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""Why the hub ended a session, and whether another main session goes on for it."""
+Handed = tuple[int, machine.Order, jobtext.Told]
+"""A job of a prompt: the number of its pull request, what the hub decided, and what its text says."""
 
 
 @dataclass(frozen=True)
@@ -219,8 +237,8 @@ class Work:
     running one, a change of the head beside another one."""
     idle: float = 0
     longest_idle: float = 0
-    """Virtual seconds the hub named work nobody did (`WORKED`), in one stretch no crash, hang or lost device explains
-    (`Crew.trouble`)."""
+    """Virtual seconds the hub named work nobody did (`WORKED`) or a run nobody had open (`CHECKED`), in one stretch no
+    disturbance explains (`Crew.idles`)."""
     began: dict[str, float] = field(default_factory=dict)
     """When the longest stretch `unnamed` and `idle` began, and the first `doubled` step was seen."""
     seen: bool = False
@@ -404,6 +422,8 @@ class Crew:
         self.drawn: Counter[str] = Counter()
         self.lost: set[str] = set()
         """The devices without a connection."""
+        self.reporting: set[tuple[str, str]] = set()
+        """The session and the ID of each job whose delivery the hub asked to report again (`_report`)."""
         self.refusals: list[tuple[float, str]] = []
         """Everything the hub refused an actor, with its time."""
         self.explained: list[Explained] = []
@@ -464,8 +484,25 @@ class Crew:
             self.driver.after(AGAIN, label, again)
         return held
 
+    def leaves(self, device: Actor) -> None:
+        """The connection of the device ends, as `agent_hub.stream.presence.disconnect` stores it: from `offline_since`
+        on the hub counts until it moves the device's tasks (`agent_hub.failover.sweep`)."""
+        self.lost.add(device.id)
+        self.process.desk.offline(device)
+        since = "UPDATE hub.device SET offline_since = %s WHERE id = %s AND offline_since IS NULL"
+        self.process.desk.execute(since, self.driver.clock(), device.id)
+
+    def moved(self, session: Session, *, worked: bool) -> bool:
+        """Whether the hub took the main session from its lost device: it ended it for that reason, and one goes on in
+        its place if it `worked`. For one that rested the coordinator starts another with its next job."""
+        rows = self.process.rows(MOVED, session.id)
+        return bool(rows and rows[0][0] == DEVICE_FAILED and (rows[0][1] or not worked))
+
     def returned(self, device: Actor) -> None:
-        """The device is back. It ends the sessions the hub ended meanwhile; the others go on."""
+        """The device is back, as `agent_hub.stream.presence.connect` stores it. It ends the sessions the hub ended
+        meanwhile; the others go on."""
+        self.process.desk.online(device, CAPACITY)
+        self.process.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device.id)
         self.lost.discard(device.id)
         ended = "SELECT id::text FROM hub.session WHERE device_id = %s AND state IN ('stopped', 'failed')"
         for (ident,) in self.process.rows(ended, device.id):
@@ -748,7 +785,8 @@ class Crew:
             session.state = "idle"
 
     def take(self, device: Actor, notice: Mapping[str, Any]) -> None:
-        """A prompt of the coordinator: reported as delivered, then each of its jobs is done."""
+        """A prompt of the coordinator: reported as delivered, then each of its jobs is done. One whose report the hub
+        asked to wait for is listed again meanwhile and is not taken twice."""
         session = self.sessions.get(notice["session_id"])
         if session is None or session.state not in LIVE:
             self.refuse(f"a job for a session that is {'unknown' if session is None else session.state}")
@@ -758,19 +796,53 @@ class Crew:
             return
         if session.hangs:
             return  # a prompt waits behind the turn that runs, so nothing is reported
-        orders = self._orders(session.task, notice)
+        if self.reporting.isdisjoint((session.id, str(ident)) for ident in notice["covers"]):
+            self._report(session, notice, self._orders(session.task, notice), 0)
+
+    def _report(self, session: Session, notice: Mapping[str, Any], orders: list[Handed], tries: int) -> None:
+        """Report the delivery. A hub whose lock is held asks to wait (503), and the same report comes again a minute
+        later, at most `TRIES` times; it may refuse one only of jobs it no longer has for the session (404)."""
+        jobs = {(session.id, str(ident)) for ident in notice["covers"]}
+        again = partial(self._report, session, notice, orders)
+        self.reporting |= jobs
+        if tries > 0 and self.offline(session, "delivery", partial(again, tries)):
+            return
+        if session.state not in LIVE or session.hangs or self.tasks[session.task].person_leads:
+            self.reporting -= jobs
+            self.other_notices["a delivery was not reported again: its session or its mode had ended"] += 1
+            return
         body = {
             "kind": notice["kind"],
             "outcome": "delivered",
             "session_id": session.id,
             "covers": notice["covers"],
         }
-        client = self.process.fleet.client(device)
-        path = f"/v1/device/notices/{notice['id']}"
-        answer = client.post(path, json=body)
-        if answer.status_code != 200:
-            self.refuse(f"delivery {answer.status_code} {answer.text[:200]}")
+        client = self.process.fleet.client(session.device)
+        answer = client.post(f"/v1/device/notices/{notice['id']}", json=body)
+        if answer.status_code == 503 and tries < TRIES:
+            self.other_notices["a delivery was reported again a minute later"] += 1
+            self.driver.after(AGAIN, "delivery", partial(again, tries + 1))
             return
+        self.reporting -= jobs
+        if answer.status_code == 200:
+            kept = self._kept_jobs(session.task)[session.task] if tries > 0 else {}
+            self._begin_jobs(session, [one for one in orders if tries == 0 or str(one[1].id) in kept])
+        elif answer.status_code == 404 and self._taken_back(session, notice):
+            self.other_notices["a delivery of jobs the hub had taken back was refused"] += 1
+        else:
+            self.refuse(f"delivery {answer.status_code} {answer.text[:200]}")
+
+    def _taken_back(self, session: Session, notice: Mapping[str, Any]) -> bool:
+        """Whether the hub has none of the jobs for the session any more: it keeps none of them, or the task has a newer
+        main session, which gets them instead (`agent_hub.notices.coordinator.outcome`)."""
+        kept = self._kept_jobs(session.task)[session.task]
+        if not any(str(ident) in kept for ident in notice["covers"]):
+            return True
+        rows = self.process.rows(NEWEST_MAIN, session.task)
+        return bool(rows and rows[0][0] != session.id)
+
+    def _begin_jobs(self, session: Session, orders: list[Handed]) -> None:
+        """The hub knows of the delivery: the turn begins, and the session reads each job."""
         self.work_begins(session)
         if not orders:  # only jobs of pull requests the hub does not coordinate, or wrong ones: it reads them, no more
             self.other_notices["job without a pull request of the trial"] += 1
@@ -813,7 +885,7 @@ class Crew:
         self.known_jobs.update(ident for jobs in found.values() for ident in jobs)
         return found
 
-    def _orders(self, task: str, notice: Mapping[str, Any]) -> list[tuple[int, machine.Order, jobtext.Told]]:
+    def _orders(self, task: str, notice: Mapping[str, Any]) -> list[Handed]:
         """The jobs of a prompt the session can do, each with what its text says; every other one is named in
         `wrong_jobs`, but for a right one of a pull request the trial does not lead."""
         kept = {**self.kept_before.get(task, {}), **self._kept_jobs(task)[task]}
@@ -1145,8 +1217,7 @@ class Crew:
             work.seen = work.seen or number in states
             found = states.get(number) or unread.get(work.task)
             reason = self.reason(found, work)
-            idle = reason is not None and reason.endswith(IDLE) and self.trouble(self.tasks[work.task]) is None
-            idle = idle and not self.unread(work, None if found is None else found.head)
+            idle = self.idles(work, reason, None if found is None else found.head)
             work.sampled(now, self.times.sample, reason, idle=idle)
         for task, count in active.items():
             self.tasks[task].most_active = max(self.tasks[task].most_active, count)
@@ -1170,6 +1241,28 @@ class Crew:
                 elif state.number is not None and (state.repo or REPO).lower() == REPO.lower() and not ending:
                     states[state.number] = state
         return states, unread
+
+    def idles(self, work: Work, reason: str | None, head: str | None) -> bool:
+        """Whether the hub names, at its `head`, work nobody does or a run nobody has open, and no disturbance explains
+        it. The end of a run may stay unknown to the hub only while GitHub refuses it and until it has read again
+        (`READ_AGAIN`), whatever became of the session: a lost or late delivery is found by the hub's own reading. A
+        session that crashed, hangs or is away explains only what a session has to do, so also a job `rerun`."""
+        if reason is None or self.unread(work, head):
+            return False
+        if reason.endswith(NO_RUN):
+            now = self.driver.clock.elapsed()
+            if any(first <= now < last + READ_AGAIN for first, last in self.hub_refused):
+                return False
+            if machine.CHECKS_PENDING in reason:
+                return True
+        elif not reason.endswith(IDLE):
+            return False
+        return self.trouble(self.tasks[work.task]) is None
+
+    def _runs(self, work: Work) -> bool:
+        """Whether GitHub has an open run of the head the pull request has now."""
+        head = self.repo.head_of(self.repo.pulls[work.number])
+        return any(run.sha == head and run.status != "completed" for run in self.repo.runs.values())
 
     def trouble(self, task: Task) -> str | None:
         """What explains now that nobody does the work the hub names: the main session crashed and the hub still has
@@ -1223,6 +1316,8 @@ class Crew:
             at_work = main is not None and main.state == "working" and not main.hangs
             if named != machine.TURN_OPEN or not at_work:
                 return f"{found}{IDLE}"
+        if named in CHECKED and found != named and not self._runs(work):
+            return f"{found}{NO_RUN}"
         return found
 
 

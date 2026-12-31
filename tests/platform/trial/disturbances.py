@@ -239,21 +239,28 @@ def _suspended(crew: Crew, _alone: bool) -> None:
 
 
 def _lost_device(crew: Crew, alone: bool) -> None:
-    """The first device loses its connection for half an hour."""
+    """The first device loses its connection for half an hour. The hub takes a device away for five minutes as failed
+    (`agent_hub.config.DEFAULT_DEVICE_FAILOVER_SECONDS`), so by its return it must have moved every main session with
+    open pull requests that was on it (`Crew.moved`)."""
     device = crew.devices[0]
     first, last = _window("lost_device", alone)
+    held: list[tuple[Session, bool]] = []
 
     def lose() -> None:
-        crew.lost.add(device.id)
-        crew.process.desk.offline(device)
-        mains = [(crew.main_of(task), task) for task in crew.tasks.values()]
-        crew.effects["a device with open pull requests was away"] += sum(
-            session is not None and session.device.id == device.id and any(work.open for work in task.works)
-            for session, task in mains
-        )
+        crew.leaves(device)
+        for task in crew.tasks.values():
+            session = crew.main_of(task)
+            if session is not None and session.device.id == device.id and any(work.open for work in task.works):
+                held.append((session, session.state == "working"))
+        crew.effects["a device with open pull requests was away"] += len(held)
+
+    def back() -> None:
+        moved = [crew.moved(session, worked=worked) for session, worked in held]
+        crew.effects["the hub moved every task of the lost device"] += bool(moved) and all(moved)
+        crew.returned(device)
 
     crew.driver.after(first * MINUTE, "device", lose)
-    crew.driver.after(last * MINUTE, "device", lambda: crew.returned(device))
+    crew.driver.after(last * MINUTE, "device", back)
 
 
 # --- the hub ---
@@ -732,7 +739,10 @@ DISTURBANCES: dict[str, Disturbance] = {
     "crash_before": Disturbance(("a session crashed before the report of a delivery",), begin=_crash_before),
     "hanging_turn": Disturbance(("a turn hung",), begin=_hanging_turn),
     "suspended": Disturbance(("a suspended session resumed",), begin=_suspended),
-    "lost_device": Disturbance(("a device with open pull requests was away",), begin=_lost_device),
+    "lost_device": Disturbance(
+        ("a device with open pull requests was away", "the hub moved every task of the lost device"),
+        begin=_lost_device,
+    ),
     "restarts": Disturbance(("the hub restarted beside open pull requests",), begin=_restarts),
     "dies_after_write": Disturbance(("the hub died after a write",), begin=_dies_after_write),
     "expired_tokens": Disturbance(("an expired token was refused",), begin=_expired_tokens),

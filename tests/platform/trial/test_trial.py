@@ -37,6 +37,9 @@ from tests.platform.trial import disturbances, figures, invariants, jobtext
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
+    CHECKED,
+    MOVED,
+    NEWEST_MAIN,
     TRIES,
     WORKED,
     Crew,
@@ -720,8 +723,28 @@ class _Hub:
         """The body of each post."""
         self.asked = 0
         """How many requests were made anew."""
+        self.newest = "s"
+        """The newest main session of the task."""
+        self.moved: list[tuple[Any, ...]] = []
+        """What it says of the main session of a lost device (`actors.MOVED`)."""
+        self.stored: list[tuple[str, tuple[object, ...]]] = []
+        """Each statement the trial ran, and each device it reported as there or gone."""
+        self.scene = SimpleNamespace(device=SimpleNamespace(id="d"), other_device=SimpleNamespace(id="e"))
+
+    def execute(self, query: str, *params: object) -> None:
+        self.stored.append((query, params))
+
+    def online(self, device: Any, _capacity: object) -> None:
+        self.stored.append(("online", (device.id,)))
+
+    def offline(self, device: Any) -> None:
+        self.stored.append(("offline", (device.id,)))
 
     def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
+        if query == NEWEST_MAIN:
+            return [(self.newest,)]
+        if query == MOVED:
+            return self.moved
         if "('stopped', 'failed')" in query:
             return [(one,) for one in self.ended]
         found = []
@@ -756,7 +779,7 @@ class _Alone(Crew):
         self.works, self.planned = {work.number: work for work in works}, list(works)
         self.tasks = {"task": Task("task", 0, "s", list(works))}
         self.sessions = {"s": Session("s", "task", cast(Any, SimpleNamespace(id="d")), state="idle")}
-        self.lost, self.mixed = set(), set()
+        self.lost, self.mixed, self.reporting = set(), set(), set()
         self.refusals, self.explained, self.samples, self.reviews = [], [], [], []
         self.effects, self.other_notices = Counter(), Counter()
         self.failing, self.hub_refused, self.github_away = {}, [], []
@@ -812,6 +835,7 @@ def test_named_work_nobody_does_fails_after_its_bound(reason: str) -> None:
 
 def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> None:
     crew, work, repo = _led(machine.CHECKS_PENDING)
+    _tests_run(repo).status = "in_progress"
     crew.wait(60)
     crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=machine.REVIEW_RUNNING)]
     piece = Piece(work, "review", review=(1, "a" * 40)).begin()
@@ -819,6 +843,45 @@ def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> N
     piece.over()
     assert _judged(work, repo) == []
     assert (work.waits["wait: checks_pending"], work.waits["work: review"]) == (3600, 3600)
+
+
+@pytest.mark.parametrize("reason", sorted(CHECKED))
+def test_a_wait_for_a_run_nobody_has_open_fails_after_its_bound(reason: str) -> None:
+    """Red before: a hub that missed the end of a run could wait six hours for it, and the trial took its word."""
+    crew, work, repo = _led(reason)
+    run = _tests_run(repo)
+    run.status = "in_progress"
+    crew.wait(180)
+    repo.runs[77] = replace(run, id=77, sha="f" * 40, moved=True)  # an open run of another head explains nothing
+    run.status = "completed"
+    crew.wait(20)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["21 minutes"]
+
+
+@pytest.mark.parametrize("reason", sorted(CHECKED))
+def test_a_refusal_of_github_explains_a_wait_for_an_ended_run_until_the_hub_can_read_again(reason: str) -> None:
+    crew, work, repo = _led(reason)
+    crew.hub_refused = [(0.0, 60 * 60.0)]
+    crew.wait(60 + 4 + 20)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["21 minutes"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "lines"),
+    [(machine.RERUN_PENDING, []), (machine.CHECKS_PENDING, ["60 minutes"])],
+    ids=["rerun", "checks"],
+)
+def test_a_lost_device_explains_a_missing_rerun_but_no_missed_end_of_a_run(reason: str, lines: list[str]) -> None:
+    crew, work, repo = _led(reason)
+    crew.lost.add("d")
+    crew.wait(60)
+    assert _judged(work, repo) == lines
 
 
 def test_a_crash_explains_idle_work_for_the_time_the_hub_has_to_replace_the_session() -> None:
@@ -1014,6 +1077,69 @@ def test_a_right_job_is_done_and_a_wrong_one_is_named_and_not_done() -> None:
     assert crew.wrong_jobs == [(0.0, f"fix_review of {REPO}#{work.number}: the text names {REPO}#1")]
 
 
+BUSY = httpx.Response(503, json={"error": "busy"})
+
+
+def test_a_delivery_the_hub_asks_to_report_again_comes_again_and_the_job_is_done_once() -> None:
+    """Red before: a 503 for a held lock counted as a refusal, so a sound hub failed."""
+    crew, work, order, notice = _offered()
+    device = crew.sessions["s"].device
+    crew.hub.answers = [BUSY]
+    crew.take(device, notice)
+    crew.take(device, notice)  # the hub lists it again meanwhile
+    assert (work.given, len(crew.hub.sent), crew.hub.told) == ([], 1, [])
+    crew.driver.run(AGAIN + 1, lambda: False)
+    assert [one.order for one in work.given] == [str(order.id)]
+    assert (crew.hub.sent[0], len(crew.hub.sent)) == (crew.hub.sent[1], 2)
+    assert (crew.refusals, crew.wrong_jobs, crew.reporting, crew.driver.failures) == ([], [], set(), {})
+    assert crew.other_notices["a delivery was reported again a minute later"] == 1
+
+
+def test_a_hub_that_never_takes_a_delivery_fails() -> None:
+    crew, work, _order_, notice = _offered()
+    crew.hub.answers = [BUSY] * (TRIES + 1)
+    crew.take(crew.sessions["s"].device, notice)
+    crew.driver.run(AGAIN * (TRIES + 2), lambda: False)
+    assert (work.given, len(crew.hub.sent), crew.reporting) == ([], TRIES + 1, set())
+    [line] = invariants.unexplained("refused", crew.refusals, crew.explained)
+    assert line.startswith("refused: delivery 503 ")
+
+
+@pytest.mark.parametrize(
+    ("status", "kept", "newest", "refused"),
+    [
+        (404, False, "s", False),
+        (404, True, "n", False),
+        (404, True, "s", True),
+        (409, False, "s", True),
+        (500, False, "s", True),
+    ],
+    ids=["taken back", "a newer session", "still kept", "a conflict", "an error"],
+)
+def test_only_a_404_for_a_job_the_hub_no_longer_has_for_the_session_is_right(
+    status: int, kept: bool, newest: str, refused: bool
+) -> None:
+    crew, work, _order_, notice = _offered()
+    crew.hub.answers = [BUSY, httpx.Response(status, json={"error": "x"})]
+    crew.take(crew.sessions["s"].device, notice)
+    if not kept:
+        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number)]
+    crew.hub.newest = newest
+    crew.driver.run(AGAIN + 1, lambda: False)
+    assert (work.given, len(crew.hub.sent), crew.driver.failures) == ([], 2, {})
+    assert [text.partition(" {")[0] for _at, text in crew.refusals] == [f"delivery {status}"] * refused
+    assert crew.other_notices["a delivery of jobs the hub had taken back was refused"] == (not refused)
+
+
+def test_a_job_the_hub_took_back_before_it_took_the_report_is_not_done() -> None:
+    crew, work, _order_, notice = _offered()
+    crew.hub.answers = [BUSY]
+    crew.take(crew.sessions["s"].device, notice)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number)]
+    crew.driver.run(AGAIN + 1, lambda: False)
+    assert (work.given, crew.refusals, crew.sessions["s"].state) == ([], [], "working")
+
+
 OLD = str(UUID(int=9))
 
 
@@ -1137,6 +1263,37 @@ def test_a_device_that_comes_back_ends_only_the_sessions_the_hub_ended() -> None
     crew.returned(session.device)
     assert (session.state, crew.sessions["o"].state, crew.lost) == ("stopped", "working", set())
     assert (work.busy["fix"], given.lost) == (0, "its device was away and the hub replaced it")
+
+
+@pytest.mark.parametrize(
+    ("state", "hub", "moved"),
+    [
+        ("working", ("device_failed", True), True),
+        ("idle", ("device_failed", False), True),
+        ("working", ("device_failed", False), False),
+        ("working", (None, False), False),
+        ("idle", (None, False), False),
+    ],
+    ids=["moved", "a resting one ended", "no successor", "left while it worked", "left at rest"],
+)
+def test_a_lost_device_demands_that_the_hub_moves_its_tasks(state: str, hub: tuple[Any, ...], moved: bool) -> None:
+    """Red before: the hub never learned since when the device was away, so a broken failover passed."""
+    crew, _github, _repo = _disturbed("lost_device")
+    crew.tasks["task"].works = [Work("t1p1", "task", Plan(), 5001, 0.0)]
+    crew.sessions["s"].state, crew.hub.moved = state, [hub]
+    crew.driver.run(21 * 60, lambda: False)
+    [gone, (query, (since, ident))] = crew.hub.stored
+    assert (gone, crew.lost, ident) == (("offline", ("d",)), {"d"}, "d")
+    assert "SET offline_since = %s" in query
+    assert abs(cast(datetime, since) - START - timedelta(minutes=20)) < timedelta(seconds=1)
+    crew.driver.run(51 * 60, lambda: False)
+    assert crew.hub.stored[2] == ("online", ("d",))
+    assert "SET offline_since = NULL" in crew.hub.stored[3][0]
+    assert (crew.lost, dict(crew.driver.failures)) == (set(), {})
+    expected = dict.fromkeys(disturbances.DISTURBANCES["lost_device"].effects, "lost_device")
+    effect = "the hub moved every task of the lost device"
+    lines = [] if moved else [f"disturbance without effect: lost_device: {effect}"]
+    assert invariants.unproven(expected, crew.effects) == lines
 
 
 def test_two_reviews_at_once_are_demanded_and_only_real_ones_beside_each_other_count() -> None:
@@ -1882,6 +2039,7 @@ def test_the_hub_that_dies_starts_again_with_nothing_in_memory_and_the_trial_goe
     noted.NOTED._called = False
     coordinator_jobs._stepped.clear()
     crew, work, repo = _led(machine.CHECKS_PENDING)
+    _tests_run(repo).status = "in_progress"
     process = _Process(crew.driver)
     crew.driver.every(60, "sample", crew.sample, 60)
     process.start_jobs()
