@@ -11,9 +11,13 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
+from agent_hub.automerge import basestate
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging.policy import Assessment, Pinned, Written
 from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.automerge.support import UNMOVED
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 
@@ -161,6 +165,24 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
             repo_id(checkpoints),
             number,
         )
+
+
+def base_unmoved(checkpoints: Checkpoints, number: int) -> None:
+    """The hub's facts of the pull request at its head, read now: the head contains its base as it is, so the executor
+    takes no base in before the merge (`agent_hub.merging.basetake`)."""
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s, %s"
+        " FROM hub.core_pull p WHERE p.org_id = %s AND p.number = %s ON CONFLICT (repo_id, number) DO UPDATE"
+        " SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
+        " source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"heavy_rows_v2": "success", "fork": False, "rules_files": "none", basestate.KEY: UNMOVED}),
+        now,
+        now,
+        checkpoints.outbox.desk.org,
+        number,
+    )
 
 
 GITHUB_REPO_ID = 9001

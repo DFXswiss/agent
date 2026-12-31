@@ -20,7 +20,7 @@ from agent_hub.prflow import jobs, store
 from tests.platform.hub.automerge.test_decision import company
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
-from tests.platform.hub.merging.support import Engine, Writer, involve, own, pull, repo_id, switch_on
+from tests.platform.hub.merging.support import Engine, Writer, base_unmoved, involve, own, pull, repo_id, switch_on
 from tests.platform.hub.merging.test_prflow_handoff import Clean, _sweep
 
 NUMBER = 7
@@ -105,7 +105,9 @@ def handed(checkpoints: Checkpoints) -> None:
 
 
 def executed(checkpoints: Checkpoints) -> tuple[Any, Any, int]:
-    """One pass of the executor: the state and reason of the request, and how often the writer was called."""
+    """One pass of the executor on a head that contains its base: the state and reason of the request, and how often
+    the writer was called."""
+    base_unmoved(checkpoints, NUMBER)
     hub, writer = checkpoints.outbox.hub, Writer()
     executor.run_pass(hub.pool, hub.clock, assessor=Engine(), writer=writer)
     [(state, reason)] = checkpoints.outbox.desk.rows("SELECT state, reason FROM hub.merge_request")

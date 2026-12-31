@@ -18,7 +18,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import hubfacts, review_columns, store
+from agent_hub.automerge import basestate, hubfacts, review_columns, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import store as pulls
 from tests.platform.hub.contexts.support import Checkpoints
@@ -40,6 +40,18 @@ NAMED_RUNS: dict[str, list[dict[str, Any]]] = {
     "failure": [{"name": NAMED, "status": "completed", "conclusion": "failure", "suite": None}],
     "pending": [{"name": NAMED, "status": "in_progress", "conclusion": None, "suite": None}],
 }
+UNMOVED: dict[str, Any] = {
+    "tip": "d" * 40,
+    "merge_base": "d" * 40,
+    "common": [],
+    "total": 0,
+    "paths": ["own.py"],
+    "parents": ["d" * 40],
+    "verified": True,
+    "by_app": False,
+}
+"""The state of a head that contains its base as it is (`basestate.state`): nothing is taken in before its merge. The
+keys of the facts leave it out (`hubfacts.UNKEYED`)."""
 
 
 def sha_of(head_key: str) -> str:
@@ -301,7 +313,8 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
         NUMBER,
         desk.org,
         head,
-        Jsonb({"heavy_rows_v2": "success", **facts}),  # every build names the state of the rows (ADR-3478)
+        # every build names the state of the rows (ADR-3478) and of the base (ADR-1660 section 4)
+        Jsonb({"heavy_rows_v2": "success", basestate.KEY: UNMOVED, **facts}),
         now,
         repo,
         NUMBER,
