@@ -653,6 +653,9 @@
       "RESUME_SECONDS": "transport",
       "TRAVEL_SECONDS": "transport"
     },
+    "agent_runner.workvm.placed_target": {
+      "REOPEN_SECONDS": "transport"
+    },
     "agent_runner.workvm.calls": {
       "BUSY_SECONDS": "transport",
       "KEY_SECONDS": "transport"
