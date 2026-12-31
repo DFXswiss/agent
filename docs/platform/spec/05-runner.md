@@ -202,6 +202,12 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     `13-work-vm.md` §6.1, HOT-25), the launchd limits of the service (`service_throttle`: ok `interactive` or `no_service`, warn `throttled` with the `ProcessType` or `default` while the installed plist lacks `ProcessType=Interactive`; §1.1, HOT-61), the open files of the daemon (`open_files`: ok `enough`, fail `too_small` when the soft limit of its last start is below its need, warn `unknown`;
     value `limit=<n>,need=<n>`; §1.1, HOT-61), the work VM start queue (`workvm_queue`: ok `empty`/`moving`, fail `stuck` while a work VM request has waited longer than 60 s, warn `unknown`; value `waiting=<n>,oldest_s=<s>`, for `stuck` also `,granted_s=<s>` - the seconds since the queue last granted a request its VM, `none` before the first, a fact the runner release's preflight judges (ADR-953);
     the release's operational check, `13-work-vm.md` §7), the guest stand of the VMs (`guest_stand`: ok `supported` with the VM count, warn `guest_unsupported` with the VMs below the minimum while the current golden reaches it) and the disk of the goldens (`golden_disk`: ok `measured` with the MiB of all golden instances, warn `unused` with the goldens the clean-up removes; HOT-38, §3.9)
+  - Also the stopped VMs a cause keeps from the switch to the newest golden (`stopped_vms`, `doctor/storage.py`; §3.6): ok `none`, ok `held` while no cause is older than the hub's `decisions.vm_held_warn_s`, warn `held_too_long` otherwise.
+    Its value names the VMs, their bytes, the hub's figure, per cause the VMs and the oldest `since`, and the goldens only these VMs keep with their bytes.
+    It warns `after_unknown` while VMs are held and the hub sent no figure, because the device has none of its own (rule E-76), and `unknown` while the store cannot be read.
+    It deletes nothing: a VM with unsaved work (`workspace_incomplete`) stays until the work is pushed or its session ends.
+  - Also the room of the device's disk (`disk_room`): ok `room` while the measured free space less the reserve takes one more VM start, warn `low` when it does not, warn `unreadable` when the volume cannot be measured; value `free_mib=<n>,room_mib=<n>,needed_mib=<n>`.
+    The rule and its figures are those of the last check before a start (`vm/diskfit.py`, §3.4), which also refuses the VM that replaces one of an older golden.
 - Command: `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION`
   - Purpose: §3.1
 - Command: `agent-runner pool status`
