@@ -100,7 +100,8 @@ def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> N
                     assert found is None
                 else:
                     assert found in HUB_NEXT
-                    assert found != HUB_UNKNOWN, (category, reason)  # only an underived record says unknown
+                    # a derived record says unknown only where its own category says that nobody knows
+                    assert (found == HUB_UNKNOWN) == (category == "unknown"), (category, reason)
 
 
 def test_the_reasons_that_name_no_cause_are_reasons_of_a_resting_task() -> None:
