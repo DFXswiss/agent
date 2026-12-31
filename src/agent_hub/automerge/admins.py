@@ -41,12 +41,43 @@ OWNER: LiteralString = (
 """The owner of a task when that person is an admin of the organization now, no row otherwise (the rule of `TASK`; both
 by their keys). A session of such a task gives the review record of another task's pull request
 (`agent_hub.operations.review_records`, ADR-4405)."""
+CREATION_SKEW: LiteralString = "interval '60 seconds'"
+"""How far the hub's time of a creation's end (`hub.core_pull_task.at`, the hub's clock) may lie before GitHub's
+creation time of the pull request (`hub.core_pull.created_at`, GitHub's clock) and still be its creation: the clocks of
+the hub's processes and GitHub's differ (as `agent_hub.automerge.heads.SKEW_S`)."""
+
+
+def creation_counts(row: LiteralString) -> LiteralString:
+    """Whether the row `row` of `hub.core_pull_task` (an SQL alias with `role`, `repo_id`, `number`, `pull_id` and
+    `at`) speaks of the present pull request of its number (ADR-695, addendum of 2026-12-31). The hub keeps one pull
+    request per repository name and number, so after the repository was replaced under the same name a creation or
+    adoption of the old pull request, stored before or registered late after the replacement, would count for the new
+    one. A row of another role, or of a title, always counts. A creation or adoption counts when its `pull_id` is
+    GitHub's ID of the pull request the hub mirrors for the number (`hub.gh_pull.id` under the repository's present
+    GitHub ID, by its unique key), never when the two differ. Without one of them - a row of an older device or from
+    before the ID was kept, or no mirror yet - it counts only by what the hub proves itself: the operation ended no
+    earlier than GitHub created the present pull request (`hub.core_pull.created_at`, `CREATION_SKEW` for the clocks),
+    as no operation creates or takes over a pull request that does not exist yet. Without the pull request's row it does
+    not count: in doubt it is nobody's. Every decision reads it again, so a row the hub cannot compare yet counts once
+    the mirror or the row arrives, and a rightful creation never loses the exemption for good."""
+    return (
+        "(" + row + ".role IS NULL OR " + row + ".role NOT IN ('created', 'adopted') OR EXISTS (SELECT 1"
+        " FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
+        " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"
+        " '/', 1)) WHERE cc.repo_id = " + row + ".repo_id AND cc.number = " + row + ".number AND (" + row + ".pull_id"
+        " = cg.id OR ((" + row + ".pull_id IS NULL OR cg.id IS NULL) AND " + row + ".at >= cc.created_at - "
+        + CREATION_SKEW
+        + "))))"
+    )
+
+
 CORE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + "), false) FROM hub.core_pull_task by"
-    " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+    " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created' AND " + creation_counts("by") + ")"
 )
 """Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): one probe of the partial index
-`core_pull_task_created`, then the task and the membership by their keys."""
+`core_pull_task_created`, then the task and the membership by their keys; a creation of another incarnation of the
+repository under the same name counts for nobody (`creation_counts`)."""
 OUTSIDE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + ") AND bool_or(ln.source = 'device'), false)"
     " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"

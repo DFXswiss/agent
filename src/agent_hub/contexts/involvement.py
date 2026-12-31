@@ -182,6 +182,7 @@ def register(
     aliases: Sequence[tuple[int, str]] = (),
     head: str | None = None,
     count_contained: bool = False,
+    pull_id: int | None = None,
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. `count_contained` (switch `task_todos` on): a new
     task link of a merged pull request queues the count of its repository's release pull requests as the last statement
@@ -197,7 +198,10 @@ def register(
     `pull_records_all_repositories` is on and only for the roles of `outside.NOTED`): `pull` may then name a repository
     of any organization; a new row writes the task link of a listed core repository as before, else the row of
     `hub.pull_record_pull` of a repository the session's organization does not list
-    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing."""
+    (`agent_hub.records.outside.note`), under the audit lock; a replay writes nothing. `pull_id`, GitHub's ID of the
+    pull request of a creation or adoption (absent from an older device), is kept with the task link
+    (`tasks.link_operation`), so a later incarnation of the repository never inherits the creation (ADR-695, addendum
+    of 2026-12-31)."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -251,6 +255,7 @@ def register(
             core=core,
             at=operation[3],
             now=now,
+            pull_id=pull_id,
         )
     _audit(
         connection,
@@ -359,6 +364,7 @@ def _pull_rows(
     core: bool,
     at: datetime,
     now: datetime,
+    pull_id: int | None = None,
 ) -> bool:
     """The clear rows a new involvement row with `pull` writes, under the audit lock (`register`): the task link of a
     core repository (`tasks.link_operation`, which writes none for a repository the hub does not list); with `head`,
@@ -390,6 +396,7 @@ def _pull_rows(
             role=role,
             at=at,
             pull=pull,
+            pull_id=pull_id,
         )
     return False
 
