@@ -28,11 +28,11 @@
 > deviation stays open.
 > Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
 > today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
-
-> Rule [E-105](../KONZEPT.md#e-105): where this chapter describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
 > gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
 > binding, with the workspace transfer of ADR-2020 D-2020-13.
+
+> Rule [E-105](../KONZEPT.md#e-105): where this chapter describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
 
 Decision of the client of 2026-11-23 (ADR-059).
 A session requests its own isolated Ubuntu VM through a platform
@@ -1756,6 +1756,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
 - Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `decisions.log_max_mib` kept), so the tail
   never needs the VM again (HOT-45).
+  After a poll that brought output the runner waits out the 5 s, so the end of a run can reach the user that much later: a defect against [E-105](../KONZEPT.md#e-105).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
   (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail.
