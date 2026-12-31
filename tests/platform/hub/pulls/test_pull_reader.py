@@ -27,7 +27,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, handoff, jobs, leftovers, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, handoff, jobs, leftovers, locks, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -551,13 +551,19 @@ def test_the_first_read_of_a_pull_request_into_an_unlisted_base_is_asked_again(s
 
 
 def beside(
-    db: HubDatabase, scene: Scene, monkeypatch: pytest.MonkeyPatch, *, after: tuple[str, str | None], work: Any
+    db: HubDatabase,
+    scene: Scene,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    after: tuple[str, str | int | None],
+    work: Any,
+    seconds: float = 60,
 ) -> set[UUID]:
-    """Run the next reconciliation and, in the middle of its first transaction, another writer beside it: once the
-    store's function (and branch) `after` wrote, `work` starts on a connection of its own, and the reconciliation goes
-    on when it ended or waits for a lock. An error of either one, such as PostgreSQL's `DeadlockDetected`, is
-    raised."""
-    name, branch = after
+    """Run the reader's next pass, a reconciliation unless `seconds` says a shorter time, and in the middle of its first
+    transaction another writer beside it: once the store's function `after` (for that branch or pull request) returned,
+    `work` starts on a connection of its own, and the reader goes on when it ended or waits for a lock. An error of
+    either one, such as PostgreSQL's `DeadlockDetected`, is raised."""
+    name, which = after
     write = getattr(store, name)
     ended: list[BaseException | None] = []
     threads: list[threading.Thread] = []
@@ -580,7 +586,7 @@ def beside(
 
     def wrote(connection: Any, repo: Any, *args: Any, **more: Any) -> Any:
         found = write(connection, repo, *args, **more)
-        if not threads and repo.full_name == NAME and (branch is None or args[0].name == branch):
+        if not threads and repo.full_name == NAME and (which is None or getattr(args[0], "name", args[0]) == which):
             threads.append(threading.Thread(target=other, daemon=True))
             threads[0].start()
             deadline = time.monotonic() + 20
@@ -590,7 +596,7 @@ def beside(
         return found
 
     monkeypatch.setattr(store, name, wrote)
-    changed = scene.run(60)
+    changed = scene.run(seconds)
     [thread] = threads
     thread.join(20)
     assert ended == [None]
@@ -670,6 +676,117 @@ def test_a_writer_of_the_pull_requests_of_a_base_beside_a_reconciliation_is_no_d
 
     beside(migrated_db, scene, monkeypatch, after=("write_branch", "develop"), work=outdate)
     assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'main' AND head_sha IS NOT NULL") == ("8" * 40,)
+
+
+def test_a_check_beside_the_read_of_its_pull_request_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read holds the row of the pull request and then writes the checks of its head; the delivery of such a check
+    holds the row of the check and, in the trigger, waits for the pull request. The read takes the lock of the heads
+    first, so the delivery waits before its first row, and its newer result is the one that stays."""
+    scene.run()
+    scene.run(30)
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    run = {"id": 2, "name": "test", "head_sha": HEAD, "status": "completed", "conclusion": "failure"}
+    app = {"id": 15368, "slug": "github-actions", "name": "GitHub Actions"}
+    named = {"action": "completed", "repository": {"full_name": NAME}}
+    payload = {**named, "check_run": {**run, "completed_at": "2026-11-21T12:01:00Z", "app": app}}
+
+    def deliver(connection: Any) -> None:
+        handoff.hand_off(connection, "check_run", payload, 1, scene.clock())
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    beside(migrated_db, scene, monkeypatch, after=("_before", 11), work=deliver, seconds=3)
+    assert scene.pull(11, "title, ci") == ("Hub pulls: another title", "failure")
+    kept = "SELECT conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'"
+    assert scene.one(kept, HEAD) == ("failure",)
+
+
+def test_a_push_beside_the_read_of_a_pull_request_is_no_deadlock(
+    scene: Scene, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pull requests 9 and 11 into `develop` have the same head. The read of 11 holds its row and then writes a changed
+    check of that head, whose trigger asks for 9; the push to `develop` locks both in the order of their numbers, so it
+    holds 9 and waits for 11. The read takes the lock of the heads first, so the push waits before its first row, and
+    what it says of the merge state stays."""
+    repo = scene.github.repos[NAME]
+    repo.pulls[9] = FakePull(9, HEAD, contexts=ready_pull().contexts)
+    scene.run()
+    scene.run(30)
+    failed = [check_run("test", 2, conclusion="FAILURE", workflow="platform-pr-check"), status("agent/migrations")]
+    repo.pulls[11].contexts, repo.pulls[11].rollup = failed, "FAILURE"
+    moved = "9" * 40
+
+    def push(connection: Any) -> None:
+        handoff.hand_off(connection, "push", push_of_develop(D_SHA, moved), 1, scene.clock())
+
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    beside(migrated_db, scene, monkeypatch, after=("_before", 11), work=push, seconds=3)
+    assert scene.pull(11, "ci, mergeable_current") == ("failure", False)
+    assert scene.pull(9, "mergeable_current") == (False,)
+    assert scene.one("SELECT head_sha FROM hub.core_branch WHERE name = 'develop'") == (moved,)
+
+
+def claims_are_free(db: HubDatabase, scene: Scene, *, held: Any, waits: Any) -> bool:
+    """Whether the claim lock of the core repository, which routes of the Agent API take, is free while `waits` (run on
+    a thread) waits for what `held` locked on a connection of its own."""
+    repo, failures = scene.repo().id, list[BaseException]()
+
+    def run() -> None:
+        try:
+            waits()
+        except BaseException as error:
+            failures.append(error)
+
+    thread = threading.Thread(target=run, daemon=True)
+    with db.connect(db.writer_role) as holder:
+        held(holder)
+        thread.start()
+        deadline = time.monotonic() + 20
+        blocked = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE %s = ANY(pg_catalog.pg_blocking_pids(pid)))"
+        while not scene.one(blocked, holder.info.backend_pid)[0]:
+            assert not failures
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        key = "pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0)"
+        found = bool(scene.one(f"SELECT pg_catalog.pg_try_advisory_xact_lock({key})", repo)[0])
+        holder.rollback()
+    thread.join(20)
+    assert failures == []
+    assert not thread.is_alive()
+    return found
+
+
+def test_a_read_that_waits_for_the_heads_holds_no_claim(scene: Scene, migrated_db: HubDatabase) -> None:
+    """A device's involvement row and a task that is closed or opened again take the claim lock in a request. The read
+    of a pull request held it while it waited for a push, a check or a reconciliation to let the heads go."""
+    scene.run()
+    scene.run(30)
+    repo = scene.repo().id
+    scene.github.repos[NAME].pulls[11].title = "Hub pulls: another title"
+    scene.reader.queue.enqueue(Key.pull(repo, 11), "pull_request")
+
+    def heads(connection: Any) -> None:
+        locks.lock_heads(connection, repo)
+
+    assert claims_are_free(migrated_db, scene, held=heads, waits=lambda: scene.run(3))
+    assert scene.pull(11, "title") == ("Hub pulls: another title",)
+
+
+def test_a_sync_that_waits_for_a_repository_row_holds_no_claim(scene: Scene, migrated_db: HubDatabase) -> None:
+    """The reconciliation holds the row of the repository and waits for the heads, the read of a pull request holds the
+    heads and waits for the claims: a sync that held the claims and waited for the row closed the circle."""
+    repo = scene.repo().id
+
+    def row(connection: Any) -> None:
+        connection.execute("SELECT id FROM hub.core_repo WHERE id = %s FOR NO KEY UPDATE", (repo,))
+
+    def overview() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection, connection.transaction():
+            sync.write_list(connection, ORG, (DOCS, ALIAS), {}, scene.clock(), overview_names=(NAME,))
+
+    assert claims_are_free(migrated_db, scene, held=row, waits=overview)
+    assert scene.one("SELECT coordinated FROM hub.core_repo WHERE id = %s", repo) == (False,)
 
 
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
