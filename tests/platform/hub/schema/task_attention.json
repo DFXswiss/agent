@@ -28,7 +28,7 @@
     "(org_id, category, reason, task_id) INCLUDE (wg_id)"
   ],
   "closed": [
-    ["category", ["needs_decision", "blocked", "working", "done"]],
+    ["category", ["needs_decision", "blocked", "working", "pending", "unknown", "done"]],
     ["ref_kind", ["operation", "session", "user"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

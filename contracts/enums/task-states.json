@@ -4,6 +4,8 @@
     "scheduling",
     "starting",
     "working",
+    "pending",
+    "unknown",
     "idle",
     "failed",
     "closed"

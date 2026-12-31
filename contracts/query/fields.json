@@ -296,6 +296,8 @@
           "scheduling",
           "starting",
           "working",
+          "pending",
+          "unknown",
           "idle",
           "failed",
           "closed"
@@ -320,6 +322,8 @@
         "kind": "code",
         "codes": [
           "working",
+          "pending",
+          "unknown",
           "waiting",
           "no_agent"
         ],
@@ -351,6 +355,8 @@
           "pull",
           "result",
           "todo",
+          "unknown",
+          "pending",
           "working"
         ],
         "ranked": false,

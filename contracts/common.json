@@ -982,12 +982,35 @@
         "support"
       ]
     },
+    "wait_cause": {
+      "type": "string",
+      "description": "what a part of a task waits for or why the hub cannot see it (contracts/enums/attention.json: the reasons of the category pending, and device_silent; ADR-4759)",
+      "enum": [
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
+        "github_wait",
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "model_retry",
+        "quota_wait",
+        "urgency_hold",
+        "device",
+        "device_silent"
+      ]
+    },
     "task_state": {
       "type": "string",
       "enum": [
         "scheduling",
         "starting",
         "working",
+        "pending",
+        "unknown",
         "idle",
         "failed",
         "closed"
@@ -1104,6 +1127,8 @@
         "needs_decision",
         "blocked",
         "working",
+        "pending",
+        "unknown",
         "done"
       ]
     },
