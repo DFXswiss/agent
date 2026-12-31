@@ -38,7 +38,8 @@ Precondition 8 is made once, before the first stage and before the small task of
    Releases of the hub go on during a stage, because a coordinator that survives them is part of what the trial shows; section 6.1 judges each start.
    A release whose migration is expected to keep the hub stopped for longer than section 6.1 allows is made before `<start>` or after `<end>`.
 8. The usual change from one week to the next is known.
-   The three newest whole weeks without hours of a trial (section 7) form two pairs: the newest with the second, the second with the third.
+   The three newest whole weeks that hold no hour of a trial (section 7) and fulfil section 6.1 form two pairs: the newest with the second, the second with the third.
+   Where a week does not fulfil section 6.1, the next earlier one that does takes its place; where there are not three such weeks, no stage starts.
    The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
    Where a value of sections 7.1 to 7.3, or the one of all requests together in section 7.4, differs by more than 10 per cent within a pair, no stage starts.
    The values of the single routes are written down for section 7.4.
@@ -54,12 +55,13 @@ At the end of every stage, passed or not, the mode is switched off by the steps 
 |---|---|---|---|
 | 1 | 3 large tasks | 3 of the same kind | the mode, per task |
 | 2 | 10 tasks, at least 4 of them large | 10 of the same kind | the mode, per task |
-| 3 | every task of a workgroup made for it, 20 to 50 | as many tasks of another workgroup | the setting of that workgroup |
+| 3 | every task of a workgroup made for it, 20 to 45 at the start | as many tasks of another workgroup | the setting of that workgroup |
 
 - Three tasks show a fault of the way itself without putting much work at risk.
 - Ten tasks at once are the first number at which the jobs of one pass and the limits per device meet.
 - Twenty tasks are one full pass of the enrolment, so the setting itself is tried as well.
 - Fifty tasks are the most one question for the figures takes, and medians of two questions cannot be added up.
+  Stage 3 therefore starts with at most 45 tasks in each group, which leaves room for at least five pairs that join later.
 
 Each stage holds every entry at least once, in the group with the mode and in the comparison group:
 
@@ -75,6 +77,7 @@ Each stage holds every entry at least once, in the group with the mode and in th
 Every task opens at least one pull request in a core repository, because the figures count only those and the setting of stage 3 enrols a task only through one.
 Findings, conflicts and red checks are never made on purpose in production.
 Where a group saw none by the end of the stage, one more pair of tasks joins it, and the stage goes on until that pair ended too.
+In stage 3 pairs join only up to 50 tasks in each group; where an entry is still missing then, the stage has not passed and is repeated (section 10).
 Disturbances that would harm others, such as GitHub out of reach or a restart of the hub, are never made for the trial: they belong to the test VM alone.
 A release that is due anyway is made as usual; where a stage saw none, the result says so, because it then does not show that the coordinator survives a release.
 
@@ -150,6 +153,9 @@ A criterion that could not be measured counts as not met.
 5. The hub enrols a task once it has an open pull request with a change in a core repository; until then the task has no mode.
    Within 10 minutes after that first push `modes_line` of `agent-platform task show --task <task_id>` names `coordinator (hub, …)`.
    Where it does not, the setting does not do its work: the stage is stopped (section 9).
+   The time of the enrolment is `changed_at` of the entry `coordinator` in `modes` of the same answer.
+   It is written down for each task at once, because the entry is gone when the mode is switched off.
+   A task that was given up before that first push is never enrolled, which is no fault of the setting: it is written down as such and stops nothing.
 6. No comparison task has the mode, checked in the same way.
 7. A pair that joins later goes through steps 4 to 6.
 
@@ -170,13 +176,16 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 - The number of tasks of a group is counted from the answer: the entries of `tasks` whose `mode` is true, and those whose `mode` is false.
   At `<end>` both numbers have to be the ones written down, with every pair that joined.
   In stage 3 a task counts as one with the mode only after its enrolment, so the number is smaller before that.
+  A task of stage 3 that was given up before its first push (section 5.2) keeps `mode` false to the end.
+  At `<end>` the trial's workgroup may therefore have exactly as many entries with `mode` false as such tasks are written down; both together are the number of its tasks.
 - With every read of the figures the queries of sections 6 and 7.4 and the list of section 9.1 are gone through as well, with the time since `<start>` as `<range>`.
 
 ### 5.4 Which value fails which criterion
 
 | Criterion | Value that fails it |
 |---|---|
-| No unnamed wait | `compare.waits.mode.count` above 0 |
+| No unnamed wait, stages 1 and 2 | `compare.waits.mode.count` above 0 |
+| the same, stage 3 | at least one wait that counts after the enrolment, as described below |
 | No step lost, doubled or skipped | `compare.lost.mode.count` above 0 |
 | the same | `compare.doubled.mode.count` above 0 |
 | the same, and no merge without its reviews and checks | `compare.skipped.mode.count` above 0 |
@@ -187,6 +196,14 @@ agent-platform wg coordinator-figures --wg <wg_id> --task <task_id> [--task <tas
 | The budget of GitHub lasts: number per task | `compare.github_waits.mode.count` per task above the one of `no_mode` |
 | No endpoint over its maximum, no pass over its minute | not in this answer: section 6 |
 | Nobody else slower | not in this answer: section 7 |
+
+The waits of stage 3: before its enrolment the hub does not lead a task, but `compare.waits.mode.count` holds the waits of that time too.
+Where that count is above 0, each entry `wait` in `items` whose task has `mode` true in `tasks` is compared with the time of the enrolment of its task (section 5.2):
+
+- `at` is the beginning of the wait; an entry with `at` at or after the enrolment counts.
+- An entry with `at` before the enrolment is left out.
+  Where it went on for more than 600 seconds after the enrolment (`at` plus `seconds`, less the time of the enrolment), that part counts as a wait of its own, because the hub led the task by then.
+- `items_left_out` has to be 0 for this, else the question is asked again for fewer tasks; a task whose time of enrolment is not known has every wait counted.
 
 What the other values mean:
 
@@ -240,7 +257,8 @@ An empty answer to any query is therefore "not measured", and the criterion is n
 
 The hub writes its metrics into a file every minute, and `agent_hub_textfile_timestamp_seconds` is the time of that file.
 Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
-Where one point does not hold, the values of this section and of section 7.4 are not measured for that period, and their criteria are not met.
+Where one point does not hold for the period of a stage, the values of this section and of section 7.4 are not measured, and their criteria are not met.
+Where one point does not hold for an earlier week, that week is not used: the next earlier one that fulfils this section and holds no hour of a trial takes its place.
 
 **The starts.** The first query is read as a graph over the period, in parts of at most one day with a step of 15 seconds; the other two are instant queries.
 
@@ -258,7 +276,9 @@ sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_star
   A release that turned red and took its way back can explain two starts.
 - A start without a release or another named cause is a finding.
   It is explained before the stage counts; until then the stage has not passed.
-  The log line `hub.start` of that start says with `clean` whether the process before it stopped in order, and `oom_kill` whether memory ran out.
+  The log line `hub.start` of that start says with `clean` whether the process before it stopped in order.
+  A hub process that was killed, also for memory, shows `clean=no` with `oom_kill=0`, because the count begins at 0 again after such an end; `clean=no` alone does not say why the process ended.
+  `oom_kill` above 0 names the kill of another process in the same container, not of the hub's own.
 - For an earlier period a start that nobody can explain means that the next earlier week is taken.
 
 **The gap around each start.** One minute after each rise, as an instant query, in seconds:
@@ -298,8 +318,12 @@ sum(increase(agent_hub_timing_failures_total[<range>]))
 - What the old process counted after its last file is missing: at most the time from that file to its end, about a minute.
   Nothing is missing after the start, because the first file of the new process holds everything since its beginning.
   A pass that ran at the stop is not counted at all.
-- `increase` does not see a start when the first value after it is not smaller than the last one before it; then it counts too little, also of the requests or passes over a limit.
+- `increase` does not see a start when the first value after it is not smaller than the last one before it; then it counts too little.
+  The number over a limit is the difference of two such counters, all less those within the limit, and `increase` can see the start in one and miss it in the other.
+  That number can therefore be too small or too large after a start: a count above 0 is possible although nothing was over the limit.
   That can happen to an endpoint that is seldom called; the query of the longest request does not depend on it and judges such an endpoint too.
+- In a period with a start the log lines therefore decide about a number over a limit: `hub.request` with `ms` for the requests, `coordinator.sweep pass seconds=` for the passes.
+  Where nobody can read them, a number above 0 fails the criterion.
 - For the passes it can happen when a start comes less than 10 minutes after the start before it, or less than 10 minutes after the first task got the mode.
   The passes of that time are then read from the log lines `coordinator.sweep pass seconds=`; where nobody can read them, "No pass over its minute" is not met.
 - Where the production logs can be read, the lines `hub.request` of each gap show what the queries miss, and a request over its maximum in them fails the criterion too.
@@ -314,6 +338,7 @@ sort_desc(max by (owner, statement) (max_over_time(agent_hub_statement_duration_
 
 - The first query gives the longest request of each endpoint in seconds, the second one the number of its requests over 500 ms, the third one the longest run of each statement of a request.
 - Both queries of the requests decide, each alone: an endpoint fails the criterion when its longest request is above 0.5, or when its number, rounded to a whole one, is above 0.
+  In a period with a start of the hub the number can be too large or too small, so there the lines `hub.request` of the endpoint decide about it (section 6.1); the longest request always counts.
 - A statement above 0.5 fails the criterion.
 - A higher maximum counts only with a written reason.
   It stands in the list of response times, `docs/platform/measurements/response-times.csv`: `max_ms` in the line of the endpoint, its reason in `max_reason` beside it.
@@ -330,6 +355,7 @@ sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[<
 
 - The first value is the number of passes and has to be above 0, else nothing was measured.
 - The second one is the number of passes over 60 seconds; rounded to a whole number it has to be 0.
+  In a period with a start of the hub the lines `coordinator.sweep pass seconds=` decide about it (section 6.1).
 - Where the collector sets a label `job` of its own, the hub's label is called `exported_job`, and the queries name that one.
 - The comparison group has no such figure, because a pass without a task in the mode is not counted.
 
@@ -446,7 +472,7 @@ At the end of a stage the figures of section 5.3 are read first; at a stop the t
    - Stages 1 and 2: the tasks written down for both groups, with every pair that joined.
    - Stage 3: every task of `agent-platform task list --wg <trial_wg_id>`, read after step 1, so that tasks that started during the stage are in it.
      It names open and closed tasks; a closed one can be opened again, so its mode is switched off too.
-     `truncated` has to be false; the list ends at 50 tasks, the most this workgroup holds.
+     `truncated` has to be false; the list ends at 50 tasks, the most this workgroup holds: at most 45 at the start and the pairs that joined.
    - The comparison tasks of stage 3, which are written down.
 3. At least one minute after step 2, `agent-platform task show --task <task_id>` for every task of that list: its `modes_line` must not name `coordinator`.
    In stage 3 the list is read again first, and a task that is new in it goes through step 2.
@@ -472,15 +498,18 @@ No pull request is closed, no branch deleted and no review repeated by these ste
 
 ### 9.1 Stop at once
 
-Whoever sees one of these stops the stage without asking first:
+Whoever sees one of these stops the stage without asking first.
+An entry of `items` stops it only when its `task` has `mode` true in `tasks` of the same answer: `items` names the tasks without the mode too, and what happens there is no fault of the coordinator.
 
 - A merge without a review or a check that its rule asks for: an entry `skipped` in `items`.
 - A doubled merge, or a doubled job on two sessions that both push: an entry `doubled`.
 - An endpoint over its maximum, or a platform that is slower for everybody (sections 6.2 and 7.4).
 - A pull request that rests for more than 30 minutes without a named reason: an entry `wait` with `seconds` above 1800.
-- A task of stage 3 that the setting does not enrol (section 5.2).
+  In stage 3 an entry with `at` before the enrolment of its task is left out; only what lasted more than 1800 seconds after the enrolment stops the stage (section 5.4).
+- A task of stage 3 that the setting does not enrol within 10 minutes after its first push (section 5.2).
 - A pass of the sweep that takes longer than 60 seconds twice in a row.
   No query shows whether two long passes followed each other, so two within 10 minutes count as two in a row: the answer below, rounded to a whole number, is 2 or more.
+  Where a start of the hub lies within those 10 minutes, the lines `coordinator.sweep pass seconds=` decide (section 6.1); where nobody can read them at once, the answer stops the stage.
 
 ```text
 max_over_time((sum(increase(agent_hub_coordinator_pass_seconds_count{job="coordinator.sweep"}[10m])) - sum(increase(agent_hub_coordinator_pass_seconds_bucket{job="coordinator.sweep", le="60.0"}[10m])))[<range>:1m])
