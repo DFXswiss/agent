@@ -75,51 +75,93 @@ private actor Pairing: AgentReading {
     private var agent = "first"
     private var unreachable = false
     private var gate: Gate?
+    private var answer: Gate?
+    /// The read that finds the end is on its way.
+    private(set) var asked = false
 
-    func end(_ read: Read, holdingCounts gate: Gate? = nil) {
+    func end(_ read: Read, holdingCounts gate: Gate? = nil, answering answer: Gate? = nil) {
         ended = read
         self.gate = gate
+        self.answer = answer
     }
 
     func pairAnew() { agent = "second" }
     func fail(_ failing: Bool) { unreachable = failing }
 
-    func fetchPairing() throws -> String {
-        try check(.pairing)
+    func fetchPairing() async throws -> String {
+        try await check(.pairing)
         if unreachable { throw ReadError.timeout }
         return agent
     }
 
-    private func check(_ read: Read) throws {
+    /// A read that is held answers late, whatever became of its task.
+    private func check(_ read: Read) async throws {
+        if ended == read, let answer {
+            asked = true
+            await answer.wait()
+        }
         if ended == read { over = gate == nil }
         if ended == read || over { throw ReadError.unpaired }
     }
 
-    func fetchSummary() throws -> Summary {
-        try check(.summary)
+    func fetchSummary() async throws -> Summary {
+        try await check(.summary)
         return Summary(free: 40, overview: .sample())
     }
     func fetchCounts() async throws -> TaskCounts {
         await gate?.wait()
-        try check(.counts)
+        try await check(.counts)
         return TaskCounts(mine: ["answer": 900], all: ["person": 900])
     }
-    func fetchQuestions() throws -> Questions {
-        try check(.questions)
+    func fetchQuestions() async throws -> Questions {
+        try await check(.questions)
         let rows = [TaskRow(taskId: agent, orgId: nil, title: "Title")]
         return Questions(rows: rows, first: rows)
     }
-    func fetchTasks(_ query: TaskQuery, limit: Int) throws -> [TaskSection] {
-        try check(.tasks)
+    func fetchTasks(_ query: TaskQuery, limit: Int) async throws -> [TaskSection] {
+        try await check(.tasks)
         return [TaskSection(organization: "a", rows: [TaskRow(taskId: agent, orgId: nil)], total: 900)]
     }
-    func fetchTokenUse(_ days: Overview.Tokens) throws -> TokenUse {
-        try check(.tokens)
+    func fetchTokenUse(_ days: Overview.Tokens) async throws -> TokenUse {
+        try await check(.tokens)
         return TokenUse(hours: [Date(timeIntervalSince1970: 0)], tokens: ["one": [34]])
     }
-    func fetchPeople(_ period: UsagePeriod) throws -> People {
-        try check(.people)
+    func fetchPeople(_ period: UsagePeriod) async throws -> People {
+        try await check(.people)
         return People(usage: PeopleUsage(people: [], total: 0), names: PeopleNames(members: ["a": "Person A"]))
+    }
+}
+
+/// The commands of the tool for one client. The lists of the tasks stay on their way and hold all three slots.
+private actor Tool {
+    private(set) var checks = 0
+    private(set) var lists = 0
+    let list = Gate()
+    private var check: Gate?
+    private var organizations: [Int] = []
+
+    func have(_ organizations: [Int]) { self.organizations = organizations }
+    /// Until the next call the check fails, once it may answer.
+    func fail(answering check: Gate?) { self.check = check }
+
+    func run(_ arguments: [String]) async throws -> Data {
+        if arguments == TaskFixture.organizations { return TaskFixture.orgs(organizations) }
+        switch arguments[2] {
+        case "/v1/agent/me":
+            checks += 1
+            if let check {
+                await check.wait()
+                throw ReadError.timeout
+            }
+            return TaskFixture.json(["ok": true, "answer": ["agent_id": "agent"]])
+        case "/v1/me/subscriptions/summary": return summaryAnswer
+        case "/v1/me/tasks/counts", "/v1/me/tasks/counts?mine=1":
+            return TaskFixture.json(["ok": true, "answer": ["by_situation": ["answer": 0, "working": 2]]])
+        default:
+            lists += 1
+            await list.wait()
+            return TaskFixture.page([], total: 0)
+        }
     }
 }
 
@@ -527,6 +569,103 @@ final class MenuBarStoreTests: XCTestCase {
         for _ in 0..<400 where store.offline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(store.summary.value?.free, 3)
         XCTAssertEqual(store.counts.value?.questions, 3)
+    }
+
+    /// The lists of an open page hold all three slots, so the early reads still wait for one when the check fails.
+    func testAFailedCheckDoesNotWaitForAnEarlyReadWithoutASlot() async throws {
+        let tool = Tool()
+        let store = store(AgentClient(run: { try await tool.run($0) }))
+        defer { store.stop() }
+        await store.refreshAll()
+        XCTAssertFalse(store.offline)
+        await tool.have([1, 2, 3])
+        store.showTasks(TaskQuery())
+        for _ in 0..<400 where await tool.lists < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        let check = Gate()
+        await tool.fail(answering: check)
+        let refresh = Task { await store.refreshAll() }
+        try await Task.sleep(for: .milliseconds(50))
+        await check.release()
+        let ended: Void? = try await within(5) { await refresh.value }
+        XCTAssertNotNil(ended)
+        XCTAssertTrue(store.offline)
+        await tool.fail(answering: nil)
+        store.opened()
+        for _ in 0..<400 where await tool.checks < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        let started = await [tool.checks, tool.lists]
+        XCTAssertEqual(started, [3, 3])
+        await tool.list.release()
+        for _ in 0..<400 where store.offline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(store.offline, "the reads that gave up left the slots as they were")
+    }
+
+    func testAStopRightAfterWakingStartsNoRead() async throws {
+        var date = Date(timeIntervalSince1970: 0)
+        let client = Numbered()
+        let store = store(client, now: { date })
+        store.start()
+        for _ in 0..<400 where store.readAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        date = date.addingTimeInterval(601)
+        store.woke()
+        store.stop()
+        try await Task.sleep(for: .milliseconds(50))
+        let started = await [client.checks, client.summaries, client.counters]
+        XCTAssertEqual(started, [1, 1, 1])
+        XCTAssertEqual(store.summary.value?.free, 1)
+    }
+
+    /// The questions and every page: the answer comes after the stop and says that the pairing ended.
+    func testAStoppedReadStillSaysThatThePairingEnded() async throws {
+        for read in [Pairing.Read.questions, .tasks, .tokens, .people] {
+            let client = Pairing()
+            let defaults = isolatedDefaults()
+            let store = MenuBarStore(defaults: defaults, client: client, locate: { true }, center: CenterSpy())
+            await store.refreshAll()
+            XCTAssertNotNil(store.summary.value)
+            XCTAssertNotNil(defaults.data(forKey: Notifier.stateKey))
+            let answer = Gate()
+            await client.end(read, answering: answer)
+            switch read {
+            case .tasks: store.showTasks(TaskQuery())
+            case .tokens: store.requestTokenUse()
+            case .people: store.showPeople(.week)
+            default: store.opened()
+            }
+            for _ in 0..<400 where await !client.asked { try await Task.sleep(for: .milliseconds(5)) }
+            store.stop()
+            await answer.release()
+            for _ in 0..<400 where !store.unpaired { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(store.unpaired, "\(read)")
+            XCTAssertNil(store.summary.value, "\(read)")
+            XCTAssertNil(store.counts.value, "\(read)")
+            XCTAssertNil(store.questions.value, "\(read)")
+            XCTAssertNil(defaults.data(forKey: Notifier.stateKey), "\(read)")
+        }
+    }
+
+    func testAStoppedReadOfAFormerPairingSaysNothingOfTheNewOne() async throws {
+        for read in [Pairing.Read.tasks, .tokens, .people] {
+            let client = Pairing()
+            let store = store(client)
+            defer { store.stop() }
+            await store.refreshAll()
+            let answer = Gate()
+            await client.end(read, answering: answer)
+            switch read {
+            case .tasks: store.showTasks(TaskQuery())
+            case .tokens: store.requestTokenUse()
+            default: store.showPeople(.week)
+            }
+            for _ in 0..<400 where await !client.asked { try await Task.sleep(for: .milliseconds(5)) }
+            store.hideTasks()
+            store.hidePeople()
+            await client.pairAnew()
+            await store.refreshAll()
+            await answer.release()
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertFalse(store.unpaired, "\(read)")
+            XCTAssertEqual(store.questions.value?.rows.first?.taskId, "second", "\(read)")
+        }
     }
 
     /// The jobs of the pages are ended before they began.

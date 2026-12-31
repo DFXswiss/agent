@@ -40,7 +40,7 @@ struct AgentClient: AgentReading {
         let slots = CommandSlots()
         direct = run
         self.run = { arguments in
-            await slots.enter()
+            try await slots.enter()
             do {
                 try Task.checkCancellation()
                 let result = try await run(arguments)
