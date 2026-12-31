@@ -181,6 +181,10 @@
         {
           "type": "run.closed",
           "data": "ws/device/run.closed.json"
+        },
+        {
+          "type": "run.relay",
+          "data": "ws/device/run.relay.json"
         }
       ],
       "from_client": [
@@ -203,6 +207,14 @@
         {
           "type": "run.close",
           "data": "ws/device/run.close.json"
+        },
+        {
+          "type": "run.renew",
+          "data": "ws/device/run.renew.json"
+        },
+        {
+          "type": "run.ended",
+          "data": "ws/device/run.ended.json"
         }
       ]
     }

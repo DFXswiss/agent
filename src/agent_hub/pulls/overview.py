@@ -15,9 +15,12 @@
   wait for a row another transaction changed and has not committed: another save of the same organization that holds
   the setting's row (`_LOCKED`) or inserts the first one (`_FIRST`) (Review 2 of #1889). The first save also stores
   the setting as the reads below answer it before the first pass (`shown.first`); their rows and figures follow with
-  the next pass of `coordinator.next_steps`, which sends the frame `pulls` again. While such a pass holds the
-  organization's row of `hub.core_pull_counted` (`shown.settle`, not committed yet) the first save leaves that row to
-  the pass and waits for it no longer than `shown.FIRST_WAIT_MS` (Review 2 of #4622, ADR-1191 V51).
+  the next pass of `coordinator.next_steps`, which sends the frame `pulls` again. While another transaction holds the
+  organization's row of `hub.core_pull_counted` (a pass in `shown.settle`, not committed yet, or any other lock) the
+  first save leaves that row out and waits for it no longer than `shown.FIRST_WAIT_MS` (Review 2 of #4622, ADR-1191
+  V51); without a row the reads answer the stored setting with nothing counted (`shown.counted`), so the page reads
+  the new setting after the save's frame whether or not anybody writes the row (Review 2 of #4651, CONTRIBUTING
+  E-105).
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or
@@ -165,8 +168,9 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
     audit lock and, when it got it, holds it until the commit. It can wait for a row another transaction changed:
     another save of the same organization (the setting's row or its first insert), run in
     `tests/platform/hub/pulls/routes/test_pull_overview_lock_timing.py` (Review 2 of #1889). For a pass of
-    `coordinator.next_steps` that holds the organization's row of `hub.core_pull_counted` the first save does not
-    wait (`shown.first`, module docstring)."""
+    `coordinator.next_steps` that holds the organization's row of `hub.core_pull_counted`, or any other lock of it,
+    the first save does not wait: it leaves the row out, and the reads answer the setting without it (`shown.first`,
+    `shown.counted`, module docstring)."""
     wanted = check(repos)
     row = connection.execute(_LOCKED, (org_id,)).fetchone()
     if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:

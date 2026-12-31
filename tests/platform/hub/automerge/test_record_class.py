@@ -442,10 +442,10 @@ def test_the_executor_merges_on_no_class_and_ends_no_hold_a_comment_decided() ->
 
 class Probe:
     """A connection whose one statement (`executor._waiting`) finds the reader's row of the request's pinned state with
-    `facts` kept for the head just now."""
+    `facts` kept for the head just now, and no head of the base (the hub does not list it, `hubfacts.at_tip`)."""
 
     def __init__(self, facts: dict[str, Any]) -> None:
-        self.found = (True, *fresh_row(facts))
+        self.found = (True, *fresh_row(facts), None)
 
     def execute(self, _statement: str, _params: object = None) -> Probe:
         return self

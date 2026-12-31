@@ -13,8 +13,9 @@ difference (one device or two makes none, rule E-92).
 **Transport.** The module is independent of the transport: one paired stream of the placement, an abstract `Link`
 that sends and receives whole records, carries the calls of both directions, multiplexed by a call ID. The stream
 between two devices that implements it is `agent_runner.workvm.calls`: the phase `calls` of the frames `run.*` on the
-device sockets, opened on demand and closed `IDLE_SECONDS` after the last answer. The runner's wiring is
-`placed_source` and `placed_target`; both stay idle while the hub's switch `work_vm_anywhere` is off.
+device sockets or over the hub's relay process (ADR-4674), opened on demand and closed `IDLE_SECONDS` after the last
+answer. The runner's wiring is `placed_source` and `placed_target`; both stay idle while the hub's switch
+`work_vm_anywhere` is off.
 
 **Records.** A record is sealed for the placement (`RecordSeal`) and, inside, one kind byte, a JSON header line and a
 body:
@@ -86,9 +87,9 @@ of the past handed on again by the hub meanwhile starts no relay; the IDs are in
 process that ended the target keeps nothing else but, while its stream lasts, the number of the source's next record: a
 record the source sent before it heard of the end is counted and dropped, one out of its number ends the stream.
 
-*How long a stream lasts.* As long as its placement runs: the hub ends it by no age, only when its hourly check finds
-that the placement no longer runs (`agent_hub.runplace.stream`, "The phase `calls`"). So a relay is never cut because of
-the time it or an earlier one on the same stream started.
+*How long a stream lasts.* As long as its placement runs: the hub ends it by no age, only when its check (hourly, on
+the relay process every minute) finds that the placement no longer runs (`agent_hub.runplace.stream`, "The phase
+`calls`"). So a relay is never cut because of the time it or an earlier one on the same stream started.
 
 *The SSH agent (ADR-904 decision 9, ADR-101).* Only messages of the agent protocol pass, sealed; the private key stays
 in the memory of the source, which answers them (`vaultuse.ssh.Agent`). A target can answer or send only under a call ID
