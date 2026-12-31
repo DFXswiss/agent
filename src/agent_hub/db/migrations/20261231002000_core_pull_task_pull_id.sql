@@ -11,7 +11,7 @@
 -- `github.create_pull_request`), which a newer device sends as `pull.id`; only for the roles `created` and `adopted`,
 -- null for every other row, for every row of an older device and for every row before this migration. Whose pull
 -- request it is reads it against the mirror of the present pull request (`hub.gh_pull.id`) before a creation counts
--- (`agent_hub.pulls.tasks.creation_counts`). Additive: the previous hub code starts on this schema and writes rows
+-- (`agent_hub.automerge.admins.creation_counts`). Additive: the previous hub code starts on this schema and writes rows
 -- without the column, which the reads decide as rows of an older device.
 
 ALTER TABLE hub.core_pull_task ADD COLUMN pull_id bigint

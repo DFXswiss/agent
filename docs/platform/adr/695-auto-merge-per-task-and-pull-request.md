@@ -1162,6 +1162,29 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
 
+## Addendum of 2026-12-31: a creation counts only for the pull request it created
+
+The hub keeps one pull request per repository name and number (`hub.core_pull`), and a device named a created pull request only by name and number.
+After a repository was replaced under the same name, a creation of the old pull request could count for the new pull request of the same number.
+This happened when the creation was registered before the replacement, or registered late after it, for example after an outage.
+The new pull request then counted as created by the old task, and the exemption of the addenda of 2026-12-26 and 2026-12-28 took its branch for created pull requests instead of asking for the real author; `HEAD_OWN` still kept foreign code out.
+
+- The device names GitHub's ID of the pull request with the row of a creation or adoption (`pull.id`, contracts/changes/CREATION-PULL-ID.md), and the hub keeps it with the row (`hub.core_pull_task.pull_id`).
+  Any other role that names it is refused at `/pull/id`.
+- Each decision compares the row again (`agent_hub.automerge.admins.creation_counts`, read by `admins.CORE` and by `owners` for every writing row).
+  If the row's ID is GitHub's ID of the pull request the mirror holds for the number now (`hub.gh_pull` under the repository's present GitHub ID), the row counts.
+  If the two IDs differ, the row never counts.
+- **Without an ID to compare** (a row of an older device or from before this addendum, or no mirror of the pull request yet) the hub decides by what it proves itself.
+  The row counts only if its operation ended no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates or takes over a pull request that does not exist yet.
+  Without the reader's row of the pull request it does not count: in doubt it is nobody's.
+- A row that does not count is no row of the pull request for `owners`, neither for nor against its person; the pull request then goes the way of a pull request without a creation (the author's confirmed account).
+- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and a replacement inherits nothing because the ID stays with the row.
+- What is left open: if the repository is replaced and the new pull request is opened within 60 seconds after the old creation ended, a row without an ID still counts by the times; a row with an ID is exact once the mirror holds the pull request.
+
+Data: hub migration `20261231002000_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
+Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
+There is no new feature switch; the owner asked for none.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →
