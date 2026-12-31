@@ -599,6 +599,8 @@ GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.1,2026-12-26T23:24:36
 
 GET /v1/device/github-mirror/{owner}/{name}/checks,9.7,2026-12-26T23:24:41.120Z,,500,
 
+GET /v1/device/github-mirror/{owner}/{name}/ci-reports,0,0,,500,
+
 GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.6,2026-12-26T23:24:46.285Z,,500,
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T23:24:50.865Z,,500,

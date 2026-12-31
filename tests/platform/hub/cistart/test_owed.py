@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
 from agent_hub.crypto.ids import uuid7
@@ -391,6 +392,16 @@ def _member_asked(checkpoints: Checkpoints, _repo: str) -> None:
     assert status == 200
 
 
+def test_a_start_somebody_gives_begins_the_controllers_pass(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: the start is taken when it is given, not at the next interval of the pass."""
+    woken: list[str] = []
+    monkeypatch.setattr("agent_hub.cistart.routes.wake", woken.append)
+    _member_asked(checkpoints, _scene(checkpoints))
+    assert woken == [PLAN_JOB]
+
+
 def _uncoordinated(checkpoints: Checkpoints, repo: str) -> None:
     checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
 
@@ -575,7 +586,7 @@ def test_many_owed_heads_get_their_starts_pass_by_pass(
     """Of 300 reviewed heads the light checks of every second one have begun (their status is pending) and those of
     every fourth one ended before the review, so 150 are owed a start. A pass orders `PASS_LIMIT` of them, the next one
     the rest, and one at rest none. The statements read the starts and the checks by their indexes, never whole."""
-    values = estate(checkpoints, owner) | {"checks": 5, "status": light.STATUS}
+    values = estate(checkpoints, owner) | {"checks": 5, "status": light.STATUS, "app": display.app()[0]}
     for statement in OWING:
         owner.execute(statement, values)
     monkeypatch.setattr(light, "PLATFORM", {MANY: ("checks", "format")})

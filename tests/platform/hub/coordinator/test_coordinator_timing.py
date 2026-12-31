@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
+from itertools import count as numbered
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -36,6 +37,7 @@ from agent_hub.http import maximum
 from agent_hub.modes import catalog
 from agent_hub.notices import coordinator as coordinator_notices
 from agent_hub.prflow.facts import time_limited
+from agent_hub.pulls import handoff
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -784,6 +786,31 @@ def _read_links(pool: HubPool, task_id: UUID) -> None:
         assert connection.execute(store._WRITTEN, (task_id, list(store.READING_ROLES))).fetchall() == []
 
 
+def _writes(pool: HubPool, repo: handoff.Repo) -> tuple[tuple[str, Callable[[], None], Callable[[], None]], ...]:
+    """The write of a delivered check run of the measured head (`handoff.write_check`): of a new check, of a newer run
+    of a check the hub holds, and of a run it holds."""
+    numbers = numbered(1_000_000)
+
+    def write(name: str, run: int) -> None:
+        now = datetime.now(UTC)
+        check = handoff.Check("check_run", HEAD, name, "completed", "success", run, now, None, now, 1)
+        with transaction(pool) as connection:
+            assert handoff.write_check(connection, repo, check, now)
+
+    def new() -> None:
+        number = next(numbers)
+        write(f"new-{number}", number)
+
+    def unchanged() -> None:
+        return None
+
+    return (
+        ("write_check of a new check", new, unchanged),
+        ("write_check of a newer run of a check", lambda: write("again", next(numbers)), unchanged),
+        ("write_check of a run the hub holds", lambda: write("held", 999_999), unchanged),
+    )
+
+
 @pytest.mark.timing
 def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
@@ -791,11 +818,12 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     """The statements of a hub that leads the pull requests of the workgroup (`hub.wg_hub_leads`) the machine runs for
     each pull request (`store._led`) and auto-fix asks before each order (`store.leading`), and the mode's row of a
     decision that reads the setting (`store.STEP_ROW`), each in every one of `CALLS` calls, `leading` and `STEP_ROW`
-    also once the workgroup leads no longer: beside `LINKS` links and `LINKS` pull
-    requests of other tasks, `RED` red check runs of other heads and `RED_OF_HEAD` of the measured one, `RED` orders of
-    auto-fix for other pull requests and 200 earlier ones of the measured one, `RED` ended operations of other tasks and
-    `OPERATIONS` of the measured one with as many pushes, and `JOBS` other tasks in the mode; the measured task keeps
-    `KEPT` other pull requests in its driver state, and `JOBS` tasks in the mode name the measured one too."""
+    also once the workgroup leads no longer, and the write of a delivered check run (`_writes`): beside `LINKS` links
+    and `LINKS` pull requests of other tasks, `RED` red check runs of other heads and `RED_OF_HEAD` of the measured one,
+    `RED` orders of auto-fix for other pull requests and 200 earlier ones of the measured one, `RED` ended operations of
+    other tasks and `OPERATIONS` of the measured one with as many pushes, and `JOBS` other tasks in the mode; the
+    measured task keeps `KEPT` other pull requests in its driver state, and `JOBS` tasks in the mode name the measured
+    one too."""
     _jobs(ops)
     task, session_id = _on(ops)
     repo = _pull(ops, task, mergeable="conflict")
@@ -884,9 +912,9 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
         work = store.work_on(working, store.key_of(REPO, 1000 + OPERATIONS))
         assert work.operated_at is not None
 
-    def pulls() -> None:
+    def pulls(statement: str) -> None:
         with transaction(pool) as connection:
-            assert connection.execute(store._PULL, (task_id,)).fetchone() is not None
+            assert connection.execute(statement, (task_id,)).fetchall()
 
     def unchanged() -> None:
         return None
@@ -894,12 +922,14 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     _timed(
         (
             ("checking", checking, unchanged),
+            *_writes(pool, handoff.Repo(repo_id, UUID(str(org)), None, frozenset())),
             ("leading", partial(_leading, pool, task_id, pull_id, True), unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
             ("working_of and work_on", worked, unchanged),
             ("the links of what the task's reviews read", partial(_read_links, pool, task_id), unchanged),
-            ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
+            ("the task's pull request (_PULL, one task alone)", partial(pulls, store._PULL), unchanged),
+            ("the task's open pull requests (_OPEN, one task alone)", partial(pulls, store._OPEN), unchanged),
             ("the mode's row with the setting (STEP_ROW)", partial(_step_row, pool, task_id, True), unchanged),
         )
     )

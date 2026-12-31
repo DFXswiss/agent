@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import maximum
+from agent_hub.measuring import plan, repositories, store
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
@@ -40,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[4]
 AT = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 TEST_HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
 TIME_HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
+FULL_HEADER = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
 TEST_PATH, TIME_PATH = "docs/test-results.csv", "docs/response-times.csv"
 SHA = "a" * 40
 ENTRY = "20261120T120000Z-0011aabb.csv"
@@ -136,22 +138,36 @@ def test_the_rows_of_a_list_of_response_times() -> None:
 
 
 def test_a_row_names_its_maximum_and_one_from_before_none() -> None:
-    """The six columns of the owner's rule of 2026-12-30, beside the forms from before it."""
+    """The six columns of the owner's rule of 2026-12-30, beside the forms from before it; a row with another number of
+    fields is named as unreadable."""
     header = ",".join(lists.HEADERS[TIMES]) + "\n"
     assert header == "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
     text = header + (
         "GET /a,12.34,2026-11-20T10:00:00Z,,500,\n"
         'GET /b,900,2026-11-20T10:00:00Z,2026-12-01T00:00:00Z,1000,"It waits, by its nature."\n'
-        "GET /c,0,0,,fast,\nGET /d,0,0,\n"
+        "GET /c,0,0,,fast,\nGET /d,0,0,\nGET /e,0,0,,500\nGET /f,0,0,,500,why,more\n"
     )
     assert lists.parse(TIMES, text) == (
         Row("GET /a", RUN, AT, 12.34, maximum=500.0),
         Row("GET /b", RUN, AT, 900.0, ignored_until=datetime(2026, 12, 1, tzinfo=UTC), maximum=1000.0),
         Row("GET /c", NEVER),
         Row("GET /d", NEVER),
+        Row("GET /e", UNREADABLE),
+        Row("GET /f", UNREADABLE),
     )
     with pytest.raises(ListUnreadable):
         lists.parse(TIMES, header.replace(",max_reason", "") + "GET /a,0,0,,500\n")
+
+
+def test_an_entry_renews_a_row_of_a_list_with_the_maxima() -> None:
+    """An entry names no maximum: the row keeps the one of the file, and a row only an entry has gets none."""
+    text = FULL_HEADER + "GET /a,0,0,,900,It waits.\n"
+    entry = "00000000,2026-11-20T10:00:00Z,12.5,,GET /a\n00000000,2026-11-20T10:00:00Z,7,,GET /b\n"
+    found = lists.texts(TIMES, text, {ENTRY: entry})
+    assert found == FULL_HEADER + (
+        "GET /a,12.5,2026-11-20T10:00:00Z,,900,It waits.\nGET /b,7,2026-11-20T10:00:00Z,,,\n"
+    )
+    assert lists.parse(TIMES, found) == (Row("GET /a", RUN, AT, 12.5, maximum=900.0), Row("GET /b", RUN, AT, 7.0))
 
 
 def test_a_row_that_stands_twice_is_unreadable() -> None:
@@ -165,12 +181,14 @@ def test_a_row_that_stands_twice_is_unreadable() -> None:
     [
         "",
         "endpoint,duration_ms\nGET /a,1\n",
+        FULL_HEADER.replace(",max_reason", "") + "GET /a,0,0,,500\n",
+        FULL_HEADER.replace("max_ms,max_reason", "max_reason,max_ms") + "GET /a,0,0,,,500\n",
         TIME_HEADER + ",1,0,\n",
         TIME_HEADER + "GET /\x00,1,0,\n",
         TIME_HEADER + "x" * 1025 + ",1,0,\n",
         TIME_HEADER + '"GET /a"b,0,0,\n',
     ],
-    ids=["empty", "header", "no name", "nul", "name too long", "quote"],
+    ids=["empty", "header", "five columns", "other order", "no name", "nul", "name too long", "quote"],
 )
 def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
     with pytest.raises(ListUnreadable) as refused:
@@ -400,7 +418,7 @@ def _read_again() -> str:
     return str(statement)
 
 
-def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
+def test_the_migration_of_the_maxima_has_a_refused_list_read_again(held: Scene) -> None:
     files = held.github.repos[NAME].files
     files["develop", TIME_PATH], files["develop", TEST_PATH] = "no list\n", "no list\n"
     held.run()
@@ -594,6 +612,48 @@ def test_a_refused_list_keeps_the_last_rows_with_its_reason(held: Scene) -> None
     github.files[("develop", TEST_PATH)] = TEST_HEADER + "a,0,0,,,\n"
     held.run(300)
     assert _files(held)[("develop", TESTS)][4:] == (None, None)
+
+
+def test_a_measuring_run_of_a_repository_with_the_maxima_is_planned(
+    held: Scene,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hub takes over the list with the six columns, so a run of its lists gets its VMs."""
+    files = held.github.repos[NAME].files
+    files["develop", TIME_PATH] = (
+        FULL_HEADER + 'GET /a,12,2026-11-20T10:00:00Z,,900,"It waits, long."\nGET /b,0,0,,500,\n'
+    )
+    held.run()
+    seen, _, written, _, refused, _ = _files(held)["develop", TIMES]
+    assert (written, refused) == (seen, None)
+    repo_id, org_id = held.one("SELECT id, org_id FROM hub.core_repo WHERE full_name = %s", NAME)
+    monkeypatch.setattr(repositories, "measured", lambda: (repositories.Repository(NAME, 2, 30),))
+    shas = [_files(held)["develop", name][0] for name in sorted((TESTS, TIMES))]
+    begun = store.start(held.writer, org_id=org_id, repo_id=repo_id, head=SHA, lists=shas, now=FIXED_NOW, person=org_id)
+    assert plan.plan_run(held.writer, begun.run_id, FIXED_NOW)
+    planned = held.writer.execute(
+        "SELECT list, entry FROM hub.measuring_row WHERE run_id = %s ORDER BY list, entry", (begun.run_id,)
+    ).fetchall()
+    assert planned == [(TIMES, "GET /a"), (TIMES, "GET /b"), (TESTS, "a"), (TESTS, "b")]
+
+
+def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
+    files = held.github.repos[NAME].files
+    files["develop", TIME_PATH], files["develop", TEST_PATH] = FULL_HEADER + "GET /a,0,0,,500,\n", "no list\n"
+    with pytest.MonkeyPatch.context() as before:  # the reader of that hub knew the four columns alone
+        before.setattr(lists, "HEADERS", {**lists.HEADERS, TIMES: list_entries.TIMES.header})
+        held.run()
+    assert [_files(held)["develop", name][5] for name in (TIMES, TESTS)] == ["unreadable"] * 2
+    held.run(300)
+    assert _files(held)["develop", TIMES][5] == "unreadable"  # the new reader alone does not ask for it again
+    name = "20261231035700_response_times_read_again.sql"
+    text = (ROOT / "src/agent_hub/db/migrations" / name).read_text(encoding="utf-8")
+    [statement] = re.findall(r"^UPDATE .*;$", text, re.MULTILINE)
+    held.writer.execute(statement)
+    held.run(300)
+    seen, _, written, _, _, refused = _files(held)["develop", TIMES]
+    assert (written, refused) == (seen, None)
+    assert _files(held)["develop", TESTS][5] == "unreadable"
 
 
 def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:

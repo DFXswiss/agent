@@ -181,8 +181,16 @@
       "TIMEOUT_FORMER_MAX": "format"
     },
     "agent_runner.ci.github": {
+      "ASK_S": "transport",
       "AppGitHub.gate_due.read": "format",
-      "GATE_RUN_CREATED_S": "transport"
+      "GATE_RUN_CREATED_S": "transport",
+      "GIVEN_UP_S": "transport",
+      "LATE_S": "transport",
+      "SETTLED_S": "transport",
+      "SKEW_S": "transport"
+    },
+    "agent_runner.ci.keep": {
+      "rank": "format"
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
@@ -203,6 +211,9 @@
       "TIMEOUT_S": "transport",
       "TOKEN_KEEP_S": "transport",
       "TOKEN_MARGIN_S": "transport"
+    },
+    "agent_runner.ci.reports": {
+      "OFF_S": "transport"
     },
     "agent_runner.ci.starts": {
       "OFF_S": "transport"

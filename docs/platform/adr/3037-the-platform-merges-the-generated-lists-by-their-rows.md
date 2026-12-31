@@ -32,6 +32,7 @@ Since [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-
 4. A test holds the platform and both scripts to the same result.
 5. The kinds of lists stand in one place, `FORMS` of that module, each by its header.
    They hold for every repository and every path, without a file, a setting or a switch in a repository; a new repository has them by itself.
+   The list of response times may have the columns `max_ms` and `max_reason` after `ignored_until`: the side that changed them stays, the lower maximum when both did, and a row without one gets the default (ADR-4525).
 6. A row one side removed and the other left as it was is gone.
 7. Everything the rows do not decide stays a conflict for the session: another header, a value of another form, a name twice, or a row one side removed and the other renewed.
    So does a list to which both sides gave another file mode; a mode only one side changed is kept.

@@ -135,7 +135,8 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
 def statements(desk: Desk) -> dict[str, list[float]]:
     """`CALLS` runs each of the statements ADR-1191 V51 adds to or changes behind a request, at this volume: the
     authorized list (`github_access.AUTHORIZED`), the reader's list (`store.listed`) and the webhook hand-off
-    (`handoff.listed_repos`), each with `github_access.IN_EFFECT`, and the list's state (`sync.pending`)."""
+    (`handoff.listed_repos`), each with `github_access.IN_EFFECT`, and the answer of `GET` and `PUT` with the list's
+    state (`sync.answer`, the one statement `sync._ANSWER` the routes run since #4622)."""
     org = desk.scene.org
     config = desk.hub.app.state.hub.config
     found: dict[str, list[float]] = {}
@@ -143,7 +144,7 @@ def statements(desk: Desk) -> dict[str, list[float]]:
         "statement AUTHORIZED": lambda c: c.execute(github_access.AUTHORIZED, (org,)).fetchall(),
         "statement store.listed": store.listed,
         "statement handoff.listed_repos": lambda c: handoff.listed_repos(c, "example-org/repo-1"),
-        "statement sync.pending": lambda c: sync.pending(c, config, UUID(str(org))),
+        "statement sync.answer": lambda c: sync.answer(c, config, UUID(str(org))),
     }
     with desk.hub.pool.connection() as connection:
         for name, call in calls.items():
@@ -219,7 +220,7 @@ def test_every_request_of_every_route_of_the_overview_stays_below_the_maximum(
     admin, reader = desk.scene.admin.browser, desk.scene.reader.browser
     state = desk.hub.app.state
     original = state.hub
-    # the core organization throughout: the answer's `list_pending` asks `sync._PENDING` (ADR-1191 V51)
+    # the core organization throughout: the answer's `list_pending` is read in `sync._ANSWER` (ADR-1191 V51)
     state.hub = replace(original, config=replace(original.config, core_repos_org=str(org)))
     flip = iter(range(CALLS))
 

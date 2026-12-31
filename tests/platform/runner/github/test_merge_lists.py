@@ -20,6 +20,7 @@ NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 SOON, LATER = "2027-01-02T00:00:00Z", "2027-01-09T00:00:00Z"
 TESTS = "test,last_run,duration_seconds,cpu_cores,result,ignored_until"
 TIMES = "endpoint,duration_ms,measured_at,ignored_until"
+FULL = f"{TIMES},max_ms,max_reason"
 TEST_ROWS = (
     "0,0,,,",
     f"0,0,,,{SOON}",
@@ -32,7 +33,6 @@ TEST_ROWS = (
     "2999-01-01T00:00:00Z,5.000,2,pass,",
     f"2999-01-01T00:00:00Z,5.000,2,fail,{SOON}",
 )
-FULL = f"{TIMES},max_ms,max_reason"
 TIME_ROWS = (
     "0,0,",
     f"0,0,{SOON}",
@@ -164,6 +164,58 @@ def test_a_value_is_good_by_the_maximum_of_its_own_row() -> None:
             for value, time in ((old, ""), (old, SOON), (new, ""), (new, until))
         )
         assert merged(before, ignored, after) == merged(before, after, ignored) == want
+
+
+def test_two_lists_with_the_maxima_merge_by_their_rows() -> None:
+    """Each side measured another endpoint: both values stay, and no row loses its maximum or its reason."""
+    early, late = TIME_ROWS[2], TIME_ROWS[6]
+    waits, plain = '900,"It waits, long."', "500,"
+
+    def version(a: str, b: str) -> str:
+        return listed(FULL, f"GET /v1/a,{a},{waits}", f"GET /v1/b,{b},{plain}", blank=False)
+
+    old, ours, theirs = version(early, early), version(late, early), version(early, late)
+    assert merged(old, ours, theirs) == merged(old, theirs, ours) == version(late, late)
+    # both sides measured the same endpoint: the maxima decide nothing of it
+    assert merged(old, ours, version("8.0,2026-12-26T10:00:00.000Z,", early)) is None
+
+
+def test_the_maximum_of_an_endpoint_is_the_one_of_the_side_that_changed_it() -> None:
+    """The lower one when both did; an ignored time beside it is merged as before."""
+
+    def version(maximum: str, until: str = "") -> str:
+        return listed(FULL, f"GET /v1/a,{TIME_ROWS[4].rpartition(',')[0]},{until},{maximum}")
+
+    old, high, low = "500,", "2000,It waits.", "900,It waits."
+    for ours, before, theirs, want in (
+        (high, old, old, high),
+        (old, old, high, high),
+        (old, high, high, old),
+        (high, old, low, low),
+        (low, old, high, low),
+        (",", high, high, high),  # an empty one says none, so the other side's stays
+        (high, high, ",", high),
+        (",", ",", ",", old),  # neither side says one, so the row gets the default
+    ):
+        assert merged(version(before), version(ours), version(theirs)) == version(want), (ours, before, theirs)
+    assert merged(None, version(high), version(low)) == version(low)
+    assert merged(version(old), version(high), version(old, SOON)) == version(high, SOON)
+
+
+def test_a_side_from_before_the_maxima_takes_none_away() -> None:
+    """A row only that side has gets the default."""
+    row = TIME_ROWS[2]
+    old = listed(TIMES, f"GET /v1/a,{row}")
+    full = listed(FULL, f"GET /v1/a,{row},900,It waits.")
+    more = listed(TIMES, f"GET /v1/a,{row}", f"GET /v1/b,{row}")
+    want = listed(FULL, f"GET /v1/a,{row},900,It waits.", f"GET /v1/b,{row},500,")
+    assert merged(old, full, more) == merged(old, more, full) == want
+
+
+@pytest.mark.parametrize("wrong", ["0,why", "fast,", "-5,", "500", "500,why,more"])
+def test_a_maximum_that_is_none_leaves_the_conflict(wrong: str) -> None:
+    good, bad = (listed(FULL, f"GET /v1/a,{TIME_ROWS[2]},{maximum}") for maximum in ("500,", wrong))
+    assert merged(good, good, bad) is None
 
 
 def test_rows_of_one_side_stay_and_a_removed_one_goes() -> None:

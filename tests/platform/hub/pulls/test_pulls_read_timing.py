@@ -71,6 +71,11 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 20), c.class = '
   'no_defect', repeat('b', 40), true
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n
 CROSS JOIN LATERAL (SELECT ({CLASSES})[1 + n %% 7] AS class) c WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop',
+  jsonb_build_object('migrations', 'success', 'migration_files', true), true, %(now)s, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'ci', 'check-' || k, 'completed', 'success', k, %(now)s
 FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)s;
@@ -118,7 +123,7 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 """The review rows of the source `records_decide` does not count, by the switch's state."""
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light;
+  hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts;
 """
 SEEDED = (
     "hub.core_repo",
@@ -132,6 +137,7 @@ SEEDED = (
     "hub.core_pull_ignore",
     "hub.core_run_check",
     "hub.core_head_light",
+    "hub.core_pull_facts",
     "hub.task",
 )
 """The tables `SEED` and `SOURCES` fill (with the tasks of `LINKS`), quieted before the first timed read
@@ -187,7 +193,8 @@ def check_volume(owner: psycopg.Connection[Any], records: bool) -> None:
     assert {item["number"] for item in first["changes"]} <= set(range(1, IGNORED + 1))
     assert read.changes(owner, ORG, USER, since=FIXED_NOW + timedelta(milliseconds=LATE_MS))["changes"] == []
     assert len(read.changes(owner, ORG, USER)["changes"]) == read.CHANGES_MAX
-    assert len(read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)["checks"]) == 20
+    one = read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)
+    assert (len(one["checks"]), one["migrations"]) == (20, "passed")
 
 
 def page_reads(records: bool) -> dict[str, Read]:

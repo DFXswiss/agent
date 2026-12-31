@@ -31,7 +31,7 @@ There is no download, no updater and no release workflow; a signed and notarised
 - The next releases, the paused urgencies, the tokens of today and the average, and the distribution come from the field `overview` of the hub's summary ([ADR-4570](https://github.com/DFXswiss/agent/pull/4570)).
   A hub that does not send the field yet leaves these parts out, and the app says so in their place.
 - Days and hours of the token use are those of the hub's time zone; the card names the zone when the Mac stands in another one.
-- Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends; every refresh first asks whether the pairing is still the same.
+- Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends; every refresh asks whether the pairing is still the same and shows nothing before that answer.
   No read is answered from an earlier one.
   After a failed read the last values stay visible, marked with their time, as in the web client.
   A notification about a question names no title, because macOS keeps it outside the app.
