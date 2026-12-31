@@ -458,10 +458,10 @@ class Bench:
         """The time and the statements of each request of the running case."""
         counted = timing.TIMINGS.statement
 
-        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
             ended = time.perf_counter()
             self.spent.append(Statement(owner, shape.text[:60], seconds, ended, _connection(sys._getframe(1))))
-            counted(owner, shape, seconds)
+            counted(owner, shape, seconds, *limit)
 
         monkeypatch.setattr(timing.TIMINGS, "statement", statement)
 

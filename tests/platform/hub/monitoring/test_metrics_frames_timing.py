@@ -73,8 +73,8 @@ def test_every_statement_of_the_metrics_frames_stays_within_the_maximum(
     runs: dict[str, list[float]] = {}
     record = timing.TIMINGS.statement
 
-    def statement(owner_name: str, shape: timing.Shape, seconds: float) -> None:
-        record(owner_name, shape, seconds)
+    def statement(owner_name: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
+        record(owner_name, shape, seconds, *limit)
         if owner_name == f"job {JOB}":  # `timing.Owner.name` of a job
             runs.setdefault(f"{shape.digest} {shape.text}", []).append(seconds)
 

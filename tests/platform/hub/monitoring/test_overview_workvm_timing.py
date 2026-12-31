@@ -198,9 +198,9 @@ def test_the_overview_answers_every_request_within_the_maximum_with_many_work_vm
     runs: dict[str, list[float]] = {}
     record = timing.TIMINGS.statement
 
-    def statement(owner_name: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner_name: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         # every single run of each statement shape of the route, for its median next to its largest run
-        record(owner_name, shape, seconds)
+        record(owner_name, shape, seconds, *limit)
         if ROUTE in owner_name:
             runs.setdefault(f"{shape.digest} {shape.text}", []).append(seconds)
 

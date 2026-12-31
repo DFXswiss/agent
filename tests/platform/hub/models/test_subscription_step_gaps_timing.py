@@ -58,9 +58,9 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, float
         found["requests"].append((f"{method} {route}", seconds))
         request(method, route, kind, seconds)
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found["statements"].append((f"{owner} {shape.digest} {shape.text[:90]}", seconds))
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "request", on_request)
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)

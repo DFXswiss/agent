@@ -103,9 +103,9 @@ def test_the_runner_usage_answers_every_request_within_the_maximum_at_production
     runs: dict[str, list[float]] = {}
     record = timing.TIMINGS.statement
 
-    def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         # every single run of each statement shape of the route
-        record(owner, shape, seconds)
+        record(owner, shape, seconds, *limit)
         if ROUTE in owner:
             runs.setdefault(f"{shape.digest} {shape.text}", []).append(seconds)
 

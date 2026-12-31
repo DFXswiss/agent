@@ -80,9 +80,9 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     found: list[tuple[str, float]] = []
     statement = timing.TIMINGS.statement
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found.append((f"{owner} {shape.digest} {shape.text[:90]}", seconds))
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)
     return found

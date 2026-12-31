@@ -395,10 +395,10 @@ def _probes(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     placed, kept = timing.shape_of(starts.PLACED_SQL), timing.TIMINGS.statement
     found: list[float] = []
 
-    def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         if shape == placed:
             found.append(seconds)
-        kept(owner, shape, seconds)
+        kept(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "statement", statement)
     return found

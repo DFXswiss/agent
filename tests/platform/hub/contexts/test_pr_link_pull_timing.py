@@ -159,11 +159,11 @@ class Slowest:
     def during(self) -> Iterator[None]:
         original = timing.TIMINGS.statement
 
-        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
             with self.lock:
                 if seconds * 1000 > self.ms:
                     self.ms, self.sql = seconds * 1000, shape.text
-            original(owner, shape, seconds)
+            original(owner, shape, seconds, *limit)
 
         vars(timing.TIMINGS)["statement"] = statement
         try:
