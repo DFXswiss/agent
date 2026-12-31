@@ -208,8 +208,9 @@ def test_the_first_save_beside_a_held_pass_at_volume(
 ) -> None:
     """`HELD` first saves of the organization's 50 entries, each while a pass of `coordinator.next_steps` that inserted
     (`insert`) or updated (`update`, a pass stored the row before any setting) the organization's row of
-    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, five times the bound: the save is answered while the pass
-    holds the row, and every request and statement of the route stays within `BOUND_MS`, `shown.FIRST` with its figure."""
+    `hub.core_pull_counted` holds it `locks.HOLD_SECONDS`, twice the default maximum: the save is answered while the
+    pass holds the row, and every request and statement of the route stays within `BOUND_MS`, `shown.FIRST` with its
+    figure."""
     org = _volume(desk, owner, migrated_db, monkeypatch)
     figures = Figures()
     found = locks._measured(monkeypatch)
