@@ -730,7 +730,7 @@
    "NAME_MAX": "size"
   },
   "src/agent_hub/coordinator/finish.py": {
-   "RING_MAX": "answer"
+   "RING_MAX": "page"
   },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
