@@ -155,6 +155,20 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     assert len(scene.built) == 1  # fresh: nothing due
 
 
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_merge_commit_s_run_whose_app_contradicts_itself_replaces_no_other(scene: Scene, doubted: int) -> None:
+    """Review 2 of #4535: of two runs of one name the build kept the newer alone, so the failure of 40 was in no row."""
+    runs: list[dict[str, Any]] = [
+        {"name": "build", "status": "completed", "conclusion": conclusion, "id": ident}
+        | ({checks.APART: True} if ident == doubted else {})
+        for ident, conclusion in ((40, "failure"), (41, "success"))
+    ]
+    scene.run(built(merge=(MERGE, runs, [])))
+    assert scene.desk.rows(
+        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
+    ) == [(40, "failure"), (41, "success")]
+
+
 REVIEWED = (
     "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
     " review2_on_head = true WHERE repo_id = %s"

@@ -570,6 +570,29 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
 
 
+@pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
+    writer: Connection, doubted: int, last_first: bool
+) -> None:
+    """Review 2 of #4535, from the delivery to the CI of the pull request: run 40 failed, 41 of its name passed, one of
+    them of an App and the other with the hub's ID beside another slug. Red before: they shared one row, so the pass
+    alone was left."""
+    listed(writer)
+    opened(writer)
+    apps = {40: {"id": 777, "slug": "vendor"}, 41: {"id": 777, "slug": "vendor"}}
+    apps[doubted] = {"id": 6080269, "slug": "other-ci"}
+    for seq, ident in enumerate(sorted(apps, reverse=last_first), start=2):
+        ended = CheckRun(ident, "build", HEAD, "completed", "failure" if ident == 40 else "success")
+        payload = gh.check_run(double(), ended, "completed", 1100 + ident, [12])
+        payload["check_run"]["app"] = apps[ident]
+        payload["check_run"]["check_suite"] = {"id": 500 + ident, "app": apps[ident]}
+        hand(writer, "check_run", payload, seq)
+    assert [(item[5], item[6]) for item in checks(writer)] == [("failure", 40), ("success", 41)]
+    found = row(writer)
+    assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
+
+
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(
     writer: Connection, migrated_db: HubDatabase
 ) -> None:

@@ -448,8 +448,35 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - A start that really hangs on a device whose reports are late is placed again or ended later by the delay, 30 min at most; on a device that reports on time or not at all, nothing changes.
 - The runner's mode driver records an operation for a task's main session at a change of a working mode; it moves the limit of a hung start once by its length.
-- The delay is read before the locks of the watchdog and the session's state compared under them; the newest operation is read with the statement that locks the session row, so one registered until then counts. No statement was added under the audit lock.
+- The evidence is read before the locks of the watchdog and compared under them; the newest operation is read again with the statement that locks the session row, so one registered until then counts. No statement was added under the audit lock.
 - The guard of a `resuming` session of an older runner (ADR-1495 section 7) counts its bound from the real beginning of the resume: an operation moves the limit of the resume, never that bound.
+
+## Addendum (2026-12-31): the heartbeat shows what the late reports do not
+
+### Finding
+- The delay of the addendum before is an estimate from the last report that arrived: it is too small while the delay grows, and delays of up to 38 minutes were measured, above its bound of 30 minutes.
+- The watchdog waited for the global audit lock without a bound, once for each session it handled.
+
+### Decision
+- **The hub keeps the session states a device's heartbeat names** (`device_presence.reported_states`, migration `20261230235500_device_reported_states`).
+  The heartbeat comes every 15 s and does not pass the outbox; the runner sent the list all along and the hub dropped it, so no runner and no contract changes.
+  Only the watchdog reads it (`watchdog.judged`): every state the hub shows and acts on still comes from the transitions.
+- A session the device names `working` is never ended by the watchdog, `stopping` excepted.
+- A session it names in another state than the hub reads has moved on (`moved_on`); its limit runs out `LAG_CAP_SECONDS` later at the earliest.
+- A session it names in the very state the hub reads is in it and is judged as before.
+- **The watchdog waits at most 80 ms for each lock** (`brief_audit_lock`, as `scheduler.reschedule`): the end and its attempt are audit rows and need the global lock, the waiting does not.
+  When the audit lock stays held, the pass ends and the next one begins again after 30 s; a session whose further locks are held is passed over.
+
+### Consequences
+- A start that hangs in the state both sides name is ended as before.
+- A device whose outbox never empties again keeps a session it names `working`, which works; any other one ends 30 min after its limit.
+- While the audit lock is busy without a pause, a stalled session is ended later than its limit; the log names it (`watchdog.held`).
+- Of a heartbeat split into several frames the hub keeps the last frame's share; a session it does not name is judged by the addendum before alone.
+
+### Alternatives
+- **The age by the device's own time of the transition**: it needs a bound against a wrong clock, and a start that hangs and a report that is late still look the same.
+- **No end at all on a device known to be late**: a start that hangs there would stay without a limit, and the hub knows the delay only from reports that arrive.
+- **The transitions past the outbox**: their order behind the other items of the device is what the hub's bookkeeping relies on.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
