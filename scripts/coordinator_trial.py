@@ -46,7 +46,7 @@ pull requests (`prflow.parity`, 900 s), and a delivery that comes late (at most 
 `disturbances.LATE_WEBHOOK`)."""
 HISTORIES = 6
 """How many histories of pull requests the table shows: first those that broke a limit."""
-REPORT_BYTES, REPORT_BYTES_ALL, FEW = 1_950, 3_800, 10
+REPORT_BYTES, REPORT_BYTES_ALL, FEW = 1_900, 3_800, 10
 """The most bytes of the short report of a trial with at most `FEW` effects to show, and of one with more (`report`): so
 the reports of all trials of the set `proof` fit into the last 60 KiB of its output."""
 
@@ -199,7 +199,8 @@ def table(found: dict[str, Any]) -> str:
         f"  jobs given again: {found['jobs_given_again'][:12]}",
         f"  per pull request: {found['main_turns_per_pull']} turns of the main session,"
         f" {found['sessions_per_pull']} sessions, {load['github_requests_per_pull']} requests to GitHub",
-        f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]}",
+        f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]};"
+        f" refused by GitHub once: {found['refused_writes'][:6]}",
         f"  routes (ms{'' if found['times_judged'] else ', beside other trials and not judged'}): {load['routes_ms']}",
         f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",

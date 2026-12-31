@@ -56,15 +56,19 @@ LATE_WEBHOOK = 20.0
 ON_ITS_WAY = 35.0
 """The minutes a review that began before a person pushed or closed can still take: the turn that reads its job, the
 longest review and the minutes its record is given again (`actors.Times`)."""
-OF_GITHUB = (
-    r"^agent_hub\.(pulls|prflow|merging|automerge|dfx_app|cistart|github\w*)\b"
-    r"|\b(late|light_late|review_late|head_not_seen)\b"
+AT_GITHUB = r"^agent_hub\.(pulls|prflow|merging|automerge|dfx_app|cistart|github\w*)\b(?s:.*)"
+"""The begin of an error of what reads, writes and merges at GitHub. Alone it explains nothing: the error must also name
+the code of a refused request."""
+DOWN = rf"{AT_GITHUB}\b(unavailable|http_503|token_unavailable|token_http_503)\b"
+LIMITED = rf"{AT_GITHUB}\b(rate_limited|throttled|http_403|token_rate_limited|token_throttled)\b"
+OF_LATE_STEPS = (
+    r"\b(late|light_late|review_late|head_not_seen)\b|^agent_hub\.prflow\S* prflow start missing |^record waits: 503\b"
 )
-"""The errors and refusals a trouble of GitHub explains: of what reads, writes and merges there, a late start of the
-light checks or of a review, and a head the hub could not read yet. A decision of the hub that fails is none of them."""
+"""What follows from a refused request without naming its code: a late start of the light checks or of a review, and a
+head the hub could not read yet. A decision of the hub that fails is none of them."""
 OF_TOKENS = r"\b(401|unauthorized|token_refused)\b"
-OF_LIGHT_STARTS = r"\b(dispatch|light_late|502)\b"
-OF_MERGES = r"^agent_hub\.merging\S* merging\.execute .*\bfailed\b|\b502\b"
+OF_LIGHT_STARTS = r"^agent_hub\.(prflow|cistart)\b(?s:.*)\b(502|http_502|unavailable)\b|\blight_late\b"
+OF_MERGES = r"^agent_hub\.merging\S* merging\.execute .*\bfailed\b(?s:.*)\b(502|http_502|unavailable)\b"
 OF_WEBHOOKS = r"\b(late|head_not_seen)\b"
 OF_A_PERSON = r"^record .*\b(stale_head|not_open)\b"
 """The head a review read is gone once a person pushed or closed."""
@@ -131,11 +135,16 @@ def _within(crew: Crew, window: tuple[float, float]) -> bool:
     return window[0] * MINUTE <= crew.driver.clock.elapsed() < window[1] * MINUTE
 
 
-def _explain(crew: Crew, name: str, window: tuple[float, float]) -> None:
-    """GitHub refuses the hub in the window (`Crew.hub_refused`), which explains the errors of `OF_GITHUB`."""
-    first, last = window
-    crew.hub_refused.append((first * MINUTE, last * MINUTE))
-    crew.explained.append(Explained(name, OF_GITHUB, first * MINUTE, (last + AFTERWARDS) * MINUTE))
+def _refuses(crew: Crew, window: tuple[float, float]) -> None:
+    """GitHub refuses the hub in the window (`Crew.hub_refused`). That alone explains no error (`_refused`)."""
+    crew.hub_refused.append((window[0] * MINUTE, window[1] * MINUTE))
+
+
+def _refused(crew: Crew, name: str, pattern: str, pause: float = 0.0) -> None:
+    """GitHub refused the hub a request now and, for a limit, named a `pause` in minutes, in which the hub refuses its
+    own requests by the same code. That explains the errors with the code, and for longer what comes late by it."""
+    _excuse(crew, name, pattern, pause + AT_ONCE)
+    _excuse(crew, name, OF_LATE_STEPS, pause + AFTERWARDS)
 
 
 def _excuse(crew: Crew, name: str, pattern: str, minutes: float) -> None:
@@ -169,6 +178,8 @@ def _crash(crew: Crew, _alone: bool) -> None:
     def rests() -> bool:
         session = crew.main_of(task)
         if session is None or session.state == "working" or not any(work.open for work in task.works):
+            return False
+        if session.device.id in crew.lost:  # it could not report the end
             return False
         crew.crash(task, "at rest")
         return True
@@ -208,7 +219,7 @@ def _hanging_turn(crew: Crew, _alone: bool) -> None:
         taken(session, work, order)
 
     def ended(session: Session) -> None:
-        if crew.main_of(task) is session:
+        if crew.main_of(task) is session and not crew.offline(session, "hang", lambda: ended(session)):
             crew.crash(task, "after it hung")
 
     crew.act = act  # type: ignore[method-assign]
@@ -242,7 +253,7 @@ def _lost_device(crew: Crew, alone: bool) -> None:
         )
 
     crew.driver.after(first * MINUTE, "device", lose)
-    crew.driver.after(last * MINUTE, "device", lambda: crew.lost.discard(device.id))
+    crew.driver.after(last * MINUTE, "device", lambda: crew.returned(device))
 
 
 # --- the hub ---
@@ -311,10 +322,13 @@ def _down(name: str, effect: str) -> Callable[[Crew, bool], None]:
         crew.github_away.append((window[0] * MINUTE, window[1] * MINUTE))
 
         def answer(_request: httpx.Request) -> httpx.Response | None:
-            return httpx.Response(503, json={"message": "Unavailable"}) if _within(crew, window) else None
+            if not _within(crew, window):
+                return None
+            _refused(crew, name, DOWN)
+            return httpx.Response(503, json={"message": "Unavailable"})
 
         _fault(crew, effect, answer)
-        _explain(crew, name, window)
+        _refuses(crew, window)
 
     return begin
 
@@ -326,6 +340,7 @@ def _primary_limit(crew: Crew, alone: bool) -> None:
     def answer(request: httpx.Request) -> httpx.Response | None:
         if not _within(crew, window) or request.url.path.startswith("/app"):
             return None
+        _refused(crew, "primary_limit", LIMITED, window[1] - crew.driver.clock.elapsed() / MINUTE)
         end = int(crew.driver.clock.epoch() - crew.driver.clock.elapsed() + window[1] * MINUTE)
         limit = {
             "x-ratelimit-limit": "15000",
@@ -338,7 +353,7 @@ def _primary_limit(crew: Crew, alone: bool) -> None:
         return httpx.Response(403, json=text, headers=limit)
 
     _fault(crew, "a request over the hourly budget", answer)
-    _explain(crew, "primary_limit", window)
+    _refuses(crew, window)
 
 
 def _secondary_limit(crew: Crew, alone: bool) -> None:
@@ -348,14 +363,15 @@ def _secondary_limit(crew: Crew, alone: bool) -> None:
         ("secondary_limit again", "a request during the second pause GitHub asked for"),
     ):
         window = _window(name, alone)
-        _fault(crew, effect, _paused(crew, window))
-        _explain(crew, name, window)
+        _fault(crew, effect, _paused(crew, name, window))
+        _refuses(crew, window)
 
 
-def _paused(crew: Crew, window: tuple[float, float]) -> Callable[[httpx.Request], httpx.Response | None]:
+def _paused(crew: Crew, name: str, window: tuple[float, float]) -> Callable[[httpx.Request], httpx.Response | None]:
     def answer(request: httpx.Request) -> httpx.Response | None:
         if not _within(crew, window) or request.url.path.startswith("/app"):
             return None
+        _refused(crew, name, LIMITED, 1.0)
         text = {"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}
         return httpx.Response(403, json=text, headers={"retry-after": "60", "x-ratelimit-remaining": "9000"})
 
@@ -479,10 +495,13 @@ def _red_base(crew: Crew, alone: bool) -> None:
 
 
 def _runner_failure(crew: Crew, _alone: bool) -> None:
-    """The first attempt of every third run ends because its runner was lost; the next attempt is green."""
+    """The first attempt of every third run of a pull request ends because its runner was lost; the next attempt is
+    green. The runs of the base are left alone: `red_base` needs its one red run."""
     seen: dict[int, int] = {}
 
     def conclusion(_repo: Repo, run: Run) -> str | None:
+        if run.branch == DEFAULT:
+            return None
         place = seen.setdefault(run.id, len(seen))
         return "cancelled" if place % 3 == 0 and run.attempt == 1 else None
 
@@ -515,6 +534,12 @@ def _conflicts(place: int, plan: Plan) -> Plan:
 def _migrations(place: int, plan: Plan) -> Plan:
     """Two of ten pull requests add a migration of the same ID, so the later one must rename it."""
     return replace(plan, migration=place % 10 in (1, 2))
+
+
+def _side_by_side(place: int, plan: Plan) -> Plan:
+    """The last two of five pull requests come right after the one before, so the reviews of three are due at once and
+    must run beside each other."""
+    return replace(plan, at_once=place % 5 in (3, 4))
 
 
 def _wait_for_each_other(crew: Crew, works: list[Work]) -> bool:
@@ -563,7 +588,7 @@ def _outside(crew: Crew, _alone: bool) -> None:
     def publish() -> bool:
         session = crew.main_of(_task(crew, 0))
         repo = crew.github.repos[OUTSIDE.lower()]
-        if session is None or not crew.repo.pulls or crew.away():
+        if session is None or session.device.id in crew.lost or not crew.repo.pulls or crew.away():
             return False
         repo.branches["outside"] = repo.branches[DEFAULT]
         repo.push("outside", {"src/outside.py": "OUTSIDE = 1\n"}, "Change outside.", crew.author)
@@ -600,7 +625,7 @@ def _switch(crew: Crew, off: Task, on_again: bool) -> bool:
 def _instruct(crew: Crew) -> bool:
     """A person instructs the main session of the first task while it rests."""
     session = crew.main_of(_task(crew, 0))
-    if session is None or session.state != "idle":
+    if session is None or session.state != "idle" or session.device.id in crew.lost:
         return False
     crew.process.desk.transition(session.id, "working", device=session.device)  # no reason: a person's prompt
     session.state, session.open = "working", session.open + 1
@@ -682,6 +707,7 @@ DISTURBANCES: dict[str, Disturbance] = {
     "twelve_rounds": Disturbance(("twelve rounds of findings",), plan=_twelve_rounds),
     "conflicts": Disturbance(("a conflict resolved",), plan=_conflicts),
     "migrations": Disturbance(("a migration renamed",), plan=_migrations),
+    "side_by_side": Disturbance(("two reviews of one task ran at once",), plan=_side_by_side),
     "moving_base": Disturbance(("the base moved beside open pull requests",), begin=_moving_base),
     "red_base": Disturbance(
         ("a run of a pull request failed for the red base", "the run of the base failed"), begin=_red_base

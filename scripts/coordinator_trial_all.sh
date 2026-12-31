@@ -67,7 +67,7 @@ check() {  # check <name> <command>: one check of the trial's own code, its line
 export -f run
 export out
 
-alone=(undisturbed findings conflicts migrations moving_base red_base runner_failure mutual_order outside crash
+alone=(undisturbed findings conflicts migrations side_by_side moving_base red_base runner_failure mutual_order outside crash
   crash_before hanging_turn suspended lost_device restarts dies_after_write expired_tokens github_down github_down_long
   primary_limit secondary_limit light_start_fails merge_fails webhooks)
 set=${1:-small}
@@ -128,7 +128,7 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
     "$text" | cut -c1-260 | head -24
 done
 echo "== judgement"

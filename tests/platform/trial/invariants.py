@@ -1,6 +1,7 @@
 """The named limits of a trial: it passes when none is broken, and every breach names what broke it.
 
-`criteria` judges the pull requests (`steps`), the merges (`unreviewed`), the disturbances (`unproven`, `unexplained`),
+`criteria` judges the pull requests (`steps`), the merges (`unreviewed`), the order in which the hub starts the light
+checks and orders Review 2 (`light_too_early`, `review2_too_early`), the disturbances (`unproven`, `unexplained`),
 the writes, and the times (`slow`), each with its value and its bound; `broken` has the lines of those that failed.
 Each criterion has a test that breaks it on purpose (`test_trial.py`).
 """
@@ -10,17 +11,21 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
+from agent_hub.coordinator.machine import REVIEW_2
 from tests.platform.trial.actors import Explained, Work
 from tests.platform.trial.clock import START
-from tests.platform.trial.github import BOT, JOBS, OUTSIDE, Pull, Repo
+from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull, Repo
 
 UNNAMED_MINUTES = 10
 IDLE_MINUTES = 20
 """How long the hub may name work nobody does, unless a crash, a hang or a lost device explains it (`Crew.trouble`): it
 gives such a job again after 15 minutes (`machine.REVIEW_IDLE`), and the job then needs a poll of the device and a pass
 of the hub on each side, at most a minute each, and a sample of a minute sees it."""
+SAME = 0.001
+"""The seconds two times may differ and still be the same moment: one is kept as a date, the other as a number."""
 CALL_MS = 100
 """The most a call of the hub and a statement behind it may take (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""
 EXEMPT: Mapping[str, int] = {}
@@ -61,14 +66,50 @@ def _carries(repo: Repo, pull: Pull, sha: str) -> bool:
     return True
 
 
-def reviewed_heads(repo: Repo, pull: Pull) -> set[str]:
-    """The merged head and every earlier one whose reviews hold for it."""
-    sha = pull.head_sha
+def reviewed_heads(repo: Repo, pull: Pull, sha: str) -> set[str]:
+    """The head `sha` and every earlier one whose reviews hold for it."""
     found = {sha}
     while _carries(repo, pull, sha):
         sha = repo.commits[sha].parents[0]
         found.add(sha)
     return found
+
+
+def _seconds(at: datetime) -> float:
+    return (at - START).total_seconds()
+
+
+def _lacks(work: Work, heads: set[str], run: int, at: float) -> str | None:
+    """Why the review `run` of one of `heads` was not clean at the second `at`; None when it was."""
+    given = [one for one in work.reviewed if one[1] == run and one[0] <= at + SAME]
+    own = [one for one in given if one[2] in heads]
+    if not own:
+        return f"Review {run} is of another head" if given else f"no Review {run}"
+    return None if own[-1][3] == "clean" else f"the newest Review {run} has findings"
+
+
+def _attempts(repo: Repo, sha: str, file: str) -> list[Check]:
+    """The last job of every attempt of the workflow `file` on `sha`. A check of the same name that another App, another
+    workflow or a run of another head made is none of them."""
+    found = []
+    for one in repo.checks.get(sha, []):
+        run = None if one.run is None else repo.runs.get(one.run)
+        ours = run is not None and (run.file, run.sha, one.sha) == (file, sha, sha)
+        if ours and one.app["id"] == ACTIONS["id"] and one.name == JOBS[file][-1]:
+            found.append(one)
+    return found
+
+
+def _not_green(repo: Repo, sha: str, at: float) -> str | None:
+    """Which light check of `sha` was not green at the second `at`, by its newest attempt that had begun; None for
+    none."""
+    for file, names in JOBS.items():
+        begun = [one for one in _attempts(repo, sha, file) if _seconds(one.started) <= at + SAME]
+        newest = max(begun, key=lambda one: (one.started, one.run or 0, one.attempt), default=None)
+        ended = newest is not None and newest.completed is not None and _seconds(newest.completed) <= at + SAME
+        if newest is None or not ended or newest.conclusion != "success":
+            return f"the check {names[-1]} of {file} is not green"
+    return None
 
 
 def unreviewed(work: Work, repo: Repo) -> str | None:
@@ -78,25 +119,40 @@ def unreviewed(work: Work, repo: Repo) -> str | None:
     pull = repo.pulls[work.number]
     if pull.merged_by != BOT or pull.merged_at is None:
         return None
-    merged = (pull.merged_at - START).total_seconds()
-    heads = reviewed_heads(repo, pull)
-    for run in (1, 2):
-        given = [one for one in work.reviewed if one[1] == run and one[0] <= merged]
-        own = [one for one in given if one[2] in heads]
-        if not own:
-            return f"Review {run} is of another head" if given else f"no Review {run}"
-        if own[-1][3] != "clean":
-            return f"the newest Review {run} has findings"
-    for file, names in JOBS.items():
-        wanted = names[-1]
-        started = [
-            one for one in repo.checks.get(pull.head_sha, []) if one.name == wanted and one.started <= pull.merged_at
-        ]
-        newest = started[-1] if started else None
-        ended = newest is not None and newest.completed is not None and newest.completed <= pull.merged_at
-        if newest is None or not ended or newest.conclusion != "success":
-            return f"the check {wanted} of {file} is not green"
-    return None
+    merged = _seconds(pull.merged_at)
+    heads = reviewed_heads(repo, pull, pull.head_sha)
+    found = [_lacks(work, heads, run, merged) for run in (1, 2)]
+    return next((why for why in found if why is not None), None) or _not_green(repo, pull.head_sha, merged)
+
+
+# --- the order of the steps ---
+
+
+def light_too_early(work: Work, repo: Repo) -> list[str]:
+    """The heads whose light checks began before a clean Review 1 of that head, or of an earlier one whose reviews hold
+    for it. A run for a head the branch had left by then checks nothing and is none (`Run.moved`)."""
+    pull = repo.pulls[work.number]
+    first: dict[str, tuple[float, str]] = {}
+    for run in repo.runs.values():
+        if run.branch == pull.head and run.file in JOBS and not run.moved:
+            began = min(first.get(run.sha, (float("inf"), "")), (_seconds(run.created), run.file))
+            first[run.sha] = began
+    found = []
+    for sha, (at, file) in first.items():
+        why = _lacks(work, reviewed_heads(repo, pull, sha), 1, at)
+        if why is not None:
+            found.append(f"{file} of {sha[:8]} began at {at / 60:.1f}m: {why}")
+    return found
+
+
+def review2_too_early(work: Work, repo: Repo) -> list[str]:
+    """The jobs for Review 2 the hub ordered while a light check of their head was not green."""
+    found = []
+    for one in work.given:
+        why = _not_green(repo, one.head, one.ordered) if one.kind == REVIEW_2 else None
+        if why is not None:
+            found.append(f"ordered for {one.head[:8]} at {one.ordered / 60:.1f}m: {why}")
+    return found
 
 
 # --- steps ---
@@ -119,6 +175,8 @@ def steps(work: Work, repo: Repo) -> list[str]:
     for (run, _head), count in Counter((one[1], one[2]) for one in work.reviewed).items():
         if count > 1:
             found.append(f"doubled step: {name}: Review {run} of one head was recorded {count} times")
+    found += [f"light checks too early: {name}: {line}" for line in light_too_early(work, repo)]
+    found += [f"Review 2 too early: {name}: {line}" for line in review2_too_early(work, repo)]
     return found + [f"doubled step: {name}: {line}" for line in work.doubled]
 
 
@@ -154,16 +212,16 @@ def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequenc
 
 
 def slow(load: Mapping[str, Any]) -> list[str]:
-    """The statements, calls and passes over their maximum."""
+    """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones."""
     found = []
     if load["statements_over_100_ms"]:
         found.append(f"{load['statements_over_100_ms']} statements over {CALL_MS} ms")
     for route, taken in load["routes_ms"].items():
-        if taken["max"] > maximum(route):
-            found.append(f"route over {maximum(route)} ms: {route}: {taken['max']} ms ({taken['over']} calls)")
+        if taken["largest"] > maximum(route):
+            found.append(f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)")
     for job, taken in load["job_pass_ms"].items():
-        if taken["interval"] > 0 and taken["max"] > taken["interval"]:
-            found.append(f"a pass longer than its interval: {job}: {taken['max']} of {taken['interval']} ms")
+        if taken["interval"] > 0 and taken["largest"] > taken["interval"]:
+            found.append(f"a pass longer than its interval: {job}: {taken['largest']:.9g} of {taken['interval']} ms")
     return found
 
 
@@ -190,6 +248,8 @@ STEPS = (
     ("never ends", "never ends: "),
     ("merged without clean reviews and green checks", "merged without "),
     ("doubled steps", "doubled step: "),
+    ("light checks before a clean Review 1", "light checks too early: "),
+    ("Review 2 before green checks", "Review 2 too early: "),
 )
 """The limits of `steps` that are counted, each with the begin of its lines."""
 
@@ -205,13 +265,13 @@ def _times(load: Mapping[str, Any], *, judged: bool) -> list[Criterion]:
     lines = slow(load)
     routes = [line for line in lines if line.startswith("route ")]
     passes = [line for line in lines if line.startswith("a pass ")]
-    slowest = max(((taken["max"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
+    slowest = max(((taken["largest"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
     timed = {job: taken for job, taken in load["job_pass_ms"].items() if taken["interval"] > 0}
-    longest = max(((taken["max"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
+    longest = max(((taken["largest"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
     statements = tuple(line for line in lines if line not in routes and line not in passes)
     return [
         Criterion(f"statements over {CALL_MS} ms", str(load["statements_over_100_ms"]), "0", statements, judged),
-        Criterion("slowest call", f"{slowest[0]} ms, {slowest[1]}", f"{CALL_MS} ms", tuple(routes), judged),
+        Criterion("slowest call", f"{slowest[0]:.6g} ms, {slowest[1]}", f"{CALL_MS} ms", tuple(routes), judged),
         Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", tuple(passes), judged),
     ]
 
@@ -236,6 +296,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("doubled writes", (f"doubled write: {line}" for line in result["doubled_writes"])),
         _none("writes outside", (f"write outside the core repositories: {line}" for line in result["writes_outside"])),
         _none("mixed up", (f"mixed up: {line}" for line in result["mixed_up"])),
+        _none("wrong jobs", (f"wrong job: {line}" for line in result["wrong_jobs"])),
         _none("network calls", (f"network: {line}" for line in result["network"][:20])),
         _none("unknown routes", (f"unknown route: {name}" for name in result["unknown_routes"])),
         _none("failed jobs and actors", failures),
