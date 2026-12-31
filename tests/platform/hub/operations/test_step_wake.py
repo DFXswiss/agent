@@ -935,7 +935,7 @@ def test_an_end_the_lost_session_never_saw_goes_to_the_next_one(ops: Ops) -> Non
 
 
 def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(ops: Ops) -> None:
-    """The device goes away before the hub asked it once: the hub gives up with 0 attempts, and its audit row says so."""
+    """The device goes away before the hub asked once: the hub gives up with 0 attempts, and its audit row says so."""
     task, session, operation = kept(ops)
     rest(ops, session)
     ops.desk.offline(ops.device)
