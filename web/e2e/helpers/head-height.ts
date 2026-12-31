@@ -1,7 +1,8 @@
 // The head of the milestones page with the magnifier of its filter card against the same head without it, as the browser
-// lays both out (06-web.md section 12.3a, "Filter card"): at every width and in every language both are equally high.
+// lays both out (06-web.md section 12.3a, "Filter card"): at every width and in every language both are equally high, and
+// the one with it stays inside the inset of the page and makes the page no wider than the window.
 // The head without it is a copy that stands in the head's place for the moment of the measurement: the heading and the
-// tools as every other page has them, the last tool with its 16 px of padding.
+// tools as every other page has them.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 
@@ -12,8 +13,14 @@ export interface HeadReading {
   readonly create: boolean;
   readonly withButton: number;
   readonly without: number;
-  /** The button is 44 × 44 px, inside the page, and covers neither the heading nor a tool. */
+  /** The button is 44 × 44 px and covers neither the heading nor a tool. */
   readonly clear: boolean;
+  /** By how many pixels the document is wider than the window. */
+  readonly overflow: number;
+  /** By how many pixels a part of the head, its boxes included, reaches over the inset of the page at either side. */
+  readonly beyond: number;
+  /** By how many pixels an edge of a tool stands elsewhere than without the button. */
+  readonly moved: number;
 }
 
 /** The texts of the head by test ID, from the catalog of the language. */
@@ -44,8 +51,12 @@ export async function headHeights(page: Page, widths: readonly number[]): Promis
 /** Both heads at the width of now, in the page. */
 function measure(languages: { locale: string; labels: Record<string, string> }[]) {
   const by = (root: ParentNode, id: string) => root.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+  const boxes = (root: ParentNode, ids: string[]) =>
+    ids.flatMap((id) => [...root.querySelectorAll(`[data-testid="${id}"]`)]).map((one) => one.getBoundingClientRect());
+  const TOOLS = ['milestones.create', 'milestones.every'];
   const head = by(document, 'milestones.head');
   const own = head.cloneNode(true) as HTMLElement;
+  const main = head.parentElement!;
   const read = languages.flatMap(({ locale, labels }) =>
     [true, false].map((create) => {
       const shown = own.cloneNode(true) as HTMLElement;
@@ -54,30 +65,35 @@ function measure(languages: { locale: string; labels: Record<string, string> }[]
       const plain = shown.cloneNode(true) as HTMLElement;
       const line = by(plain, 'milestones.filter.toggle').parentElement!;
       line.replaceWith(line.firstElementChild!);
-      by(plain, 'milestones.head.tools').style.marginRight = '0';
-      const last = by(plain, 'milestones.every').style;
-      last.marginRight = '0';
-      last.padding = '0 16px';
+      plain.classList.remove('filter-head');
+      by(plain, 'milestones.head.tools').classList.remove('filter-head-tools');
       head.replaceWith(shown);
       const withButton = shown.getBoundingClientRect().height;
       const button = by(shown, 'milestones.filter.toggle').getBoundingClientRect();
-      const others = ['milestones.head.title', 'milestones.create', 'milestones.every'].flatMap((id) => {
-        const other = shown.querySelector(`[data-testid="${id}"]`);
-        return other === null ? [] : [other.getBoundingClientRect()];
-      });
-      const covers = others.some(
+      const tools = boxes(shown, TOOLS);
+      const covers = [...boxes(shown, ['milestones.head.title']), ...tools].some(
         (box) =>
           box.left < button.right - 0.5 &&
           box.right > button.left + 0.5 &&
           box.top < button.bottom - 0.5 &&
           box.bottom > button.top + 0.5,
       );
-      const inside = button.left >= 0 && Math.max(button.right, ...others.map((box) => box.right)) <= innerWidth;
+      const clear = !covers && button.width === 44 && button.height === 44;
+      const root = document.scrollingElement!;
+      const overflow = root.scrollWidth - root.clientWidth;
+      const inset = parseFloat(getComputedStyle(main).paddingLeft);
+      const { left, right } = main.getBoundingClientRect();
+      const parts = [shown, ...shown.querySelectorAll('*')].map((node) => node.getBoundingClientRect());
+      const over = Math.max(...parts.map((box) => Math.max(left + inset - box.left, box.right - (right - inset))));
       shown.replaceWith(plain);
       const without = plain.getBoundingClientRect().height;
+      const shifts = boxes(plain, TOOLS).map((box, index) =>
+        Math.max(Math.abs(box.left - tools[index]!.left), Math.abs(box.right - tools[index]!.right)),
+      );
       plain.replaceWith(head);
-      const clear = inside && !covers && button.width === 44 && button.height === 44;
-      return { locale, create, withButton, without, clear };
+      // whole pixels: a layout is exact to a fraction of one
+      const [beyond, moved] = [Math.max(0, Math.round(over)), Math.round(Math.max(...shifts))];
+      return { locale, create, withButton, without, clear, overflow, beyond, moved };
     }),
   );
   return read;

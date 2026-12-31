@@ -86,7 +86,9 @@ export function FilterToggle({ card, testId }: { readonly card: FilterCardState;
   );
 }
 
-/** The place of the card: hidden and empty while closed, so the blocks of the page stand as without it. */
+/** The place of the card: hidden and empty while closed, so the blocks of the page stand as without it. Escape closes it
+ *  from each of its fields, a select among them: open choices take their own Escape first - the browser's list does not
+ *  give the key to the page, the searched one (`PickerSelect`) stops it - so the next one is meant for the card. */
 export function FilterPanel({
   card,
   children,

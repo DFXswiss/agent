@@ -18,14 +18,9 @@ export const PAGE_TITLE = 'min-w-0 text-[26px] font-bold leading-8 tracking-tigh
 const TOOLS =
   'flex min-w-0 max-w-full flex-wrap items-center gap-2 [&>a]:inline-flex [&>a]:items-center [&>a]:justify-center';
 
-/** The heading with the magnifier at its right. Below `md` the 44 px of the button are taken from space that is empty
- *  anyway, so the tools wrap at exactly the width at which they wrap without it: 16 px are the gap before the tools,
- *  28 px the free end of the last tool (`HEAD_LAST_TOOL`), by which the tools reach over their box. */
-const FILTER_LINE = 'flex min-w-0 max-w-full grow items-center max-md:-mr-4 md:gap-4';
-
-/** For the last tool of a head with a filter card, a quiet one with 16 px of padding: below `md` its padding is 4 px
- *  and the 24 px it saves stand behind it, so it is as wide as before and its last 28 px are empty. */
-export const HEAD_LAST_TOOL = 'max-md:mr-6 max-md:px-1';
+/** The heading with the magnifier at the right end of its line. Below `md` the classes `filter-head` and
+ *  `filter-head-tools` (`src/index.css`) keep the tools on the line they have without the button. */
+const FILTER_LINE = 'flex min-w-0 max-w-full grow items-center md:gap-4';
 
 export interface PageHeadProps {
   /** The heading of the page (its `<h1>`). */
@@ -34,8 +29,8 @@ export interface PageHeadProps {
   readonly tools?: ReactNode;
   /** The (i) of the heading (`calm/Info.tsx`), beside it: what the page's introduction would explain. */
   readonly info?: ReactNode;
-  /** The button that opens the page's filter card (`FilterToggle` of `calm/FilterCard.tsx`); the last of `tools` then
-   *  carries `HEAD_LAST_TOOL`. */
+  /** The button that opens the page's filter card (`FilterToggle` of `calm/FilterCard.tsx`); the last of `tools` is then
+   *  a quiet one with 16 px of padding, which gives way where the line is too short (`src/index.css`). */
   readonly filter?: ReactNode;
   readonly testId?: string;
 }
@@ -55,9 +50,13 @@ export function PageHead({ title, tools, info, filter, testId = 'calm.page.head'
         {info}
       </div>
     );
+  const marker = (name: string) => (filter === undefined ? '' : ` ${name}`);
   return (
     // the head is 16 px above the first block, as the design's head; the page's gap is 24 px from `md`
-    <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2" data-testid={testId}>
+    <header
+      className={`flex min-w-0 flex-wrap items-center gap-4 md:-mb-2${marker('filter-head')}`}
+      data-testid={testId}
+    >
       {filter === undefined ? (
         lead
       ) : (
@@ -69,7 +68,7 @@ export function PageHead({ title, tools, info, filter, testId = 'calm.page.head'
       {tools !== undefined && (
         // a link styled as a button (`Back to the tasks`, `All pull requests`) is a flex box here, so its label stands
         // in the middle of its touch height like a button's, not at its top
-        <div className={`${TOOLS}${filter === undefined ? '' : ' max-md:-mr-7'}`} data-testid={`${testId}.tools`}>
+        <div className={`${TOOLS}${marker('filter-head-tools')}`} data-testid={`${testId}.tools`}>
           {tools}
         </div>
       )}

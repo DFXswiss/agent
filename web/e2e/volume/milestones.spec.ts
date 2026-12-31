@@ -89,9 +89,13 @@ test('route:/o/:org/milestones', async ({ volume }, info) => {
   expect(await gap()).toBeCloseTo(16, 0);
   const { width, height } = (await toggle.boundingBox())!;
   expect([width, height]).toEqual([44, 44]);
-  // at no width does the button make the head higher, or lower, or cover what stands beside it
+  // at no width does the button make the head higher, or lower, or cover what stands beside it, or push a part of the
+  // head over the inset of the page or the page over the window
   for (const read of await headHeights(page, HEAD_WIDTHS)) {
-    expect(read, `${read.locale} at ${read.width} px`).toMatchObject({ withButton: read.without, clear: true });
+    const at = `${read.locale} at ${read.width} px`;
+    expect(read, at).toMatchObject({ withButton: read.without, clear: true, overflow: 0, beyond: 0 });
+    // the tools stand where they stand without it, but where the line is up to 28 px too short for both
+    expect(read.moved, at).toBeLessThanOrEqual(read.width < 600 ? 28 : 0);
   }
   await toggle.click();
   await expect(card).toBeVisible();

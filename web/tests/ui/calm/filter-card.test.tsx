@@ -1,17 +1,21 @@
 // The filter card behind the magnifier in the head of a page (06-web.md section 12.3a, "Filter card"): closed it renders
 // nothing, the button opens and closes it by pointer and keyboard, Escape closes it, the focus goes to the search field
 // and back, and a filter set while it is closed shows as a mark and in the name of the button.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Locale } from '../../../src/core/i18n';
 import { FilterPanel, FilterToggle, useFilterCard } from '../../../src/ui/calm/FilterCard';
-import { HEAD_LAST_TOOL, PageHead } from '../../../src/ui/calm/Page';
+import { PageHead } from '../../../src/ui/calm/Page';
+import { PICKER_LIMIT } from '../../../src/ui/lists/Picker';
+import { PickerSelect } from '../../../src/ui/lists/PickerSelect';
 import { mount } from './harness';
 
 /** A page with a filter card whose one filter is the text of its search. */
-function Probe({ text }: { readonly text: string }) {
+function Probe({ text, choices = 2 }: { readonly text: string; readonly choices?: number }) {
   const [value, setValue] = useState(text);
   const card = useFilterCard(value === '' ? 0 : 1);
   const { field } = card;
@@ -30,6 +34,14 @@ function Probe({ text }: { readonly text: string }) {
           value={value}
           onChange={(event) => setValue(event.target.value)}
           data-testid="field"
+        />
+        <PickerSelect
+          id="choice"
+          className=""
+          options={Array.from({ length: choices }, (_, index) => ({ value: `${index}`, label: `Choice ${index}` }))}
+          value="0"
+          onChange={() => undefined}
+          testId="choice"
         />
       </FilterPanel>
     </main>
@@ -58,18 +70,24 @@ describe('the filter card', () => {
     expect(toggle().parentElement!.nextElementSibling).toBe(screen.getByTestId('head.tools'));
   });
 
-  it('takes its 44 px below md from empty space, and leaves a head without it as it is', () => {
+  it('marks its head for the stylesheet, without a negative side margin, and leaves another head as it is', () => {
     // jsdom has no layout: the widths are measured by e2e/volume/milestones.spec.ts, this pins what they rest on
     show();
-    expect(toggle().parentElement).toHaveClass('max-md:-mr-4', 'max-w-full', 'grow');
-    expect(screen.getByTestId('head.tools')).toHaveClass('max-md:-mr-7', 'max-w-full');
-    // 16 px of the gap, and 28 px at the end of the last tool: 24 px behind it and 4 px of its padding
-    expect(HEAD_LAST_TOOL.split(' ')).toEqual(['max-md:mr-6', 'max-md:px-1']);
+    const head = screen.getByTestId('head');
+    expect(head).toHaveClass('filter-head');
+    expect(screen.getByTestId('head.tools')).toHaveClass('filter-head-tools', 'max-w-full');
+    expect(toggle().parentElement).toHaveClass('max-w-full', 'grow');
+    for (const node of [head, ...head.querySelectorAll('*')])
+      expect(node.getAttribute('class') ?? '').not.toMatch(/(^|[\s:])-m[xlr]?-/);
+    const styles = readFileSync(join(import.meta.dirname, '../../../src/index.css'), 'utf8');
+    expect(styles).toContain('.filter-head > .filter-head-tools {');
+    expect(styles).toContain('.filter-head-tools > :last-child {');
     cleanup();
     mount(<PageHead title="Page" tools={<button type="button">Add</button>} testId="head" />);
     expect(screen.getByTestId('head.title').parentElement).toBe(screen.getByTestId('head'));
     expect(screen.getByTestId('head.title').nextElementSibling).toBe(screen.getByTestId('head.tools'));
-    expect(screen.getByTestId('head.tools')).not.toHaveClass('max-md:-mr-7');
+    expect(screen.getByTestId('head').className).toBe('flex min-w-0 flex-wrap items-center gap-4 md:-mb-2');
+    expect(screen.getByTestId('head.tools')).not.toHaveClass('filter-head-tools');
   });
 
   it('opens with a click and gives the search the focus; a second click closes it and takes the focus back', () => {
@@ -113,6 +131,29 @@ describe('the filter card', () => {
     expect(screen.getByTestId('field')).toHaveValue('pay');
     toggle().focus();
     fireEvent.keyDown(toggle(), { key: 'Escape' });
+    expect(panel()).toBeEmptyDOMElement();
+    expect(toggle()).toHaveFocus();
+  });
+
+  it('closes with Escape from a select, whose open choices take their own Escape first', () => {
+    // a native select: the browser keeps the Escape that closes its list, the page gets only the one on the closed field
+    show();
+    fireEvent.click(toggle());
+    expect(screen.getByTestId('choice').tagName).toBe('SELECT');
+    fireEvent.keyDown(screen.getByTestId('choice'), { key: 'Escape' });
+    expect(panel()).toBeEmptyDOMElement();
+    expect(toggle()).toHaveFocus();
+    cleanup();
+    // the searched one of a long list closes its choices, then the card
+    mount(<Probe text="" choices={PICKER_LIMIT + 1} />);
+    fireEvent.click(toggle());
+    const choice = screen.getByTestId('choice');
+    fireEvent.click(choice);
+    expect(choice).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(choice, { key: 'Escape' });
+    expect(choice).toHaveAttribute('aria-expanded', 'false');
+    expect(panel()).not.toHaveAttribute('hidden');
+    fireEvent.keyDown(choice, { key: 'Escape' });
     expect(panel()).toBeEmptyDOMElement();
     expect(toggle()).toHaveFocus();
   });
