@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.automerge import hubfacts, standing
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
-from agent_hub.webhooks import deliveries, relay
+from agent_hub.webhooks import deliveries, relay, store
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
     BASE,
@@ -171,7 +171,7 @@ def test_a_delivery_makes_the_answers_asked_again(
     key = (f"one:{RULES}", ())
     stands.keep(key, "", ([], ""), asked=parity.NOW, begun=stands.begin())
     raw = b"{" if body is None else json.dumps(body).encode()
-    sent: Any = SimpleNamespace(event=event, body=raw)
+    sent: Any = SimpleNamespace(event=event, body=raw, kind=store.APP)
     monkeypatch.setattr(deliveries, "EVENTS", frozenset())
     assert relay._hand_on(None, sent, parity.NOW) == (False, [], None)
     assert (stands.get(key, "", parity.NOW) is not None) is left

@@ -31,7 +31,9 @@ identity's token:
   `may_label` from the answer's `permissions` (`labeller.may_label_of`): whether the identity may label, so the
   executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
   `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
-  and its fork holds the head (`fork.pull_route`).
+  and its fork holds the head (`fork.pull_route`). Before either way through a fork the repository itself is taken
+  while another account of the task may write it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
+  changes of a pull request that account opened are made with it (`branch_home.changes_here`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one
 per type) and calls `repo_access` first, so every `github.*` type gets the same connection and access checks.
@@ -40,7 +42,7 @@ per type) and calls `repo_access` first, so every `github.*` type gets the same 
 from __future__ import annotations
 
 from agent_runner.credentials import acting
-from agent_runner.github import fork, identity, labeller, ops, quota, reach
+from agent_runner.github import branch_home, fork, identity, labeller, ops, quota, reach
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 
@@ -60,7 +62,7 @@ def access_failed(error: GitHubError) -> CheckFailed:
     return CheckFailed("upstream_error", message=ACCESS_FAILED)
 
 
-PULL_TYPE = "github.create_pull_request"
+PULL_TYPE = branch_home.PULL_TYPE
 LABEL_TYPES = frozenset({"github.comment", "github.update_pull_request"})
 """The types whose executor may write labels: their pre-check data names whether the account may label
 (`labeller.MAY_LABEL`, from the `permissions` of the same `GET /repos/{r}`)."""
@@ -124,9 +126,14 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
                 data[labeller.MAY_LABEL] = labeller.may_label_of(found)
             routed: dict[str, object] | None = None
             if request.operation.type in reach.PUSH_TYPES:
+                await branch_home.writes_here(request, client, repo, found)
                 routed = await fork.route(client, repo, found)
             elif request.operation.type == PULL_TYPE:
-                routed = await fork.pull_route(client, repo, found, str(request.params["head"]))
+                head = str(request.params["head"])
+                await branch_home.writes_here(request, client, repo, found, branch=head)
+                routed = await fork.pull_route(client, repo, found, head)
+            elif request.operation.type in branch_home.CHANGE_TYPES:
+                await branch_home.changes_here(request, client, repo, found)
             if routed is not None:
                 data["fork"] = routed
     except ops.NotConnected:

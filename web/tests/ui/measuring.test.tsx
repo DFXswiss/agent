@@ -123,6 +123,15 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
   });
 
+  it.each([
+    ['en', 'The hub refused a list of the repository'],
+    ['de', 'Der Hub hat eine Liste des Repositorys abgelehnt'],
+  ] as const)('names a refused list (%s)', async (locale, text) => {
+    const refused = runRow(RUN, { state: 'failed', reason: 'lists_refused', number: null });
+    await open(runPage([refused]), {}, locale);
+    expect(await screen.findByTestId('measuring.run')).toHaveTextContent(text);
+  });
+
   it('shows the five newest runs and leads to every one', async () => {
     const id = (n: number) => `${RUN.slice(0, -2)}c${n}`;
     const { reads } = await open(runPage([0, 1, 2, 3, 4, 5].map((n) => runRow(id(n)))));
@@ -393,6 +402,33 @@ describe('the page of the measuring runs', () => {
     expect(pulls()).toEqual(['4', '3', '2']);
     fireEvent.change(order, { target: { value: 'repo' } });
     await waitFor(() => expect(pulls()).toEqual(['3', '2', '4']));
+  });
+
+  it('orders by repository once the last page is read: a late and a failed page keep the order of the hub', async () => {
+    const api = { repo: null, alias: 'api' };
+    const waiting: { answer: (page: unknown) => void; fail: () => void }[] = [];
+    const late = () =>
+      new Promise((resolve, reject) =>
+        waiting.push({ answer: resolve, fail: () => reject(new HubError('unavailable', 503)) }),
+      );
+    const first = [runRow(RUN, { number: 4 }), runRow(OLDER, { repo: null, alias: 'bot', number: 3 })];
+    await open(runPage(first, { next_before: OLDER }), {}, 'en', '/runs/all', late);
+    const pulls = () => screen.getAllByTestId('measuring.run').map((run) => /#(\d)/.exec(run.textContent)?.[1]);
+    fireEvent.change(await screen.findByTestId('measuring.all.sort'), { target: { value: 'repo' } });
+    // the last page is late: the runs stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('measuring.all.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(pulls()).toEqual(['4', '3']);
+    // it fails: still no order over a part of the list, and nothing is asked for again by itself
+    await act(async () => waiting[0]!.fail());
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(pulls()).toEqual(['4', '3']);
+    expect(waiting).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer(runPage([runRow(OLDEST, { ...api, number: 2 })])));
+    await waitFor(() => expect(pulls()).toEqual(['2', '3', '4']));
+    expect(screen.queryByTestId('measuring.all.reading')).toBeNull();
   });
 
   it('reads further pages, reads again and keeps the runs when a read fails', async () => {

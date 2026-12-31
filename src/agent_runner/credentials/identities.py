@@ -43,7 +43,7 @@ cache (`cache.py`, `credential_cache`), which is what `opened(context, owner, "g
   never written or logged.
 - `generation(conn)`: a positive 31-bit number that changes whenever a cached `github` record, a cached identity
   record, a session's or task's choice, a default or the enablement of a company record (ADR-113) changes (None when
-  the device has none of them). Held operations
+  the device has none of them), or when the credential key of a cached record's owner arrives or goes. Held operations
   remember it instead of one record's version (`operations.pipeline`, KOR-25): a refused check is repeated once any
   of them changed.
 
@@ -280,23 +280,27 @@ def _listed(owner: str, answer: Mapping[str, object]) -> dict[str, int]:
     return found
 
 
-async def listing(context: Any, owner: str) -> dict[str, int] | None:
+async def listing(context: Any, owner: str, *, sure: bool = False) -> dict[str, int] | None:
     """The owner's list (`GET /v1/device/github-identities?owner_id=`) as record ID -> version; None without a list
-    (module docstring, logged)."""
+    (module docstring, logged). `sure`: a failure that passes (`cache.passing`) is raised, as it says nothing about the
+    list."""
     try:
         answer = await cache._sync(context).client.request("GET", f"{LIST_TARGET}?owner_id={owner}")
         return _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         cache._line(context, f"identity_list_failed owner={owner} error={type(exc).__name__}")
+        if sure and cache.passing(exc):
+            raise
         return None
 
 
-async def sync_owner(context: Any, owner: str) -> bool:
+async def sync_owner(context: Any, owner: str, *, sure: bool = False) -> bool:
     """Fetch what the owner's list names anew, purge what it no longer names (module docstring); False without a
-    list."""
-    listed = await listing(context, owner)
+    list. `sure`: a failure that passes is raised (`listing`), one of a record once the others are read."""
+    listed = await listing(context, owner, sure=sure)
     if listed is None:
         return False
+    missed: Exception | None = None
     async with session(context.pool) as conn:
         held = {found.id: found.version for found in await cached_of(conn, owner)}
     for identity_id in sorted(set(held) - set(listed)):
@@ -309,16 +313,19 @@ async def sync_owner(context: Any, owner: str) -> bool:
         except Exception as exc:
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             cache._line(context, f"identity_refresh_failed id={identity_id} error={type(exc).__name__}{detail}")
+            missed = exc if cache.passing(exc) else missed
+    if sure and missed is not None:
+        raise missed
     return True
 
 
-async def known(context: Any, owner: str) -> list[Identity]:
-    """The cached records of the owner, listed at the hub first when none is cached."""
+async def known(context: Any, owner: str, *, sure: bool = False) -> list[Identity]:
+    """The cached records of the owner, listed at the hub first when none is cached (`sure`: `sync_owner`)."""
     async with session(context.pool) as conn:
         found = await cached_of(conn, owner)
     if found:
         return found
-    await sync_owner(context, owner)
+    await sync_owner(context, owner, sure=sure)
     async with session(context.pool) as conn:
         return await cached_of(conn, owner)
 
@@ -373,7 +380,10 @@ GENERATION_SQL = (
     " || COALESCE(task_github_identity::text, '') FROM runner.github_selection"
     " UNION ALL SELECT 'd:' || scope || ':' || scope_id || ':' || identity_id FROM runner.github_default"
     " UNION ALL SELECT 'e:' || identity_id || ':' || wg_id FROM runner.github_enablement"
-    " UNION ALL SELECT 'k:' || id FROM runner.github_enablement_known) AS t(x)"
+    " UNION ALL SELECT 'k:' || id FROM runner.github_enablement_known"
+    " UNION ALL SELECT 'o:' || scope_id || ':' || epoch FROM runner.scope_key WHERE scope = 'cred' AND scope_id IN"
+    " (SELECT owner_id FROM runner.credential_cache WHERE kind = 'github'"
+    " UNION SELECT owner_id FROM runner.github_identity_cache)) AS t(x)"
 )
 
 

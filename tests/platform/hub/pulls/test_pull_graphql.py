@@ -517,9 +517,11 @@ def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> No
 
 def test_the_chain_of_a_partial_first_page_reads_github_s_id_on_its_own() -> None:
     """Follow-up of #4558: `parse_chain` answered nothing where GitHub named an error of the default branch, of one of
-    its comparisons or of no part, so another GitHub ID on the same page was dropped. Now the ID is read on its own: the
-    chain then carries it alone (`default_read` false) and every comparison is no answer; only an error of the ID or an
-    ID that does not parse gives nothing. Red on develop at f52d8254: None for each failed part."""
+    its comparisons or of no part, so another GitHub ID on the same page was dropped. Now the ID is read on its own: a
+    default branch that does not parse leaves it alone (`default_read` false) and a failure never makes a comparison an
+    answer; only an error of the ID or an ID that does not parse gives nothing. Red on develop at f52d8254: None for
+    each failed part. Since the follow-up of #4589 the name and the tip GitHub still gave beside such an error count
+    (`test_the_chain_of_a_partial_first_page_reads_the_default_branch_apart_from_a_failed_comparison`)."""
     base = "a" * 40
     default = {"name": "main", "target": {"oid": SHA}, "base0": compared("BEHIND", base)}
     node = GraphQLIssue("FORBIDDEN", ("repository", "pullRequests", "nodes", 0))
@@ -529,18 +531,41 @@ def test_the_chain_of_a_partial_first_page_reads_github_s_id_on_its_own() -> Non
         return graphql.parse_chain(GraphQLAnswer(answer.data, (node, *issues)), (base,))
 
     assert chain() == graphql.Chain(4242, "main", SHA, {base: True})
-    read = chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef")))
+    read = chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef")), defaultBranchRef=None)
     assert read is not None, "GitHub's ID is read on its own"
-    assert (read.github_id, read.default_branch, read.default_tip, read.compared) == (4242, None, None, {base: None})
     unread = graphql.Chain(4242, None, None, {base: None}, default_read=False)
     assert read == unread
-    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef"))) == unread
-    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))) == unread
-    assert chain(GraphQLIssue("INTERNAL", ())) == unread
+    named = graphql.Chain(4242, "main", SHA, {base: None})
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef"))) == named
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))) == named
+    assert chain(GraphQLIssue("INTERNAL", ())) == named
     assert chain(defaultBranchRef={"name": 7, "target": {"oid": SHA}}) == unread, "a default branch out of form"
     assert chain(GraphQLIssue("INTERNAL", ("repository", "databaseId"))) is None
     assert chain(databaseId=None) is None
     assert graphql.parse_chain(GraphQLAnswer({"repository": None}, (node,)), (base,)) is None
+
+
+def test_the_chain_of_a_partial_first_page_reads_the_default_branch_apart_from_a_failed_comparison() -> None:
+    """Review 1 of #4589 (to-do 181 of the task): on a partial first page an error of one comparison (`base0`) also
+    dropped the readable name and tip of another default branch, so that break was not kept. Now the name and the tip
+    are read apart from it: the comparison the error names is no answer, the others count, and without a tip the chain
+    keeps the name it was given (`default_read` false). Red on develop at 6557536f: the name and the tip were None."""
+    failed, other = "a" * 40, "c" * 40
+    default = {
+        "name": "trunk",
+        "target": {"oid": SHA},
+        "base0": None,
+        "base1": compared("DIVERGED", other, ahead=2),
+    }
+    node = GraphQLIssue("FORBIDDEN", ("repository", "pullRequests", "nodes", 0))
+    issue = GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))
+    answer = page_answer(defaultBranchRef=default)
+    chain = graphql.parse_chain(GraphQLAnswer(answer.data, (node, issue)), (failed, other))
+    assert chain == graphql.Chain(4242, "trunk", SHA, {failed: None, other: False})
+    tipless = page_answer(defaultBranchRef={"name": "trunk", "target": None})
+    target = GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "target"))
+    unread = graphql.parse_chain(GraphQLAnswer(tipless.data, (node, target)), (failed,))
+    assert unread == graphql.Chain(4242, "trunk", None, {failed: None}, default_read=False)
 
 
 @pytest.mark.parametrize(

@@ -5,17 +5,21 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`) and the outcomes on the newest facts of the head with their time (`shown_rules`),
-  the draft flag and the reviews by the hub's own rows (`review_columns.COLUMNS`), the hub's newest start of its light
-  checks, the organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup;
-  no row, `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
+  (`hub.core_pull_decision.rules`) and the view the background stored for this page with its time (`shown_rules`),
+  with the entries of its reviews (`tree.reviewed`), the draft flag, the hub's newest start of its light checks, the
+  organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup; no row,
+  `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
 - `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding,
   only while the switch `records_decide` is on (`review_columns.records`);
 - `WORKGROUP`: the workgroup's kept merge constraints, its auto-merge switch and account, whether a link of the pull
   request is set off, the extra conditions of its links and whether a person's merge order covers it;
-- `REQUESTS`: whether another merge into the base runs and the newest merge request of the pull request.
+- `REQUESTS`: whether another merge into the base runs and the newest merge request of the pull request into it.
+
+What was judged or built for another base than the one of now counts for nothing, as what is of another head: the rules
+and the stage of the decision (`tree.Tree`), the view, the kept facts and GitHub's merge commit they name, and a merge
+request into the base before. A pull request moved to another base shows the hub's own rows until the next decision.
 
 The extra conditions of several links of one pull request are taken together, each at its strictest.
 """
@@ -23,13 +27,13 @@ The extra conditions of several links of one pull request are taken together, ea
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, review_columns
+from agent_hub.automerge import check_details, hubfacts, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -67,7 +71,9 @@ PULL = (
     + mergerules.owes_notice("f.repo_id")
     + ") END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
-    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at, d.rules, COALESCE(z.frozen, false),"
+    # the outcomes of an ended decision count for no pull request that is open again
+    " d.head_sha, d.blockers, d.rule_version, d.assessed_at, d.facts_built_at,"
+    " CASE WHEN d.verdict <> 'ended' OR p.state <> 'open' THEN d.rules END, COALESCE(z.frozen, false),"
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
     " ORDER BY x.outcome = 'claimed' LIMIT 1), 'recorded') FROM hub.core_pull_intent i"
     " WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha AND i.mode = 'live'"
@@ -84,11 +90,13 @@ PULL = (
     " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
     " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
     " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
-    # the outcomes on the newest facts of the head whatever their age, with the time and the base of these facts, and
-    # what the hub's own rows say now where the decision judged no fresh facts (`tree.Tree.aged`)
-    " d.shown_rules, d.shown_facts_built_at, f.base_ref, p.draft, "
-    + review_columns.COLUMNS
-    + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
+    # the stored view of the outcomes with the time of its facts (`tree.view`, `tree.refreshed`), of a pull request that
+    # is not open in its form from before the last reading (`tree.BEFORE`), the draft flag of the row and the base the
+    # kept facts were built for
+    f" CASE WHEN p.state = 'open' THEN d.shown_rules - ARRAY['{tree.BEFORE}', '{tree.BEFORE_FORMER}'] ELSE"
+    f" COALESCE(d.shown_rules -> '{tree.BEFORE}', d.shown_rules -> '{tree.BEFORE_FORMER}', d.shown_rules)"
+    " END, d.shown_facts_built_at, p.draft, f.base_ref"
+    " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -139,10 +147,11 @@ REQUESTS = (
     " AND m.base = %(base)s AND m.state = 'running' AND m.number <> %(number)s),"
     " q.head_sha, q.origin, q.state, q.reason, COALESCE(q.ended_at, q.updated_at)"
     " FROM (SELECT 1) one LEFT JOIN LATERAL (SELECT * FROM hub.merge_request n WHERE n.org_id = %(org)s"
-    " AND n.repo = %(repo)s AND n.number = %(number)s ORDER BY n.created_at DESC, n.id DESC LIMIT 1) q ON true"
+    " AND n.repo = %(repo)s AND n.number = %(number)s AND n.base = %(base)s"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) q ON true"
 )
-"""The running request of the base (`merge_request_running`) and the newest one of the pull request
-(`merge_request_newest`)."""
+"""The running request of the base (`merge_request_running`) and the newest one of the pull request into this base
+(`merge_request_newest`): a person's approval of a merge into another base is none for this one."""
 UNREAD: tuple[constraints.State, ...] = (
     (constraints.UNREAD, None),
     (constraints.NOT_GREEN, None),
@@ -202,18 +211,6 @@ def _merge_check_changed(rows: Sequence[tuple[Any, ...]], head: str, decided_at:
     )
 
 
-def _details(kept: Any) -> tree.Details | None:
-    """The kept details of the checks (`check_details`); None for a build without them."""
-    if not isinstance(kept, dict):
-        return None
-    return tree.Details(
-        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
-        helpers=frozenset(kept["helpers"]),
-        time_limit=frozenset(kept["time_limit"]),
-        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(ignores.KEY, ())),
-    )
-
-
 def source(connection: Connection, wg: UUID, repo: str, number: int, now: datetime) -> tree.Source:
     """What the hub keeps of the pull request (module docstring); `404 not_found` for one the workgroup does not
     hold."""
@@ -223,16 +220,17 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     (repo_id, org, state, base, head, mergeable, read_at, created) = pull[:8]
     (built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure) = pull[8:17]
     (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen, start) = pull[17:27]
-    shown_rules, shown_at, facts_base, draft = pull[29:33]
-    heads = [head] if merge_sha is None or built_head != head else [head, merge_sha]
-    current = facts if isinstance(facts, dict) and built_head == head else {}
+    shown_rules, shown_at, draft, built_base = pull[29:33]
+    reviews_at = shown_rules.get("reviews_at") if isinstance(shown_rules, dict) else None
+    of_now = built_head == head and built_base == base
+    heads = [head, merge_sha] if of_now and merge_sha is not None else [head]
+    current = facts if isinstance(facts, dict) and of_now else {}
     heavy = leftovers.of_facts(current)
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
     # what a heavy check of an earlier CI controller left is no check of the head, so the view does not show it as one
     rows = [row for row in rows if not (row[0] == "status" and row[1] in heavy)]
     found = tuple(tree.Check(*row[:9]) for row in rows)
-    recorded = review_columns.records()
-    reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall() if recorded else []
+    reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall() if review_columns.records() else []
     keys = {"wg": wg, "org": org, "repo": repo, "repo_id": repo_id, "number": number, "base": base}
     row = cast(tuple[Any, ...], connection.execute(WORKGROUP, {**keys, "created": created}).fetchone())
     busy, *newest = cast(tuple[Any, ...], connection.execute(REQUESTS, keys).fetchone())
@@ -243,7 +241,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
     fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
-    counted, head_at = current.get("approvals"), current.get("head_at")
+    head_at = facts.get("head_at") if isinstance(facts, dict) and built_head == head else None  # of the commit alone
+    counted = current.get("approvals")
     wanted = strictest(row[12])
     return tree.Source(
         head_sha=head,
@@ -257,17 +256,16 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         decision_blockers=tuple(blockers or ()),
         policy_current=version == engine.VERSION,
         outdated=bool(pull[27]) or _merge_check_changed(rows, head, facts_at),
-        expired=facts_at is not None and facts_at < now - timedelta(seconds=hubfacts.MAX_AGE_S),
-        shown_rules=shown_rules if facts_base == base else None,
+        shown_rules=shown_rules,
         shown_at=shown_at,
+        reviews_at=None if reviews_at is None else parse_time(str(reviews_at)),
         draft=draft is True,
-        reviewed=review_columns.words(pull[33:]) if recorded else None,
         executor_ready=_executor_ready(org),
         facts_at=facts_at,
         assessed_at=assessed_at,
         checks_read=checks_read is True,
         checks=found,
-        details=_details(current.get(check_details.KEY)),
+        details=tree.details_of(current.get(check_details.KEY)),
         start=start,
         reviews=tuple(
             tree.Review(int(run), int(count), at, tuple((int(place), str(harm)) for place, harm in harms))
@@ -278,8 +276,6 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         green_asked=green or not known,
         approvals_asked=approvals if known else None,
         approvals=counted if type(counted) is int else None,
-        approvals_at=built_at if failure is None else None,  # the time of a failed build is not that of its facts
-        approvals_fresh=bool(current) and hubfacts.fresh(fresh_row, now, repo=repo),
         head_at=None if head_at is None else parse_time(str(head_at)),
         named_state=_named_state(wanted.checks, checks_read is True and built_head == head, found, heavy),
         conditions=wanted,
