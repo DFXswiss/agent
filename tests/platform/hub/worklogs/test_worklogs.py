@@ -17,6 +17,7 @@ from agent_hub.orgs import logs
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks.links import readable_task
 from agent_hub.worklogs import store
+from tests.platform.hub.orders import both_orders
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.support.test_support import release
 from tests.platform.hub.tasks.support import Desk
@@ -240,6 +241,16 @@ def test_the_list_is_newest_first_and_paged(board: Board) -> None:
     }
     reads = board.rows("SELECT count(*) FROM hub.audit WHERE action = 'read.task.worklogs'")[0][0]
     assert reads >= 4
+
+
+def test_the_list_comes_in_both_orders(board: Board) -> None:
+    """LISTS-VIEWS-TIMES: the first log first with `sort=oldest`, also among logs of one moment."""
+    scene = board.scene
+    task = capture(board, scene.writer)
+    same = sorted(logged(scene.writer, task).json()["worklog"]["worklog_id"] for _ in range(3))
+    last = log(board, scene.writer, task)["worklog"]["worklog_id"]
+    listed = both_orders(scene.reader.browser, f"/v1/tasks/{task}/worklogs", "worklogs")
+    assert [row["worklog_id"] for row in listed] == [last, *same[::-1]]
 
 
 def test_every_page_names_the_total_of_the_logs(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:

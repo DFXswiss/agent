@@ -46,16 +46,17 @@ Writes
   after (`record_planned`). It
   neither assesses nor queues the stored decision: the job `evaluation.decide` assesses every open pull request of a
   listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
-  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
-  `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
-  does, which makes the kept facts of the head stale until the reader reads the pull request again and builds them
-  after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's `read_at`, which the record does not
-  move); until then the decision names the missing facts (fail closed). Nothing on GitHub changes with a record, so
-  no delivery asks for that read: the answer says `read` when the row was written, and the caller puts the pull
-  request into the reader's queue after its commit (the signal `agent_hub.pulls.signals.RECORDED`, E-93: the central
-  reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
-  decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
-  `changed`.
+  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`); the signal after the caller's
+  commit (below) begins that job's next pass at once with this pull request (`agent_hub.evaluation.decide.again`).
+  The record's row of `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a
+  parsed review comment does, which makes the kept facts of the head stale until the reader reads the pull request
+  again and builds them after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's
+  `read_at`, which the record does not move); until then the decision names the missing facts (fail closed).
+  Nothing on GitHub changes with a record, so no delivery asks for that read: the answer says `read` when the row was
+  written, and the caller puts the pull request into the reader's queue after its commit (the
+  signal `agent_hub.pulls.signals.RECORDED`, E-93: the central reader alone reads). A fixed number of statements,
+  each by a key or one index range; no GitHub call and no stored decision in the caller's transaction.
+  The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
   that only takes the base branch in or changes only CSV files (ADR-3588), stored under a kind of its own
   (`lists.CARRIED`) and answered as a review that names the reviewed head (`Record.carried`); written by
@@ -487,6 +488,15 @@ _PAGES: dict[tuple[bool, bool], tuple[LiteralString, LiteralString, LiteralStrin
 }
 """The first page, a later page and the total of `records_of_pull` by `outside` and whether only the earlier heads are
 read."""
+
+
+def _turned(statement: LiteralString) -> LiteralString:
+    """A statement of `_PAGES` that reads the same range of its index the other way round, the oldest record first."""
+    return statement.replace("(at, id) <", "(at, id) >").replace("ORDER BY at DESC, id DESC", "ORDER BY at, id")
+
+
+_OLDEST_PAGES = {key: (_turned(first), _turned(later), total) for key, (first, later, total) in _PAGES.items()}
+"""`_PAGES` with the oldest record first."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
@@ -1677,18 +1687,19 @@ def records_of_pull(
     outside: bool = False,
     limit: int | None = None,
     head: str | None = None,
+    oldest: bool = False,
 ) -> Page:
-    """A page of the records of a pull request of the organization, newest first; `before` is the `next` of the page
-    before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
-    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`). `limit`: the
-    records of the page, `lists.PAGE` without it. `head`: only the records of the other heads (`EARLIER`). `total` of
-    the page counts the records of every page (`TOTAL`), at most `lists.RECORDS_TOTAL_MAX` + 1, which says "more than
-    `lists.RECORDS_TOTAL_MAX`"."""
+    """A page of the records of a pull request of the organization, newest first or with `oldest` the other way round;
+    `before` is the `next` of the page before. A repository of another organization is an empty page, read by its key
+    alone. `outside`: `repo` is the row of a pull request outside the core repositories (`hub.pull_record_pull`,
+    `RECORDS_OF_OUTSIDE`). `limit`: the records of the page, `lists.PAGE` without it. `head`: only the records of the
+    other heads (`EARLIER`). `total` of the page counts the records of every page (`TOTAL`), at most
+    `lists.RECORDS_TOTAL_MAX` + 1, which says "more than `lists.RECORDS_TOTAL_MAX`"."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
     size = lists.PAGE if limit is None else limit
     params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": size + 1, "head": head}
-    first, later, total = _PAGES[outside, head is not None]
+    first, later, total = (_OLDEST_PAGES if oldest else _PAGES)[outside, head is not None]
     if before is None:
         rows = connection.execute(first, params).fetchall()
     else:
