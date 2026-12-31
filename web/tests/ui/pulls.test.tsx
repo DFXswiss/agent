@@ -2485,9 +2485,16 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       'review',
       'fix',
     ]);
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toContain(
-      `/v1/workgroups/${t.wg}/pr-links?state=obligation&limit=100`,
-    );
+    // the hub makes both orders of the list
+    const owedReads = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/pr-links`)
+        .map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])))
+        .filter((query) => query.state === 'obligation');
+    expect(owedReads().at(-1)).toMatchObject({ sort: 'newest', limit: '50' });
+    fireEvent.change(screen.getByTestId('pulls.obligations.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(owedReads().at(-1)).toMatchObject({ sort: 'oldest', limit: '50' }));
+    await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
     // the search matches the pull request's address; the way back leads to the landing page
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#3' } });
     await waitFor(() => expect(shown()).toEqual(['o/r#3']));
@@ -2746,8 +2753,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // without a stored total of the hub there is no number, and never that of the rows it holds
     expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
-    // the hub's one order: the page orders nothing itself
-    expect(screen.queryByTestId('task.pulls.page.sort')).toBeNull();
+    // the hub's two orders by time: the page orders nothing itself
+    const sort = screen.getByTestId('task.pulls.page.sort');
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'oldest']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();

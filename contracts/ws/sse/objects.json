@@ -683,8 +683,34 @@
         },
         {
           "$ref": "#/$defs/frame_org"
+        },
+        {
+          "$ref": "#/$defs/frame_platform_ops_sources"
         }
       ]
+    },
+    "data_platform_ops_sources": {
+      "type": "object",
+      "description": "an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755): reload GET /v1/platform/ops-sources; the frame names nothing",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "frame_platform_ops_sources": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "platform_ops_sources"
+        },
+        "data": {
+          "$ref": "#/$defs/data_platform_ops_sources"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_community": {
       "type": "object",

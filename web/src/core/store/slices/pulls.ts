@@ -441,7 +441,7 @@ export type PullOutcome = 'merged' | 'closed';
 export type LinkListStatus = 'loading' | 'ready' | 'error';
 
 export interface LinkList {
-  /** Link IDs newest first. */
+  /** Link IDs in the hub's order. */
   readonly ids: readonly string[];
   readonly nextCursor: string | null;
   readonly status: LinkListStatus;
@@ -462,6 +462,8 @@ export interface LinkList {
   readonly total?: number;
   /** While the list is read: the frames kept (`arrived`) when that read began, which its rows do not take over. */
   readonly seen?: PullsState['arrived'];
+  /** Whether the hub took the order the list was read in (`readViewed`); absent for a list that offers none that way. */
+  readonly viewed?: boolean;
 }
 
 export type PullStatus =

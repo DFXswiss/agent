@@ -9,13 +9,16 @@ import { loadQuery, type QueryRead } from '../../core/pulls/links';
 import { type LinkQuery, linkSearch, queryKey, watchQuery } from '../../core/pulls/queries';
 import { linkList } from '../../core/pulls/state';
 import { autoFixOn } from '../../core/work/features';
+import type { FullListPageProps } from '../calm/FullListPage';
+import { useHubView } from '../calm/useHubView';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
-import { type Links, selectLinks } from './LinkList';
+import { type LinkEntry, type Links, selectLinks } from './LinkList';
 
 /** The list of `query`, null while the page cannot name it yet (the person is not known, the workgroup is being
- *  unlocked): nothing is read then. With `rows` false only the hub's figures are wanted, so no auto-fix is read. */
-export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, rows = true): Links {
+ *  unlocked): nothing is read then. With `rows` false only the hub's figures are wanted, so no auto-fix is read. `asks`:
+ *  the order is one the hub may not know (`useOrderedLinks`). */
+export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, rows = true, asks = false): Links {
   const { app } = useAppEnv();
   const search = query === null ? null : linkSearch(query);
   const key = search === null ? '' : queryKey(wg, search);
@@ -25,9 +28,9 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
   const fixOn = useStore(autoFixOn, app.store);
   const read = useCallback(
     async (mode: QueryRead) => {
-      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows);
+      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows, asks);
     },
-    [app, org, wg, search, rows],
+    [app, org, wg, search, rows, asks],
   );
   const more = useCallback(() => void read('next'), [read]);
   const reload = useCallback(() => void read('first'), [read]);
@@ -37,4 +40,20 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
     return watchQuery(app.store, wg, () => read(rows ? 'again' : 'fresh'));
   }, [app, wg, search, rows, read, reload, fixOn]);
   return { list, items, more, reload };
+}
+
+/** The list of `query` newest or oldest first by the hub, as the address says (`useHubView`): `order` is what the list
+ *  page passes on. A hub that does not know the orders of this list gives it as before, and the page offers none. */
+export function useOrderedLinks(
+  org: string,
+  wg: string,
+  query: LinkQuery | null,
+): { readonly links: Links; readonly order: Pick<FullListPageProps<LinkEntry>, 'sorts' | 'sortStays'> } {
+  const { view, took, controls } = useHubView<LinkEntry>();
+  const links = useLinkQuery(org, wg, query === null ? null : { ...query, sort: view.sort }, true, true);
+  const { viewed } = links.list;
+  useEffect(() => {
+    if (viewed !== undefined) took({ viewed });
+  }, [viewed, took]);
+  return { links, order: { ...(controls.sorts !== undefined && { sorts: controls.sorts }), sortStays: true } };
 }
