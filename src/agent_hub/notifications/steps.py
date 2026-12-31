@@ -432,9 +432,7 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
     return False
 
 
-def _pass(
-    context: Any, now: datetime, params: dict[str, Any], missed: dict[str, Any] | None, effects: Effects
-) -> int:
+def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str, Any] | None, effects: Effects) -> int:
     """One pass under the audit lock; `missed`: the parameters of `_missed_sql` when the search without a lock found a
     turn end nobody told, else None."""
     asked = 0
@@ -442,7 +440,8 @@ def _pass(
         brief_audit_lock(connection)
         rows = connection.execute(
             "SELECT p.id, p.session_id, p.kind, p.ref, p.created_at, p.attempts, s.state, s.device_id, t.org_id,"
-            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE} FROM hub.session_ping p"
+            f" t.wg_id, t.id, t.state = 'closed' OR {moded_sql('t.id')}, {_WORKED}, {_holds()}, {_ONLINE}"
+            " FROM hub.session_ping p"
             " JOIN hub.session s ON s.id = p.session_id JOIN hub.task t ON t.id = s.task_id"
             f" WHERE p.id IN ({DUE_SQL}) AND p.next_at <= %(now)s ORDER BY p.next_at, p.id FOR UPDATE OF p SKIP LOCKED",
             params,
