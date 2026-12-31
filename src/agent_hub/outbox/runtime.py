@@ -15,8 +15,8 @@ consumed is written together at the end of the push (`ItemContext.together`, `ag
   still judged when the item runs (`agent_hub.billing.outbox.served_session`).
 - The market prices are append-only and never start in the past, so an entry added meanwhile starts after every
   interval that has ended.
-- On a platform device whose VMs are charged a second pipeline reads what the charges need, once the device's row and the
-  sessions are known (`agent_hub.billing.charges.read`), and the charges are written together as well.
+- On a platform device whose VMs are charged a second pipeline reads what the charges need, once the device's row and
+  the sessions are known (`agent_hub.billing.charges.read`), and the charges are written together as well.
 - `PushContext.quiet` names the items whose chain runs no statement of its own (`_quiet`): they need no savepoint.
 """
 

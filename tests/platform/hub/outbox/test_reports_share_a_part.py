@@ -14,7 +14,9 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.events.store import send_events
 from agent_hub.outbox import parts, process, routes
+from agent_hub.sessions.taskstate import settle_all
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
@@ -80,7 +82,6 @@ def test_the_tasks_of_the_steps_of_a_part_are_settled_once_after_the_last(
     """The whole hub waits for the audit lock behind which a task is settled: each task once a part, however many steps
     name it, before the scope heads; a refused step settles nothing, and the task ends in the state its rows give."""
     order: list[Any] = []
-    settle_all, send_events = process.settle_all, process.send_events
 
     def settled(connection: Any, tasks: Any, *args: Any) -> None:
         order.append([str(task) for task in tasks])

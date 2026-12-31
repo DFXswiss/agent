@@ -102,8 +102,8 @@ class PushContext:
     market: Market = field(default_factory=dict)
     """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
     charging: Known | None = None
-    """What the charges of the push's `quiet` `runtime` items need (`agent_hub.billing.charges`), read once per push on a
-    platform device whose VMs are charged; None on every other device."""
+    """What the charges of the push's `quiet` `runtime` items need (`agent_hub.billing.charges`), read once per push on
+    a platform device whose VMs are charged; None on every other device."""
     quiet: set[int] = field(default_factory=set)
     """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
     batches: dict[Write, list[Any]] = field(default_factory=dict)

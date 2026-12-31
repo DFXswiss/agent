@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 import pytest
@@ -42,7 +43,7 @@ def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:
     lock = threading.Lock()
     begun: list[int] = []
     running = most = 0
-    free = threading.Event()
+    free = [threading.Event() for _ in range(6)]
 
     def work(number: int) -> int:
         nonlocal running, most
@@ -50,24 +51,26 @@ def test_no_more_than_the_turns_run_at_once_in_the_order_of_the_calls() -> None:
             begun.append(number)
             running += 1
             most = max(most, running)
-        free.wait(10)
+        free[number].wait(LIMIT)
         with lock:
             running -= 1
         return number
 
     async def scene() -> list[int]:
-        tasks = []
-        for number in range(6):
-            tasks.append(asyncio.create_task(found.run(lambda number=number: work(number))))  # type: ignore[misc]
-            await asyncio.sleep(0.02)
-        assert sorted(begun) == [0, 1]
-        free.set()
+        tasks = [asyncio.create_task(found.run(partial(work, number))) for number in range(6)]
+        for first in (0, 2, 4):
+            until = time.monotonic() + LIMIT
+            while len(begun) < first + 2:
+                assert time.monotonic() < until, f"only {begun} began"
+                await asyncio.sleep(STEP)
+            await asyncio.sleep(0.05)
+            assert sorted(begun[first:]) == [first, first + 1]  # both still run, and no other began
+            free[first].set()
+            free[first + 1].set()
         return await asyncio.gather(*tasks)
 
     assert asyncio.run(scene()) == list(range(6))
     assert most == 2
-    assert sorted(begun[:2]) == [0, 1]
-    assert sorted(begun[2:4]) == [2, 3]
 
 
 def test_a_cancelled_call_keeps_its_turn_until_its_work_ends() -> None:

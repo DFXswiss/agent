@@ -801,7 +801,7 @@ def _arriving(new: Sequence[Planned], parsed: dict[int, object]) -> dict[str, tu
     """`PushContext.arriving` of the part's checked events; of two with one ID the first."""
     found: dict[str, tuple[int, str, str]] = {}
     for entry in new:
-        header = cast(dict[str, Any], cast(EventBody, parsed[entry.origin_seq]).event)["header"]
+        header = cast(EventBody, parsed[entry.origin_seq]).event["header"]
         found.setdefault(header["id"], (entry.origin_seq, header["kind"], header["ref"]))
     return found
 

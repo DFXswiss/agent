@@ -58,6 +58,7 @@ TESTS=(
   tests/platform/hub/operations/test_{waiting,outbox,register,push_report_lane}.py
   tests/platform/hub/macbooking/test_{lock_order,holder_end}.py
   tests/platform/hub/events/test_{event_batch,append}.py
+  tests/platform/hub/scheduler/test_{model_retry,after_answer}.py
   tests/platform/hub/workgroups/test_lists.py
   tests/platform/hub/monitoring/test_fleet.py
   tests/platform/monitoring/test_assets.py

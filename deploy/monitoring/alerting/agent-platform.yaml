@@ -2990,8 +2990,8 @@ groups:
             its outbox, so first compare agent_runner_device_outbox_backlog:
             when it grows too, the hub stores the reports too slowly (its slow
             requests and the waits for the audit lock name why); when it does
-            not, the device does not run them. The hub ends an operation after
-            30 minutes.
+            not, the device does not run them, for example because its runner
+            drains before a restart. The hub ends an operation after 30 minutes.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
