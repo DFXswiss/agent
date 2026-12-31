@@ -320,25 +320,33 @@ def test_a_late_failure_of_a_resume_does_not_outlive_a_newer_start(world: World)
 
 
 @pytest.mark.parametrize("kept", [False, True])
+@pytest.mark.parametrize("by", ["call", "request"])
 def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(
-    world: World, monkeypatch: pytest.MonkeyPatch, kept: bool
+    world: World, monkeypatch: pytest.MonkeyPatch, by: str, kept: bool
 ) -> None:
-    """Review 1 of #4712: the end of a stop that the hub does not confirm is no failed start. The next call asks again,
-    so nothing of it is kept, which would refuse a call once the VM could start - nor of a start that failed before."""
+    """Reviews of #4712: the end of a stop that the hub does not confirm is no failed start. The next call asks again,
+    so nothing of it is kept, which would refuse a call once the VM could start - nor of a start that failed before,
+    whether a call or a request met that end."""
 
     async def body(vms: WorkVms) -> None:
-        wire(world, vms, Keeping())
-        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        placed = wire(world, vms, Keeping())
 
-        async def unsettled(_vm: object) -> None:
-            raise OperationFailed("workvm_unavailable", message=NOT_THERE)
+        async def silent(_vm: object, _reason: str) -> None:
+            """The hub gives no word on the stop."""
 
-        if kept:
-            vms.resumes.unheard[ID] = manager_module.Unheard("old", time.monotonic(), time.monotonic())
         with monkeypatch.context() as patched:
-            patched.setattr(vms, "_settled", unsettled)
-            said = await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found"))
-        assert said == ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+            patched.setattr(placed, "stop", silent)
+            await vms.stop(await recorded(vms), reason="credit_exhausted")
+            assert rows(world)[0][0] == "stopping"
+            if kept:
+                vms.resumes.unheard[ID] = manager_module.Unheard("old", time.monotonic(), time.monotonic())
+            if by == "call":
+                said = await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found"))
+                assert said == ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+            else:
+                with pytest.raises(OperationFailed) as caught:
+                    await vms.request(session(), {"cpus": 4})
+                assert caught.value.message == NOT_THERE
         assert vms.resumes.unheard == {}
         await vms.call(None, session(), "workvm_exec", RUN)
         assert rows(world)[0][0] == "running"

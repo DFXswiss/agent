@@ -4924,6 +4924,8 @@ class WorkVms:
                     await self.keep_placed(current, reason="failed")
                     current = await records.get(self.deps.db, vm.id)
             if current is not None and current.state == "stopping":
+                # an older failure of its start (`_resume_within`) says no more than this one, and may be over by then
+                self.resumes.unheard.pop(vm.id, None)
                 raise OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=NOT_THERE)
             return None if current is None or current.state == "deleted" else current
         async with lock:
@@ -7391,8 +7393,6 @@ class WorkVms:
                     left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
                     vm = await self._resume_within(vm, session, max(left - VOLUME_LEAST, left / 2))
         except OperationFailed as failed:
-            if vm is not None:  # an older failure of its start says no more than this one, and may be over by then
-                self.resumes.unheard.pop(vm.id, None)
             raise CallFailed("unavailable", f"{RESUME_FAILED}{failed.message}") from None
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
