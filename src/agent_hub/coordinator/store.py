@@ -677,11 +677,12 @@ _WORK = (
 """The operations of the task that have not ended (NULL) or ended since `since`, through the index `operation_task`."""
 _SUBAGENTS = (
     "SELECT s.id, s.created_at, s.state <> ALL(%s), COALESCE(s.agent_profile->>'name' = 'review', false),"
-    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id)"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id), s.parent_session_id"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth > 0"
 )
-"""The subagents of the task, whether each runs, whether its profile is `review` and its newest state change, through
-`session_task`."""
+"""The subagents of the task, whether each runs, whether its profile is `review`, its newest state change and the
+session that started it, through `session_task`. All of them are read, so a review started by a review is known from
+these rows alone (`_subagents`)."""
 HEAD_WRITES = ("github.push", "github.rebase", "github.create_pull_request")
 """The operations that write a head and leave no link before they end."""
 ELSEWHERE = ""
@@ -715,6 +716,8 @@ class Touch:
     job: bool = False
     plain: bool = False
     mid: bool = False
+    asks: bool = True
+    """The job asks for a review; false for one of another kind."""
 
 
 @dataclass(frozen=True)
@@ -736,6 +739,14 @@ class Work:
     push to the pull request has not ended (`CHECK_WAITS`). The wait of another session says nothing of its own work."""
     reviewing_since: datetime | None = None
     """As `busy_since`, without a review the hub ties to no pull request."""
+    own_review_since: datetime | None = None
+    """As `busy_since`, only of the reviews of the head the session started itself (`Working.own_review`)."""
+    wrote_at: datetime | None = None
+    """The newest `AUTHOR_WRITES` operation of the main session: its end, or its start while it runs; or the end of a
+    subagent that wrote no pull request (`building`), whose work the session may still put into the head."""
+    building: bool = False
+    """A subagent of the task runs that is no review and wrote no pull request yet (`ELSEWHERE`): it may build a head,
+    and only its push would tell which."""
     may_work: bool = False
     """Other work of the task may be for the pull request's delivered job (`_may_work`)."""
     may_until: datetime | None = None
@@ -744,17 +755,22 @@ class Work:
 
 CHECK_WAITS = ("test.run", "github.get_checks")
 """The operations by which the author of a pushed head only waits for a result of it (`Work.testing`, `writing`)."""
+AUTHOR_WRITES = ("github.commit", "github.merge_base", "github.push", "github.rebase")
+"""The operations that show that a session still builds a head (`Work.wrote_at`): the only sign of it the hub sees,
+since the files a session edits stay on its device."""
 
 
 @dataclass(frozen=True)
 class Subagent:
-    """A subagent session of the task: when it was created, whether it runs, whether its profile is `review` and its
-    newest state change."""
+    """A subagent session of the task: when it was created, whether it runs, whether its profile is `review`, its newest
+    state change, and whether it is a review another review subagent started (`lane`): then it is a part of that review,
+    never one of its own."""
 
     at: datetime
     runs: bool
     reviews: bool
     moved: datetime | None = None
+    lane: bool = False
 
 
 class Touches:
@@ -779,12 +795,19 @@ class Touches:
                 self._own.setdefault(touch.session, []).append(touch)
         self._subagents = subagents
         self._mains = [touch for touch in self._all if touch.session not in subagents]
+        self._reviews = sorted(found.at for found in subagents.values() if found.reviews and not found.lane)
+        self.pushed: dict[str | None, datetime] = {}
+        """The newest write of each pull request."""
+        for touch in self._all:
+            if not touch.job:
+                self.pushed[touch.pull] = touch.at
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
         until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
         to a pull request when the subagent was created - one without the profile on the job that asked for it
-        (`_asked`) -, any other one on nothing the hub knows as a head (`ELSEWHERE`), since only a push makes it one.
+        (`_asked`), one with it on none that did not ask for it (`_unasked`) -, any other one on nothing the hub knows
+        as a head (`ELSEWHERE`), since only a push makes it one.
         Else the hub cannot tell (None): `every` then asks what a review
         read. Nor can it where a write that decides may be missing (`cut`): for a review created until then, and for
         what the main session did last before it."""
@@ -801,7 +824,25 @@ class Touches:
         newest = _last(self._all, at if subagent is None else subagent.at)
         if newest is None or not newest.job or (newest.mid and newest.session == session):
             return None  # a job handed into a turn of `session` itself turned it to nothing
-        return newest.pull
+        return None if subagent is not None and self._unasked(newest, subagent) else newest.pull
+
+    def _unasked(self, job: Touch, review: Subagent) -> bool:
+        """Whether the task's newest job `job` did not ask for `review`: it asks for none, another review started after
+        it before this one, or a review started this one (`Subagent.lane`)."""
+        first = bisect_right(self._reviews, job.at)
+        return review.lane or not job.asks or (first < len(self._reviews) and self._reviews[first] < review.at)
+
+    def own_review(self, session: UUID) -> bool:
+        """Whether the subagent `session` is a review no job of the hub asked for: the session started it itself (topic
+        `mode-coordinator`). Not one of several jobs the hub cannot tell apart (`_last`), nor one from before the time
+        writes may be missing (`cut`), nor one a review started for itself (`Subagent.lane`)."""
+        subagent = self._subagents[session]
+        if not subagent.reviews or subagent.lane or (self._from is not None and subagent.at <= self._from):
+            return False
+        newest = _last(self._all, subagent.at)
+        if newest is None or not newest.job:
+            return True
+        return newest.pull is not None and self._unasked(newest, subagent)
 
     def among(self, session: UUID, pull: str) -> bool:
         """Whether `session` works on one of several jobs the hub cannot tell apart (`_last`), one of them of `pull`."""
@@ -884,7 +925,8 @@ def _touch(state: dict[str, Any], order: dict[str, Any]) -> list[Touch]:
     repo, base = str(state["repo"]), order.get("base")
     plain = order["kind"] == machine.REVIEW_2 and not order.get("records") and not texts.answers(2, repo, base)
     pull, at = key_of(repo, int(state["number"])), parse_time(order["delivered_at"])
-    return [Touch(session, pull, at, job=True, plain=plain, mid=order.get("mid") is True)]
+    asks = order["kind"] in (machine.REVIEW_1, machine.REVIEW_2)
+    return [Touch(session, pull, at, job=True, plain=plain, mid=order.get("mid") is True, asks=asks)]
 
 
 def _taken(stored: dict[str, Any] | None) -> dict[str, tuple[UUID, datetime]]:
@@ -936,16 +978,33 @@ class Working:
         several jobs (`Touches.among`), or with a job of `pull` that another one took the place of since."""
         return self.touches.among(session, pull) or self.taken.get(pull, (None,))[0] == session
 
+    def own_review(self, item: Item, pull: str) -> bool:
+        """Whether `item` is a running review of the head of `pull` that the session started itself
+        (`Touches.own_review`), created since the newest push to `pull`. One that read no pull request yet may be of any
+        head, for `DELIVERY_BOUND` after its creation: a review reads its pull request first."""
+        review, pushed = item.subagent, self.touches.pushed.get(pull)
+        if item.began is not None or review is None or not review.runs or pushed is None or review.at < pushed:
+            return False
+        mine = item.pull == pull or (item.pull is None and self.now - review.at <= DELIVERY_BOUND)
+        return mine and self.touches.own_review(cast(UUID, item.session))
+
+
+def _subagents(connection: Connection, task_id: UUID) -> dict[UUID, Subagent]:
+    """The subagents of the task (`_SUBAGENTS`); the parent of each `lane` is among them."""
+    rows = connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
+    asked = {row[0] for row in rows if row[3]}
+    return {
+        ident: Subagent(at, runs, reviews, moved, lane=reviews and parent in asked)
+        for ident, at, runs, reviews, moved, parent in rows
+    }
+
 
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     """The operations and subagents of the task, each with its pull request (`attributed`), read only while the hub
     leads and once for all of the task's pull requests together (`Once`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
 
-    subagents = {
-        cast(UUID, row[0]): Subagent(row[1], row[2], row[3], row[4])
-        for row in connection.execute(_SUBAGENTS, (list(QUIET), task_id)).fetchall()
-    }
+    subagents = _subagents(connection, task_id)
     pending = list(openpulls.PENDING_OPERATIONS)
     operations = connection.execute(
         _WORK, {"task": task_id, "pending": pending, "since": now - DELIVERY_BOUND}
@@ -988,9 +1047,7 @@ def attributed(
         for session, subagent in subagents.items()
         for pull in touches.every(session, None)
     ]
-    pushed: dict[str | None, datetime] = {}  # the newest push of each pull request: `found` holds the newest first
-    for touch in found:
-        pushed.setdefault(touch.pull, touch.at)
+    pushed = touches.pushed
     for session, at, ended, kind, ident in operations:
         unknown = ended is None and kind in HEAD_WRITES
         helper = subagents.get(session)
@@ -1005,7 +1062,8 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
     """The work of the task that can still change the head of `pull` (`key_of`) or reviews it; `main` the task's newest
     main session. Work the hub can tie to no pull request - also the running turn of a session it can tie to none - only
     keeps a job a session has from counting as ended or left (`operating`, `helping`, `busy_since`, `quiet_since`); it
-    never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486)."""
+    never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486), but for a
+    review the session just started itself (`own_review_since`)."""
     here = [item for item in working.items if item.pull is None or item.pull == pull]
     helping = [item for item in here if item.began is None and item.subagent is not None]
     running = [item for item in helping if item.pull is not None and cast(Subagent, item.subagent).runs]
@@ -1020,7 +1078,18 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         if on in (None, pull):
             moved.append(main[3])
     may_work, may_until = _may_work(working, pull, main)
+    own = [cast(Subagent, item.subagent).at for item in helping if working.own_review(item, pull)]
+    author = None if main is None else main[0]
+    writes = [item for item in here if item.began is not None and item.kind in AUTHOR_WRITES and item.session == author]
+    wrote = [item.ended or cast(datetime, item.began) for item in writes]
+    # subagents that wrote no pull request: the hub cannot tell whether they build this head
+    unpushed = [item.subagent for item in working.items if item.began is None and item.pull == ELSEWHERE]
+    builders = [helper for helper in unpushed if helper is not None]
+    wrote += [helper.moved for helper in builders if helper.moved is not None and not helper.runs]
     return Work(
+        own_review_since=max(own, default=None),
+        wrote_at=max(wrote, default=None),
+        building=any(helper.runs for helper in builders),
         writing=any(not item.reviews and item.session not in waiting for item in running),
         testing=main is not None and main[0] in waiting,
         reviewing_since=max((cast(Subagent, item.subagent).at for item in running if item.reviews), default=None),
@@ -1327,6 +1396,9 @@ def _facts_of(
         rested=rested,
         testing=work is not None and work.testing,
         reviewing_since=None if work is None else work.reviewing_since,
+        own_review_since=None if work is None else work.own_review_since,
+        wrote_at=None if work is None else work.wrote_at,
+        building=work is not None and work.building,
         operating=once(operating, connection, task_id) if work is None else work.operating,
         **checking(connection, repo_id, head),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
@@ -2863,7 +2935,7 @@ def first_seen(state: machine.State, found: machine.Facts) -> machine.State | No
     addendum "Every open pull request", or when a link to it comes later -, never one that moved to `others` from the
     task's newest. Only a first decision that judges the head counts (`found.turn_ended`); while the session's turn runs
     nothing is kept (None), and the next pass sees the pull request first again. While the hub leads, a head without a
-    Review 1 is judged during the turn too (`machine._finished_in_turn`), so its job and the start of its `AUTHOR_WAIT`
+    Review 1 is judged during the turn too (`machine._finished_in_turn`), so its job and the start of its wait
     are kept, and so is a job that waits for no turn (`machine._urgent`). A first decision that finds both reviews of
     the head clean and its checks green (a closing job) may follow a closing step that ran before, by the hub or by hand
     (DFXswiss/agent#1899, comment
