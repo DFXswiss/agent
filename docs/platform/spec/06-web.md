@@ -387,29 +387,35 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member
 - Route: `/o/:org/pulls`, `/o/:org/pulls/open` and `/o/:org/pulls/repos`
   - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page
-    - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open pull requests" of the setting with "Show all {n}", and every row on the sub-page
+    - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open pull requests" with "Show all {n}", and every row on the sub-page
+    - the repositories, in the hub's order: those of the setting, then the core repositories it does not name, then every other repository of a GitHub owner with an active webhook into the hub
+    - a repository of such an owner that the hub cannot read, or an archived one, is in no figure: one sentence says how many there are, and an admin finds each by name with its reason at the end of the sub-page's table (`Unreadable`, `core/repos/openCounts.ts`); any other member gets the number alone
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
+    - where the points begin to count another number of repositories (`coverage` of the hub's answer), the slot says "{n} repositories from here" in the tooltip and the data table, and one sentence beside the chart names the newest such slot; no earlier point is changed (`OpenPullHistory.tsx`)
   - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
     - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
     - heading: "Pull Requests" with what "open" means behind the i symbol (C15), and the time of the hub's count (`counted_at` of the answer)
     - filters and chart: the filters "Responsible person" and "Age" of the whole page, what they filter behind the i symbol beside them, and directly below them the chart, whose title and legend name the person, the workgroup and the age of the hub's answer (`counts`), with the hub's `gaps`, `slots` and `stale`
     - workgroup: with a person chosen the tabs stand above every figure, since the hub counts a person within one workgroup (`?wg=`, the default without it); without one they stand at the linked ones, which alone depend on it
-    - figures of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
-    - below the cards the number of the setting's repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure
+    - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518)
+    - figures of the counted repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
+    - below the cards the number of the counted repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure
+    - below it the sentence on the repositories the hub cannot read or has not read completely yet, with the link to the table that names them (`Unreadable`)
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
     - then "Who worked on a pull request?", closed until asked for (C6); "Link a pull request" stands on the list of the open linked ones and the entry of the production release on the list of the release pull requests
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
     - nothing matches: one sentence with "Show all" directly below the chart while the hub's stored total of the chosen filters is zero, which sets both filters to `all` in one entry of the history
-    - why the figures of the setting's repositories and those of the linked ones differ stands behind the i symbol beside the heading of the linked ones (C15)
-  - `/o/:org/pulls/open` (ADR-1516 sections 10 and 15, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenScreen.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`)
+    - why the figures of the counted repositories and those of the linked ones differ stands behind the i symbol beside the heading of the linked ones (C15)
+  - `/o/:org/pulls/open` (ADR-1516 sections 10 and 15, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenScreen.tsx`): the hub's list of every open pull request of the counted repositories, with or without a task (`GET /v1/orgs/{org}/pulls/open-all`)
     - each row has the four columns of ADR-1516 section 15: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
     - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
+    - the filter repository offers every repository the hub counts (`GET /v1/orgs/{org}/pulls/open-counts` without a limit), above ten choices as a searched field
     - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
     - every read of a person's pull requests names that workgroup (`wg`) and the form of the answer (`form=2`), and `?ostate=review` of a kept link holds both states of a review with the hub's one figure
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
@@ -427,7 +433,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>` with its person, age, workgroup, order and search text kept, and every link to a repository leads there directly (ADR-1516 section 15); without it, as follows
-  - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list, which reads the next page of 50 while scrolling (`?pages=`, at most 20), and the way back
+  - Screen: the open pull requests of one repository the overview counts, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list, which reads the next page of 50 while scrolling (`?pages=`, at most 20), and the way back
     - live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
   - Defaults: none; an address without a person shows all, and the way back names the choice, "All" as `all` (ADR-1516 section 9)
@@ -668,7 +674,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/pull-overview`
-  - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
+  - Screen: the organization's list of the repositories that come first in the open pull request overview, one `owner/name` per line (ADR-1516 section 1); after them the overview shows the core repositories and every other repository of a GitHub owner with an active webhook into the hub
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
   - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478; ADR-3826, amendment of 2026-12-28)
@@ -3977,9 +3983,20 @@ The page states no number of the nights, because the hub names none ([E-101](../
   `read_error`) and the hub's row of each pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
   ADR-1137), with every pull request of the view batched into one read (≤ 50, one batch at a time,
   `core/pulls/status.ts`).
-  A pull request of a repository the hub does not keep fails with `not_kept`, one of a repository it cannot read with
-  that `read_error`, one without a row with `no_row`; a merge state the hub does not hold as current is "Being
-  checked".
+  A pull request of a repository the summary does not name takes its state from `GET /v1/orgs/{org}/pulls/states`
+  (`core/pulls/hubState.ts` `readOthers`): the open pull requests of the core repositories and of every other repository
+  of a GitHub owner with an active webhook into the hub, in pages of 100 (`?after=`).
+  The client reads that route only for such pull requests, ends once it found each of them or read the last page, and
+  reads at most 100 pages; what it did not find by then is `unavailable`.
+  A failed read of the route fails these pull requests alone.
+  The platform starts no action on a pull request the route marks `display_only`: its state names no head repository, so
+  the row offers no "Fix conflicts" and says why (`pulls.fork`).
+  A pull request of a repository neither read names fails with `not_kept`, one of a repository the hub cannot read with
+  that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
+  has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
+  One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads
+  `not_kept` for its pull requests.
   Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -3987,7 +4004,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).
-  The hub's row names no head repository, so the row takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
+  The hub's row names no head repository, so the row of a pull request that is not `display_only` takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
   This is a declared limit (ADR-1316 P2): the session of the linked task finds out when it pushes.
   A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
@@ -3999,7 +4016,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
   The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
-- **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
+- **Fix conflicts** (users with `task:write`, only for a conflict in the same repository, never for a `display_only` pull request) posts the fixed platform
   instruction v3 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
   `tests/platform/test_fix_instruction_twins.py`) as an ordinary prompt to the linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).

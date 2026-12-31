@@ -357,6 +357,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_skip_read", ORG_ROWS),
     TableRule("core_skip", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
+    # the covered repositories beside the core ones and the state of their pull requests, the repository first (foreign
+    # key, ADR-4518)
+    TableRule("covered_repo", ORG_ROWS),
+    TableRule("covered_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
     # pull request outside the core repositories (its last step) before the records and to-dos that name its row
@@ -949,6 +953,14 @@ EXCLUDED: Mapping[str, str] = {
         "what a list shows of every open pull request, its next step included (migration"
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
+    ),
+    "covered_pull_shown": (
+        "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "covered_cursor": (
+        "up to which stored delivery the job pulls.covered_repos took over the names of repositories (migration"
+        " 20261230120622_covered_pulls): no export carries github_delivery_raw, so a restored hub begins at its first"
     ),
     "core_pull_counted": (
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
