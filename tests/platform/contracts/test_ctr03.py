@@ -178,13 +178,14 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
-        "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
+        "CI-START",  # a device fetches the open starts of checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "ADR-3726",  # a central executor asks whether it may write an act of a person on GitHub
         "ADR-3819",  # a central executor hands in the account GitHub named for a person's token
         "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
         "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
+        "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

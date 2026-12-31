@@ -10,6 +10,8 @@
 //   keys, Home and End move through them as in a tree.
 // - The entry opened last stands in the address (`?merge=<keys>`), so a link leads to it.
 // - A row whose state changed since the last answer is marked for a moment.
+// - What the hub reads again now says so ("Being refreshed") with the time of what is shown; it is counted apart from
+//   what is missing and never as met. How that counts stands behind the (i) beside the time.
 // Nothing is judged or computed here beyond picking what is shown.
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -20,11 +22,13 @@ import {
   type Entry,
   type EntryState,
   isDone,
+  isUpdating,
   pathOf,
   statesOf,
   withParents,
 } from '../../core/merges/tree';
 import { pullUrl } from '../../core/pulls/address';
+import { Info } from '../calm/Info';
 import { type RingKind, RingMark } from '../calm/ring';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useQueryParam } from '../calm/useQuery';
@@ -112,7 +116,10 @@ function useWords() {
         ? found(entry)
         : t('merge.tree.short', { found: found(last), done, total });
     };
-    return { name, found, short };
+    /** The word of the state. */
+    const state = (entry: Entry): string =>
+      t(isUpdating(entry) ? 'merge.tree.refreshing' : `merge.tree.state.${entry.state}`);
+    return { name, found, short, state };
   }, [t]);
 }
 
@@ -218,8 +225,13 @@ function Detail({ entry, place }: { readonly entry: Entry; readonly place: Place
         {entry.readAt !== null && (
           <>
             <dt className={TERM}>{t('merge.tree.detail.read')}</dt>
-            <dd className="m-0 min-w-0">
+            <dd className="m-0 flex min-w-0 items-center gap-x-1">
               <TimeLabel at={Date.parse(entry.readAt)} testId="merge.condition.read_at" />
+              {entry.refreshing && (
+                <Info topic={t('merge.tree.refreshing')} testId="merge.condition.refreshing">
+                  {t('merge.tree.refreshing.note')}
+                </Info>
+              )}
             </dd>
           </>
         )}
@@ -231,8 +243,7 @@ function Detail({ entry, place }: { readonly entry: Entry; readonly place: Place
 
 /** One entry with what stands below it. */
 function Row({ entry, path, shared }: { readonly entry: Entry; readonly path: string; readonly shared: Shared }) {
-  const { t } = useI18n();
-  const { name, short } = useWords();
+  const { name, short, state } = useWords();
   const below = useId();
   const open = shared.opened.has(path);
   const done = isDone(entry);
@@ -245,6 +256,7 @@ function Row({ entry, path, shared }: { readonly entry: Entry; readonly path: st
       data-condition={entry.kind}
       data-state={entry.state}
       data-changed={changed || undefined}
+      data-refreshing={entry.refreshing || undefined}
     >
       <button
         type="button"
@@ -274,7 +286,7 @@ function Row({ entry, path, shared }: { readonly entry: Entry; readonly path: st
           className={`col-start-3 row-start-1 text-right text-xs sm:col-start-4 sm:text-left ${WORD[entry.state]}`}
           data-testid="merge.met"
         >
-          {t(`merge.tree.state.${entry.state}`)}
+          {state(entry)}
         </span>
         <Chevron open={open} />
       </button>
@@ -346,7 +358,7 @@ export function ConditionTree({
   readonly line?: ReactNode;
 }) {
   const { t } = useI18n();
-  const { name } = useWords();
+  const { name, state } = useWords();
   const root = useRef<HTMLDivElement>(null);
   const [address, setAddress] = useQueryParam(ENTRY_KEY);
   const [followed, setFollowed] = useState(address);
@@ -408,12 +420,22 @@ export function ConditionTree({
     next?.focus();
   };
 
-  const missing = tree.points.filter((point) => !isDone(point)).map(name);
+  // every point is in exactly one of the three counts: met, being refreshed, missing
+  const unmet = tree.points.filter((point) => !isDone(point));
+  const missing = unmet.filter((point) => !isUpdating(point)).map(name);
+  const refreshing = String(unmet.length - missing.length);
   const total = String(tree.points.length);
+  const done = String(tree.done);
   const named = missing.slice(0, NAMED).join(', ');
   const names =
     missing.length > NAMED ? t('merge.tree.head.more', { names: named, count: String(missing.length - NAMED) }) : named;
   const shared: Shared = { place, opened, changed, onlyOpen, toggle };
+  const head = () => {
+    if (unmet.length === 0) return t('merge.tree.head.all', { total });
+    if (missing.length === 0) return t('merge.tree.head.refreshing', { done, total, refreshing });
+    if (missing.length === unmet.length) return t('merge.tree.head.missing', { done, total, names });
+    return t('merge.tree.head.both', { done, total, names, refreshing });
+  };
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="merge.conditions" data-judged={tree.judged}>
       <p
@@ -421,16 +443,14 @@ export function ConditionTree({
         role="status"
         data-testid="merge.conditions.head"
       >
-        {missing.length === 0
-          ? t('merge.tree.head.all', { total })
-          : t('merge.tree.head.missing', { done: String(tree.done), total, names })}
+        {head()}
       </p>
       <div className="flex min-w-0 gap-1" aria-hidden="true" data-testid="merge.conditions.bar">
         {tree.points.map((point) => (
           <span
             key={point.key}
             className="flex min-h-6 min-w-0 flex-1 cursor-pointer items-center"
-            title={`${name(point)}: ${t(`merge.tree.state.${point.state}`)}`}
+            title={`${name(point)}: ${state(point)}`}
             onClick={() => {
               show(point.key);
               rowAt(point.key)?.focus();
@@ -447,9 +467,15 @@ export function ConditionTree({
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4">
         <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1 text-sm text-gray-600">
           {line}
-          {!tree.judged && (
+          {!tree.read && (
             <p className="m-0" data-testid="merge.conditions.unjudged">
               {t('merge.tree.unjudged')}
+            </p>
+          )}
+          {tree.outdatedSince !== null && (
+            <p className="m-0" data-testid="merge.conditions.outdated">
+              {t('merge.tree.outdated')}{' '}
+              <TimeLabel at={Date.parse(tree.outdatedSince)} testId="merge.conditions.facts_at" />
             </p>
           )}
         </div>
@@ -471,7 +497,7 @@ export function ConditionTree({
         </button>
       </div>
       <div ref={root} onKeyDown={onKeyDown} className="min-w-0 border-t border-gray-200 pt-1">
-        {onlyOpen && missing.length === 0 ? (
+        {onlyOpen && unmet.length === 0 ? (
           <p className="m-0 py-2 text-sm text-gray-600" data-testid="merge.conditions.none_open">
             {t('merge.tree.none_open')}
           </p>

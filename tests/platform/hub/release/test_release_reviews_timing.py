@@ -3,8 +3,10 @@ statement they run stays below 100 ms on a real PostgreSQL (docs/platform/pull-r
 recorded").
 
 Volume: `REVIEWS` reviews, `EARLIER` of them ended ones of the measured pull request at earlier heads and the others
-finished ones of other release pull requests; `GRANTS` merge grants of other persons; the running review whose state the
-page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside `ELSEWHERE` operations of other tasks.
+finished ones of other release pull requests; `GRANTS` merge grants of other persons; the person has a grant in
+`PLACES` further workgroups, which share `TARGETS` deploy targets, all but the bound one retired (`start_in`); the
+running review whose state the page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside
+`ELSEWHERE` operations of other tasks.
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
@@ -25,7 +27,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.notifications import signals as worker
-from agent_hub.release import record_status, review_close
+from agent_hub.release import record_status, review_close, trust
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contexts.support import Checkpoints
@@ -38,11 +40,23 @@ from tests.platform.hub.urgency.test_timing import WORKER
 
 CALLS, WARM = 60, 6
 REVIEWS, EARLIER, GRANTS = 50_000, 2_000, 5_000
+PLACES, TARGETS = 200, 10_000
 SUBAGENTS, OPERATIONS, ELSEWHERE = 60, 5_000, 200_000
-SEEDED = ("hub.release_review_run", "hub.merge_grant", "hub.session", "hub.session_transition", "hub.operation")
+SEEDED = (
+    "hub.release_review_run",
+    "hub.merge_grant",
+    "hub.wg",
+    "hub.wg_access",
+    "hub.deploy_target",
+    "hub.session",
+    "hub.session_transition",
+    "hub.operation",
+)
 ROUTES = {"GET /v1/orgs/{org}/release-reviews", "POST /v1/tasks"}
 JOB = "release.review_close"
 OWNERS = ROUTES | {f"job {JOB}"}
+PLACE = "('00000000-0000-7000-8000-' || lpad({}::text, 12, '0'))::uuid"
+"""The ID of a further workgroup of the person, before the scene's one."""
 VOLUME = f"""
 INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha, from_sha,
   person_id, state, reason, findings, record_id, created_at, updated_at)
@@ -55,6 +69,20 @@ SELECT {V7}, %(org)s, %(wg)s, %(repo)s, CASE WHEN n <= %(earlier)s THEN %(number
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
 SELECT {V7}, %(org)s, %(wg)s, gen_random_uuid(), 'dfxswiss/agent', 'main', true, %(user)s, %(now)s
   FROM generate_series(1, %(grants)s) n;
+INSERT INTO hub.wg (id, org_id, is_default, created_seq)
+SELECT {PLACE.format("n")}, %(org)s, false, 1 FROM generate_series(1, %(places)s) n;
+INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
+SELECT {PLACE.format("n")}, %(user)s, 'write', 1 FROM generate_series(1, %(places)s) n;
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
+SELECT {V7}, %(org)s, {PLACE.format("n")}, %(user)s, 'dfxswiss/agent', 'main', true, %(user)s, %(now)s
+  FROM generate_series(1, %(places)s) n;
+INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch, header_text,
+  ct, sig, created_by, created_at, updated_by, updated_at, retired_by, retired_at)
+SELECT {V7}, %(org)s, {PLACE.format("(1 + n %% %(places)s)")}, 'ssh-ed25519 ' || repeat('A', 68),
+  decode(repeat('01', 32), 'hex'), decode(repeat('02', 32), 'hex'), '{{}}', 1, 1, '{{}}',
+  decode(repeat('03', 200), 'hex'), decode(repeat('04', 64), 'hex'), %(user)s, %(now)s, %(user)s, %(now)s,
+  CASE WHEN n > 1 THEN %(user)s::uuid END, CASE WHEN n > 1 THEN %(now)s::timestamptz END
+  FROM generate_series(1, %(targets)s) n;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state, created_at)
 SELECT {V7}, s.task_id, s.org_id, s.wg_id, s.owner_id, s.device_id, s.id, 1, 'idle', %(now)s
   FROM hub.session s CROSS JOIN generate_series(1, %(subagents)s) n WHERE s.id = %(session)s;
@@ -83,6 +111,8 @@ def _volume(page: Page, owner: psycopg.Connection[Any], session: str) -> None:
         "reviews": REVIEWS,
         "earlier": EARLIER,
         "grants": GRANTS,
+        "places": PLACES,
+        "targets": TARGETS,
         "subagents": SUBAGENTS,
         "operations": OPERATIONS,
         "elsewhere": ELSEWHERE,
@@ -121,6 +151,8 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
     page.start(SECURITY)
     _task, session = page.start(RELEASE)
     _volume(page, owner, session)
+    [(bound,)] = owner.execute("SELECT id FROM hub.deploy_target WHERE retired_at IS NULL").fetchall()
+    trust.install(trust.Trust(bound, bytes(32), frozenset({"x"})))
     quiet(migrated_db, *SEEDED)
 
     timer = Timer(hub.app.middleware_stack)

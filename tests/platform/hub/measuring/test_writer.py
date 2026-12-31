@@ -134,6 +134,14 @@ def test_the_hub_keeps_the_commit_and_its_text_before_the_branch_moves_to_it() -
     assert (github.own in github.commits, github.text, BRANCH in github.refs) == (True, "newer: []", False)
 
 
+def test_the_hub_keeps_the_commit_its_client_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What `record` hands over is kept, never an ID the writer names beside it."""
+    github = GitHub(FILES)
+    monkeypatch.setattr(github, "record", lambda commit, keep: keep(f"checked {commit}"))
+    written = write(github, A)
+    assert (github.own, github.text) == (f"checked {written.commit}", "newer: []")
+
+
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> None:
     """Whether the branch is at the kept commit already or not."""
@@ -158,6 +166,16 @@ def test_a_refresh_is_not_finished_onto_a_commit_of_somebody_else() -> None:
         github.repository("org", CORE).finish(7, own, "a title", "another text")
     assert (raised.value.code, github.refs[BRANCH]) == ("branch_http_422", other)
     assert github.pulls[0]["body"] == "newer: []"
+
+
+def test_a_refresh_the_hub_did_not_record_is_not_finished() -> None:
+    github = GitHub(FILES)
+    first = write(github, A).commit
+    write(github, A, B)
+    github.asked.clear()
+    with pytest.raises(DfxAppError) as raised:
+        github.repository("org", CORE).finish(7, first, "a title", "another text")
+    assert (raised.value.code, github.asked) == ("recovery_refused", [])
 
 
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])

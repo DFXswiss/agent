@@ -5,12 +5,16 @@ The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read c
 
 1. reconciles the repositories that are due: the pages of open pull requests, compared with the stored ones. A stored
    one that differs, or that GitHub no longer lists, is due for a full read; one the hub does not hold is read in full
-   before the reconciliation counts as complete (`Waiting`), so no count of a repository lacks a pull request;
-2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`).
+   before the reconciliation counts as complete (`Waiting`), so no count of a repository lacks a pull request. The row
+   says so meanwhile (`store.write_incomplete`): its count is not current, also when a list of before made it so and
+   also after a restart, and it is current again only with a complete reconciliation (`repos.COUNTABLE`);
+2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`). An answer that is older than what a
+   delivery stored meanwhile writes nothing (`store.write_read`, `store.write_gone`).
 
 **A failure** stays where it happened. One of a repository's list is recorded there, and the pass goes on with the next
 repository (`_guarded`). One of a single pull request leaves its repository current: the pull request keeps its stored
-state, or gets what the list says of it, marked as not current (`_read`, `store.write_unread`).
+state, or gets what the list says of it, marked as not current (`_read`, `store.write_unread`); one the hub holds as
+ended that GitHub lists as open again gets the list's state as well.
 
 **The lanes** (`lane`), the time from one reconciliation of a repository to the next. Webhook deliveries bring every
 change at once; the reconciliation finds what they missed.
@@ -226,7 +230,10 @@ class Reader:
         return await self._read_all(context, [(repos[repo], number) for repo, number in due], goes)
 
     async def _read_new(self, context: Any, repos: dict[UUID, store.Repo], goes: Any) -> int:
-        new = [(repos[repo], number) for repo, found in self.waiting.items() for number in sorted(found.numbers)]
+        """Read the first `NEW_MAX` pull requests the reconciliations lack, of the repositories the budget admits now:
+        what waits on a held installation takes no place of the batch, so it holds no other installation."""
+        admitted = [(repos[repo], found) for repo, found in self.waiting.items() if goes(repos[repo])]
+        new = [(repo, number) for repo, found in admitted for number in sorted(found.numbers)]
         return await self._read_all(context, new[:NEW_MAX], goes)
 
     async def _read_all(self, context: Any, pulls: Collection[tuple[store.Repo, int]], goes: Any) -> int:
@@ -309,7 +316,9 @@ class Reader:
                 now=context.clock(),
             )
             store.mark(connection, repo, changed, started)
-            if not new:
+            if new:
+                store.write_incomplete(connection, repo, started)
+            else:
                 store.write_reconciled(connection, repo, started, interval)
         if new:
             self.waiting[repo.id] = Waiting(started, interval, new, {number: nodes[number] for number in new})
@@ -336,7 +345,7 @@ class Reader:
         pull = await self._pull(repo, number)
         with transaction(context.pool) as connection:
             if pull is None:
-                store.write_gone(connection, repo, number, context.clock())
+                store.write_gone(connection, repo, number, again=again, now=context.clock())
             else:
                 store.write_read(connection, repo, pull, asked=asked, again=again, now=context.clock())
             self._written(connection, repo, number)

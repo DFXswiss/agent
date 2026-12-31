@@ -22,13 +22,14 @@ final class AgentClientTests: XCTestCase {
         XCTAssertNil(AgentClient.locate(home: home, executable: { _ in false }))
     }
 
-    func testThreeCommandsRunAtATime() async throws {
+    func testThreeCommandsRunAtATimeBesideTheCheckOfThePairing() async throws {
         let gate = Gate()
         let started = expectation(description: "Three commands started")
         started.expectedFulfillmentCount = 3
         started.assertForOverFulfill = true
         let running = Counter()
-        let client = AgentClient(run: { _ in
+        let client = AgentClient(run: { arguments in
+            if arguments.last == "/v1/agent/me" { return Fixture.json(["ok": true, "answer": ["agent_id": "agent"]]) }
             if await running.enter() { started.fulfill() }
             await gate.wait()
             await running.leave()
@@ -36,8 +37,11 @@ final class AgentClientTests: XCTestCase {
         })
         let job = Task { try await client.fetchTasks(TaskQuery(), limit: 20) }
         job.cancel()
-        let more = (0..<8).map { _ in Task { try? await client.fetchPairing() } }
+        let more = (0..<8).map { _ in Task { try? await client.fetchSummary() } }
         await fulfillment(of: [started], timeout: 5)
+        let checked = expectation(description: "The pairing was checked while every slot was taken")
+        Task { if try await client.fetchPairing() == "agent" { checked.fulfill() } }
+        await fulfillment(of: [checked], timeout: 5)
         await gate.release()
         for task in more { _ = await task.value }
         let most = await running.most

@@ -48,6 +48,7 @@ import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
+import { usePullChanges } from '../../hooks/usePullChanges';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -91,15 +92,6 @@ export function useOrgs(): string | null {
   return meOrgs(profile)
     .map((item) => item.org_id)
     .join(' ');
-}
-
-/** How often a live frame `pulls` of one of `orgs` arrived. */
-export function useAnyChange(orgs: string | null): number {
-  const { app } = useAppEnv();
-  return useStore(
-    (state) => (orgs ?? '').split(' ').reduce((sum, org) => sum + (state.repos.changes[org] ?? 0), 0),
-    app.store,
-  );
 }
 
 /** What the figures of the head count, as the address of the rows behind each (the repositories and the pull requests
@@ -625,7 +617,7 @@ export function useOwner(
   rows?: number,
 ): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
-  const changes = useAnyChange(orgs);
+  const changes = usePullChanges(orgs);
   const [attempt, setAttempt] = useState(0);
   const each = useMemo(() => (orgs === null || orgs === '' ? [] : orgs.split(' ')), [orgs]);
   const [reads, setReads] = useState<ReadonlyMap<string, Reads>>(new Map());

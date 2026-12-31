@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -14,6 +15,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app.pending import PENDING, SERVES, pending_of
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.measuring import publish, rules, store, writer
 from agent_hub.pulls import lists
@@ -166,7 +168,10 @@ class Scene:
 def scene(writer: psycopg.Connection[Any], hub_pool: Any, monkeypatch: pytest.MonkeyPatch) -> Scene:
     github = GitHub(files(red="pass", green="fail", open="pass"))
     monkeypatch.setattr("agent_hub.measuring.writer.WRITER", [github])
-    return Scene(writer, hub_pool, github)
+    made = Scene(writer, hub_pool, github)
+    # as the provider of the hub asks (`dfx_app.shared.build`), at the time of the scene
+    github.pending = pending_of(hub_pool, clock=lambda: made.now)
+    return made
 
 
 def result(name: str, verdict: str, was: str) -> tuple[store.Report, str, str]:
@@ -211,6 +216,32 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     ):
         assert line in body
     assert scene.publish() == 0  # it has ended
+
+
+def test_a_line_of_a_list_with_the_maxima_is_carried_with_them(scene: Scene) -> None:
+    """The maximum and its reason stay as the repository's script wrote them, and judge nothing here."""
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    fast, slow = '900,"It waits, long."', "500,"
+    was = [f"{took('GET /a', OLD, '10.0')},{fast}", f"{took('GET /b', OLD, '20.0')},{slow}"]
+    becomes = [f"{took('GET /a', AT, '11.0')},{fast}", f"{took('GET /b', AT, '130.0')},{slow}"]
+    other = f"{took('GET /p', OLD, '164.0')},{slow}"
+    scene.github.develop({**files(), TIMES: header + "\n".join([*was, other, ""])})
+    run = scene.run(
+        (store.Report(TIME, "GET /a", "a line", "pass", 11.0), was[0], becomes[0]),
+        (store.Report(TIME, "GET /b", "a line", "pass", 130.0), was[1], becomes[1]),
+    )
+    assert scene.publish() == 1
+    assert scene.state(run)[0] == "done"
+    assert scene.github.branch().files[TIMES] == header + "\n".join([*becomes, other, ""])
+    assert "- Not finished: 0" in scene.body()
+
+
+def test_an_entered_response_time_counts_by_its_duration_whatever_its_verdict_says(scene: Scene) -> None:
+    scene.run(duration("GET /a", "10.0", "130.0", "pass"), duration("GET /b", "20.0", "11.0", "fail"))
+    assert scene.publish() == 1
+    expected = ("- Endpoints and pages: 1 within 100 ms, 1 over 100 ms", "**From good to bad: 1**")
+    assert {*expected, "| `GET /a` | 130.0 ms |"} <= set(scene.body())
+    assert not any("`GET /b`" in line for line in scene.body())
 
 
 def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
@@ -582,6 +613,159 @@ def test_an_open_text_is_never_written_for_another_head(scene: Scene, case: str)
     assert scene.refresh(run)[1] is not None
 
 
+RETARGETED = "UPDATE hub.core_pull SET base = 'staging'"
+
+
+@pytest.mark.parametrize("case", ["conflict", MOVE, "PATCH pulls/7"])
+def test_a_pull_request_pointed_at_another_branch_is_left_alone(scene: Scene, case: str) -> None:
+    """Somebody made it go into staging, and the synchronization read that: neither a conflict nor a refresh that broke
+    off at either step brings a write, or even a question to GitHub."""
+    if case == "conflict":
+        run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+        assert scene.publish() == 1
+        scene.renewed()
+        scene.pull()
+    else:
+        run = stopped_before(scene, case)
+    scene.connection.execute(RETARGETED)
+    before = scene.state(run), scene.text(run), dict(scene.github.refs), scene.body()
+    scene.github.asked.clear()
+    assert scene.publish() == 0
+    assert scene.github.asked == []
+    assert (scene.state(run), scene.text(run), scene.github.refs, scene.body()) == before
+
+
+def test_the_provider_refuses_a_refresh_that_is_no_longer_open_when_it_asks(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pull request is pointed elsewhere right after the job found it: the job's word is not enough."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    held = scene.github.repository
+
+    def repository(org: str, name: str) -> writer.Repository:
+        scene.connection.execute(RETARGETED)
+        return held(org, name)
+
+    monkeypatch.setattr(scene.github, "repository", repository)
+    scene.github.asked.clear()
+    kept = scene.text(run)
+    assert scene.publish() == 0
+    assert (scene.github.asked, scene.text(run)) == ([], kept)
+
+
+@pytest.mark.parametrize(
+    ("changed", "change"),
+    [
+        ({"org": UUID(uuid7())}, ""),
+        ({"repo": "invented-org/other"}, ""),
+        ({"commit": "f" * 40}, ""),
+        ({"number": 8}, ""),
+        ({}, RETARGETED),
+        ({}, "UPDATE hub.core_pull SET head = 'another'"),
+        ({}, "UPDATE hub.core_pull SET state = 'closed', closed_at = updated_at"),
+        ({}, "UPDATE hub.core_pull SET head_sha = repeat('f', 40)"),  # a commit of somebody else is the head
+        ({}, "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, open_text = NULL"),  # it is finished
+        ({}, "UPDATE hub.measuring_run SET text_sha = follows_sha"),  # the text is another commit's
+    ],
+)
+def test_only_the_refresh_the_hub_recorded_is_pending(scene: Scene, changed: dict[str, Any], change: str) -> None:
+    run = stopped_before(scene, MOVE)
+    asked = {"org": ORG, "repo": CORE, "commit": scene.state(run)[3], "number": 7}
+
+    def pending(**other: Any) -> bool:
+        said = {**asked, **other}
+        return scene.github.pending(str(said["org"]), said["repo"], said["commit"], said["number"])
+
+    assert (pending(), pending(repo=CORE.upper())) == (True, True)
+    if change:
+        scene.connection.execute(change)
+    assert not pending(**changed)
+
+
+def test_a_refresh_is_not_pending_any_more_once_a_newer_run_wrote_the_pull_request(scene: Scene) -> None:
+    kept = scene.state(stopped_before(scene, "PATCH pulls/7"))[3]
+    assert scene.github.pending(str(ORG), CORE, kept, 7)
+    scene.run(result("open", "fail", "pass"))
+    assert scene.publish() == 1
+    assert not scene.github.pending(str(ORG), CORE, kept, 7)
+
+
+def test_a_refresh_is_pending_as_long_as_the_job_looks_for_it(scene: Scene) -> None:
+    """The job and the provider share the one limit of 72 hours after the run."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    kept = scene.state(run)[3]
+    row = scene.connection.execute("SELECT ended_at FROM hub.measuring_run WHERE id = %s", (run,)).fetchone()
+    assert row is not None
+    for left, open_ in ((timedelta(seconds=1), True), (timedelta(0), False)):
+        scene.now = row[0] + SERVES - left
+        found = scene.connection.execute(publish._CONFLICTS, (scene.now - SERVES,)).fetchall()
+        assert (len(found) == 1, scene.github.pending(str(ORG), CORE, kept, 7)) == (open_, open_)
+
+
+def overtaken(scene: Scene, monkeypatch: pytest.MonkeyPatch, name: str, step: str = "") -> list[str]:
+    """Another whole pass runs once, right before the stand-in's `name` (and `step`) of the first one: develop moved on,
+    and the synchronization read the head there is, in conflict. Returns the text and the commit the other one left."""
+    github, held, left = scene.github, getattr(scene.github, name), list[str]()
+
+    def first(*args: Any, **sent: Any) -> Any:
+        if not left and (not step or f"{args[0]} {args[1].removeprefix(f'/repos/{CORE}/')}" == step):
+            left.append("")  # the other pass runs through
+            github.develop({**github.commits[github.refs["develop"]].files, "README.md": "moved on"})
+            scene.pull()
+            seen = github.seen
+            publish.ASKED.clear()
+            assert scene.publish() == 0
+            github.seen = seen  # each pass has a client of its own
+            left[:] = [github.pulls[0]["body"], github.refs[BRANCH]]
+            github.writes.clear()
+        return held(*args, **sent)
+
+    monkeypatch.setattr(github, name, first)
+    return left
+
+
+def test_of_two_passes_only_the_first_that_keeps_its_commit_moves_the_branch(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Both follow the same head. The later one keeps nothing over the commit that is the head by then."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    first = scene.github.refs[BRANCH]
+    scene.renewed()
+    scene.pull()
+    left = overtaken(scene, monkeypatch, "record")
+    assert scene.publish() == 0
+    assert "not_refreshed=refresh_superseded" in caplog.text
+    assert (scene.github.writes, scene.github.refs[BRANCH]) == ([], left[1])
+    assert left[1] != first
+    assert (scene.state(run)[3], scene.refresh(run)) == (left[1], (first, None))
+    scene.pull()  # the hub still knows the head as its own
+    scene.now += publish.AGAIN
+    assert scene.publish() == 0
+    assert scene.github.branch().parents[0] == left[1]
+
+
+@pytest.mark.parametrize("broke_off", [False, True])
+def test_a_pass_that_was_overtaken_writes_no_text_over_that_of_the_newer_one(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broke_off: bool
+) -> None:
+    """Its branch moved, and before its text another pass wrote a newer commit and that one's text; also when the
+    overtaken pass finishes one that broke off."""
+    if broke_off:
+        run = stopped_before(scene, "PATCH pulls/7")
+    else:
+        run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+        assert scene.publish() == 1
+        scene.renewed()
+        scene.pull()
+    left = overtaken(scene, monkeypatch, "request", "PATCH pulls/7")
+    assert scene.publish() == 0
+    assert "not_refreshed=recovery_refused" in caplog.text
+    assert (scene.github.writes, scene.body()) == ([], left[0].split("\n"))
+    assert (scene.state(run)[3], scene.text(run)) == (left[1], (None, None))
+    assert scene.github.refs[BRANCH] == left[1]
+
+
 def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
     assert scene.publish() == 1
@@ -604,7 +788,7 @@ def test_only_the_hubs_own_open_pull_request_in_conflict_is_written_anew(scene: 
     if case == "closed":
         scene.github.pulls[0]["state"] = "closed"
     if case == "old":
-        scene.now += publish.SERVES
+        scene.now += SERVES
     before = scene.state(run), dict(scene.github.refs), list(scene.github.writes)
     assert scene.publish() == 0
     assert (scene.state(run), scene.github.refs, scene.github.writes) == before
@@ -932,8 +1116,10 @@ def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Sce
 
 def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scene, migrated_db: HubDatabase) -> None:
     """The hub deletes no run, so the statement reads past those of years: 1,000 nights of five repositories, each with
-    an open pull request in conflict, and 200 runs by hand per repository within the last 72 hours. Its slowest call is
-    the row `WORK measuring.conflicts` of the response times (`tests.platform.hub.measured`)."""
+    an open pull request in conflict, and 200 runs by hand per repository within the last 72 hours. The provider's look
+    for a refresh that is still open finds that of the newest run among the same rows, and a refresh keeps its commit
+    there. The slowest call of each is a row of the response times, `WORK measuring.conflicts`, `WORK measuring.pending`
+    and `WORK measuring.refreshed` (`tests.platform.hub.measured`)."""
     repos = [scene.repo, *(UUID(uuid7()) for _ in range(4))]
     for number, repo in enumerate(repos[1:]):
         scene.connection.execute(
@@ -962,7 +1148,24 @@ def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scen
     quiet(migrated_db, "hub.measuring_run", "hub.core_pull", "hub.measuring_job")
     for _ in range(10):
         started = time.perf_counter()
-        found = scene.connection.execute(publish._CONFLICTS, (NOW - publish.SERVES,)).fetchall()
+        found = scene.connection.execute(publish._CONFLICTS, (NOW - SERVES,)).fetchall()
         measured("measuring.conflicts", time.perf_counter() - started, "6,000 runs")
         assert len(found) == len(repos)
         assert {(row[2], row[6]) for row in found} == {(repo, NOW - timedelta(minutes=20)) for repo in repos}
+    scene.connection.execute(
+        "UPDATE hub.measuring_run SET follows_sha = %s, text_base = %s, text_sha = commit_sha, open_text = 'a text'"
+        " WHERE created_at = %s",
+        ("b" * 40, "c" * 40, NOW - timedelta(minutes=20)),
+    )
+    for _ in range(10):
+        started = time.perf_counter()
+        row = scene.connection.execute(PENDING, (ORG, CORE, "a" * 40, 7, NOW - SERVES)).fetchone()
+        measured("measuring.pending", time.perf_counter() - started, "6,000 runs")
+        assert row == (1,)
+    newest, commits = found[0][0], ["a" * 40, *(f"{number:040x}" for number in range(10))]
+    for follows, commit in pairwise(commits):
+        started = time.perf_counter()
+        kept = store.refreshed(scene.connection, newest, commit, "a text", follows=follows, base="c" * 40)
+        measured("measuring.refreshed", time.perf_counter() - started, "6,000 runs")
+        assert kept
+    assert not store.refreshed(scene.connection, newest, "d" * 40, "a text", follows="a" * 40, base="c" * 40)

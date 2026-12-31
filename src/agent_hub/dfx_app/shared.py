@@ -26,7 +26,7 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.dfx_app import binding as org_binding
-from agent_hub.dfx_app import boundary, socket_key
+from agent_hub.dfx_app import boundary, pending, socket_key
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppError, DfxAppProvider, RoleView
 
@@ -69,6 +69,7 @@ def build(config: Any, pool: Any, *, fetch: Fetch = socket_key.fetch, **options:
     options.setdefault("further", org_binding.further_bound(pool))
     # read only by `DfxAppProvider.verify_head_read`, which the job calls only while `head_read_installation` is on
     options.setdefault("head_read", org_binding.head_read_bound(pool))
+    options.setdefault("pending", pending.pending_of(pool))
     return DfxAppProvider(
         DfxAppCredentials(delivery.installation_id, key),
         identity_file.load(),

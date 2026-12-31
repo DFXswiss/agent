@@ -22,7 +22,8 @@ struct TokenModel {
     let hours: [TokenUse.HourPart]
     /// The tokens of today and the average, or why there are none.
     let line: String
-    /// The figures are old ones, the hub still adds the hours up, or its days are not those of this Mac.
+    /// Why there is no chart, that the figures are old ones, that the hub still adds the hours up, or that its days are
+    /// not those of this Mac.
     let note: String?
     let now: Date
     let days: Overview.Tokens?
@@ -47,6 +48,7 @@ struct TokenModel {
             }
         } else {
             hours = []
+            if summary.value != nil || summary.failed { notes.append(t(.usageHoursUnknown)) }
         }
         if let sum = days?.sum(provider) {
             line = t(.usageLine, ["today": Format.compact(sum.today), "average": Format.compact(sum.average)])

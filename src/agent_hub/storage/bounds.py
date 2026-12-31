@@ -484,6 +484,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "latest",
+            "one row per person: the newest figures of the person's subscriptions a small view shows (ADR-4570,"
+            " 20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
@@ -774,7 +779,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
         "covered_cursor": (
             "latest",
-            "one row per organization: the last delivery whose repository name was taken over",
+            "one row per organization: the last delivery whose repository name was taken over, and at most 1,500"
+            " names of repositories outside the figures",
         ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
         "core_pull_figure": (
