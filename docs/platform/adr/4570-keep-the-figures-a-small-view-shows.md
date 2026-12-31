@@ -30,7 +30,8 @@ Status: Accepted (2026-12-30), on the decision of that day of the person who ord
      A rise is given with one decimal, rounded half up; one that rounds to zero is no release of its own and counts with the next one.
      A subscription that does not recover without an action stays in the mean, unlike in a line of the preview, so that the share after a release is the headline a reader sees then.
    - Urgencies come from the kept figures and the open holds: paused are those whose threshold (`urgency.rule.THRESHOLDS`) the lowest deciding figure is below, and those of the tasks held now in the workgroups the person reads.
-     The figure of another quota than the general one decides only while such a task is held by it; for a task of an admin's private organization it is the figure of the organization that judges it ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)).
+     The figure of every program decides alike, held task or not ([E-100](../KONZEPT.md#e-100)).
+     The figure with the switch "Fable" on decides only while such a task is held by it, because the row counts with the switch off; for a task of an admin's private organization it is the figure of the organization that judges it ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)).
      When `low` runs again comes from the rows behind the figures below its threshold: the latest of their times, because until then `low` waits somewhere, and none while one of them does not get there within seven days.
    - Tokens come from the stored sums per hour (`agent_hub.subscriptions.hours`), for a day of `Europe/Zurich`, the zone the hub counts its days in for bookings and nightly runs.
      The answer names the zone and the day, so that a client names no other one.

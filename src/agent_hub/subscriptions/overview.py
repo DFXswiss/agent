@@ -9,9 +9,9 @@ switch "Fable" off (`general` of the summary), over every provider:
 - `tenths`: how many subscriptions stand in each tenth of the scale of net free (`summary.tenths`);
 - `paused`: the urgencies of tasks the hub pauses now (ADR-1148) - those whose threshold a deciding share is below, and
   those of the tasks in the workgroups the person reads that it still holds. The deciding shares are the kept figures
-  (`hub.urgency_figure`) of the person's organizations: the general one of each, and that of another quota only while
-  such a task is held by it, for a task of an admin's private organization the figure of the organization that judges
-  it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a fresh figure the rule holds nothing
+  (`hub.urgency_figure`) of the person's organizations: the one of every program alike (KONZEPT E-100), and that with
+  the switch "Fable" on only while such a task is held by it, for a task of an admin's private organization the figure
+  of the organization that judges it (ADR-1907, `_judge`). `lowest_free_percent` is the lowest of them. Without a fresh figure the rule holds nothing
   (`agent_hub.urgency.rule`, fail open), so none is below a threshold then. `low_runs_again_at` is when all of them
   are at the threshold of `low` again if nothing more is used, null while none is below it and when one of them does
   not get there within the preview;
@@ -47,7 +47,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, URGENCY_QUOTA_PAUSE
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs, platform_state
-from agent_hub.subscription_kinds import BY_FAMILY
 from agent_hub.subscriptions import hours, summary, usagedays
 from agent_hub.subscriptions.shared import admin_orgs_by, released_in, walk_kinds
 from agent_hub.urgency import rule, store
@@ -158,33 +157,24 @@ class Shared:
         return self._again[key]
 
 
-def _judge(  # noqa: PLR0917 - the parts the decision finds the organization by
-    connection: Connection, org: UUID, admin: Sequence[str], key: str, variant: str, platform: PlatformState | None
-) -> UUID:
-    """The organization whose figure judges a session of the private organization `org` on the subscription `key`, as
-    the decision finds it (`agent_hub.models.access.figure_org`, ADR-1907): the holder of a further program's record,
-    `org` itself where the record is released for it, else the first of `admin` it is released for."""
-    from agent_hub.models.access import HOLDER  # noqa: PLC0415 - the decision imports the summary
-
-    served, kinds = [org, *(UUID(other) for other in admin)], walk_kinds()
-    if variant not in (rule.GENERAL, rule.FABLE):
-        holder = connection.execute(HOLDER, (key, served)).fetchone()
-        if holder is not None:
-            return UUID(str(holder[0]))
-        kinds = (BY_FAMILY[variant].kind,)
-    releases = released_in(connection, [str(one) for one in served], platform, kinds=kinds)
+def _judge(connection: Connection, org: UUID, admin: Sequence[str], key: str, platform: PlatformState | None) -> UUID:
+    """The organization whose figure judges a session of the private organization `org` on the subscription `key` of the
+    first program, as the decision finds it (`agent_hub.models.access.figure_org`, ADR-1907): `org` itself where the
+    record is released for it, else the first of `admin` it is released for."""
+    releases = released_in(connection, [str(org), *admin], platform, kinds=walk_kinds())
     named = next((release.orgs() for release in releases if str(release.id) == key), [])
     return org if not named or str(org) in named else UUID(named[0])
 
 
-def _quotas(connection: Connection, held: Sequence[Sequence[Any]], shared: Shared) -> set[tuple[UUID, str]]:
-    """The quotas the tasks of `held` (`HOLDS`) are held by, each with the organization whose figure judges."""
-    served = admin_orgs_by(connection, sorted({str(row[0]) for row in held}), on=shared.admin)
+def _fable(connection: Connection, held: Sequence[Sequence[Any]], shared: Shared) -> set[UUID]:
+    """The organizations whose figure with the switch "Fable" on holds one of the tasks of `held` (`HOLDS`)."""
+    asked = [(org, key) for org, variant, _urgency, key in held if variant == rule.FABLE]
+    served = admin_orgs_by(connection, sorted({str(org) for org, _key in asked}), on=shared.admin)
     found = set()
-    for org, variant, _urgency, key in held:
+    for org, key in asked:
         admin = served.get(str(org))
-        judge = org if admin is None or key is None else _judge(connection, org, admin, key, variant, shared.platform)
-        found.add((judge, str(variant)))
+        judge = org if admin is None or key is None else _judge(connection, org, admin, key, shared.platform)
+        found.add(judge)
     return found
 
 
@@ -199,13 +189,13 @@ def urgency(connection: Connection, user: UUID, orgs: Sequence[UUID], shared: Sh
     readable = [wg for org in holding for wg in readable_workgroups(connection, org, user)]
     named = {"orgs": holding, "wgs": readable, "ended": list(store.ENDED_STATES)}
     held = connection.execute(HOLDS, named).fetchall() if readable else []
-    quotas = _quotas(connection, held, shared) if held else set()
+    fable = _fable(connection, held, shared)
     urgencies = {row[2] for row in held}
     figures = connection.execute(FIGURES, {"orgs": list(orgs), "fresh": shared.now - rule.STALE}).fetchall()
     deciding = [
         (org, str(variant), float(free))
         for org, variant, free in figures
-        if variant == rule.GENERAL or (org, variant) in quotas
+        if variant != rule.FABLE or org in fable
     ]
     if not deciding:
         return Urgency(tuple(name for name in rule.THRESHOLDS if name in urgencies))

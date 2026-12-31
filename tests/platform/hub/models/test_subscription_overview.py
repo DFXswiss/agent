@@ -450,22 +450,35 @@ def test_a_task_held_in_a_workgroup_the_person_does_not_read_is_not_named(keys: 
     assert _urgency(keys)["paused"] == ["normal"]
 
 
-def test_the_figure_of_another_quota_decides_only_while_it_holds_a_task(keys: Keys) -> None:
-    """5 % of the second program beside 80 % of the first one: nothing is paused until a task waits for the second."""
+@pytest.mark.parametrize("low", ["general", OPENAI])
+def test_the_figure_of_every_program_decides_alike(keys: Keys, low: str) -> None:
+    """KONZEPT E-100: 5 % of either program beside 80 % of the other one pauses the same urgencies, and no task has to
+    wait for it first."""
+    for variant in ("general", OPENAI):
+        _kept(keys, keys.org, 5.0 if variant == low else 80.0, variant)
+    found = _urgency(keys)
+    assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
+
+
+def test_low_runs_again_with_the_quota_of_the_other_program(keys: Keys) -> None:
     _low(keys, program=OPENAI)
     again = _in(keys, 3)
     _kept(keys, keys.org, 80.0)
     _kept(keys, keys.org, 5.0, OPENAI)
+    assert _urgency(keys)["low_runs_again_at"] == again
+
+
+def test_the_figure_with_fable_decides_only_while_it_holds_a_task(keys: Keys) -> None:
+    """The row counts with the switch off: 5 % with it on beside 80 % pauses nothing until a task waits for it."""
+    _kept(keys, keys.org, 80.0)
+    _kept(keys, keys.org, 5.0, "fable")
     found = _urgency(keys)
     assert (found["paused"], found["lowest_free_percent"]) == ([], pytest.approx(80.0))
     task, session = started(keys)
-    assert recorded(keys, subject(keys, session, task, family=OPENAI), 5.0).hold
+    assert recorded(keys, subject(keys, session, task, fable=True), 5.0).hold
     keys.hub.clock.advance(overview.EVERY.total_seconds())
-    assert _urgency(keys) == {
-        "paused": ["low", "normal"],
-        "lowest_free_percent": pytest.approx(5.0),
-        "low_runs_again_at": again,
-    }
+    found = _urgency(keys)
+    assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
 
 
 def test_a_private_task_on_an_organizations_subscription_counts_that_organizations_figure(

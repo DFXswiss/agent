@@ -1,7 +1,9 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191, ADR-4570): a pass of the job `subscriptions.overview` over `PEOPLE`
-people of an organization with `COUNT` subscriptions, each used in every five minutes of the last eight days, runs no
-statement over 100 ms, and `GET /v1/me/subscriptions/summary` answers the kept row within 100 ms, every single call. The
-volume is above the 77 subscriptions DFX's organization owns since 2026-12-21; no production row was read."""
+people of an organization with `COUNT` subscriptions, each used in every five minutes of the last eight days, and `GET
+/v1/me/subscriptions/summary` with the kept row. The slowest statement of the job is the row `WORK
+subscriptions.overview` of the list of the response times, which holds it to 100 ms as the route's row does the answer;
+the test judges no time (ADR-3753). The volume is above the 77 subscriptions DFX's organization owns since 2026-12-21;
+no production row was read."""
 
 from __future__ import annotations
 
@@ -16,9 +18,10 @@ import pytest
 from agent_hub.http import timing
 from agent_hub.subscriptions import overview
 from tests.platform.hub import statement_budget
+from tests.platform.hub.measured import measured
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import org_further
-from tests.platform.hub.models.test_program_limits_timing import BOUND, _slowest
+from tests.platform.hub.models.test_program_limits_timing import _slowest
 from tests.platform.hub.orgs.support import new_id
 
 COUNT = 120
@@ -65,7 +68,7 @@ def volume(keys: Keys) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_pass_of_the_job_and_the_answer_with_its_row_stay_within_100_ms_per_statement(
+def test_a_pass_of_the_job_and_the_answer_with_its_row_are_measured_at_volume(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, volume: list[str]
 ) -> None:
     figures = timing.Timings()
@@ -99,18 +102,10 @@ def test_a_pass_of_the_job_and_the_answer_with_its_row_stay_within_100_ms_per_st
     [whole, *_] = answers[0]["overview"]["tokens"]["providers"]
     assert whole["average"] == 40 * 24 * 12 * len(volume)
     statements = figures.snapshot().statements
-    slowest = max(statements, key=lambda kept: kept.largest)
+    slowest = max((kept for kept in statements if kept.owner.endswith(JOB)), key=lambda kept: kept.largest)
     print(
         f"\nE-87 {JOB}: {len(people)} people, ms per person {[round(value * 1000, 1) for value in people]};"
         f" passes of up to {overview.PEOPLE} people, ms {[round(value * 1000) for value in passes]}"
         f"\nE-87 GET {SUMMARY}: {max(calls) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in calls]}"
-        + "".join(
-            f"\nE-87 slowest statement of {part}: {kept.largest * 1000:.1f} ms: {kept.shape.text[:120]!r}"
-            for part, kept in (
-                (JOB, max((kept for kept in statements if kept.owner.endswith(JOB)), key=lambda kept: kept.largest)),
-                ("all", slowest),
-            )
-        )
     )
-    assert max(calls) < BOUND, calls
-    assert slowest.largest < BOUND, slowest
+    measured(JOB, slowest.largest, slowest.shape.text[:120])
