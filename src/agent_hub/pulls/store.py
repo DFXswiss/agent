@@ -471,12 +471,12 @@ def write_branch(
     it (`agent_hub.pulls.lists.see`) in the same transaction.
 
     A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
-    out of order, `agent_hub.pulls.handoff._push`), which counts as a move like a push (`moves.move`). What the hub keeps
-    of the open pull requests into it was computed for the head before: their merge state is not current any more
-    (`BASE_UNKNOWN`), and their kept facts, which where the platform runs the light checks judged the aggregate under the
-    definition at that head, decide nothing and are built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's
-    time after GitHub answered (default `now`, the time before the read): facts of a build begun until then may have read
-    the older tip. A branch that moved while GitHub was asked is not written at all: the caller leaves it out
+    out of order, `agent_hub.pulls.handoff._push`), which counts as a move like a push (`moves.move`). What the hub
+    keeps of the open pull requests into it was computed for the head before: their merge state is not current any more
+    (`BASE_UNKNOWN`), and their kept facts, which where the platform runs the light checks judged the aggregate under
+    the definition at that head, decide nothing and are built again (`BASE_READ`, ADR-3826, #4601). `written` is the
+    hub's time after GitHub answered (default `now`, the time before the read): facts of a build begun until then may
+    have read the older tip. A branch that moved while GitHub was asked is not written at all: the caller leaves it out
     (`reader._write_first`), since the answer may be older than the head the hub has by now."""
     outdated: frozenset[int] = frozenset()
     if branch.head_sha is None:
@@ -740,8 +740,8 @@ def runs(
 @dataclass(frozen=True)
 class Written:
     """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, which still
-    computes it, and whether the base of the open pull request moved while GitHub was asked, so that the answer has to be
-    asked again, at once and whatever it said."""
+    computes it, and whether the base of the open pull request moved while GitHub was asked, so that the answer has to
+    be asked again, at once and whatever it said."""
 
     changed: bool
     pending: bool
@@ -905,9 +905,9 @@ _REACHED = (
     " UNION SELECT p.number FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.head_sha = %(head)s))"
     " ORDER BY number FOR NO KEY UPDATE"
 )
-"""Lock every pull request a write of the pull request `number` at `head` reaches, in the order of their numbers: its own
-row and those of the same head, which the trigger of a changed check locks (index `core_pull_head_sha`). Under the lock
-of the commit no other pull request gets that head meanwhile (`handoff.write_pull` takes it too)."""
+"""Lock every pull request a write of the pull request `number` at `head` reaches, in the order of their numbers: its
+own row and those of the same head, which the trigger of a changed check locks (index `core_pull_head_sha`). Under the
+lock of the commit no other pull request gets that head meanwhile (`handoff.write_pull` takes it too)."""
 
 
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
@@ -1009,10 +1009,10 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`) and then
     that of the repository's heads (`agent_hub.pulls.locks`), under which no push moves a base: the merge state of an
-    answer the base moved under is not written (`Context.seen`). The rows come last, all it reaches at once (`_REACHED`).
-    Routes of the Agent API take the claim lock, so nobody waits for either of the two while holding it. `now` is when
-    the read began: a read that began before the one the row holds writes nothing, since the reader beside this one asked
-    GitHub later (`reader.Reader.beside`, ADR-4716)."""
+    answer the base moved under is not written (`Context.seen`). The rows come last, all it reaches at once
+    (`_REACHED`). Routes of the Agent API take the claim lock, so nobody waits for either of the two while holding it.
+    `now` is when the read began: a read that began before the one the row holds writes nothing, since the reader beside
+    this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)

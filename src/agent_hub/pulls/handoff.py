@@ -21,8 +21,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   merged), base and head branch, head SHA, who merged it and GitHub's four times - when the payload's `updated_at` is
   not older than the stored one. A new head or base, or a reopen, makes the merge state not current, and the CI of the
   new head is computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their
-  defaults (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
-  title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
+  defaults (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a
+  changed title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
   repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
   draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
@@ -561,8 +561,8 @@ def write_pull(
     moved = old is None or old["head_sha"] != fields["head_sha"]
     if moved:
         values["ci"], values["ci_counts"] = head_ci(connection, repo.id, fields["head_sha"])
-    # a push reaches the open pull requests into the base alone (`_push`), so nothing said meanwhile that the merge state
-    # of a pull request that was closed, or stood on another base, went stale
+    # a push reaches the open pull requests into the base alone (`_push`), so nothing said meanwhile that the merge
+    # state of a pull request that was closed, or stood on another base, went stale
     reopened = old is not None and old["state"] != "open" and fields["state"] == "open"
     if old is not None and (moved or reopened or old["base"] != fields["base"]):
         values["mergeable_current"] = False
@@ -972,8 +972,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
     whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
     too), and a push of a branch that is no plain forward push (forced, deleted, created), which counts where the branch
     is the default branch. A tag push or an event the reader does not take still compares the ID. A delivery of a check
-    or of a pull request, which take the lock of its head (`write_check`, `write_pull`), takes it first (`lock_head`), as
-    the reader does before it writes the repository's row."""
+    or of a pull request, which take the lock of its head (`write_check`, `write_pull`), takes it first (`lock_head`),
+    as the reader does before it writes the repository's row."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
     full_name = repo_of(payload)

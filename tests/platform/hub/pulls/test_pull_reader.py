@@ -646,8 +646,8 @@ def test_a_base_the_reconciliation_found_elsewhere_and_back_again_keeps_the_answ
 
 def test_a_late_page_of_a_reconciliation_takes_no_push_back(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """The same finding: the page was computed before the push whose delivery came first. It set the branch back to the
-    head before the push, and the state of the pull requests into it with it. The other branches of the page are written,
-    and the next reconciliation writes this one."""
+    head before the push, and the state of the pull requests into it with it. The other branches of the page are
+    written, and the next reconciliation writes this one."""
     scene.run()
     github = scene.github.repos[NAME]
     github.branches["staging"] = FakeBranch("8" * 40, "SUCCESS", [check_run("lint", 5, suite_id=901)])

@@ -138,7 +138,7 @@ class Bench:
         self.reader = reader.Reader(None, queue=DirtyQueue(clock=time.monotonic))
         self.context = SimpleNamespace(pool=pool, clock=ops.hub.clock)
         self.holding: threading.Thread | None = None
-        self.asked: float | None = None
+        self.asked: list[float] = []
         self.locked = threading.Event()
 
     def sha(self) -> str:
@@ -164,8 +164,8 @@ class Bench:
 
             def call(*args: Any, **more: Any) -> Any:
                 mine = threading.current_thread() is self.holding
-                if mine and self.asked is None:
-                    self.asked = time.perf_counter()
+                if mine and not self.asked:
+                    self.asked.append(time.perf_counter())
                 found = original(*args, **more)
                 if mine:
                     self.locked.set()
@@ -342,7 +342,7 @@ class Bench:
             ended[name] = time.perf_counter()
 
         self.locked.clear()
-        self.asked = None
+        self.asked.clear()
         self.holding = threading.Thread(target=run, args=("held", hold))
         self.holding.start()
         assert self.locked.wait(30), "the holder never locked the rows"
@@ -353,10 +353,9 @@ class Bench:
         for thread in [*threads, self.holding]:
             thread.join(60)
         assert failures == []
-        assert self.asked is not None
         assert (self.claimed(closing), self.claimed(opening), self.responsible(new)) == (0, LINKS, LINKS)
         self.owner.execute(CLOSED_AGAIN, (opening,))
-        began = self.asked
+        [began] = self.asked
         waited = {name: (at - began) * 1000 for name, at in ended.items()}
         return Took((locked - began) * 1000, waited.pop("held"), waited)
 

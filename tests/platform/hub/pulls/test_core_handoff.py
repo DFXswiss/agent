@@ -1810,8 +1810,8 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
-    # the merge state is not current any more: only the outdating itself is left to do, where the platform runs the light
-    # checks. What tells a read under way of the push is the number of the move, of any branch (`moves.move`)
+    # the merge state is not current any more: only the outdating itself is left to do, where the platform runs the
+    # light checks. What tells a read under way of the push is the number of the move, of any branch (`moves.move`)
     marks = [moves.newest(writer, repo)]
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
     assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform

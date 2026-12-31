@@ -237,8 +237,8 @@ class Reader:
                 self.scope.refresh(connection)
             # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
             heads.expire(connection, now)
-        # a transaction of its own: each of the two takes the rows of several repositories in the order of their IDs, one
-        # after the other they would not (`agent_hub.pulls.locks`, point 2)
+        # a transaction of its own: each of the two takes the rows of several repositories in the order of their IDs,
+        # one after the other they would not (`agent_hub.pulls.locks`, point 2)
         with transaction(context.pool) as connection:
             repos = store.listed(connection)
             ordered = sorted(repos, key=lambda repo: repo.id)
@@ -838,9 +838,9 @@ class Reader:
 
     async def read_pull(self, context: Any, repo: store.Repo, number: int, by_reconcile: bool) -> bool:
         """Read one pull request in full and write it; True when an answer changed. An answer the base moved under is
-        written without its merge state and asked again at once (`Written.overtaken`): nothing is to be waited for, since
-        GitHub has the new tip already. After `OVERTAKEN_READS` answers in a row the pull request goes back into the
-        queue without a delay (reason `base_moved`), so a base that never rests keeps no other read waiting."""
+        written without its merge state and asked again at once (`Written.overtaken`): nothing is to be waited for,
+        since GitHub has the new tip already. After `OVERTAKEN_READS` answers in a row the pull request goes back into
+        the queue without a delay (reason `base_moved`), so a base that never rests keeps no other read waiting."""
         changed = False
         try:
             for _ in range(OVERTAKEN_READS):
