@@ -31,7 +31,8 @@ def test_a_push_is_answered_while_the_other_device_calls_hold_every_device_threa
     async def serve_with(found: timing.TimedExecutor) -> None:
         asyncio.get_running_loop().set_default_executor(found)
 
-    desk.hub.base.portal.call(serve_with, executor)    answered = threading.Event()
+    desk.hub.base.portal.call(serve_with, executor)
+    answered = threading.Event()
     token = timing.CURRENT.set(POLLS)
     try:
         held: list[Future[bool]] = [executor.submit(answered.wait, HELD_SECONDS) for _ in range(2 * THREADS)]
