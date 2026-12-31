@@ -417,7 +417,8 @@ def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repo
 
     def review() -> Any:
         """What a read of the pull request, whose head is `HEAD` in both repositories, takes of the review records."""
-        return store.reviews(covered.writer, covered.repo(NAME), read, [])["review1_result"]
+        found = store.reviews(covered.writer, covered.repo(NAME), read, [])
+        return found["review1_result"], found["review2_result"]
 
     def walked() -> None:
         """A hub that starts walks over every registration again, and the minute job takes the tasks over."""
@@ -426,7 +427,8 @@ def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repo
         covered.pass_(60)
 
     walked()
-    covered.writer.execute("UPDATE hub.covered_pull SET review1_result = %s, review1_head_sha = %s", (review(), HEAD))
+    assert review() == ("no_defect", None)
+    covered.writer.execute("UPDATE hub.covered_pull SET review1_result = 'no_defect', review1_head_sha = %s", (HEAD,))
     assert covered.pull(12, row) == ("open", True, before, "no_defect")
     # GitHub gives the name to another repository, and the job learns it
     covered.facts = {NAME: fact(github_id=72)}
@@ -442,14 +444,14 @@ def test_a_pull_request_of_the_same_number_and_head_inherits_nothing_of_the_repo
     assert covered.pull(12, row + ", head_sha") == ("open", False, None, None, HEAD)
     walked()
     assert covered.pull(12, row) == ("open", False, None, None)
-    assert review() is None
+    assert review() == (None, None)
     # what the platform registers of the repository that has the name counts as everywhere
     covered.writer.execute("UPDATE hub.pull_record_pull SET task_id = %s, head_at = %s", (later, covered.clock()))
-    covered.review(record, 1, blockers=1)
+    covered.review(record, 2, blockers=1)
     registered(covered, 12, later, "c")
     walked()
     assert covered.pull(12, "state, platform, responsible_task") == ("open", True, later)
-    assert review() == "defects"
+    assert review() == (None, "defects")  # the record of the repository before still says nothing
 
 
 def test_an_older_list_of_the_installations_never_takes_back_the_repository_the_reader_learned(
