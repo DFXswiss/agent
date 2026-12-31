@@ -546,7 +546,7 @@
         },
         "agent_program": {
           "$ref": "#/$defs/agent_program",
-          "description": "contracts/changes/TASK-AGENT-PROGRAM.md: the agent program the task runs, for every task: the one of its combination, else the one the hub runs a task without a combination with; a client reads it and assumes no program of its own. Absent from an older hub"
+          "description": "contracts/changes/TASK-AGENT-PROGRAM.md: the agent program the task runs, for every task: the one of its combination, else the one the hub runs a task without a combination with; a client reads it and assumes no program of its own. The hub reads it from the row of the task, where it is kept, also for the device's task reads. Absent from an older hub"
         },
         "serving_org_id": {
           "$ref": "../common.json#/$defs/uuid",

@@ -1,11 +1,12 @@
 // The page "Refusals and limits" of one own subscription (SUB-LIMITS; calm pages ADR-796):
 // `/subscriptions/limits/:subscription`, a sub-page of "My subscriptions" reached from the subscription on its full
-// list. Every limit the hub made of the subscription, the newest first, in the shared sub-page shell: what it was
-// (refused, used up, held back, model not in the plan, refused by the device) and when, the answer that made it (the
-// status; the provider's own text is not stored), the model, the record version and the reason where there is one,
-// until when, what ended it and when, and the session with its task (a link where the user reads its workgroup) and
-// the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits at a
-// time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the address.
+// list. Every limit the hub made of the subscription, the newest first, in the shared sub-page shell:
+// what it was (refused, used up, held back, model not in the plan, refused by the device) and when, the answer that
+// made it (the status; the provider's own text is not stored), the model, the record version and the reason where there
+// is one, until when, what ended it and when, and the session with its task (a link where the user reads its workgroup)
+// and the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits
+// at a time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the
+// address.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/sublimits';

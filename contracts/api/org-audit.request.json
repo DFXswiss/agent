@@ -48,7 +48,37 @@
     "to": {
       "$ref": "../common.json#/$defs/time",
       "description": "only rows at or before this time, to the millisecond a row's at is shown with (inclusive)"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by seq: newest first (the order without it) or the other way round (LISTS-VIEWS-DEVICES); next_before then belongs to this order, to every filter and to from and to (any other 400 request_invalid, pointer /before); not together with target (400 request_invalid, pointer /sort)"
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "not": {
+    "properties": {
+      "before": true,
+      "limit": true,
+      "action": true,
+      "actor": true,
+      "task": true,
+      "session": true,
+      "wg": true,
+      "on_behalf_of": true,
+      "target": true,
+      "total": true,
+      "from": true,
+      "to": true,
+      "sort": true
+    },
+    "additionalProperties": false,
+    "required": [
+      "sort",
+      "target"
+    ]
+  }
 }

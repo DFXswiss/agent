@@ -107,7 +107,6 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.models.names import label_sql
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler.sessionvms import program_sql
 from agent_hub.sessions.controls import INTERRUPTIBLE
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -256,7 +255,7 @@ _TASK_COLUMNS_REST = (
     " AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable') THEN"
     " (SELECT a.cause->>'pool_org' FROM hub.session_access a WHERE a.session_id = (SELECT s.id FROM hub.session s"
     " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END,"
-    f" (SELECT {program_sql('p')} FROM (SELECT NULL::uuid AS id, t.id AS task_id) p),"
+    " t.agent_program,"
     " t.waits"
 )
 TASK_COLUMNS = task_columns()
@@ -279,10 +278,11 @@ likewise only while the feature is on), and its start and due
 date (ADR-906 section 5; `start_date`, `due_date`: calendar days `YYYY-MM-DD`, null without one; likewise only while
 the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_id` and `points`, null without one,
 `agent_hub.workplan`; likewise only while the feature is on), then the organization that serves a hosted orchestrator
-(`serving_org_id`, module docstring), last the waits of the task (`waits`, always), and before them the agent program
-the task runs (`agent_program`, always: the one of its
-combination, else what the hub runs a task without one with - `agent_hub.scheduler.sessionvms.program_sql` of a session
-without a combination of its own, the one derivation every placement uses, read in the row's own statement). The rank
+(`serving_org_id`, module docstring), then the agent program the task runs (`agent_program`, always: the one of its
+combination, else what the hub runs a task without one with; the stored column `task.agent_program`, which the column's
+default and the trigger `task_combination_program` write when the task or its combination is written, so no read
+derives it - migration `20261231053644_task_agent_program`, KONZEPT E-101), and last the waits of the task (`waits`,
+always; ADR-4759). The rank
 of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""

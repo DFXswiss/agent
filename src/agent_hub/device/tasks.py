@@ -5,13 +5,15 @@ Both need `device:wg`: the device is assigned to the workgroup (of the task); an
 is `404 not_found`. Rows carry metadata only - titles, prompts and output live in events.
 
 - A task row is `{task_id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at, last_activity_at,
-  closed_at, main_session_id, title_event_id, number, name_event_id, pr_links, pr_open}`; `main_session_id` is the
+  closed_at, main_session_id, title_event_id, number, name_event_id, pr_links, pr_open, agent_program}`;
+  `main_session_id` is the
   task's current session of depth 0 (the newest one, as in the browser API; KOR-06 A-15), `title_event_id` the newest
   `task.meta` event of the task, `number` the task's number in its organization and `name_event_id` the newest
   `task.agent_name` event (null without one): the runner names a session's main agent and handle from them (ADR-095
   sections 1 and 3). Like every task row (`task_row` of contracts/api/objects.json) it carries `pr_links` and
   `pr_open`, the number of the task's linked pull requests and of those without an outcome
-  (contracts/changes/PR-LINKS.md).
+  (contracts/changes/PR-LINKS.md), and `agent_program`, the agent program the task runs, from the stored column
+  `task.agent_program` (contracts/changes/TASK-AGENT-PROGRAM.md).
 - `task_state` is the task's state (ADR-4759) and `waits` its waits. `state` is the same, except that it says
   `scheduling` without a reason for `pending` and `unknown`: a runner of before these states drops a row with a state it
   does not know, and an agent would no longer see the task. A newer runner reads `task_state`.
@@ -58,6 +60,7 @@ _TASK_COLUMNS = (
     " ORDER BY e.scope_seq DESC LIMIT 1),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    " t.agent_program,"
     " t.waits"
 )
 _SESSION_COLUMNS = (
@@ -119,6 +122,7 @@ def task_row(row: tuple[Any, ...]) -> dict[str, Any]:
         "name_event_id",
         "pr_links",
         "pr_open",
+        "agent_program",
         "waits",
     )
     found = {name: _json(value) for name, value in zip(names, row, strict=True)}
