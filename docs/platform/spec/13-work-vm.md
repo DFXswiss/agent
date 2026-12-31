@@ -1461,7 +1461,7 @@ machine-id at first boot (cloud-init new instance-id).
   When the task volume does not open, it answers as every other tool does, with the message of section 12.2d, also for a VM of the session's own device.
   A tool call waits for the task volume only as long as its guest waits for the call, but at least 10 s (`VOLUME_LEAST`); a VM that gave no answer by then is named in the message as well (`WorkVms._volume_for_call`).
   A guest that waits less than that, 5 s for `wait_seconds` 0, may be gone when the opening fails: the next call within 120 s hears that failure, once, before the volume is opened anew.
-  A call that finds a stopped VM on another device waits for its start within the same time and leaves those 10 s for the volume.
+  A call that finds a stopped VM on another device waits for its start within the same time and leaves those 10 s for the volume, but at most half of its time.
   A start that takes longer goes on without the call, which answers `unavailable` and says so; it started nothing, and the next call joins the start (`WorkVms._resume_within`).
   When that start fails and no call waits for it, the next call within 120 s hears why, once, before the VM is started anew.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.

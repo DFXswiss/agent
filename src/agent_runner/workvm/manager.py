@@ -476,7 +476,8 @@ CRYPT_TIMEOUT = 300.0
 """A first opening makes the file system of the volume and copies the image's content of its directories."""
 VOLUME_LEAST = 10.0
 """How long a tool call waits at least for the task volume, also when the guest's budget of the call is spent. A resume
-in a call leaves as much of the budget (`WorkVms._call_vm`), so the call still says what became of the volume."""
+in a call leaves as much of the budget, at most half of it (`WorkVms._call_vm`), so the call still says what became of
+the volume."""
 VOLUME_GRACE = 1.0
 """How much later than the call that opens the volume its tool call gives up: a stream to another device waits
 `remote.MARGIN` longer than the call's own time, and the guest is gone by then (`WorkVms._volume_for_call`)."""
@@ -7287,11 +7288,10 @@ class WorkVms:
                     # the guest waits less than `VOLUME_WAIT` (`_volume_back`)
                     vm = await self._resume(vm, session.id, wait=False)
                 else:
-                    # the rest of the guest's budget is for its task volume (`_volume_for_call`)
-                    wait_seconds = float(arguments.get("wait_seconds", 30))
-                    vm = await self._resume_within(
-                        vm, session, _budget(wait_seconds, begun, ANSWER_RESERVE + VOLUME_LEAST)
-                    )
+                    # the rest of the guest's budget is for its task volume (`_volume_for_call`); a call
+                    # that waits shortly still gives the start half of its time
+                    left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
+                    vm = await self._resume_within(vm, session, max(left - VOLUME_LEAST, left / 2))
         except OperationFailed as failed:
             raise CallFailed("unavailable", f"The stopped work VM could not start yet: {failed.message}") from None
         start = self._in_flight(session, vm)
