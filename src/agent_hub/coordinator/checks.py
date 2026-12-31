@@ -73,10 +73,11 @@ def failed(run: Mapping[str, Any]) -> bool:
 
 
 def kind_of(annotations: object, head: str) -> str:
-    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form."""
+    """The kind of a failed run of `head` by its annotations (module docstring); `unread` for a list out of form, and in
+    place of `plain` for a run somebody or a newer run cancelled (`BY_SOMEBODY`): no re-run undoes that."""
     if not isinstance(annotations, list):
         return UNREAD
-    kind = PLAIN
+    kind, otherwise = PLAIN, PLAIN
     for item in annotations:
         if not isinstance(item, dict):
             continue
@@ -87,7 +88,9 @@ def kind_of(annotations: object, head: str) -> str:
             return STALE
         if title in (GATE_TITLE, HOLD_TITLE) or GATE_TEXT.search(text) is not None:
             kind = GATE
-    return kind
+        if BY_SOMEBODY.search(text) is not None:
+            otherwise = UNREAD
+    return otherwise if kind == PLAIN else kind
 
 
 async def annotations_of(read: Any, repo: str, ident: int) -> object:

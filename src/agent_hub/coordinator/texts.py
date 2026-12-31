@@ -542,20 +542,21 @@ OUTSIDE_STEP = (
     " the line of the log that proves it into the pull request's text. Then make one new head for that cause: bring the"
     " base in with github.merge_base, commit with merge: true and push; when it answers up_to_date, commit with"
     " allow_empty: true instead and push. The clean reviews are carried over to such a head when the merge conflicted"
-    " in nothing or in nothing but Markdown and CSV files and you edited no other file. After a conflict in any other"
-    " file they are not: the reduced review of the resolution is due (topic reduced-review). The checks start anew in"
-    " either case. When the text names the same cause already, the text alone does not prove that this head was made:"
-    " read the commits with github.list_commits. When the named SHA is an earlier commit than this head, or no longer"
-    " among them, it was made: make no second one, but repair the cause itself on the branch. When the named SHA is"
-    " this head, an earlier job stopped before its push: make the new head now. When the text names no SHA, add this"
-    " head's and make the new head once. Only when the repair is technically impossible for you, say so with the cause"
-    " in your answer."
+    " in nothing or in nothing but Markdown and CSV files and you edited no other file. After a conflict in or an edit"
+    " of any other file they are not: the reduced review is due where it applies (topic reduced-review), else the full"
+    " one. The checks start anew in either case. When the text names the same cause already, the text alone does not"
+    " prove that this head was made: read the commits with github.list_commits. When the named SHA is an earlier"
+    " commit than this head, or no longer among them, it was made: make no second one, but repair the cause itself on"
+    " the branch. When the named SHA is this head, an earlier job stopped before its push: make the new head now. When"
+    " the text names no SHA, add this head's and make the new head once. Only when the repair is technically"
+    " impossible for you, say so with the cause in your answer."
 )
 """What a fix job says of a red check the change did not cause where no session may re-run it: one new head per cause,
 never a loop. The text names the failed SHA, so a job that stopped between the text and the push is no proof of a new
 head. The hub starts a run that a runner or GitHub ended once more by itself (`machine.Facts.timed_out`). An empty
 commit keeps the clean reviews, and so does a merge of the base unless it conflicted in a file other than Markdown or
-CSV (`agent_hub.pulls.review_carry`, ADR-2930, ADR-3588); that resolution gets the reduced review (ADR-3099)."""
+CSV or such a file was edited as well (`agent_hub.pulls.review_carry`, ADR-2930, ADR-3588); then the reduced review is
+due where it applies (ADR-3099), else the full one."""
 PLATFORM_FIX_STEP = (
     "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
     " re-run a GitHub run." + OUTSIDE_STEP

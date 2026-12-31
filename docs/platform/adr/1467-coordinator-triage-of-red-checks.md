@@ -41,6 +41,7 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
 - `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head), `rerun` and `going` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
+- Amended on 2026-12-31 (#4835): a run that a person or a newer run cancelled is `unread` and not `plain`, so nothing re-runs it, and the hub's own `ci_rerun` (ADR-1661) needs a `triage` that names runs to re-run.
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
 
 ### 2. A red run is re-run once, then the model fixes it
@@ -58,8 +59,8 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
   A later job leaves out another head only when the branch has a commit after the named SHA, because a session can stop between the text and its push.
-  Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
-  Then the reduced review of the resolution is due ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV, or such a file was edited as well ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+  Then the reduced review is due where it applies ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 
 The rules below for automatic retries still apply to other repositories.
 

@@ -275,11 +275,15 @@ def test_a_red_check_the_change_did_not_cause_has_a_way_that_ends(repo: str) -> 
     assert "github.rerun" not in prompt
     # red before: the text promised the reviews after every merge of the base, also after a conflict in code (ADR-2930)
     assert "in nothing or in nothing but Markdown and CSV files and you edited no other file" in prompt
-    assert "After a conflict in any other file they are not: the reduced review of the resolution is due" in prompt
+    assert "After a conflict in or an edit of any other file they are not: the reduced review is due where it" in prompt
+    assert "where it applies (topic reduced-review), else the full one." in prompt
     # red before: a cause written before a push that never came passed for the new head
     assert "write the failed check, the full SHA of this failed head, its cause" in prompt
     assert "read the commits with github.list_commits" in prompt
+    made = "When the named SHA is an earlier commit than this head, or no longer among them, it was made:"
+    assert f"{made} make no second one, but repair the cause itself on the branch." in prompt
     assert "When the named SHA is this head, an earlier job stopped before its push: make the new head now." in prompt
+    assert "When the text names no SHA, add this head's and make the new head once." in prompt
     other = texts.text(fix, "DFXswiss/app", 7)
     assert "make no second one" not in other
     assert "github.rerun" in other

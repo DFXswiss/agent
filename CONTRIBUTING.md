@@ -1111,7 +1111,7 @@ A session re-runs no check of a pull request of this repository: it fixes the ca
 For such a failure it writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the pull request's text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
 The text alone does not prove that this head was made: a later job leaves out another one only when the branch has a commit after the named SHA.
 The clean reviews carry over to that head when the merge conflicted in nothing or in nothing but Markdown and CSV files and no other file was edited (ADR-2930, ADR-3588).
-After a conflict in any other file they do not, and the reduced review of the resolution is due ([ADR-3099](docs/platform/adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+After a conflict in or an edit of any other file they do not: the reduced review is due where it applies ([ADR-3099](docs/platform/adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit, or a proven failure of a runner or of GitHub, ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 A start that brought no run is no retry and costs no second budget: the hub starts the workflows without a run once more (ADR-1661 section 5).
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the heavy run `web/unit test coverage` runs them as well.
