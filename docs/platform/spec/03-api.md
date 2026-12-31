@@ -9744,6 +9744,7 @@ has no access); the error message names the same step.
 The runner checks the access again every 30 s and at once
 when a new credential of the task owner arrives, so the operation goes on by itself once the step is done at GitHub;
 after 15 minutes it is rejected with `repo_not_accessible`, the timeout text and the step.
+A repository GitHub redirects, because it was renamed or transferred, is rejected at once with `repo_not_accessible`: the message asks for the current name, and there is no `next`.
 Any other GitHub failure of
 a pre-check stays `upstream_error`.
 
