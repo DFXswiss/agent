@@ -379,7 +379,7 @@ def test_a_reopened_pull_request_with_a_new_head_has_no_check_yet(scene: Scene) 
     before = {"state": "closed", "head_sha": comments.OTHER, "ci": "success", "mergeable": "clean"}
     listed = reader.from_list(scene.github.repos[NAME].pulls[11].listed())
     assert listed is not None
-    stored = {
+    stored: dict[str, Any] = {
         "title": listed.title,
         "author": listed.author,
         "draft": False,

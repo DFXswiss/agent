@@ -156,8 +156,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
     full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS, 2 * REPOS)))
     assert full.pass_(60) == 2 * REPOS
     # the pass read the same bodies for the names no installation reaches
-    kept_ids = "SELECT count(*) FROM hub.covered_repo WHERE full_name LIKE 'second-org/big-%%' AND github_id IS NOT NULL"
-    assert full.one(kept_ids) == (repos.READ,)
+    named_big = "full_name LIKE 'second-org/big-%%' AND github_id IS NOT NULL"
+    assert full.one(f"SELECT count(*) FROM hub.covered_repo WHERE {named_big}") == (repos.READ,)
 
     kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
     assert len(kept) > 15

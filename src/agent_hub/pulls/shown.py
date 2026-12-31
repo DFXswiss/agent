@@ -659,7 +659,7 @@ KEPT: LiteralString = (
 )
 """Store what `keep_outside` worked out on the organization's row of the job `pulls.covered_repos`; its cursor `seq`
 stays, and an unchanged row is not written."""
-STORED: LiteralString = (
+KEPT_OUTSIDE: LiteralString = (
     "SELECT k.unreadable_total, k.pending_total, k.unreadable, k.pending FROM hub.covered_cursor k"
     " WHERE k.org_id = %(org)s"
 )
@@ -670,12 +670,12 @@ COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDE
 
 def keep_outside(connection: Connection, org_id: UUID) -> None:
     """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
-    and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name with
-    its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no request counts
+    and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
+    with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no request counts
     or lists repositories."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
-    refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone()
+    refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
     unread, waiting = covered_repos.totals(connection, org_id)
     named = {"unreadable": unreadable(connection, org_id), "pending": covered_repos.pending(connection, org_id)}
     found = {part: Jsonb([{"name": name, "reason": reason} for name, reason in repos]) for part, repos in named.items()}
@@ -691,7 +691,7 @@ def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]
 
     It is one row read by its key, as the job `pulls.covered_repos` stored it in its newest pass (`keep_outside`): at
     most one pass old, and none and nothing named before the first pass of an organization."""
-    row = connection.execute(STORED, {"org": org_id}).fetchone()
+    row = connection.execute(KEPT_OUTSIDE, {"org": org_id}).fetchone()
     unread, waiting, unreadable_names, pending_names = (0, 0, [], []) if row is None else row
     return {
         "unreadable_total": int(unread),

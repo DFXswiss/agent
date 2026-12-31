@@ -48,8 +48,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   show`, of a covered repository's (`pullstate.ShownStates`), read in the organization of
   the link (`pr show` without a link: of its tasks, of `--wg`, else of every organization of the user, the first that
   keeps the repository). `pr list --org` adds `without_task`, the open pull requests the hub keeps that no task links,
-  `without_link`, the open ones with a task the caller reads that no listed link names, `unread`, the repositories whose pull requests may be missing or old, and how many the hub cannot read or has not
-  read yet (`_without_task`). Each state names `state_source: hub`, the
+  `without_link`, the open ones with a task the caller reads that no listed link names, `unread`, the repositories
+  whose pull requests may be missing or old, and how many the hub cannot read or has not read yet (`_without_task`). Each state names `state_source: hub`, the
   hub's reader (`hub`) and one `state_line`; a read the hub cannot answer fully is `status_error` with its reason - a
   repository the hub does not keep (`not_kept`), no row (`no_row`), GitHub's error of the
   repository, a reader that is `throttled` (until when) or `not_configured`
