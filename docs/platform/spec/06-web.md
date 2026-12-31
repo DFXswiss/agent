@@ -7603,6 +7603,16 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The task page's tab bar spans the whole content column out of the page's inset: its line runs from edge to edge and its tabs start 16 px from the column's edge, so the task's tabs fit at 1470 px.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
   An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
+- **Filter card.**
+  An overview may keep its filter card behind a magnifier in its head (`ui/calm/FilterCard.tsx`); the overview of the milestones does (`/o/:org/milestones`).
+  Closed, which is the default, the card takes no height and leaves no gap.
+  The magnifier is an icon button of 44 × 44 px between the heading and the tools; it stays on the heading's line where the tools wrap.
+  At every width the head is exactly as high as without the magnifier, stays inside the inset of the page, and its tools wrap where they wrap without it (`filter-head` of `src/index.css`).
+  This is the one exception to the spacing steps: below `md`, where heading, magnifier and tools share a line that is up to 28 px too short for all of them, the horizontal padding of the last tool gives way, from 16 px down to 2 px, and the tools stand up to 28 px further right.
+  Below `md` the magnifier stands beside the tools without the gap of 16 px, its ground drawn 4 px inside its target; at every other width the tools have their full padding and their place.
+  Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
+  Escape closes the card from each of its fields, the select of the workgroup among them; open choices of a select take their own Escape first.
+  A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
 - **Type.**
   Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking.
   A section heading is semibold or bold and keeps the size of its place.
