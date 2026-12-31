@@ -13,13 +13,13 @@ import importlib
 import inspect
 import pkgutil
 import queue
-import threading
 import weakref
 from collections import deque
 from collections.abc import Iterable, Iterator
 from concurrent.futures import Executor
 from enum import Enum
 from pathlib import Path
+from threading import local as thread_state
 from types import FunctionType, ModuleType
 from typing import Any
 
@@ -46,7 +46,7 @@ PACKAGES = (
     "agent_hub.supervision",
 )
 """The packages and modules whose jobs and routes a trial runs."""
-LOST = (queue.SimpleQueue, queue.Queue, threading.local, weakref.WeakKeyDictionary, weakref.WeakValueDictionary)
+LOST = (queue.SimpleQueue, queue.Queue, thread_state, weakref.WeakKeyDictionary, weakref.WeakValueDictionary)
 """Holders `Memory` cannot put back (`unheld`)."""
 _PLAIN = (FunctionType, classmethod, staticmethod, property, type)
 
