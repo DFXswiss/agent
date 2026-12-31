@@ -147,6 +147,7 @@ import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { FeaturesDiffer } from '../devices/FeaturesDiffer';
+import { StorageWarning } from '../devices/StorageWarning';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
@@ -541,6 +542,8 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
       {/* rule E-78: the hub names the features by which this runner device differs from the others; that describes the
           device and is no state, so it stands with its name, never beside its one state */}
       <FeaturesDiffer difference={item.device.feature_difference} testId="platform-fleet.device.features-differ" />
+      {/* what fills its disk, no state either: in short here, with the causes on its page */}
+      <StorageWarning notice={item.device.storage_notice} testId="platform-fleet.device.storage" />
     </span>
   );
 }
@@ -1985,6 +1988,7 @@ function DeviceDetail(
         {/* rule E-78: the features by which this runner device differs describe the device and are no state, so they
             stand below its name, apart from its one state, as in its row */}
         <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
+        <StorageWarning notice={device.storage_notice} detail testId="platform-fleet.device.storage" />
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and
             disk with their values and the time of the measurement, the hardware sizes, and their course over time */}
         <DeviceResources device={device} />

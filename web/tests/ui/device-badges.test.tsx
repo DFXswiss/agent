@@ -9,6 +9,7 @@ import type { Capacity } from '../../src/core/org/capacity';
 import { I18nProvider } from '../../src/ui/i18n';
 import { CapacityBadge } from '../../src/ui/screens/devices/CapacityBadge';
 import { FeaturesDiffer } from '../../src/ui/screens/devices/FeaturesDiffer';
+import { StorageWarning } from '../../src/ui/screens/devices/StorageWarning';
 
 const show = (element: ReactElement) => render(<I18nProvider value={createI18n('en')}>{element}</I18nProvider>);
 
@@ -29,6 +30,19 @@ describe('the capacity badge', () => {
     rerender(badge(['promised']));
     expect(screen.getByTestId('badge')).toHaveAttribute('data-reasons', 'promised');
     expect(screen.getByTestId('badge')).toHaveAttribute('data-tone', 'amber');
+  });
+});
+
+describe('the warning of what fills the disk', () => {
+  it('names only the part the hub names, and the number alone while no size is measured', () => {
+    const low = { free_bytes: 1024 ** 3, needed_bytes: 2 * 1024 ** 3 };
+    const { unmount } = show(<StorageWarning notice={{ held_vms: null, low_disk: low }} testId="storage" />);
+    expect(screen.getByTestId('storage')).toHaveTextContent(/^Disk too full for another VM1 GiB free, 2 GiB needed$/);
+    unmount();
+    show(
+      <StorageWarning notice={{ held_vms: { count: 2, bytes: null, reasons: [] }, low_disk: null }} detail testId="storage" />,
+    );
+    expect(screen.getByTestId('storage')).toHaveTextContent(/^Stopped VMs held for long2$/);
   });
 });
 

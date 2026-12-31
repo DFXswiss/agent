@@ -43,6 +43,7 @@ PLATFORM: Mapping[str, object] = {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
     },
+    "vm_held_warn_s": 86_400,
 }
 """The decisions of a platform device of class M6 with the hub's seeded defaults, the first program's default models
 of the example catalog (`first_program_defaults`, decisions/CLI-355.md decision 9) and the guest changes its models

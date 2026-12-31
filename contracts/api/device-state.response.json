@@ -536,6 +536,12 @@
               "type": "boolean",
               "description": "the runner account gets root in the guest VMs of this device (ADR-465 section 6)"
             },
+            "vm_held_warn_s": {
+              "type": "integer",
+              "minimum": 3600,
+              "maximum": 2592000,
+              "description": "contracts/changes/STORAGE-NOTICE.md (agent_hub.vmswitch.held): after how many seconds a cause that holds a stopped outdated VM is worth a look, the same for every device; agent-runner doctor names such a VM by it (stopped_vms) and has no figure of its own, and nothing on the device acts on it; absent from an older hub"
+            },
             "image": {
               "description": "WP-02 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-02): the image version (golden, work) the device builds and runs; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
             },

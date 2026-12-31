@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -29,6 +29,7 @@ from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_steps, fle
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
+from agent_hub.vmswitch import held
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle, laid
@@ -2022,6 +2023,79 @@ def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) 
     assert found.pop(pool[1]) == {"extra": [], "missing": [common[0]]}
     assert {pool[2], silent, watch.own.id} <= set(found)
     assert set(found.values()) == {None}
+
+
+def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
+    """contracts/changes/STORAGE-NOTICE.md: the state measured on 2026-12-31 - stopped outdated VMs held for days by a
+    child session or by unsaved work, and a disk that takes no further VM start. A young hold, a running VM and a
+    deleted one do not count, and the notice is no reason of the device's state."""
+    reader = admin(watch)
+    now = watch.hub.clock()
+    default = watch.mine.default_wg
+
+    def outdated(state: str, size: int | None, *holds: tuple[str, timedelta]) -> str:
+        vm = watch.vm(watch.own, default, state)
+        found = [{"reason": reason, "since": format_time(now - age)} for reason, age in holds]
+        upgrade = {"golden_version": "g2", "golden_built_at": None, "state": "waiting", "holds": found, "sessions": []}
+        watch.desk.execute("UPDATE hub.vm SET upgrade = %s::jsonb WHERE id = %s", json.dumps(upgrade), vm)
+        if size is not None:
+            watch.sample("vm", vm, watch.own, state=state, cpu_ratio=None, disk_used_bytes=size, disk_limit_bytes=9000)
+        return vm
+
+    def shown() -> dict[str, Any]:
+        found = read(reader, extensions={"contract": True})
+        assert not [vm for vm in found["vms"] if fleet.HOLDS in vm]
+        return {item["device_id"]: item for item in found["devices"]}
+
+    outdated("stopped", 1000, ("subagent", timedelta(hours=2)))
+    outdated("running", 1000, ("session_active", timedelta(days=5)))
+    outdated("deleted", 1000, ("subagent", timedelta(days=5)))
+    before = shown()
+    assert {item["storage_notice"] is None for item in before.values()} == {True}
+    outdated("stopped", 2000, ("subagent", timedelta(days=4)), ("capacity", timedelta(minutes=5)))
+    outdated("stopped", None, ("subagent", timedelta(days=3)), ("subagent", timedelta(days=2)))
+    outdated("stopped", 4000, ("workspace_incomplete", timedelta(days=7)))
+    watch.desk.set_capacity(
+        watch.own, {**M6, "disk_container_free_mib": 36_864, "disk_container_size_mib": 250_880}
+    )
+    devices = shown()
+    assert devices[watch.own.id]["storage_notice"] == {
+        "held_vms": {
+            "count": 3,
+            "bytes": 6000,
+            "after_seconds": held.HELD_SECONDS,
+            "reasons": [
+                {"reason": "subagent", "count": 2, "since": format_time(now - timedelta(days=4))},
+                {"reason": "workspace_incomplete", "count": 1, "since": format_time(now - timedelta(days=7))},
+            ],
+        },
+        "low_disk": {"free_bytes": 36_864 * 2**20, "needed_bytes": (25_088 + 16_384) * 2**20},
+    }
+    assert devices[watch.shared.id]["storage_notice"] is None
+
+
+def test_the_notice_follows_the_volume_that_binds() -> None:
+    """The room is the one every placement reads (`diskroom.volume_rooms`): a work volume with a limit of its own binds
+    where it holds less, and a device without measured figures is never named."""
+    figures = {"disk_container_free_mib": 102_400, "disk_container_size_mib": 250_880}
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    assert held.low_disk({}) is None
+    assert held.low_disk(figures) is None
+    assert held.low_disk({**figures, "disk_container_free_mib": 25_088 + 16_384}) is None
+    assert held.low_disk({**figures, "disk_work_free_mib": 30_720}) == {
+        "free_bytes": 30_720 * 2**20,
+        "needed_bytes": (20_480 + 16_384) * 2**20,
+    }
+    hold = {"reason": "subagent", "since": "2026-12-30T00:00:00.000Z"}
+    assert held.notice(figures, [([hold], None)], now) == {
+        "held_vms": {
+            "count": 1,
+            "bytes": None,
+            "after_seconds": 86_400,
+            "reasons": [{"reason": "subagent", "count": 1, "since": "2026-12-30T00:00:00.000Z"}],
+        },
+        "low_disk": None,
+    }
 
 
 def test_an_empty_platform(hub: Any) -> None:

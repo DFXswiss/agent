@@ -199,6 +199,7 @@ Activating a new golden marks the previous one `retired` at once.
 The daemon removes every retired golden that no VM
 references any more, 10 to 20 minutes after it became unused and never while an image build runs
 (`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait).
+A golden that only long held stopped VMs keep is counted in the value of `doctor`'s `stopped_vms` (`goldens`, `golden_bytes`).
 `agent-runner image retire
 <version>` deletes one at once (refused while a VM references it, and `golden_current` for the ready one).
 

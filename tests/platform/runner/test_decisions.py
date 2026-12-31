@@ -17,6 +17,8 @@ from agent_hub.device import decisions as hub_decisions
 from agent_runner import decisions
 from agent_runner.config import Config
 from agent_runner.decisions import reconcile
+from agent_runner.doctor import cli as doctor_cli
+from agent_runner.doctor import storage
 from agent_runner.selfcheck import check
 from agent_runner.vm.pool import DecidedVmSettings
 from tests.platform.runner import decided
@@ -48,6 +50,7 @@ def test_the_device_reads_exactly_the_leaves_the_hub_sends_and_the_contract_decl
         "default_models.sonnet",
         "model_guest_changes",
         "workvm.max_size_by_person",
+        "vm_held_warn_s",  # the hub's own figure (`agent_hub.vmswitch.decisions`)
     }
     assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | computed
     assert set(decided.PLATFORM) == set(decisions.LEAVES)
@@ -283,14 +286,17 @@ def test_the_idle_times_that_give_way_to_waiting_sessions_restart_nothing(tmp_pa
 
 def test_the_leaves_that_need_no_restart_are_read_at_each_use() -> None:
     """`decisions.READ_AT_USE` is only right while the areas read these values anew: the configuration and the settings
-    of the daemon's VM manager, built once, follow a changed value. They are the leaves the hub shortens."""
+    of the daemon's VM manager, built once, follow a changed value. They are the leaves the hub shortens and the one
+    only `agent-runner doctor` reads."""
     config = object.__new__(Config)
     settings = object.__new__(DecidedVmSettings)
     object.__setattr__(settings, "_config", config)
     for seconds in (300, 1800):
         decided.install({"idle.session_s": seconds, "idle.vm_s": seconds})
         assert (config.session_idle_seconds, settings.vm_idle_seconds) == (seconds, seconds)
-    assert {f"idle.{name}" for name in hub_decisions.GIVES_WAY} == decisions.READ_AT_USE
+        decided.install({storage.AFTER_FIELD: 24 * seconds})
+        assert doctor_cli.held_after() == 24 * seconds
+    assert {f"idle.{name}" for name in hub_decisions.GIVES_WAY} | {storage.AFTER_FIELD} == decisions.READ_AT_USE
 
 
 def test_a_pending_restart_is_asked_for_when_only_the_idle_times_change(tmp_path: Path) -> None:

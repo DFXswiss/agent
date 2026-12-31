@@ -251,6 +251,34 @@ describe('parseFleet', () => {
     }
   });
 
+  it('reads what fills a disk (STORAGE-NOTICE) and drops none, an empty or a malformed value', () => {
+    const judged = (storage_notice: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ storage_notice })] }).devices[0]!;
+    const reason = { reason: 'subagent', count: 11, since: '2026-11-27T08:00:00.000Z' };
+    const held = { count: 13, bytes: 5, after_seconds: 86400, reasons: [reason] };
+    const low = { free_bytes: 1, needed_bytes: 2 };
+    const shown = { count: 13, bytes: 5, reasons: [reason] };
+    expect(judged({ held_vms: held, low_disk: low }).storage_notice).toEqual({ held_vms: shown, low_disk: low });
+    expect(judged({ held_vms: null, low_disk: low }).storage_notice).toEqual({ held_vms: null, low_disk: low });
+    // a cause this client does not know, a malformed one and no measured size
+    const later = { ...held, bytes: null, reasons: [{ ...reason, reason: 'later' }, { reason: 'subagent' }] };
+    expect(judged({ held_vms: later, low_disk: null }).storage_notice).toEqual({
+      held_vms: { count: 13, bytes: null, reasons: [{ ...reason, reason: 'unknown' }] },
+      low_disk: null,
+    });
+    for (const bad of [
+      undefined,
+      null,
+      'full',
+      { held_vms: null, low_disk: null },
+      { held_vms: { ...held, count: 0 }, low_disk: { free_bytes: -1, needed_bytes: 2 } },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.storage_notice, JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reads the runner version the hub judged (KONZEPT E-89) and "not known" for none or a malformed one', () => {
     const judged = (runner_version: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ runner_version })] }).devices[0]!;
