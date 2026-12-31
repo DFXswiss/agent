@@ -49,22 +49,29 @@
       "minimum": 0
     },
     "measure": {
-      "type": [
-        "number",
-        "null"
-      ],
-      "minimum": 0
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "figure": {
       "type": "object",
       "description": "count: how many values or findings; median, p90 (nearest rank) and max of the values; left_out: what was there and could not be counted.",
       "properties": {
         "count": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "median": {
           "$ref": "#/$defs/measure"
@@ -253,31 +260,46 @@
           "$ref": "../common.json#/$defs/time"
         },
         "what": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "seconds": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "head": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "count": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 2
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "missing": {
           "type": "array",

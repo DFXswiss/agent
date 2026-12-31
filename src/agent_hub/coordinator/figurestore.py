@@ -62,16 +62,15 @@ _NEWEST = (
 )
 _ASK = (
     "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by, asked_at, state)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'asked') ON CONFLICT (wg_id, question) WHERE state = 'asked' DO NOTHING"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'asked')"
+    " ON CONFLICT (wg_id, question) WHERE state = 'asked' DO NOTHING"
 )
 _CLAIM = (
     "UPDATE hub.coordinator_figures SET attempts = attempts + 1 WHERE id = (SELECT id FROM hub.coordinator_figures"
     " WHERE state = 'asked' ORDER BY asked_at, id LIMIT 1) RETURNING id, wg_id, tasks, since, until, attempts"
 )
 """The question asked first; the try counts before the computing begins, so one that ends the process ends too."""
-_END = (
-    "UPDATE hub.coordinator_figures SET state = %s, computed_at = %s, answer = %s WHERE id = %s AND state = 'asked'"
-)
+_END = "UPDATE hub.coordinator_figures SET state = %s, computed_at = %s, answer = %s WHERE id = %s AND state = 'asked'"
 
 _PULLS = (
     "SELECT DISTINCT p.created_at, p.repo_id, p.number, r.full_name, r.github_id, p.head_sha, p.merged_at, p.closed_at,"

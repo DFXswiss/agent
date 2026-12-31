@@ -398,7 +398,9 @@ def _number(value: float) -> int | float:
     return int(rounded) if rounded == int(rounded) else rounded
 
 
-def _figure(count: int | None, values: Sequence[float] = (), *, why: str | None = None, left: int = 0) -> dict[str, Any]:
+def _figure(
+    count: int | None, values: Sequence[float] = (), *, why: str | None = None, left: int = 0
+) -> dict[str, Any]:
     """One figure: its number, and median, 90th percentile (the nearest rank) and maximum of `values`."""
     ranked = sorted(values)
     return {
@@ -496,7 +498,7 @@ def _group(tasks: Sequence[Task], until: datetime) -> tuple[dict[str, Any], list
 
 
 def _item(one: _One, kind: str, at: datetime, **more: Any) -> dict[str, Any]:
-    blank = {"what": None, "seconds": None, "head": None, "count": None, "missing": []}
+    blank: dict[str, Any] = {"what": None, "seconds": None, "head": None, "count": None, "missing": []}
     return {"kind": kind, "task": one.task, "pull": one.pull.name, "at": format_time(at), **blank, **more}
 
 

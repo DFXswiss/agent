@@ -5,7 +5,6 @@ without `--compare`, every refusal and every answer of another form, against the
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +24,12 @@ STATED = {"since": "2026-11-30T23:00:00.000Z", "until": "2026-12-08T00:00:00.000
 
 
 @pytest.fixture(autouse=True)
-def slept(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[float]]:
+def slept(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The waits of the tool, which pass at once."""
     waits: list[float] = []
     monkeypatch.setattr(coordinatorfigures, "SLEEP", waits.append)
     monkeypatch.setattr(coordinatorfigures, "CLOCK", lambda: sum(waits))
-    yield waits
+    return waits
 
 
 def path(wg: str) -> str:
@@ -52,9 +51,7 @@ def served(hub: HubFake, wg: str, status: int, answer: Any) -> None:
     hub.hooks[("POST", path(wg))] = hook
 
 
-def test_the_figures_are_asked_for_and_waited_for(
-    tool: Tool, hub: HubFake, account: User, slept: list[float]
-) -> None:
+def test_the_figures_are_asked_for_and_waited_for(tool: Tool, hub: HubFake, account: User, slept: list[float]) -> None:
     wg, one, two = default_wg(hub, account), uuid7(), uuid7()
     code, shown = ask(tool, wg, "--task", one, "--task", two, "--until", UNTIL, "--json")
     assert code == 0, shown
@@ -100,9 +97,7 @@ def test_an_argument_out_of_form_is_refused_before_any_request(tool: Tool, hub: 
     assert bodies(hub, wg) == []
 
 
-def test_a_reader_sees_them_and_a_refusal_is_passed_on(
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path
-) -> None:
+def test_a_reader_sees_them_and_a_refusal_is_passed_on(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     other, _bob, _team, wg = reader(tool, hub, tmp_path)
     assert ask(other, wg, "--task", uuid7())[1]["state"] == "computed"
     refused = ask(tool, uuid7(), "--task", uuid7())[1]
