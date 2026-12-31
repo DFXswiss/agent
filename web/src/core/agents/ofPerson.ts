@@ -15,7 +15,7 @@
 // Failures are recorded in the list, never thrown; a list that is loading, or has no further page, is left alone.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type AttentionRow, isAttentionRow, staleRow } from '../store/slices/attention';
+import { type AttentionRow, attentionRow, staleRow } from '../store/slices/attention';
 import { isTaskRow, newestFirst, putTasks, type TaskRow, type TasksState } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -38,10 +38,13 @@ interface Item {
   readonly attention: AttentionRow | null;
 }
 
-const isItem = (value: unknown): value is Item =>
-  isRecord(value) &&
-  isTaskRow(value.task) &&
-  (value.attention === null || (isAttentionRow(value.attention) && value.attention.task_id === value.task.task_id));
+/** An agent of the page, null for a malformed one; words of a newer hub are taken (`attentionRow`). */
+function itemOf(value: unknown): Item | null {
+  if (!isRecord(value) || !isTaskRow(value.task)) return null;
+  if (value.attention === null) return { task: value.task, attention: null };
+  const attention = attentionRow(value.attention);
+  return attention?.task_id === value.task.task_id ? { task: value.task, attention } : null;
+}
 
 interface Page {
   readonly items: readonly Item[];
@@ -58,13 +61,12 @@ async function readPage(
 ): Promise<Page> {
   const body = await context.client.request('GET', agentsTarget(org, owner, before, limit));
   const valid =
-    isRecord(body) &&
-    Array.isArray(body.items) &&
-    body.items.every(isItem) &&
-    (body.next_before === null || typeof body.next_before === 'string');
+    isRecord(body) && Array.isArray(body.items) && (body.next_before === null || typeof body.next_before === 'string');
   if (!valid) throw new HubError('unavailable', 200);
+  const items = (body.items as unknown[]).map(itemOf);
+  if (items.includes(null)) throw new HubError('unavailable', 200);
   return {
-    items: (body.items as Item[]).filter((item) => item.task.org_id === org && item.task.owner_id === owner),
+    items: (items as Item[]).filter((item) => item.task.org_id === org && item.task.owner_id === owner),
     next: body.next_before as string | null,
   };
 }

@@ -23,13 +23,13 @@ import { isRecord } from '../registry';
 import {
   attentionGroup,
   type AttentionRow,
+  attentionRow,
   failAcross,
   groupFailed,
   type GroupFilter,
   groupLoading,
   groupPage,
   isAcross,
-  isAttentionRow,
   isSummary,
   kindSituation,
   type ListKind,
@@ -89,12 +89,20 @@ interface Item {
   readonly attention: AttentionRow;
 }
 
-/** Whether `value` is a task row with the attention record of that task (also of `core/attention/steps.ts`). */
-export const isItem = (value: unknown): value is Item =>
-  isRecord(value) &&
-  isTaskRow(value.task) &&
-  isAttentionRow(value.attention) &&
-  value.task.task_id === value.attention.task_id;
+/** A task row with the attention record of that task, null for anything else; words of a newer hub are taken
+ *  (`attentionRow`). */
+function itemOf(value: unknown): Item | null {
+  if (!isRecord(value) || !isTaskRow(value.task)) return null;
+  const attention = attentionRow(value.attention);
+  return attention?.task_id === value.task.task_id ? { task: value.task, attention } : null;
+}
+
+/** The items of an answer (also of `core/attention/steps.ts`), null when one of them is malformed. */
+export function itemsOf(values: unknown): Item[] | null {
+  if (!Array.isArray(values)) return null;
+  const items = values.map(itemOf).filter((item): item is Item => item !== null);
+  return items.length === values.length ? items : null;
+}
 
 /**
  * Loads the first page (`more` false) or the next page of a group; a group that is loading, or has no further page,
@@ -116,15 +124,12 @@ export async function loadGroup(
   try {
     const target = groupTarget(org, category, more ? group.nextBefore : null, context.now(), filter);
     const body = await context.client.request('GET', target);
-    const valid =
-      isRecord(body) &&
-      Array.isArray(body.items) &&
-      body.items.every(isItem) &&
-      (body.next_before === null || typeof body.next_before === 'string');
-    if (!valid) throw new HubError('unavailable', 200);
+    const read = isRecord(body) ? itemsOf(body.items) : null;
+    const valid = isRecord(body) && (body.next_before === null || typeof body.next_before === 'string');
+    if (read === null || !valid) throw new HubError('unavailable', 200);
     if (store.generation !== generation) return 0;
     // a hub must not slip another org's task into the list
-    const items = (body.items as Item[]).filter((item) => item.task.org_id === org);
+    const items = read.filter((item) => item.task.org_id === org);
     putTasks(
       store,
       items.map((item) => item.task),

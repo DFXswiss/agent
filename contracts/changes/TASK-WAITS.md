@@ -28,6 +28,8 @@ All changes are additive (ADR-027 section 3).
 - `agent_state` and `since_kind` have the new words `waits` and `unknown`.
 - `overview`, `situation` and `work_state` have the new values `pending` and `unknown`.
 - A record written before this change keeps its old reason until the job `attention.recheck` derives it again.
+- An open web tab of the release before refuses a record with one of the new words, and with it the list that holds it, until it reloads (ADR-4759 section 7).
+  From this release on the web client reads a word it does not know as "Not known".
 
 ## Counters
 - `attention_summary`: `open_pending` and `open_unknown`.
@@ -47,7 +49,7 @@ All changes are additive (ADR-027 section 3).
 - New optional field `wait`: `{cause, since}` of a task in `pending` or `unknown` from its stored row, else null.
 
 ## Outbox of a runner (`operation_transition`)
-- New optional field `test_vm` (`waiting` or `running`), only with the state `executing` of a `test.run`: whether the command of a test the runner carries out itself runs in its VM.
+- New optional field `test_vm` (`waiting` or `running`), only with the state `executing` of a `test.run`: whether the command of a test the runner carries out itself runs in its VM, or the command of the run the operation joined.
 - A runner sends it only to a hub with `limits.api` 24, and repeats the item with `running` when the command starts.
 - A test without it and without an attempt the hub placed is `unknown` with the cause `test_unreported`.
 

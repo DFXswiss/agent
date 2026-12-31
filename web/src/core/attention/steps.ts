@@ -8,7 +8,7 @@ import { HubError } from '../net/signedFetch';
 import { type AttentionRow } from '../store/slices/attention';
 import { putTasks, type TaskRow } from '../store/slices/tasks';
 import type { TasksContext } from '../tasks/pull';
-import { isItem } from './load';
+import { itemsOf } from './load';
 
 /** One open step: the task that waits and its attention record. */
 export interface OpenStep {
@@ -38,14 +38,12 @@ export async function loadStepsAfter(
   const before = known?.before ?? null;
   const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
   const answer = await context.client.request('GET', `/v1/me/open-steps?${query.toString()}`);
+  const items: readonly OpenStep[] | null = isRecord(answer) ? itemsOf(answer.items) : null;
   const valid =
     isRecord(answer) &&
-    Array.isArray(answer.items) &&
-    answer.items.every(isItem) &&
     (answer.next_before === null || typeof answer.next_before === 'string') &&
     typeof answer.total === 'number';
-  if (!valid) throw new HubError('unavailable', 200);
-  const items = answer.items as OpenStep[];
+  if (items === null || !valid) throw new HubError('unavailable', 200);
   const tasks = items.map((step) => step.task);
   if (store.generation === generation) putTasks(store, tasks);
   const read = new Set(tasks.map((task) => task.task_id));

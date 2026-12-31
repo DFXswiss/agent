@@ -154,6 +154,39 @@ describe('groups', () => {
     }
   });
 
+  it('show a record with words of a newer hub as not known instead of refusing the list (ADR-4759)', async () => {
+    const t = await taskWorld();
+    const newer = {
+      category: 'later',
+      agent_state: 'later',
+      since_kind: 'later',
+      situation: 'later',
+      work_state: 'later',
+      next_action: 'later',
+      ref_kind: 'later',
+      overview: 'no_agent',
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({
+      items: [item(t, 'a', { category: 'blocked', overview: 'no_agent' }), item(t, 'b', newer)],
+      next_before: null,
+    }));
+    expect(await loadGroup(t.context, t.org, 'no_agent')).toBe(2);
+    const { attention } = t.store.getState();
+    const list = attentionGroup(attention, t.org, 'no_agent');
+    expect(list.status).toBe('ready');
+    expect([...list.ids].sort()).toEqual(['a', 'b']);
+    expect(attention.rows.b).toMatchObject({
+      category: 'unknown',
+      agent_state: 'unknown',
+      since_kind: 'unknown',
+      situation: 'unknown',
+      work_state: 'unknown',
+      next_action: null,
+      ref_kind: null,
+      ref_id: null,
+    });
+  });
+
   it('refresh after a reconnect without losing the loaded state, and write nothing after a sign-out', async () => {
     const t = await taskWorld();
     let fail = false;

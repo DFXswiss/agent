@@ -393,6 +393,33 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
 
 const oneOf = (values: readonly string[], value: unknown): boolean => values.includes(value as string);
 
+/** `value`, or `unknown` for a word of a newer hub this client does not have. */
+const knownWord = (values: readonly string[], value: unknown): unknown =>
+  isText(value) && !oneOf(values, value) ? 'unknown' : value;
+
+/**
+ * The record a hub sent, null for a malformed one. A word of a newer hub than this client is no malformed record
+ * (ADR-4759 section 7): its state reads "Not known" (`unknown`), and a next step or a reference this client does not
+ * have is none, so one such record never makes a list unreadable, and none is shown as work or as finished.
+ */
+export function attentionRow(value: unknown): AttentionRow | null {
+  if (isAttentionRow(value)) return value;
+  if (!isRecord(value)) return null;
+  const strange = isText(value.ref_kind) && !oneOf(['operation', 'session', 'user'], value.ref_kind);
+  const row: unknown = {
+    ...value,
+    category: knownWord(CATEGORIES, value.category),
+    agent_state: knownWord(AGENT_STATES, value.agent_state),
+    since_kind: knownWord(SINCE_KINDS, value.since_kind),
+    overview: knownWord(OVERVIEWS, value.overview),
+    situation: knownWord(SITUATIONS, value.situation),
+    work_state: knownWord(WORK_STATES, value.work_state),
+    next_action: isText(value.next_action) && !oneOf(NEXT_ACTIONS, value.next_action) ? null : value.next_action,
+    ...(strange && { ref_kind: null, ref_id: null }),
+  };
+  return isAttentionRow(row) ? row : null;
+}
+
 const SUMMARY_FIELDS = [
   'needs_decision',
   'needs_decision_mine',
@@ -693,6 +720,7 @@ export function queueAttention(store: Store, row: AttentionRow): void {
 /** The frames this slice applies (`core/net/frames.ts`): `attention` (an `attention_row`). */
 export const frames: Readonly<Record<string, (store: Store, data: unknown, now: number) => void>> = {
   attention: (store, data) => {
-    if (isAttentionRow(data)) queueAttention(store, data);
+    const row = attentionRow(data);
+    if (row !== null) queueAttention(store, row);
   },
 };

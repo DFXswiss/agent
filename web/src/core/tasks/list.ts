@@ -8,7 +8,7 @@
 // pages per workgroup, bounded per call).
 import { eventsBefore, NEWEST, PAGE_MAX } from '../net/pages';
 import { setPage } from '../store/slices/pages';
-import { isAttentionRow, putAttentionRows } from '../store/slices/attention';
+import { attentionRow, putAttentionRows } from '../store/slices/attention';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import {
@@ -135,9 +135,10 @@ export async function loadTasks(
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
     const rows = listed.map(({ attention: _attention, ...row }): TaskRow => row);
-    const records = listed.flatMap(({ attention, task_id, org_id }) =>
-      isAttentionRow(attention) && attention.task_id === task_id ? [{ org: org_id, row: attention }] : [],
-    );
+    const records = listed.flatMap(({ attention, task_id, org_id }) => {
+      const row = attentionRow(attention);
+      return row?.task_id === task_id ? [{ org: org_id, row }] : [];
+    });
     for (const org of new Set(records.map((record) => record.org))) {
       putAttentionRows(
         store,
