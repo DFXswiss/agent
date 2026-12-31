@@ -6,8 +6,8 @@
 -- it twice: at most one per head and base tip (`base_take_once`), at most three in a row until somebody pushes
 -- (`round`). `common` names the files both sides changed (the first 20), `own` every file of the pull request (null
 -- where it has more than 300): while the row holds the place of its base (`held_until`), a waiting request of the same
--- base that changes one of them waits. `state` is `sent` from the start, `unsent` where the call provably never left the
--- hub (the same row is then sent again), and `refused` with GitHub's class of refusal.
+-- base that changes one of them waits. `state` is `sent` from the start, `unsent` where the call provably never left
+-- the hub (the same row is then sent again), and `refused` with GitHub's class of refusal.
 --
 -- `hub.merge_request.waits_for`: the row a queued request waits for - its own or the one that holds the place -, so the
 -- executor leaves it out of its pass by that key without a statement of its own; null again with its next claim.

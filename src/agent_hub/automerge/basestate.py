@@ -11,8 +11,8 @@
   GitHub gives whole. Whatever does not read makes the state `unread`, on which nothing is merged or written.
 - **The head commit**: its parents, and whether GitHub verified its signature. The hub merges no base merge of its own
   whose commit GitHub did not verify.
-- **Kept** (`with_state`): under `KEY` in the facts of the head (`hub.core_pull_facts.facts`). Paths, SHAs and counts are
-  no copy of code (E-67). Auto-merge decides nothing on it and the key of the facts leaves it out
+- **Kept** (`with_state`): under `KEY` in the facts of the head (`hub.core_pull_facts.facts`). Paths, SHAs and counts
+  are no copy of code (E-67). Auto-merge decides nothing on it and the key of the facts leaves it out
   (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself.
 - **Taken** (`known`): by the merge executor alone (`agent_hub.merging.basetake`), from the hub's own row: it reads
   nothing at GitHub (KONZEPT E-93).

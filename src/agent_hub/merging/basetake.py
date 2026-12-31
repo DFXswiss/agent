@@ -5,12 +5,12 @@ executor asks right before its merge write, after every other check held (`execu
 file since then that the pull request changes too, they do not hold for the pull request's own files: the hub merges the
 base into the head at GitHub (`PUT .../update-branch` with the judged head as `expected_head_sha`), the light checks of
 the new head start as after every push, and auto-merge asks for that head as for every finished one. Without such a file
-the merge follows as before. What the base changed is the kept fact `basestate.KEY`; the executor reads nothing at GitHub
-(KONZEPT E-93). A state older than the base the hub knows (`_stale`) is read again, and an unread one is never taken for
-either answer: the request waits with `UNREAD`.
+the merge follows as before. What the base changed is the kept fact `basestate.KEY`; the executor reads nothing at
+GitHub (KONZEPT E-93). A state older than the base the hub knows (`_stale`) is read again, and an unread one is never
+taken for either answer: the request waits with `UNREAD`.
 
-**For which** (`applies`, `basestate.covers`). Requests of the hub's own automatic paths in the core repositories, of the
-accounts `basestate.AUTHORS`, into a base that is no release branch. A person's request is never held here.
+**For which** (`applies`, `basestate.covers`). Requests of the hub's own automatic paths in the core repositories, of
+the accounts `basestate.AUTHORS`, into a base that is no release branch. A person's request is never held here.
 
 **Place** (`holds`). A row of `hub.base_take` holds the place of its base for `HELD_SECONDS` at most, and only while its
 pull request is open, no draft and its new head has no failed check. A waiting request whose pull request changes one of
@@ -24,9 +24,9 @@ the call may have been made: it is never made again for that head and base tip. 
 request `stale_head`, which tells nobody. After `CONFIRM_SECONDS` without one the request says so (`UNCONFIRMED`) and
 waits until the head or the base moves. Only a call that provably never left the hub (`unsent`) is made again.
 
-**Bounds**. At most `ROUNDS` in a row until somebody pushes: a head that is the hub's own base merge carries the count of
-the one before (`_own`). After the last one the pull request is not merged on the old result: it ends `ROUNDS_DONE`. A
-base merge whose commit GitHub did not verify is never merged (`UNVERIFIED`).
+**Bounds**. At most `ROUNDS` in a row until somebody pushes: a head that is the hub's own base merge carries the count
+of the one before (`_own`). After the last one the pull request is not merged on the old result: it ends `ROUNDS_DONE`.
+A base merge whose commit GitHub did not verify is never merged (`UNVERIFIED`).
 
 **Never beside somebody else's work** (`_busy`): not while an operation that writes the head stands for a task of the
 pull request, nor while an order to fix its conflict does (`autofix.store.repairing`, under the same lock).
@@ -187,8 +187,8 @@ class Call:
 
 @dataclass(frozen=True)
 class Found:
-    """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with it
-    (`waits_for` the row it waits for), and `call`, where there is one, is sent once that is committed."""
+    """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with
+    it (`waits_for` the row it waits for), and `call`, where there is one, is sent once that is committed."""
 
     reason: str
     waits_for: UUID | None = None
@@ -279,16 +279,11 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
     if found is None or not basestate.covers(found[1], str(row[5])):
         return None
     pull, _author, tip, tip_at, kept, read, fork, merged, repo_id = found
-    if kept is None:  # facts of a build from before this rule, or none of this head: built once more
-        _reread(connection, pull, now)
-        return Found(policy.FACTS_PENDING)
     state = basestate.known(kept)
-    if state is None:
+    if state is None or _stale(state, tip, tip_at, read, merged):
         _reread(connection, pull, now)
-        return Found(UNREAD)
-    if _stale(state, tip, tip_at, read, merged):
-        _reread(connection, pull, now)
-        return Found(policy.FACTS_PENDING)
+        # none kept: facts of a build from before this rule, or none of this head; they are built once more
+        return Found(UNREAD if state is None and kept is not None else policy.FACTS_PENDING)
     count = _own(connection, pull, state)
     if count and not state.verified:
         return _end(connection, pull, UNVERIFIED, now)
@@ -297,9 +292,8 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
         return Found(PLACE, waits_for=before)
     if not state.common:
         return None
-    if fork or SENDER[0] is None:
-        return _end(connection, pull, UNWRITABLE, now)
-    return _order(connection, row, state, now, pull=pull, repo_id=repo_id, count=count)
+    writable = not fork and SENDER[0] is not None
+    return _order(connection, row, state, now, pull=pull, repo_id=repo_id, count=count, writable=writable)
 
 
 def _order(
@@ -311,8 +305,12 @@ def _order(
     pull: UUID,
     repo_id: UUID,
     count: int,
+    writable: bool,
 ) -> Found:
-    """Order the base merge of the head, or say why not: one call per head and base tip, `ROUNDS` in a row."""
+    """Order the base merge of the head, or say why not: a head the hub can write, one call per head and base tip,
+    `ROUNDS` in a row."""
+    if not writable:
+        return _end(connection, pull, UNWRITABLE, now)
     head = str(row[6])
     takes = connection.execute(_TAKES, (pull, head)).fetchall()
     same = next((each for each in takes if each[1] == state.tip), None)

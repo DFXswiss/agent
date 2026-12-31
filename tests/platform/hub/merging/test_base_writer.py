@@ -1,5 +1,5 @@
-"""U-HUB-merging (ADR-1660 section 4, "The base is taken in"): the one call of the base merge through the shared provider,
-what each answer of GitHub says, and which failures provably sent nothing. Without a database."""
+"""U-HUB-merging (ADR-1660 section 4, "The base is taken in"): the one call of the base merge through the shared
+provider, what each answer of GitHub says, and which failures provably sent nothing. Without a database."""
 
 from __future__ import annotations
 

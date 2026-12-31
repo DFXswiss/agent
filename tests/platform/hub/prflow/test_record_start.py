@@ -842,10 +842,10 @@ def _taken_in(owner: psycopg.Connection[Any], scene: Scene, case: str) -> None:
         return
     state, reason = ("unsent", "writer_unavailable") if case == "unsent" else ("sent", None)
     owner.execute(
-        "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip, merge_base,"
-        " common, own, round, state, reason, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, %s, p.number, p.base,"
-        " %s, %s, %s, ARRAY['a.py'], NULL, 1, %s, %s, now(), now() + interval '30 minutes' FROM hub.core_pull p"
-        " WHERE p.repo_id = %s",
+        "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+        " merge_base, common, own, round, state, reason, taken_at, held_until) SELECT %s, p.org_id, p.id, %s, %s,"
+        " p.number, p.base, %s, %s, %s, ARRAY['a.py'], NULL, 1, %s, %s, now(), now() + interval '30 minutes'"
+        " FROM hub.core_pull p WHERE p.repo_id = %s",
         (uuid7(), uuid7(), AGENT, OTHER, TIP, "d" * 40, state, reason, scene.repo),
     )
 

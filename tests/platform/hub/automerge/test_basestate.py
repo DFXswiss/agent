@@ -86,7 +86,8 @@ def _state(read: Read, base: str = "develop") -> dict[str, Any] | None:
 
 
 def test_the_files_both_sides_changed_with_old_paths_and_removed_files() -> None:
-    ours = _files("a.py", {"filename": "new.py", "previous_filename": "old.py"}, {"filename": "gone", "status": "removed"})
+    renamed = {"filename": "new.py", "previous_filename": "old.py"}
+    ours = _files("a.py", renamed, {"filename": "gone", "status": "removed"})
     theirs = {"files": _files("old.py", "gone", "other.md")}
     assert _state(Read(ours, theirs)) == {
         "tip": TIP,

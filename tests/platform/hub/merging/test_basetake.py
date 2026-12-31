@@ -3,7 +3,8 @@ light checks did not see the current state of a file it changes, once per head a
 
 `World` plays GitHub and the hub's pull reader: a base branch with the files each of its commits changed, pull requests
 with their files, heads and parents, a build of the facts of every open one, and the base merge itself. Whenever the
-executor merges, it checks what the rule promises: the merged head contains the newest state of every file it changes."""
+executor merges, it checks what the rule promises: the merged head contains the newest state of every file it
+changes."""
 
 from __future__ import annotations
 
@@ -162,8 +163,8 @@ class World:
             facts[basestate.KEY] = known if found.readable else {"unread": True}
         now = self.hub.clock()
         self.desk.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-            " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s::jsonb, true, %s, %s)"
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s::jsonb, true, %s, %s)"
             " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
             " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
             repo_id(self.checkpoints),
@@ -353,9 +354,13 @@ def test_the_place_is_given_free(world_: World, why: str) -> None:
     if why == "too long":
         world_.step(basetake.HELD_SECONDS)
     else:
-        change = {"red": {"ci": "failure"}, "closed": {"state": "closed"}, "draft": {"draft": True}}[why]
+        changes: dict[str, dict[str, Any]] = {
+            "red": {"ci": "failure"},
+            "closed": {"state": "closed"},
+            "draft": {"draft": True},
+        }
         world_.pulls[1].open = why != "closed"
-        set_pull(world_.checkpoints, 1, **change)
+        set_pull(world_.checkpoints, 1, **changes[why])
         world_.step()
     assert _ended(world_, second) == ("queued", basetake.TAKING)
     assert [call[0] for call in world_.calls] == [1, 2]

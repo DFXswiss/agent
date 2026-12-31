@@ -742,11 +742,14 @@ def step(
     if guarded is not None and not _owes_row(connection, pull, task, newest):
         return guarded
     # rule 6: the hub takes the base in, or waits for its turn to
-    if not pull.refused and basetake.leads(
+    based = not pull.refused and basetake.leads(
         connection, org=pull.org_id, repo=pull.repo, number=pull.number, pull=pull.pull_id, now=now
-    ):
-        return Step("left", why="base")
-    return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    )
+    return (
+        Step("left", why="base")
+        if based
+        else _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
+    )
 
 
 def _ordered_step(

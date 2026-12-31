@@ -60,9 +60,9 @@ and `contents` read), whose client meters every answer in the hub's meter; no ne
 variable. A recovery of a repository whose retries are a person's (`light.manual_retry`) is refused `manual_retry` - but
 the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`, `plan.Done.leads`) and the one
 recovery of a head the hub made itself by taking the base in (`plan.BASE_MERGE`), sent only while fresh facts show no
-run of it (`_deciding`) -, GitHub's refusal `github_<status>` and a provider's failure its code; each is recorded with the intent's run and shown
-with it. A start without light workflows never gets that far: the job holds it before the claim (below). No GitHub call
-happens in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
+run of it (`_deciding`) -, GitHub's refusal `github_<status>` and a provider's failure its code; each is recorded with
+the intent's run and shown with it. A start without light workflows never gets that far: the job holds it before the
+claim (below). No GitHub call happens in a request path (KONZEPT E-88, E-93): only this job calls, from the hub.
 
 One start never ends the pass: a failed read of the hold or of the trusted workflows (`Dispatcher.held`, `trusted_of`)
 is counted as `read_failed` of that start (`READ_FAILED`) and logged with its reason, the start keeps no record and

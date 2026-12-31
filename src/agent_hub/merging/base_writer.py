@@ -1,7 +1,7 @@
 """The one call that merges the base into the head of a pull request (`merging.basetake`, ADR-1660 section 4): `PUT
 /repos/{repo}/pulls/{number}/update-branch` with the judged head as `expected_head_sha`, through the shared provider's
-role `coordinator` and its operation `pull.base`, which admits nothing else (`dfx_app.base_take`, ADR-1759). GitHub makes
-the merge commit and signs it; the hub has no key and builds no commit.
+role `coordinator` and its operation `pull.base`, which admits nothing else (`dfx_app.base_take`, ADR-1759). GitHub
+makes the merge commit and signs it; the hub has no key and builds no commit.
 
 What the answer says (`Sender`): `202` or `200` is taken. GitHub refuses `422` for a conflict or a head that moved
 (`REFUSED`), `403` and `404` where the App may not write the branch (`UNWRITABLE`). Every failure before the request

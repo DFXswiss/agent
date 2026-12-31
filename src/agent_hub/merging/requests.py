@@ -156,8 +156,8 @@ REASON_TEXTS: dict[str, str] = {
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "superseded": "This merge only waited; the merge a person asked for took its place.",
     "base_taking": (
-        "The base changed files this pull request changes too; the hub merges the base into it, and its light checks run"
-        " again before the merge."
+        "The base changed files this pull request changes too; the hub merges the base into it, and its light checks"
+        " run again before the merge."
     ),
     "base_place": (
         "The hub merges the base into another pull request that changes one of the same files; this one follows, after"

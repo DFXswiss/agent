@@ -1044,8 +1044,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "base_take": (
             "record",
-            "one per head and base tip the hub merged the base into, at most three in a row until somebody pushes to the"
-            " pull request (ADR-1660 section 4)",
+            "one per head and base tip the hub merged the base into, at most three in a row until somebody pushes to"
+            " the pull request (ADR-1660 section 4)",
         ),
         "ci_start": (
             "entity",

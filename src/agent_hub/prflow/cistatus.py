@@ -693,8 +693,8 @@ def _over(head: Head, now: datetime) -> bool:
     over then. The planner records a recovery only on fresh facts of the head: while they are out of date for longer
     than the wait, the entry is an `error` although the recovery may still come, and that start sets it back to
     `pending`. So does the recovery of a head the hub made by taking the base in, the only one where retries are a
-    person's (`plan.BASE_MERGE`). A start that was never sent is planned again, so it is over only once the planner gave up
-    (`Start.last`)."""
+    person's (`plan.BASE_MERGE`). A start that was never sent is planned again, so it is over only once the planner
+    gave up (`Start.last`)."""
     start = head.start
     if start is None or head.held:
         return False

@@ -906,8 +906,8 @@ def _merged(
     told: dict[str, int | str] | None = None,
 ) -> str:
     """End the claimed request `merged` with the merge commit `sha`; its audit row keeps what GitHub said when it
-    refused just before the hub's facts proved the merge (`told`, `_proven`; follow-up of #4428). One time stands for the
-    end and for the older judgements of the base (`_base_moved`), so facts built after it are newer than the merge
+    refused just before the hub's facts proved the merge (`told`, `_proven`; follow-up of #4428). One time stands for
+    the end and for the older judgements of the base (`_base_moved`), so facts built after it are newer than the merge
     (`basetake._stale`)."""
     now = clock()
     _base_moved(pool, now, row)
@@ -1333,9 +1333,7 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     if stopped is not None:
         return _proven(pool, clock, row, stopped)
     stopped = _based(pool, clock, row)
-    if stopped is not None:
-        return stopped
-    return _write(pool, clock, row, assessment, writer)
+    return _write(pool, clock, row, assessment, writer) if stopped is None else stopped
 
 
 def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str | None:
