@@ -13,16 +13,17 @@ Nothing is judged here a second time:
   fresh facts, or, while the hub reads the facts again, those of the newest facts of exactly this head, already stored
   as running where they held (`refreshed`). The view also holds the time of these facts, the flag that they are read
   again, the checks the passed rule excused (`excused`), the number of approvals and, with the flag, the entries of the
-  workgroup's green checks and approvals. The request only reads these (KONZEPT E-101): it compares no age of facts,
-  works out nothing that is read again, and finds an excused check by its ID, status and conclusion. Without a view of
-  this head it takes the decision's own rules where that judged fresh facts, excuses no check and knows no approvals of
-  a link. What the hub never read of the head is unknown and says so (`never_read`).
+  workgroup's green checks and approvals. The request only reads these (KONZEPT E-101): it compares no age or time for
+  them, gives an outcome its state by a fixed table (`OUTCOMES`) and finds an excused check by its kind, ID, status and
+  conclusion. Without a view of this head it takes the decision's own rules where that judged fresh facts, excuses no
+  check and knows no approvals of a link. What the hub never read of the head is unknown and says so (`never_read`).
 - What the hub's own rows hold (open, draft, conflict, reviews, blockers, checks) comes from them as they are at the
   request, whatever the view says. A passed rule on the checks or the conflict is no longer met once the pull request
   changed after the decision (`Source.outdated`, `Tree.awaited`).
-- The request puts these together: the groups with how many entries hold, the time a check runs, why a required check
-  did not start, the minutes left of a quiet time, a link's approvals against its setting of now, and what a person's
-  merge order lifts.
+- The request puts these together: the groups with how many entries hold, the order and the figures of the checks, the
+  time a check runs, why a required check did not start, the minutes left of a quiet time, a link's approvals against
+  its setting of now, what a person's merge order lifts, the point of the hub itself, and the stage by the base alone
+  while neither the view nor the decision names one (`guessed`).
 - The workgroup's own constraints are judged by the executor's check itself (`constraints.kept_states`,
   `constraints.fact_states`), the extra conditions of a link by auto-merge's own predicates (`conditions.CHECKS`).
 - The single checks and the merge blockers of a review are the rows the hub keeps; the rule of the decision stands

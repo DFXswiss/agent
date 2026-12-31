@@ -35,17 +35,20 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   `facts_built_at` is the stored time of these facts (null: the hub never read any of this head) and `facts_outdated` the stored flag; the client always shows this time.
   The answer turns to `facts_outdated` with the next pass of the job after the facts grew too old, at most a few minutes later, while the merge itself refuses them at once.
 - Stored with the view and only read by the request: the outcome and word of every rule, each check the passed rule of all checks excused (its kind, GitHub ID, status and conclusion with the finding shown), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
-  The request compares no age of facts and works out nothing that is read again; it finds an excused check by these four values, so one that changed since shows its own state.
+  For these the request compares no age and no time; it finds an excused check by these four values, so one that changed since shows its own state.
+  It gives each stored outcome its `state` and finding by a fixed table, for example `running` for a rule that failed with the word `pending`.
   Without a stored view of this head and base the request takes the decision's own rules where that judged fresh facts, excuses no check, and the approvals a link asks for are `unknown`.
 - Put together by the request from the hub's rows of now, and by nothing stored:
-  - the groups with their state and how many entries hold, `done`, and which entries stand for more than ten;
+  - the groups with their state and how many entries hold, `done`, how many checks passed of those that count, the order of the checks, and which entries stand for more than ten;
+  - the stage by the name of the base alone, while neither the view nor the decision of this head names one;
   - whether the pull request is open, a draft and in conflict, the reviews and their merge blockers, and the state of each check that is not excused;
   - whether the pull request or a check of GitHub's merge commit changed after the decision, which takes a passed rule on the checks or the conflict back to `facts_waiting`;
   - the workgroup's constraints by the executor's own check, which also asks whether the facts are fresh; its answer on the green checks and approvals counts only while the view is not read again;
   - a link's extra conditions: its approvals, the stored number against the setting of now, its named checks and the minutes left of its quiet time;
-  - why a required check has not started, how long a check runs, and what a person's merge order lifts;
+  - why a required check has not started, how long a check runs and usually takes, and what a person's merge order lifts;
   - the entries of the hub itself: the freeze, the fresh facts, the commit and the policy of the decision, the assessor, the queue of the base, the last merge request, the approval and what the coordinator does.
-- The client works out no state and no count of conditions: it picks the names of the points that are not done and the finding that holds a group, and marks a row whose state differs from the answer before.
+- The client works out no state and shows `done` as the hub counted it.
+  It names at most four points that are not done and says how many more there are, picks the finding that holds a group, and marks a row whose state differs from the answer before.
 - `refreshing` of a group is always false: its own flag would have to be worked out in the request.
 - For a head the hub has no facts of, the view holds what the names of the branches and the hub's approval policy answer alone: whether the head branch may be released into the base, and that the base asks for no reviews.
   Which bases a repository allows for its other pull requests stands in its trusted configuration, which comes with the facts, so that stays `unknown`.
