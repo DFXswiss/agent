@@ -1278,9 +1278,10 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
 - `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
-- `stop.at` is the time the hub received the stop, also after a pause and a resume of the session without a turn.
+- `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
-- `stop.continues` false says that nothing continues it (`agent_state` `failed`, `agent_reason` `model_refused` or `model_access_missing`): a new prompt starts the next turn.
+- `stop.continues` true without `stop.retry_at` says that the platform itself still works on the task in front of the stop (`agent_state` `working`, for example a wait for checks): `agent_reason` names what.
+- `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
@@ -1687,6 +1688,8 @@ The state of a pull request (`merge_state`, `pull`) comes from the hub alone, ne
 A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
 Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
+It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
+Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
 A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).

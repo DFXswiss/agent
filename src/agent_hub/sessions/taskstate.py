@@ -398,6 +398,12 @@ def refresh_task(
         # a stop by the model provider began when the hub received it, also when the task comes back to it later
         since = works[2] if works is not None and state == IDLE and state_reason is not None else None
         task = _write_state(connection, task, state, state_reason, now, actor=actor, effects=effects, since=since)
+    elif works is not None and state == IDLE and state_reason is not None and works[2] is not None:
+        # the same class of stop, but of another session: the stop that held before ended (its session worked again or
+        # ended) and an older one still holds, whose time the task names
+        connection.execute(
+            "UPDATE hub.task SET state_at = %s WHERE id = %s AND state_at <> %s", (works[2], task.id, works[2])
+        )
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
     )

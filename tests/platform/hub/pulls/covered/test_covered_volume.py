@@ -1,5 +1,7 @@
 """Every statement of the covered repositories (ADR-4518) at the size of the page: 150 repositories with 1,000 open pull
-requests and 30,000 ended ones, their tasks, links and review records, and 20,000 stored deliveries.
+requests and 30,000 ended ones, their tasks, links and review records, and 20,000 stored deliveries; the read of stored
+bodies at its largest, 8 deliveries of 256 KiB each in one statement; and what a request reads of the repositories
+outside the figures, the one row the job stored, beside the repositories of the first page of the states.
 
 The passes run as the jobs do, over the hub's own recording of every statement (`agent_hub.http.timing`). A statement
 over its bound (ADR-1191) is reported by the statement budget of the hub's tests
@@ -8,6 +10,7 @@ machine is asserted: each statement ran, and none of them read all pull requests
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +20,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.http import timing
+from agent_hub.pulls import shown, states
 from agent_hub.pulls.covered import delivery, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
@@ -59,6 +63,41 @@ SELECT n, 'd-' || n, %(hook)s, 'push', NULL, 'second-org/app-' || n %% {2 * REPO
 """
 
 
+BIG = (
+    "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, repository, headers, body, size,"
+    " digest, received_at) VALUES (%(seq)s, %(id)s, %(hook)s, 'push', NULL, %(repository)s, '{}', %(body)s, %(size)s,"
+    " decode(repeat('00', 32), 'hex'), %(now)s)"
+)
+
+
+NAMED_BIG = "SELECT count(*) FROM hub.covered_repo WHERE full_name LIKE 'second-org/big-%%' AND github_id IS NOT NULL"
+
+
+def big_body(ident: int) -> bytes:
+    """A stored body of exactly `repos.BODY_MAX` bytes that names GitHub's ID `ident` of its repository."""
+    frame = json.dumps({"repository": {"id": ident}, "pad": ""}).encode()
+    return json.dumps({"repository": {"id": ident}, "pad": "x" * (repos.BODY_MAX - len(frame))}).encode()
+
+
+def hook_of(world: World) -> UUID:
+    found: UUID = world.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    return found
+
+
+def longest_read_of_bodies(world: World, now: Any) -> None:
+    """The longest read of stored bodies: `repos.READ` deliveries of `repos.BODY_MAX` bytes each in one statement."""
+    seqs = [DELIVERIES + number for number in range(1, repos.READ + 1)]
+    for seq in seqs:
+        body = big_body(seq)
+        assert len(body) == repos.BODY_MAX
+        named = {"seq": seq, "id": f"big-{seq}", "hook": hook_of(world), "body": body, "size": len(body), "now": now}
+        world.writer.execute(BIG, {**named, "repository": f"second-org/big-{seq}"})
+    with world.pool.connection() as connection:
+        connection.autocommit = True
+        for _call in range(3):
+            assert repos._ids(connection, seqs) == {seq: seq for seq in seqs}
+
+
 @pytest.fixture
 def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> World:
     hook = world.hook("second-org")
@@ -83,6 +122,11 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             repos.unreadable(connection, org)
             assert len(repos.pending(connection, org)) == REPOS
             store.write_paused(connection, org, [])
+            # what the job stores of the repositories outside the figures, and the one row a request reads of it
+            assert repos.totals(connection, org) == (0, REPOS)
+            shown.keep_outside(connection, org)
+            assert shown.outside(connection, org, True)["pending_total"] == REPOS
+            core = len(states._repos(connection, org, True))  # no covered one is reconciled yet
             ids = [row[0] for row in connection.execute(store.PAGES, (org,)).fetchall()]
             assert len(ids) == OPEN
             assert len(store.facts(connection, ids)) == OPEN
@@ -104,22 +148,27 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             with connection.transaction():
                 run = CheckRun(1, "test", head, "completed", "failure")
                 delivery.from_delivery(connection, "check_run", gh.check_run(github, run, "completed", at), now)
-            store.claim(connection, repo, number, now)
+            again = store.claim(connection, repo, number, now)
             store.write_listed(connection, repo, github_id=70, private=True, default_branch="main", now=now)
+            store.write_incomplete(connection, repo, now)
             store.write_reconciled(connection, repo, now, 300)
-            store.write_gone(connection, repo, number, now)
+            store.write_gone(connection, repo, number, again=again, now=now)
+        # the repositories of the first page of the states, with the reconciled ones among them
+        assert len(states._repos(connection, org, True)) == core + len({repo_id for repo_id, _number in waiting})
     # the job: 40 batches of deliveries, the tasks and records of every open pull request, and a set that all changed
     full.pass_(60)
     assert full.one("SELECT seq FROM hub.covered_cursor") == (DELIVERIES,)
     assert len(full.unreadable()) == REPOS
+    longest_read_of_bodies(full, now)
     full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS, 2 * REPOS)))
     assert full.pass_(60) == 2 * REPOS
+    # the pass read the same bodies for the names no installation reaches
+    assert full.one(NAMED_BIG) == (repos.READ,)
 
     kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
     assert len(kept) > 15
-    print("\nper statement, the slowest run in ms:")
-    for item in kept:
-        print(f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}")
+    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
+    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
 
 
 @pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "OPEN"])

@@ -138,13 +138,44 @@ def test_an_operation_of_a_resting_session_on_a_device_that_is_away_does_not_cou
     situation.hub.clock.advance(1)
     device = situation.scene.device.id
     situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
-    _derive(situation, task)
+    # no write of the task tells the hub so: the job of the operations finds the task whose stored state lags
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 1
     assert situation.ops.state(operation) == "executing"
     assert _state(situation, task) == ("idle", None)
-    # back online, the next step of the operation settles the task again
+    assert situation.kind(task) == ("done", "idle")
+    assert operation_jobs.settle_lagging(context) == 0
+    # back online, the job makes the task work again without a step of the operation
     situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
-    _derive(situation, task)
+    assert operation_jobs.settle_lagging(context) == 1
     assert _state(situation, task) == ("working", None)
+    assert situation.kind(task) == ("working", "operation")
+    assert operation_jobs.settle_lagging(context) == 0
+
+
+def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.step(session, "idle", "model_billing_error")
+    older = situation.hub.clock()
+    situation.hub.clock.advance(300)
+    situation.step(child, "idle", "model_billing_error")
+    newer = situation.hub.clock()
+    assert _state(situation, task) == ("idle", "model_billing_error")
+    assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(newer,)]
+    # the subagent with the newer stop ends: the main session's older stop of the same class still holds
+    situation.hub.clock.advance(60)
+    situation.step(child, "stopped")
+    assert _state(situation, task) == ("idle", "model_billing_error")
+    assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(older,)]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("blocked", "model_refused"), older)
 
 
 def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:

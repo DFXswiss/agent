@@ -11,13 +11,27 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import github_access
 from agent_hub.dfx_app import shared
-from agent_hub.pulls import jobs
+from agent_hub.dfx_app.provider import RepositoryFacts
+from agent_hub.pulls import jobs, shown
 from agent_hub.pulls.covered import reader, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
 OWNERS = ("home-org", "second-org", "third-org", "fourth-org")
+FACTS_OF = repos.facts_of
+"""The job's own source of GitHub's facts, which the fixture `world` replaces."""
+
+
+class Installed:
+    """What `github_access.InstalledRepositories` is to a scope: the answer, and beside it the facts of that answer."""
+
+    def __init__(self, facts: dict[str, RepositoryFacts]) -> None:
+        self.facts = facts
+
+    def __call__(self) -> frozenset[str]:
+        return frozenset(self.facts)
 
 
 @pytest.fixture
@@ -353,12 +367,19 @@ def test_a_large_set_is_written_in_batches(world: World, monkeypatch: pytest.Mon
         ((0, None), 300, None, False),
         ((None, None), 1800, None, False),
         ((0, 0), 300, "timeout", False),
+        # Review of #4518: an answer of GitHub after the newest complete reconciliation renews nothing (red before:
+        # current), and one that names pull requests still to store takes the count back at once
+        ((0, 601), 60, None, False),
+        ((0, 3601), 1800, None, False),
+        ((0, 0, 0), 300, None, False),
+        ((0, 0, 900), 300, None, False),
     ],
 )
 def test_a_count_is_current_only_after_a_complete_recent_reading(
-    world: World, read: tuple[int | None, int | None], interval: int, failure: str | None, current: bool
+    world: World, read: tuple[int | None, ...], interval: int, failure: str | None, current: bool
 ) -> None:
-    """`read`: the seconds since GitHub last answered and since the newest complete reconciliation."""
+    """`read`: the seconds since GitHub last answered, since the newest complete reconciliation and, where there is a
+    third one, since a reconciliation first left pull requests to store."""
     world.hook("a")
     world.reach("a/b")
     world.pass_()
@@ -367,10 +388,84 @@ def test_a_count_is_current_only_after_a_complete_recent_reading(
         return None if seconds is None else world.clock() - timedelta(seconds=seconds)
 
     world.writer.execute(
-        "UPDATE hub.covered_repo SET read_at = %s, reconciled_at = %s, interval_seconds = %s, read_failure = %s",
-        (ago(read[0]), ago(read[1]), interval, failure),
+        "UPDATE hub.covered_repo SET read_at = %s, reconciled_at = %s, incomplete_since = %s, interval_seconds = %s,"
+        " read_failure = %s",
+        (ago(read[0]), ago(read[1]), ago(read[2] if len(read) > 2 else None), interval, failure),
     )
     assert repos.countable(world.writer, UUID(ORG), world.clock()) == [("a/b", world.repo("a/b").id, current)]
+
+
+def test_a_repository_that_enters_another_state_starts_without_its_incomplete_mark(covered: World) -> None:
+    covered.pass_()
+    name = "third-org/app"
+    covered.writer.execute(
+        "UPDATE hub.covered_repo SET reconciled_at = %s, incomplete_since = %s WHERE full_name = %s",
+        (covered.clock(), covered.clock(), name),
+    )
+    marks = "SELECT state, reconciled_at, incomplete_since FROM hub.covered_repo WHERE full_name = %s"
+    covered.facts = {name: fact(github_id=72)}  # a fact alone changes no state: the mark stays
+    covered.pass_(60)
+    assert covered.one(marks, name)[0::2] == ("covered", covered.clock() - timedelta(seconds=60))
+    covered.facts = {name: fact(github_id=72, archived=True)}
+    covered.pass_(60)
+    assert covered.one(marks, name) == ("archived", None, None)
+
+
+# --- what the job stores of the repositories outside the figures
+
+
+def test_the_job_stores_which_repositories_are_outside_the_figures(covered: World) -> None:
+    """Review of #4518: the request counted and listed them itself, without a bound. The job stores the numbers and the
+    first names, and the request reads that one row."""
+    org = UUID(ORG)
+    assert shown.outside(covered.writer, org, True) == {
+        "unreadable_total": 0,
+        "unreadable": [],
+        "pending_total": 0,
+        "pending": [],
+    }
+    covered.facts = {"third-org/app": fact(archived=True)}
+    covered.pass_()
+    names = ("fourth-org/app", "home-org/tool", "second-org/app")
+    expected = {
+        "unreadable_total": 1,
+        "unreadable": [{"name": "third-org/app", "reason": "archived"}],
+        "pending_total": 3,
+        "pending": [{"name": name, "reason": "not_read_yet"} for name in names],
+    }
+    assert shown.outside(covered.writer, org, True) == expected
+    # a member gets the numbers alone
+    assert shown.outside(covered.writer, org, False) == {**expected, "unreadable": None, "pending": None}
+    # the stored row is what the request says until the next pass, and the cursor of the deliveries stays
+    covered.writer.execute("UPDATE hub.covered_cursor SET seq = 7 WHERE org_id = %s", (org,))
+    covered.writer.execute(
+        "UPDATE hub.covered_repo SET reconciled_at = %s WHERE full_name = 'home-org/tool'", (covered.clock(),)
+    )
+    assert shown.outside(covered.writer, org, True) == expected
+    covered.pass_(60)
+    after = shown.outside(covered.writer, org, True)
+    assert (after["pending_total"], [one["name"] for one in after["pending"]]) == (2, [names[0], names[2]])
+    assert covered.one("SELECT seq FROM hub.covered_cursor WHERE org_id = %s", org) == (7,)
+
+
+def test_the_stored_names_end_at_the_bound_of_the_contract_and_the_numbers_count_all(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repos, "UNREADABLE_MAX", 2)
+    monkeypatch.setattr(repos, "PENDING_MAX", 1)
+    covered.facts = {f"{owner}/app": fact(archived=True) for owner in ("second-org", "third-org", "fourth-org")}
+    covered.reach(HOME, "home-org/tool", "home-org/more", "second-org/app", "third-org/app", "fourth-org/app")
+    # a core repository GitHub refuses that the setting does not name is one of the unreadable ones
+    covered.writer.execute("UPDATE hub.core_repo SET read_error = 'forbidden', coordinated = true")
+    covered.pass_()
+    found = shown.outside(covered.writer, UUID(ORG), True)
+    assert (found["unreadable_total"], found["pending_total"]) == (4, 2)
+    assert found["unreadable"] == [
+        {"name": "fourth-org/app", "reason": "archived"},
+        {"name": HOME, "reason": "forbidden"},
+    ]
+    assert found["pending"] == [{"name": "home-org/more", "reason": "not_read_yet"}]
+    assert repos.totals(covered.writer, UUID(ORG)) == (3, 2)
 
 
 def test_a_repository_never_read_whole_is_pending_with_its_reason(covered: World) -> None:
@@ -411,6 +506,27 @@ def test_the_facts_come_from_the_process_s_provider(monkeypatch: pytest.MonkeyPa
     held = {"a/b": fact()}
     monkeypatch.setattr(shared, "current", lambda: SimpleNamespace(repository_facts=lambda: held))
     assert repos.facts_of() == held
+
+
+def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4518: with the separate reader App the job got no fact, so an archived repository was read and counted
+    as a covered one."""
+    monkeypatch.setattr(repos, "facts_of", FACTS_OF)  # the job's own, in place of the world's
+    monkeypatch.setattr(shared, "current", lambda: None)
+    monkeypatch.setattr(github_access, "process_scope", lambda: None)
+    assert repos.facts_of() == {}
+    assert github_access.Scope(ORG, reach=lambda: None).facts() == {}  # a source that keeps none
+    installed = Installed({"third-org/app": fact(github_id=72, archived=True)})
+    scope = github_access.Scope(ORG, installed)
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    assert repos.facts_of() == installed.facts
+    assert covered.pass_() > 0
+    assert covered.states()["third-org/app"] == "archived"
+    assert covered.unreadable() == [("third-org/app", "archived")]
+    assert "third-org/app" not in dict(covered.countable())
+    assert "third-org/app" not in [repo.full_name for repo in store.readable(covered.writer, ORG)]
 
 
 def test_the_jobs_run_beside_the_core_reader() -> None:
