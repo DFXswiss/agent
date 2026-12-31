@@ -1,6 +1,7 @@
 // Shared parts of the repository overview's pages (ADR-1035 section 7 as ADR-1137 section 9 keeps it): the state of a
-// branch - the hub's verdict (ADR-4679), its CI while there is none -, the state of a repository's newest read with the reader's state in plain words, the table of the
-// repositories and the notes of a red develop or staging and of a reader that does not read.
+// branch - the hub's verdict (ADR-4679), its CI while there is none -, the state of a repository's newest read with the
+// reader's state in plain words, the table of the repositories and the notes of a red develop or staging and of a reader
+// that does not read.
 import { Link } from 'react-router-dom';
 import { addressWith } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
