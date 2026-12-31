@@ -53,6 +53,7 @@ def fresh_position() -> Iterator[None]:
         decide._after[0] = decide.FIRST
         decide._ASKED.clear()
         decide._OUTDATED[0], decide._BATCH_AT[0] = False, 0.0
+        decide._BEGAN[0] = -decide.SPACING_SECONDS
 
     reset()
     yield
@@ -151,19 +152,19 @@ class FakePool:
 
             def execute(self, sql: str, params: Any) -> Any:
                 pool.asked.append((sql, params))
-                if sql == decide._OPEN:
-                    return SimpleNamespace(fetchall=lambda: pool.opened)
-                if sql == decide._AGED:
-                    found, pool.aged = pool.aged, []
-                    return SimpleNamespace(fetchall=lambda: found)
-                if sql == decide._NEXT_BUILT:
-                    return SimpleNamespace(fetchall=lambda: [(pool.next_built,)])
+                lists: dict[str, list[Any]] = {
+                    decide._OPEN: pool.opened,
+                    decide._AGED: pool.aged,
+                    decide._NEXT_BUILT: [(pool.next_built,)],
+                    decide._EXCUSED: pool.checks,
+                }
+                if sql in lists:
+                    pool.aged = [] if sql == decide._AGED else pool.aged
+                    return SimpleNamespace(fetchall=lambda: lists[sql])
                 if sql in (decide._KEPT_VIEW, decide._ENDED_REVIEWS):
                     return SimpleNamespace(
                         fetchone=lambda: pool.kept if sql == decide._KEPT_VIEW else pool.ended_reviews
                     )
-                if sql == decide._EXCUSED:
-                    return SimpleNamespace(fetchall=lambda: pool.checks)
                 if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 if sql == decide._END:

@@ -33,6 +33,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
@@ -282,11 +283,15 @@ def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> Non
 
 @pytest.mark.timing
 def test_every_statement_of_the_ageing_step_stays_within_100_ms(
-    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    migrated_db: HubDatabase,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
 ) -> None:
     """`decide.age` and `decide._expires_in` over `OPEN` open pull requests and `ENDED_LIVE` that wait for their end:
     while every view is of facts that decide, while every one aged and is marked already (the longest walk, which reads
-    each view and finds none), and while a batch is found and marked."""
+    each view and finds none), and while a batch is found and marked. At last one step marks every view."""
     repo = _seed(owner, clock)
     unmarked = Jsonb(tree.view(OUTCOMES, "develop"))
     everything = "UPDATE hub.core_pull_decision SET shown_rules = %s, source_changed_at = %s"
@@ -332,6 +337,9 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
     _each_call("aged, all marked", lambda: aged(late, 0))
     assert next_built() == (None,)
     _each_call("next expiry, all marked", next_built)
+    owner.execute(everything, (unmarked, clock()))
+    assert decide.age(hub_pool, late) == (OPEN + ENDED_LIVE, [])
+    assert decide.age(hub_pool, late) == (0, [])
 
 
 @pytest.mark.timing

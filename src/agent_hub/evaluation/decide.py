@@ -68,13 +68,13 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
 **The ageing step** (`age`) begins every pass, before any decision, over all live decisions and not only the batch: it
 finds each stored view that still says its facts are current although they can no longer decide (`_STALE`, the
 conditions of `hubfacts.current` in SQL: older than `hubfacts.MAX_AGE_S`, a newer change of the pull request or its
-checks, another head, a failed build, a repository that is throttled or cannot be read) and stores it as being read again
-with the transformation `end` uses (`_marked`, `tree.refreshed`). A view that is marked already is not found, so the
-step repeats without an effect. It changes the view alone: neither the verdict nor the blockers nor their history, and
-nothing that merges reads the view. A pull request whose view aged while the hub had built newer facts already is decided
-in the same pass, at most `BATCH` of them, so its page does not wait for its turn. What depends on the content of the
-facts and not on a time or a state (`hubfacts.evidenced`, `checks.ROWS`, `review_columns.comment_decided`) changes only
-with a deployment and stays with the next decision.
+checks, another head, a failed build, a repository that is throttled or cannot be read) and stores it as being read
+again with the transformation `end` uses (`_marked`, `tree.refreshed`). A view that is marked already is not found, so
+the step repeats without an effect. It changes the view alone: neither the verdict nor the blockers nor their history,
+and nothing that merges reads the view. A pull request whose view aged while the hub had built newer facts already is
+decided in the same pass, at most `BATCH` of them, so its page does not wait for its turn. What depends on the content
+of the facts and not on a time or a state (`hubfacts.evidenced`, `checks.ROWS`, `review_columns.comment_decided`)
+changes only with a deployment and stays with the next decision.
 
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: when the next stored view reaches
@@ -87,8 +87,8 @@ A review record that was stored changes what the page says of the reviews. Its s
 (`agent_hub.pulls.signals.on_recorded`) names the pull request to the job (`again`), which begins its next pass at once
 and decides that pull request first, so the view follows the record without waiting for the pull request's turn in the
 cycle. For a pull request that is not open any more nothing is decided; the pass writes the entries of its reviews alone
-into the view it kept (`review_after_end`). The names are kept in memory only, at most `ASKED_MAX`: after a restart, or a
-write of the review columns that sends no signal, the cycle finds an open pull request as before.
+into the view it kept (`review_after_end`). The names are kept in memory only, at most `ASKED_MAX`: after a restart, or
+a write of the review columns that sends no signal, the cycle finds an open pull request as before.
 
 Every statement stays within 100 ms on each call (ADR-1191, `tests/platform/hub/evaluation/test_decide_timing.py`).
 Most are a point read or write by a key, or bounded by `LIMIT` on an index, in a transaction of their own pull request.
@@ -420,8 +420,8 @@ _AGED = (
 )
 """The ageing step: the next stored views after a key that say their facts are current although these can no longer
 decide, each with the time of its decision and whether the hub keeps newer facts of the head, on
-`core_pull_decision_live`. The `CASE` reads the view, which is stored apart from its row when it is large, only where the
-facts are stale. A view without a time of facts holds what the branches alone answer, which does not age."""
+`core_pull_decision_live`. The `CASE` reads the view, which is stored apart from its row when it is large, only where
+the facts are stale. A view without a time of facts holds what the branches alone answer, which does not age."""
 _MARK_AGED = (
     "UPDATE hub.core_pull_decision d SET shown_rules = v.view"
     " FROM unnest(%s::uuid[], %s::integer[], %s::timestamptz[], %s::jsonb[]) AS v (repo_id, number, assessed_at, view)"
