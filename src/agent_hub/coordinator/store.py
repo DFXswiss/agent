@@ -441,16 +441,47 @@ review of the head before one carried over to it (`records.lists.DECIDING`, each
 
 def review_rows(
     connection: Connection, head: tuple[UUID, int, str], built: Mapping[str, Any] | None, records: bool
-) -> list[tuple[Any, ...]]:
-    """The review rows of `head` (its repository, number and SHA, `_REVIEWS`) and, while the records decide, for a run
-    without one those the visual baseline carry of ADR-1525 keeps for it (`review_columns.CARRIED_REVIEWS`), read only
-    where the newest facts `built` name such a carry."""
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """The review rows of `head` (its repository, number and SHA, `_REVIEWS`) and, while the records decide, those the
+    visual baseline carry of ADR-1525 keeps for it (`review_columns.CARRIED_REVIEWS`), read only where the newest facts
+    `built` name such a carry; `counted_reviews` says which of the two counts."""
     rows = connection.execute(_REVIEWS[records], head).fetchall()
     if not records or not (built or {}).get(visual_carry.KEY):
-        return rows
+        return rows, []
+    return rows, connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
+
+
+def counted_reviews(
+    rows: list[tuple[Any, ...]], carried: list[tuple[Any, ...]], model: str | None, fallback: str | None
+) -> tuple[dict[int, machine.Review], bool]:
+    """The reviews the head counts (`reviews_of`) of its own review `rows` and the `carried` ones (`review_rows`), and
+    whether the model of its Review 2 is unread (`review2_unread`). A review of the head itself counts instead of a
+    carried one, but for one case: a clean Review 2 whose model was read and does not count says nothing against the
+    carried one, which then counts by its own model, as the review columns and so the merge read it. One with defects,
+    or whose model nobody read yet, leaves the head without the carried one."""
+    found = reviews_of(rows, model, fallback)
     own = {row[0] for row in rows}
-    carried = connection.execute(review_columns.CARRIED_REVIEWS, head).fetchall()
-    return [*rows, *(row for row in carried if row[0] not in own)]
+    second = next((row for row in rows if row[0] == 2), None)
+    if second is not None and 2 not in found and second[1] == machine.NO_DEFECT and second[5]:
+        own.remove(2)
+    kept = [row for row in carried if row[0] not in own]
+    return {**reviews_of(kept, model, fallback), **found}, review2_unread(rows if 2 in own else kept, model)
+
+
+def _reviews(
+    connection: Connection, pull: Any, built: Mapping[str, Any] | None, records: bool
+) -> tuple[dict[int, machine.Review], bool]:
+    """`counted_reviews` of a pull request (a row of `_PULLS`); `built` its newest facts."""
+    repo, number, base, repo_id = str(pull[1]), int(pull[2]), str(pull[23]), pull[10]
+    rows, carried = review_rows(connection, (repo_id, number, str(pull[4])), built, records)
+    seconds = [row for row in (*rows, *carried) if row[0] == 2]
+    # the policy is read only for a head with a Review 2: most decisions have none yet
+    model = texts.review2_model(repo, base) if seconds else None
+    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
+    # only while a Review 2 row names another model than the decided one
+    named = model is not None and any(row[4] != model for row in seconds)
+    fallback = review2_fallback_of(connection, repo, base, repo_id, number) if named else None
+    return counted_reviews(rows, carried, model, fallback)
 
 
 def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
@@ -1333,18 +1364,7 @@ def _facts_of(
     # jobs ask for records, the hub writes no label `ci` and no review comment, and the candidates and the head's own
     # reviews are records (`review_source.row`); after the way back only the comments count
     records = switches is not None and switches.enabled(RECORDS_DECIDE)
-    rows = review_rows(connection, (repo_id, number, head), built, records)
-    # the policy is read only for a head with a Review 2 comment: most decisions have none yet
-    model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
-    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
-    # only while a Review 2 row names another model than the decided one
-    fallback = (
-        review2_fallback_of(connection, repo, str(pull[23]), repo_id, number)
-        if model is not None and any(row[0] == 2 and row[4] != model for row in rows)
-        else None
-    )
-    reviews = reviews_of(rows, model, fallback)
-    unread = review2_unread(rows, model)
+    reviews, unread = _reviews(connection, pull, built, records)
     # while the records decide only a carry the merge counts too is one: the record `review_carry` writes and the visual
     # baseline carry (`review_rows`), where a judgement of `coordinator.carry` counted for the machine alone
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY) and not records

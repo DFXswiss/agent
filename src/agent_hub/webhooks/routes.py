@@ -11,20 +11,22 @@
 **A delivery** (`POST /v1/github/webhooks`, body at most `MAX_BODY`, its HMACs, parse and digest off the event loop;
 GitHub's headers `X-GitHub-Event`, `X-GitHub-Delivery`, `X-Hub-Signature-256`), checked in this order - the first
 failure is refused, counted per reason (`store.count`, outcome `refused`, `REFUSALS`) and nothing else is kept. The
-body is parsed only after its signature verified, so a forged delivery costs its HMACs and nothing more:
+body is parsed only after its signature verified, so a forged delivery costs its HMACs and nothing more. All but the
+signature and the store of steps 1, 3, 4 and 5 is `agent_hub.webhooks.intake`, which the delivery ledger shares for a
+delivery it reads from GitHub's record (ADR-2032, amendment of 2026-12-31):
 
 1. the three headers are present and well-formed - the event any name of `deliveries.EVENT_RE`, so every event GitHub
    sends (ADR-1937 section 4.2) -, the content type is JSON (`headers`: `400 request_invalid`);
 2. the signature verifies with the secret of an active hook (`deliveries.signature_valid`; `signature`: `401
    signature_invalid`);
 3. the body is a JSON object (`body`: `400 request_invalid`);
-4. the hook may speak for it (`_check`). A delivery whose owner cannot be read (`deliveries.owner_of`: a repository
-   without a valid full name or with another owner login, an installation event without its account) is malformed, not
-   another owner's (`owner_unread`: `400 request_invalid`, since 2026-12-27): it may be the hook's own, so the delivery
-   ledger keeps it as `request`, a loss, and never as `owner`. One that names another owner, or an installation nobody
-   bound, is refused `owner` or `installation` (`403 forbidden`): an `owner` hook speaks for the GitHub owner the
-   delivery names, its own (`owner`); since 2026-12-22, while the switch
-   `github_hook_kinds` is on (ADR-1937 W2, ADR-2032 S2), an `app` hook
+4. the hook may speak for it (`intake.check`). A delivery whose owner cannot be read (`deliveries.owner_of`: a
+   repository without a valid full name or with another owner login, an installation event without its account) is
+   malformed, not another owner's (`owner_unread`: `400 request_invalid`, since 2026-12-27): it may be the hook's own,
+   so the delivery ledger keeps it as `request`, a loss, and never as `owner`. One that names another owner, or an
+   installation nobody bound, is refused `owner` or `installation` (`403 forbidden`): an `owner` hook speaks for the
+   GitHub owner the delivery names, its own (`owner`); since 2026-12-22, while the switch `github_hook_kinds` is on
+   (ADR-1937 W2, ADR-2032 S2), an `app` hook
    - for the App webhook's own `ping` when the App it names (`hook.app_id`, `deliveries.ping_app_of`) is the hook's;
      the stored row's owner is then the hook's, the account the App belongs to;
    - else for the App installation the delivery names (`deliveries.installation_of`; `installation` when it names
@@ -86,34 +88,17 @@ from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_HOOK_KINDS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
-from agent_hub.http.routing import REQUEST_BODY_BYTES, HubRouter
+from agent_hub.http.routing import HubRouter
 from agent_hub.models.dfx import PLATFORM
 from agent_hub.platform.fleet import is_admin, require_admin
-from agent_hub.webhooks import deliveries, sizes, store
+from agent_hub.webhooks import deliveries, intake, sizes, store
+from agent_hub.webhooks.intake import CONTENT_TYPE, MAX_BODY, REFUSALS
 
 router = HubRouter()
 PATH = "/v1/github/webhooks"
 OPERATOR_ROLES = ("operator",)
-CONTENT_TYPE = "application/json"
-MAX_BODY = REQUEST_BODY_BYTES
-"""The largest delivery the hub reads (1 MiB): a CI event's payload is a few KiB; GitHub caps payloads at 25 MB and
-sends the large ones for pushes of many commits - a larger one is refused `413`. ADR-1937 section 4.6 raises the bound
-only on the measured times of receiving, verifying and storing a body (W1, `docs/platform/measurements/
-github-webhooks.md`), never by a guess."""
 _AFTER_PATTERN = r"^(0|[1-9][0-9]{0,17})$"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-REFUSALS = {
-    "headers": ("request_invalid", 400),
-    "signature": ("signature_invalid", 401),
-    "body": ("request_invalid", 400),
-    "owner_unread": ("request_invalid", 400),
-    "owner": ("forbidden", 403),
-    "installation": ("forbidden", 403),
-    "replay": ("id_conflict", 409),
-}
-"""The reasons a delivery is refused and counted by (`store.count`, outcome `refused`) with the error it answers;
-`installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; `owner_unread`
-since 2026-12-27: no owner can be read, before that counted `owner` and answered `403`."""
 
 
 class HookRequest(BaseModel):
@@ -159,30 +144,6 @@ async def _refuse(context: HubContext, reason: str) -> HubError:
     return HubError(code, status=status)
 
 
-def _app_path(hook: store.Hook, kinds: bool) -> bool:
-    """Whether the delivery is checked as an `app` hook's (module docstring, step 4): only while the switch
-    `github_hook_kinds` is on (`kinds`); while it is off every hook is checked as an `owner` hook."""
-    return kinds and hook.kind == store.APP
-
-
-def _check(hook: store.Hook, payload: dict[str, Any], event: str, owner: str | None, kinds: bool) -> str | int | None:
-    """What the route checks of the hook whose secret verified the delivery before it stores it (module docstring,
-    step 4): a refusal reason (`str`), the installation whose binding the store transaction checks (`int`), or None
-    when the hook speaks for it. The App webhook's own `ping` that names its App (`hook.app_id`) is the `app` hook's;
-    any other delivery whose owner cannot be read (`owner` None) is `owner_unread`. An `owner` hook - and every
-    hook while the switch is off - speaks for its own owner (`owner`), an `app` hook only for an installation it names
-    (`installation` when it names none) whose binding the store transaction checks."""
-    app_path = _app_path(hook, kinds)
-    if app_path and event == "ping" and deliveries.ping_app_of(payload) == hook.app_id:
-        return None
-    if owner is None:
-        return "owner_unread"
-    if not app_path:
-        return None if owner == hook.owner else "owner"
-    installation = deliveries.installation_of(payload)
-    return "installation" if installation is None else installation
-
-
 def _parse(body: bytes) -> tuple[object, bytes]:
     """The JSON of a delivery's body (None when it is none) and the body's SHA-256 (`store.body_digest`)."""
     try:
@@ -211,18 +172,11 @@ def _verified(
 
 @router.post(PATH, auth="anon", right="anon", max_body=MAX_BODY, anon_limit="webhook")
 async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
-    event = request.headers.get("x-github-event")
-    delivery_id = request.headers.get("x-github-delivery")
     signature = request.headers.get("x-hub-signature-256")
-    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if (
-        event is None
-        or deliveries.EVENT_RE.fullmatch(event) is None
-        or delivery_id is None
-        or deliveries.DELIVERY_RE.fullmatch(delivery_id) is None
-        or content_type != CONTENT_TYPE
-    ):
+    named = intake.named(request.headers.get)
+    if named is None:
         raise await _refuse(context, "headers")
+    event, delivery_id = named
     body = await request.body()
     now = context.clock()
     kinds = context.config.features.enabled(GITHUB_HOOK_KINDS)
@@ -230,38 +184,13 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
     if verified is None:
         raise await _refuse(context, "signature")
     hook, payload, digest = verified
-    if not isinstance(payload, dict):
-        raise await _refuse(context, "body")
-    app_path = _app_path(hook, kinds)
-    owner = deliveries.owner_of(payload, event if app_path else None)
-    checked = _check(hook, payload, event, owner, kinds)
+    checked = intake.check(
+        hook, event, delivery_id, request.headers.items(), body, payload=payload, digest=digest, kinds=kinds
+    )
     if isinstance(checked, str):
         raise await _refuse(context, checked)
-    if app_path and checked is None:  # the App webhook's own ping: its row is the App's account's, whatever it names
-        owner = hook.owner
-    raw = store.Raw(
-        delivery_id,
-        hook.id,
-        event,
-        deliveries.action_of(payload),
-        owner,
-        deliveries.repo_of(payload),
-        deliveries.headers_of(request.headers.items()),
-        body,
-        digest,
-    )
-
-    def work(connection: Any) -> int | str | None:
-        # an `app` hook's installation: its binding under the order's lock
-        if checked is not None and not store.bound(connection, int(hook.app_id or 0), checked):
-            store.count(connection, "refused", "installation", now)
-            return "installation"
-        stored = store.store_received(connection, raw, now, locked=checked is not None)
-        if stored is not None:  # the relay hands it on at this commit, not at its next timed pass (`webhooks.jobs`)
-            store.announce(connection)
-        return stored
-
-    seq = await _in_transaction(context, work)
+    ready = checked
+    seq = await _in_transaction(context, lambda connection: intake.keep(connection, ready, now))
     if isinstance(seq, str):  # counted in the store transaction
         code, status = REFUSALS[seq]
         raise HubError(code, status=status)

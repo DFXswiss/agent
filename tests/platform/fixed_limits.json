@@ -489,6 +489,9 @@
    "MAX_REFUSALS": "retry",
    "SETTLED_MAX": "rate"
   },
+  "src/agent_hub/automerge/takenin.py": {
+   "NOT_OURS_MAX": "size"
+  },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
   },
@@ -678,6 +681,9 @@
    "INVOLVED_MAX": "answer",
    "SESSIONS_MAX": "answer",
    "TASKS_MAX": "answer"
+  },
+  "src/agent_hub/contexts/linkstates.py": {
+   "UNANNOUNCED_MAX": "size"
   },
   "src/agent_hub/contexts/routes.py": {
    "LIST_MAX": "page",
@@ -897,6 +903,9 @@
   },
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
+  },
+  "src/agent_hub/deliveryledger/signing.py": {
+   "MAX_RUNS": "answer"
   },
   "src/agent_hub/deliveryledger/store.py": {
    "MAX_GAPS": "page",
@@ -2128,11 +2137,11 @@
    "MAX_HEADER_VALUE": "size",
    "MAX_NUMBER": "integer"
   },
+  "src/agent_hub/webhooks/intake.py": {
+   "MAX_BODY": "size"
+  },
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
-  },
-  "src/agent_hub/webhooks/routes.py": {
-   "MAX_BODY": "size"
   },
   "src/agent_hub/webhooks/sizes.py": {
    "MAX_EVENTS": "answer"
@@ -3690,7 +3699,7 @@
   },
   "src/agent_hub/records/outside_write.py": {
    "f'refused:revert_{refused.code}'[:64]": "size",
-   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
+   "f'{hold}:{code}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
@@ -6443,6 +6452,7 @@
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry",
+   "/properties/base_round/maximum": "retry",
    "/properties/github_status/maximum": "external"
   },
   "contracts/audit/pr.note.json": {
