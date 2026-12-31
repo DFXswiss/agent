@@ -1139,6 +1139,11 @@ def check_run(conclusion: str | None, *, ident: int = 700, **named: Any) -> dict
     return {**reported(conclusion, ident=ident, **named), "name": CHECK}
 
 
+def unnamed(conclusion: str | None) -> dict[str, Any]:
+    """A check run of the App without an ID."""
+    return {**check_run(conclusion), "id": None}
+
+
 UNAVAILABLE = GitHubAppError("unavailable", 502)
 
 
@@ -1156,10 +1161,14 @@ UNAVAILABLE = GitHubAppError("unavailable", 502)
         ([check_run("success"), check_run("failure", ident=701)], None, "failure", 0, []),
         ([check_run("success")], None, "success", 0, []),
         ([check_run("cancelled", app=OTHER_APP), check_run("success", ident=701)], None, "failure", 0, []),
+        ([check_run("cancelled"), unnamed("failure")], [check_run("cancelled"), check_run("success", ident=701)],
+         "failure", 1, []),
+        ([check_run("success"), unnamed("cancelled")], None, "failure", 1, [hubfacts.UNREAD]),
     ],
     ids=[
         "a newer passed one", "a newer running one", "a newer failed one", "itself the newest", "not named",
         "no answer", "both listed", "a newer failed one listed", "no cancelled one", "one of another App stays",
+        "a failed one without an ID stays", "a cancelled one without an ID stays",
     ],
 )  # fmt: skip
 def test_of_the_check_runs_of_a_check_the_newest_by_its_id_counts(
@@ -1173,6 +1182,37 @@ def test_of_the_check_runs_of_a_check_the_newest_by_its_id_counts(
         read.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
     facts, noted = built_with_faults(read)
     assert (facts["checks"], len(read.asked_checks), noted) == (state, asked, faults)
+
+
+@pytest.mark.parametrize("sha", [HEAD, MERGE], ids=["head", "merge commit"])
+@pytest.mark.parametrize("turn", [1, -1], ids=["as listed", "turned"])
+@pytest.mark.parametrize(
+    ("runs", "state"),
+    [
+        ([check_run("failure", ident=42), unnamed("neutral")], "failure"),
+        ([check_run(None, ident=42), unnamed("neutral")], "pending"),
+        ([check_run("failure", ident=42), unnamed("success")], "failure"),
+        ([check_run("failure", ident=42), unnamed(None)], "failure"),
+        ([check_run("success", ident=42), unnamed("failure")], "failure"),
+        ([check_run("success", ident=42), unnamed("neutral")], "success"),
+        ([unnamed("failure"), unnamed("neutral")], "failure"),
+        ([unnamed("failure"), unnamed("success")], "failure"),
+        ([unnamed(None), unnamed("success")], "pending"),
+    ],
+    ids=[
+        "failed, neutral without", "running, neutral without", "failed, passed without", "failed, running without",
+        "passed, failed without", "passed, neutral without", "both without, neutral", "both without, passed",
+        "both without, running",
+    ],
+)  # fmt: skip
+def test_a_check_run_without_an_id_replaces_no_other_and_is_replaced_by_none(
+    rules: JudgedRules, runs: list[dict[str, Any]], state: str, turn: int, sha: str
+) -> None:
+    """A `neutral` one says nothing and is left out. Taken for the newest it hid the failed one: the head passed."""
+    read, path = Reported([reported("success")], []), f"/repos/{JUDGED}/commits/{sha}/check-runs"
+    read.answers[path] = {"check_runs": [*read.answers[path]["check_runs"], *runs[::turn]]}
+    read.answers[f"/repos/{JUDGED}/check-runs/42/annotations"] = []
+    assert build(read)["checks"] == state
 
 
 def mirror_run(app: int | None = APP["id"], status: str = "completed") -> ci.Run:
