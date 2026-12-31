@@ -1731,13 +1731,16 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     return None if raw is None else gate.version_of(raw)
 
 
-async def _heavy(read: Any, repo: str, pull: Mapping[str, Any]) -> frozenset[str]:
-    """The contexts of the heavy checks the base of `pull` defines, where the platform runs the repository's light
-    checks: none of them runs in the CI (ADR-4552), so a status an earlier controller left there, green, red, pending
-    or stopped, is no check of the head. Empty where the definition does not read: then every status counts."""
+async def _heavy(read: Any, repo: str, tip: str | None) -> frozenset[str]:
+    """The contexts of the heavy checks the definition at `tip` names, the tip of the base branch (`_tip`), where the
+    platform runs the repository's light checks: none of them runs in the CI (ADR-4552), so a status an earlier
+    controller left there, green, red, pending or stopped, is no check of the head. Read at the tip as the aggregate's
+    digest is (`_definition`), not at GitHub's `base.sha`, which does not follow the branch: a check the base names
+    `heavy` only since then would hold every open head for ever by its leftover (#4601). Empty where the tip or the
+    definition does not read: then every status counts."""
     if not platform_light.platform_runs(repo):
         return frozenset()
-    raw = await _definition_file(read, repo, _obj(pull.get("base")).get("sha"))
+    raw = await _definition_file(read, repo, tip)
     return frozenset() if raw is None else gate.required_checks_of(raw)[1]
 
 
@@ -1953,8 +1956,8 @@ async def _runs_of(
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
-    files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None, definition: str | None = None,
-    verified_rows: bool = False,
+    files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None, tip: str | None = None,
+    definition: str | None = None, verified_rows: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
@@ -1970,7 +1973,7 @@ async def _check_facts(
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
-    heavy = await _heavy(read, repo, pull)
+    heavy = await _heavy(read, repo, tip)
     own_lists = _without_hub_status(listed)
     head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
@@ -2773,7 +2776,7 @@ async def build(
     judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage, files=files, definition=definition, verified_rows=verified_rows,
+        triage=triage, files=files, tip=tip, definition=definition, verified_rows=verified_rows,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
         notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
@@ -4023,9 +4026,11 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
     merge = _merge_of(pull)
     if not await _alone(read, repo, number, dict.fromkeys((drafted.merge, merge))):  # also of the same one: a new check
         return None
-    unstable = pull.get("mergeable_state") == "unstable"
-    lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha"))) if unstable else None
-    return _mergeable(pull, lists, await _heavy(read, repo, pull) if unstable else frozenset()), merge
+    if pull.get("mergeable_state") != "unstable":
+        return _mergeable(pull, None, frozenset()), merge
+    lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha")))
+    tip = await _tip(read, repo, str(_obj(pull.get("base")).get("ref"))) if platform_light.platform_runs(repo) else None
+    return _mergeable(pull, lists, await _heavy(read, repo, tip)), merge
 
 
 def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:

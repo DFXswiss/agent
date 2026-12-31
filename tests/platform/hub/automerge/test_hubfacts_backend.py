@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import pytest
 
-from agent_hub.automerge import check_details, heldchecks, hubfacts, ignores, mirrored, standing, unchanged
+from agent_hub.automerge import check_details, heldchecks, hubfacts, ignores, mirrored, readied, standing, unchanged
 from agent_hub.automerge.rules import checks, database_notice, gate
 from agent_hub.coordinator import light as platform_light
 from agent_hub.dfx_app import identity
@@ -365,6 +365,39 @@ def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedR
     assert build(read)["checks"] == "failure"
 
 
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+def test_a_check_the_base_names_heavy_since_the_recorded_base_holds_no_head(rules: JudgedRules, word: str) -> None:
+    """#4601: `coverage` was no heavy check yet at the commit GitHub's `base.sha` still names, and is one at the tip.
+    Its leftover holds no head. Before, the names were read at `base.sha`, which does not follow the branch, so a red
+    one held the head for ever."""
+    left = left_behind("failure")
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    read = AtSha(left, {TIP: A_DEFINITION, MOVED: WITH_HEAVY}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("success", True)
+    assert read.refs == [MOVED, MOVED]
+
+
+@pytest.mark.parametrize(
+    ("repo", "word", "refs"),
+    [(JUDGED, "unstable", [MOVED]), (JUDGED, "clean", []), (OTHER, "unstable", [])],
+    ids=["judged at the tip", "clean asks nothing", "the platform runs no light checks"],
+)
+def test_a_ready_leaves_out_the_checks_heavy_at_the_tip(repo: str, word: str, refs: list[str]) -> None:
+    """The short answer after a Ready (`hubfacts._ready_answer`) asks for the tip as a build does, and only where GitHub
+    says `unstable`: at `base.sha` the leftover of the heavy check would still count."""
+    left = left_behind("failure") if repo == JUDGED else finished(repo)
+    found = left.answers[f"/repos/{repo}/pulls/{NUMBER}"]
+    found["mergeable_state"] = word
+    read = Again(left, {TIP: A_DEFINITION, MOVED: WITH_HEAVY}, tips=(MOVED,))
+    job = SimpleNamespace(pull=SimpleNamespace(full_name=repo, number=NUMBER))
+    drafted = SimpleNamespace(pull=readied.digest(found), merge=None)
+    answer = asyncio.run(hubfacts._ready_answer(cast(Any, read), cast(Any, job), cast(Any, drafted)))
+    assert answer is not None
+    assert answer[0] is (repo == JUDGED)
+    assert read.refs == refs
+
+
 DEFINITIONS = (
     '{"checks": [{"name": "Prüfung", "command": "echo ✓ 検査"}]}\n',
     '\ufeff{"checks": []}\r\n',
@@ -696,8 +729,8 @@ class AtSha(Answers):
     """The world whose `.agent/ci.json` differs by the ref it is read at (`by_ref`) and whose last read of the pull
     request (`fresh`) shows `change`; it records the refs the definition was read at and how the last read was asked.
     The base branch is at `tips` one read after the other, the last one for good; by default at `TIP` first and then
-    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them. After the read at the tip each
-    build reads the names of the heavy checks at the recorded base `TIP` (`hubfacts._heavy`), so `refs` names it too."""
+    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them. After the read of the digest each
+    build reads the names of the heavy checks at the same tip (`hubfacts._heavy`), so `refs` names it twice."""
 
     def __init__(
         self,
@@ -728,6 +761,13 @@ class AtSha(Answers):
             return tip_at(now)
         self.whole.append(whole)
         return {**(await self.get(path)), **self.change}
+
+
+class Again(AtSha):
+    """The same world with the read that asks GitHub anew and keeps the answer (`hubfacts.AppRead.again`)."""
+
+    async def again(self, path: str) -> Any:
+        return await self.get(path)
 
 
 def stamped_by(
@@ -762,7 +802,7 @@ def test_a_definition_changed_on_the_base_counts_though_github_names_the_old_bas
     read = stamped_by(B_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(MOVED,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], facts["light_missing"], held(facts), faults) == ("success", False, [], [])
-    assert read.refs == [MOVED, TIP]
+    assert read.refs == [MOVED, MOVED]
 
 
 def test_an_aggregate_of_the_old_definition_does_not_count_though_github_names_the_old_base(
@@ -789,7 +829,7 @@ def test_a_definition_that_changes_during_the_build_moves_it_though_github_names
 
 @pytest.mark.parametrize(
     ("tips", "refs"),
-    [((MOVED,), [MOVED, TIP]), ((TIP, MOVED), [TIP, TIP, MOVED])],
+    [((MOVED,), [MOVED, MOVED]), ((TIP, MOVED), [TIP, TIP, MOVED])],
     ids=["before the build", "during the build"],
 )
 def test_a_base_that_moved_without_a_change_of_the_definition_changes_nothing(
@@ -816,12 +856,12 @@ def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -
 )
 def test_a_tip_that_does_not_read_holds_the_head_as_unread(rules: JudgedRules, tip: object) -> None:
     """Without the tip nothing says under which definition the aggregate must stand: the head is held, and the build is
-    built again soon (`UNREAD`). The one read at GitHub's `base.sha` names the heavy checks (`hubfacts._heavy`); it
-    never stands in for the definition at the tip."""
+    built again soon (`UNREAD`). GitHub's `base.sha` never stands in for the tip, neither for the digest nor for the
+    names of the heavy checks (`hubfacts._heavy`), so no definition is read."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(tip,))
     facts, faults = built_with_faults(read)
     assert (facts["checks"], held(facts)) == ("pending", [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]])
-    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [TIP], 1)
+    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [], 1)
 
 
 def test_a_tip_that_no_longer_reads_at_the_last_read_moves_the_build(rules: JudgedRules) -> None:
@@ -1219,7 +1259,7 @@ def test_an_answer_that_names_no_base_sha_changes_nothing_of_the_definition(rule
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION})
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"].update(base_at(None))
     assert build(read)["checks"] == "success"
-    assert read.refs == [TIP]
+    assert read.refs == [TIP, TIP]
 
 
 @pytest.mark.parametrize("figure", hubfacts.JUDGED_FIGURES)

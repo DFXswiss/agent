@@ -211,7 +211,7 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, with a new vers
 ## Second amendment of 2026-12-30: a merge decision is bound to the tip and to the facts it judged
 
 On the findings of the reviews of #4579, which #4601 repairs.
-Point 3 of the amendment above is extended, and points 2 to 5 are new; the rest stands.
+Point 3 of the amendment above is extended, and points 2 to 6 are new; the rest stands.
 
 1. **A lost delivery and an unlisted base outdate the facts as well (extends point 3).**
    The reader's reconciliation moved the kept head of a branch without touching the open pull requests into it, so facts judged at the old head stayed usable after a lost delivery.
@@ -238,5 +238,6 @@ Point 3 of the amendment above is extended, and points 2 to 5 are new; the rest 
    The review rules bind by `REVIEW.md` at the tip where the build knows it (`rules.guard.guarded` with `rules_at`); the history of a reviewed head stays compared with the recorded base, after which every commit of the pull request is.
    The pull request watch names the kept tip of the listed base as `base_sha` and in `text_mark` (`agent_hub.contexts.watch`), so a moved base is noticed while the head stays.
    Auto-fix takes the listed tip for the base a current merge state holds for ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
+   The names of the heavy checks, whose leftover statuses count nowhere ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)), come from the definition at the tip too (`hubfacts._heavy`): at the recorded base, a check the base names heavy only since then would hold every open head by its leftover for good.
 6. **The version of the evidence stays.**
    What the judgement accepts did not change, and facts without `base_tip` write no merge into a listed base until their ordinary rebuild.
