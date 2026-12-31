@@ -106,9 +106,9 @@ task assigned to a person who has not begun), `merge` (its pull requests are fin
 record: somebody must push it, or its end is not proven, `UNPROVEN`), `paused` (`blocked/quota_wait`: it waits for model
 quota and continues by itself, the card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its
 organization's free subscription quota is low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other
-than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
-(`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
-the task overview and the tools count the same tasks.
+than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open,
+nobody booked it done), `todo` (`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one
+overview, so the start page, the task overview and the tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
 `merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
