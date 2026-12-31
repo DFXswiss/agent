@@ -388,7 +388,7 @@ WAITERS = (
 FULL = {**ROOM, "memory_free_mib": 1000}
 """A device whose free RAM holds no check."""
 NO_ROOM = "no device had room for a 1-core CI VM at "
-NOT_JUDGED = "not judged yet: earlier checks or other work of the hub went first; waits since "
+NOT_JUDGED = "not judged now: earlier checks or other work of the hub went first; waits since "
 
 
 def said(scene: Scene, name: str) -> str:
@@ -596,7 +596,7 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
 
     def unjudged() -> None:
         with scene.hub.pool.connection() as connection:
-            assert places.unjudged(connection, idents, next(whys), now) == places.DUE_MAX
+            assert len(places.unjudged(connection, idents, next(whys), now)) == places.DUE_MAX
 
     def named() -> None:
         with scene.hub.pool.connection() as connection:

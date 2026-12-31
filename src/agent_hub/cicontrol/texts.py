@@ -124,7 +124,7 @@ def waiting(cpus: int, asked_at: datetime, waits: Mapping[str, Any] | None) -> s
         judged = _at(datetime.fromisoformat(waits["since"]))
         said = f"no device had room for a {cpus}-core CI VM at {judged}"
     elif why in ("queue", "busy"):
-        said = "not judged yet: earlier checks or other work of the hub went first"
+        said = "not judged now: earlier checks or other work of the hub went first"
     else:
         said = "in the queue for the next round of placements"
     return f"{said}; waits since {_at(asked_at)}"

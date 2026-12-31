@@ -122,7 +122,8 @@ def test_only_a_reader_of_the_workgroup_reads_the_runs(scene: Scene) -> None:
     assert scene.reader.browser.get(path(new_id())).status_code == 404
     assert get(scene.writer, task)["total"] == 1
     bare, _session = scene.start_session()
-    assert get(scene.reader, bare) == {"runs": [], "next_before": None, "total": 0}
+    nothing = {"runs": [], "next_before": None, "total": 0, "waiting": [], "waiting_total": 0}
+    assert get(scene.reader, bare) == nothing
 
 
 @pytest.mark.parametrize(

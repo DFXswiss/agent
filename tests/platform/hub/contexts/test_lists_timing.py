@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.cicontrol import waits
 from agent_hub.contexts import ci_runs, took_part, who
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
@@ -159,7 +160,9 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
 ) -> None:
     source, _session = ops.session()
     volume.ci_events(owner, source, ops.device.id)
-    quiet(migrated_db, "hub.task", "hub.event")
+    with migrated_db.admin() as admin, admin.transaction():
+        volume.ci_waits(admin, source, ops.hub.clock())
+    quiet(migrated_db, "hub.task", "hub.event", "hub.ci_head", "hub.ci_check", "hub.ci_placement")
     base = f"/v1/tasks/{source}/ci-runs"
     first = ops.scene.reader.browser.get(base, params={"limit": "20"}, extensions=NOT_CONTRACT).json()
     largest = f"{base}?limit={ci_runs.PAGE_MAX}&events={ci_runs.EVENTS_MAX}"
@@ -170,10 +173,16 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
             "the default page": base,
             "the largest page": largest,
             "the next page": f"{largest}&before={first['next_before']}",
+            "the checks that wait": f"{base}?limit=1&events=1",
         },
         "ci-runs",
     )
     for answer in found.values():
+        assert (len(answer["waiting"]), answer["waiting_total"]) == (
+            waits.WAITING_MAX,
+            volume.WAITING_OWN * volume.WAITING_CHECKS,
+        )
+        assert {len(item["devices"]) for item in answer["waiting"]} == {volume.WAITING_DEVICES}
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]

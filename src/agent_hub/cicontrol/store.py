@@ -421,7 +421,7 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
 
 
 RUNNABLE = (
-    "SELECT c.id, h.session_id, h.wg_id, c.cpus, h.priority"
+    "SELECT h.id, c.id, h.session_id, h.wg_id, c.cpus, h.priority"
     " FROM hub.ci_head h JOIN hub.ci_check c ON c.head_id = h.id AND c.state = 'queued'"
     " WHERE h.state = 'open' AND NOT c.held AND c.not_before <= %(now)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.ci_placement p WHERE p.check_id = c.id)"
@@ -434,11 +434,12 @@ QUEUE = (
 )
 
 
-def queue(connection: Connection, now: datetime) -> list[str] | None:
-    """Put the checks that may run into the queue of `agent_hub.ciplace`."""
+def queue(connection: Connection, now: datetime, heads: set[UUID]) -> list[str] | None:
+    """Put the checks that may run into the queue of `agent_hub.ciplace`, and their heads into `heads`."""
     rows = connection.execute(RUNNABLE, {"now": now}).fetchall()
-    for row in rows:
+    for head, *row in rows:
         connection.execute(QUEUE, (uuid7(int(now.timestamp() * 1000)), *row, now))
+        heads.add(head)
     return [] if rows else None
 
 

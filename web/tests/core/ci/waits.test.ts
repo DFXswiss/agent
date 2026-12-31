@@ -1,0 +1,78 @@
+// The checks of a task that wait for a device (`core/ci/waits.ts`, contracts/changes/CI-WAITS.md): the read, answers of
+// an older hub and out of form, the entries of one reason, the devices by reason, and the frame `ci_waits`.
+import { describe, expect, it } from 'vitest';
+import waitingAnswer from '../../../../contracts/fixtures/api/task-ci-runs.response/valid/waiting.json';
+import unknownReason from '../../../../contracts/fixtures/api/task-ci-runs.response/invalid/unknown-reason.json';
+import { byReason, type CiWait, readCiWaits, waitGroups } from '../../../src/core/ci/waits';
+import { applyFrame } from '../../../src/core/net/frames';
+import { createStore } from '../../../src/core/store';
+import { taskWorld } from '../tasks/world';
+
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const ROUTE = `GET /v1/tasks/${TASK}/ci-runs`;
+const [lint, unit] = waitingAnswer.waiting as unknown as readonly [CiWait, CiWait];
+
+describe('readCiWaits', () => {
+  it('reads the list with the smallest page of the runs', async () => {
+    const t = await taskWorld();
+    t.client.on(ROUTE, () => waitingAnswer);
+    expect(await readCiWaits(t.context, TASK)).toEqual({ waiting: [lint, unit], total: 2 });
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual([`/v1/tasks/${TASK}/ci-runs?limit=1&events=1`]);
+  });
+
+  it('knows no waiting check of a hub before it', async () => {
+    const t = await taskWorld();
+    t.client.on(ROUTE, () => ({ runs: [], next_before: null, total: 0 }));
+    expect(await readCiWaits(t.context, TASK)).toEqual({ waiting: [], total: 0 });
+  });
+
+  it('refuses an answer out of form', async () => {
+    const t = await taskWorld();
+    for (const bad of [
+      null,
+      unknownReason,
+      { waiting: 'none', waiting_total: 0 },
+      { waiting: [{ ...lint, devices: 'none' }], waiting_total: 1 },
+      { waiting: [{ ...lint, more: 1 }], waiting_total: 1 },
+      { waiting: [], waiting_total: -1 },
+    ]) {
+      t.client.on(ROUTE, () => bad);
+      await expect(readCiWaits(t.context, TASK)).rejects.toMatchObject({ code: 'unavailable' });
+    }
+  });
+});
+
+describe('the entries', () => {
+  it('put the checks of one run with the same reason together, in the order of the queue', () => {
+    const other = { ...lint, run: '01930045-0000-7000-8000-000000000045' };
+    const groups = waitGroups([lint, unit, { ...lint, check: 'types' }, other]);
+    expect(groups.map(({ first, checks }) => [first.run, checks.map(({ check }) => check)])).toEqual([
+      [lint.run, ['lint', 'types']],
+      [lint.run, ['unit']],
+      [other.run, ['lint']],
+    ]);
+    expect(new Set(groups.map(({ id }) => id)).size).toBe(3);
+  });
+
+  it('name the devices by reason, in the order the hub checks the points', () => {
+    const [memory, paused] = lint.devices;
+    expect(byReason([memory!, paused!, { ...memory!, device_id: 'third' }])).toEqual([
+      ['paused', [paused!.device_id]],
+      ['memory', [memory!.device_id, 'third']],
+    ]);
+    expect(byReason([])).toEqual([]);
+  });
+});
+
+describe('the frame ci_waits', () => {
+  it('is counted per task, and one out of form is ignored', () => {
+    const store = createStore();
+    expect(store.getState().ciWaits).toEqual({ changes: {} });
+    applyFrame(store, 'ci_waits', { org_id: 'o', wg_id: 'w', task_id: 'a' }, 0);
+    applyFrame(store, 'ci_waits', { org_id: 'o', wg_id: 'w', task_id: 'a' }, 0);
+    applyFrame(store, 'ci_waits', { org_id: 'o', wg_id: 'w', task_id: 'b' }, 0);
+    applyFrame(store, 'ci_waits', { org_id: 'o', wg_id: 'w' }, 0);
+    applyFrame(store, 'ci_waits', null, 0);
+    expect(store.getState().ciWaits).toEqual({ changes: { a: 2, b: 1 } });
+  });
+});

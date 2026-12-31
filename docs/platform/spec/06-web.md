@@ -4288,6 +4288,14 @@ The page states no number of the nights, because the hub names none ([E-101](../
   After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
   An event whose header is missing or names no usable run may belong to any run of the task, so while the page holds one it shows no state of any of them.
   The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
+- **Waiting for a device** (contracts/changes/CI-WAITS.md).
+  Above the runs a card names the checks of the hub's own queue that no device has yet (`ui/task-tabs/ci/Waits.tsx`, `core/ci/waits.ts`): no event tells of them, and their public check run says nothing about the devices.
+  Checks of one run that wait for the same reason are one entry: pull request and commit, the names with their cores, since when they wait, why, and each device of the workgroup by its name under the first point it fails on.
+  "Why" is that no device can take it with the time of that judgement, that it stands behind an earlier check or that other placements went first, each since when, or that the hub has judged no device yet.
+  The tab shows the first ten entries, the address of one run its own; where that is not every waiting check of the task it says "Shows {shown} of {total} waiting checks".
+  There is no list page: the queue moves on, and the address of each run names its own.
+  The list (`waiting` of the runs' route, read as `?limit=1&events=1`) is read on opening, at every live frame `ci_waits` of the task and after a reconnect; a failed read keeps what was read and offers "Try again".
+  While every check of a run waits, its address shows this card in place of "not known".
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4310,7 +4318,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
   `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
-  `ci.checks.reading` (`data-state`: `reading`, `unread`).
+  `ci.checks.reading` (`data-state`: `reading`, `unread`), `ci.waits` (`.list`, `.cut`, `.failed`), `ci.wait` (`data-run`, `data-why`),
+  `ci.wait.head`, `ci.wait.checks`, `ci.wait.why`, `ci.wait.devices` (`data-reason`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 

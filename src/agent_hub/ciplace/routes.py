@@ -39,7 +39,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
-from agent_hub.cicontrol import STATUSES_JOB
+from agent_hub.cicontrol import STATUSES_JOB, waits
 from agent_hub.ciplace import store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -191,8 +191,11 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -
 @router.post(BASE + "/report", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: Report) -> dict[str, Any]:
     """The target's report of a check placed on it (module docstring). The hub's CI controller shows on GitHub that the
-    check began or ended: its pass begins after the commit and never in this request (KONZEPT E-105)."""
+    check began or ended: its pass begins after the commit and never in this request (KONZEPT E-105). A refused check
+    is back in the queue, which the open pages of its task are told."""
     now = context.clock()
     answer = await _run(context, lambda db: store.report(db, device_id(principal), body.model_dump(), now))
     wake(STATUSES_JOB)
+    if answer["state"] == store.REQUESTED:
+        await asyncio.to_thread(waits.tell, context.pool, placements=[body.id])
     return answer

@@ -85,8 +85,8 @@ def test_a_waiting_check_says_no_room_only_after_a_judgement_of_the_devices() ->
     said = {
         None: "in the queue for the next round of placements",
         # the same words: a check that changes between the two with every round writes nothing to GitHub
-        "queue": "not judged yet: earlier checks or other work of the hub went first",
-        "busy": "not judged yet: earlier checks or other work of the hub went first",
+        "queue": "not judged now: earlier checks or other work of the hub went first",
+        "busy": "not judged now: earlier checks or other work of the hub went first",
     }
     for why, text in said.items():
         waits = None if why is None else {"why": why, "since": asked.isoformat()}

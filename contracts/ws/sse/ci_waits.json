@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/ci_waits.json",
+  "title": "stream frame ci_waits",
+  "description": "Data of the stream frame ci_waits of GET /v1/stream (03-api.md section 5, CI-WAITS): the task whose list of checks that wait for a device changed, for browsers whose user reads the workgroup.",
+  "$ref": "objects.json#/$defs/data_ci_waits"
+}

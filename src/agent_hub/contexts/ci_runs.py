@@ -17,6 +17,9 @@ neither the pull request nor the names or states of the checks of a run. So the 
   `GET /v1/scopes/{scope_id}/events?ref=<run>&before=<events_next_before>`.
 - The events of one page have at most `PAGE_BYTES` stored bytes beyond the first; the events behind that are left out
   and `events_next_before` says so for each run they belong to.
+- `waiting` and `waiting_total`, on every page the same: the checks of the hub's own queue that wait for a device, with
+  the reason of each device (`agent_hub.cicontrol.waits`). No event tells of them before a device has them, so a run
+  whose checks all wait stands only here.
 
 Every read goes through the partial index `event_ci_run (task_id, scope_id, ref, scope_seq)` of the kind `ci.check`:
 one probe per run, whatever the number of events of the task or of the platform.
@@ -29,6 +32,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.cicontrol import waits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.read import stored_json
 
@@ -99,6 +103,7 @@ def task_runs(
         "runs": [_run(edges[run], listed[run]) for run in runs],
         "next_before": runs[-1] if len(found) > limit else None,
         "total": int(counted[0]),
+        **waits.of_task(connection, task, scope),
     }
 
 
