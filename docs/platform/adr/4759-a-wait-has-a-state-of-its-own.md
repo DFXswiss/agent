@@ -68,8 +68,8 @@ One of a session on an offline device is unknown, except a test that runs on ano
 | `mail.find` | wait | `operation.type` | `mail` |
 | `host.*` | wait: nothing proves that the laptop answers | `operation.type` | `host` |
 | `workvm.request`, `browser.open`, `mac.request` | wait: the machine is only on its way | `operation.type` | `work_vm` |
-| `test.run` | work while an attempt of it runs on an online device; unknown while that device is offline; otherwise a wait | `hub.run_placement` with `state` `running`, and its `target` | `test_vm`, since the request or since the last attempt that ended before its start |
-| `test.run` whose attempt has ended | wait for the result | `hub.run_placement.started_at` | `operation` |
+| `test.run` | work while an attempt of it runs on an online device; unknown while that device is offline; otherwise a wait | `hub.run_placement` with `state` `running`, and its `target` | `test_vm`, since the request: a refused attempt does not start the wait again |
+| `test.run` whose attempt started and ended | wait for the result | `hub.run_placement.started_at`, `state` | `operation`, since the request |
 | `subagent.request` | none of its own: the subagent's session says whether it waits or works | the session with `origin_operation_id` | |
 | `subagent.instruct` | wait behind the running turn of the subagent | `operation.type` | `subagent` |
 
@@ -116,6 +116,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - The state words are `starting` and `paused` as before, `waits` for every other wait, and `unknown`.
 - The records `blocked/quota_wait` and `blocked/urgency_hold` of a main session stay in their category with their own word (`paused`), situation and counter.
   They were never shown as work, people are notified of them, and the stored state of such a task is `pending` and no longer `idle`.
+  While another part of the task works or is unknown, the record names that part, and the wait stands in `waits`.
 
 ### 6. The event path
 
@@ -126,15 +127,20 @@ The state is derived at every write that can change it, and its frame is sent at
 - the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
 
 The job of the operations compares the stored states every 30 seconds beside this path, logs each difference as a defect of the path and repairs it.
-The first passes after the release bring the stored tasks to the new states.
+Only the known end of a wait that passes without a report has no event, so the same job ends that wait, without the log entry.
+A switch-off of the placement of test runs cancels attempts in a job that sends no signal; the comparison brings their tasks along.
+The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility
 
 - The change of the Agent API is additive: new values of `state`, `category`, `reason`, `overview`, `situation`, `work_state` and `agent_state`, and the fields `waits`, `open_pending` and `open_unknown`.
-- A runner below the version this change raises gets `scheduling` without a reason for `pending` and `unknown` from the device API: a wait it knows.
+- The device API answers every runner alike: `state` says `scheduling` without a reason for `pending` and `unknown`, a wait every runner knows, and the new field `task_state` carries the state itself.
+  A runner of an earlier version drops a row whose state it does not know, so its agents would no longer see the task.
+- The start tree counts a waiting task in the group `noagent`, because an installed command line client expects exactly its four groups.
 - An installed command line client keeps waiting on a task state it does not know, which is right for both.
 - The hub's minimum runner version does not rise.
-- The migration only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
+- The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.
+- The migration `20261231131418_task_active` replaces the partial index `task_working` by `task_active`, which holds every task that works, waits or is unknown.
 
 ## Consumers
 
@@ -143,7 +149,7 @@ The first passes after the release bring the stored tasks to the new states.
 | `sessions/taskstate.py` | derives and writes the state, the reason, the beginning and `waits`; `settle` compares all four |
 | `operations/jobs.py` | the comparison covers every open task with a live part, not only `idle` and `working` |
 | `sessions/signals.py` | also follows working sessions and test attempts on the device |
-| `attention/derive.py`, `attention/store.py`, `attention/read.py`, `attention/jobs.py` | categories, reasons and counters of section 5; a wait whose time has passed derives the task again, not only the record |
+| `attention/derive.py`, `attention/store.py`, `attention/read.py`, `attention/jobs.py` | categories, reasons and counters of section 5; the passed end of a wait is no matter of the record alone any more, the task is derived again |
 | `attention/pulls.py` | read only for an `idle` task: a waiting task claims nothing about its pull requests |
 | `tasks/completion.py` | `agent_done` and `pending_reports` need `idle`; `pulls_ended` and `complete_all` need a record of `done` or `blocked` and now also a task that is neither `pending` nor `unknown`: a waiting task is never closed |
 | `orchestration/events.py` | a wait and an unknown state are no event; the pass that looks for watched tasks still going on counts both |

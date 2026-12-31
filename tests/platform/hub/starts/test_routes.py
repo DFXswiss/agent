@@ -225,6 +225,9 @@ def test_every_task_state_has_its_group() -> None:
         "merge": "waiting",
         "waiting": "waiting",
         "working": "running",
+        # a client of before ADR-4759 knows these four groups only, and a waiting task does not run
+        "pending": "noagent",
+        "unknown": "noagent",
         "noagent": "noagent",
         "done": "finished",
     }

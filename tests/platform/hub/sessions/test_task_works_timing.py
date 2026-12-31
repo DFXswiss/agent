@@ -3,10 +3,11 @@ are measured in every single run for a task with `SESSIONS` subagent sessions of
 `ROWS` operations of another task, and read no table by a sequential scan. The figures go to the row
 `WORK taskstate.works` of the response times, which alone judges them (ADR-3753).
 
-`taskstate._WORKS` is the one statement `refresh_task` runs at every session transition: whether the task works and
-the stop by the model provider that holds it. `taskstate._SETTLE` is the one statement a registration, a reported step
-and an expiry of an operation add: the task row, locked, with whether its task works. Neither runs once per
-subagent: the sessions of the task are read inside the statement.
+`taskstate._DERIVE` is the one statement `refresh_task` runs at every session transition: the main session, the parts of
+the task that work, wait or are unknown (ADR-4759), and the stop by the model provider that holds it.
+`taskstate._SETTLE` is the one statement a registration, a reported step and an expiry of an operation add: the task
+row, locked, with what its state is derived from. Neither runs once per subagent: the sessions of the task are read
+inside the statement.
 
 The rows are written by the database's superuser with `session_replication_role = replica`, so no trigger runs for
 them (history, not writes of the hub), as `tests/platform/hub/attention/test_inputs_timing.py` seeds its rows."""
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,7 +25,8 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.sessions import taskstate
+from agent_hub.sessions import taskstate, work
+from agent_hub.sessions.derive import TaskState
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -97,7 +100,7 @@ _AWAY = (
 )
 AWAY = 200
 """Running operations of the third task, all of a resting session on a device that is offline: the statement reads
-every one of them with its session and its device before it answers that none counts."""
+the newest of them with their session and their device."""
 
 
 def _seed(database: HubDatabase) -> tuple[UUID, UUID, UUID]:
@@ -153,12 +156,16 @@ def _slowest(call: Callable[[], object]) -> float:
     return slowest
 
 
-def _works(connection: psycopg.Connection[Any], task: UUID, *, prepare: bool = False) -> Any:
-    return connection.execute(taskstate._WORKS, {"task": task}, prepare=prepare).fetchone()
+def _derive(connection: psycopg.Connection[Any], task: UUID, *, prepare: bool = False) -> Any:
+    return connection.execute(taskstate._DERIVE, {"task": task}, prepare=prepare).fetchone()
 
 
 def _settle(connection: psycopg.Connection[Any], tasks: list[UUID], *, prepare: bool = False) -> list[Any]:
     return connection.execute(taskstate._SETTLE, (sorted(tasks),), prepare=prepare).fetchall()
+
+
+def _row(task: UUID) -> taskstate.TaskRow:
+    return taskstate.TaskRow(task, task, task, task, "idle", None)
 
 
 def _plan(connection: psycopg.Connection[Any], query: str, values: Any) -> str:
@@ -174,28 +181,36 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
     with hub_pool.connection() as connection:
         connection.autocommit = True
         for plan in (
-            _plan(connection, taskstate._WORKS, {"task": measured}),
-            _plan(connection, taskstate._WORKS, {"task": other}),
+            _plan(connection, taskstate._DERIVE, {"task": measured}),
+            _plan(connection, taskstate._DERIVE, {"task": other}),
             _plan(connection, taskstate._SETTLE, ([measured, other],)),
-            _plan(connection, taskstate._WORKS, {"task": away}),
+            _plan(connection, taskstate._DERIVE, {"task": away}),
         ):
             assert not [scan for scan in SCANNED if scan in plan], plan
-        # what the statements find: the measured task rests with the stop of its subagent, the other one works
-        assert tuple(_works(connection, measured))[:2] == (False, "model_rate_limit")
-        assert tuple(_works(connection, other)) == (True, None, None)
-        assert tuple(_works(connection, away)) == (False, None, None)  # none of its operations counts
-        assert {row[0]: row[-1] for row in _settle(connection, [measured, other])} == {measured: False, other: True}
+        # what the statements find: the measured task rests with the stop of its subagent, the other one works, and the
+        # third one is unknown with its device
+        now = FIXED_NOW + timedelta(hours=1)
+        found = {
+            name: taskstate._derived(connection, _row(task), _derive(connection, task), now)
+            for name, task in (("measured", measured), ("other", other), ("away", away))
+        }
+        assert found["measured"].state.reason == "model_rate_limit"
+        assert (found["measured"].state.state, found["measured"].waits) == ("idle", [])
+        assert (found["other"].state, found["other"].waits) == (TaskState("working"), [])
+        assert found["away"].state == TaskState("unknown", "device_silent", FIXED_NOW)
+        assert len(found["away"].waits) == work.WAITS_MAX
+        assert [row[0] for row in _settle(connection, [measured, other])] == sorted([measured, other])
         # the stop is the newest transition of a resting session: a subagent that worked on after it holds none
         assert STEPS % 2 == 0
         for name, task in (("many sessions", measured), ("many operations", other)):
-            figures[f"_WORKS ({name})"] = _slowest(partial(_works, connection, task))
+            figures[f"_DERIVE ({name})"] = _slowest(partial(_derive, connection, task))
             figures[f"_SETTLE ({name})"] = _slowest(partial(_settle, connection, [task]))
         figures["_SETTLE (both)"] = _slowest(partial(_settle, connection, [measured, other]))
         # the generic plan, which knows no task: the same bound in every run
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
             for name, task in (("many sessions", measured), ("many operations", other), ("device away", away)):
-                figures[f"_WORKS generic ({name})"] = _slowest(partial(_works, connection, task, prepare=True))
+                figures[f"_DERIVE generic ({name})"] = _slowest(partial(_derive, connection, task, prepare=True))
                 figures[f"_SETTLE generic ({name})"] = _slowest(partial(_settle, connection, [task], prepare=True))
         finally:
             connection.execute("RESET plan_cache_mode")

@@ -83,14 +83,26 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
-    "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
-    "working/queued": "starting",
-    "working/starting": "starting",
+    "needs_decision/model_refused": "failed",  # ADR-4581: the provider refused, nothing continues it
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
-    "working/github_wait": "working",
-    "working/model_retry": "paused",  # P1 of 2026-12-22: it stands still until the platform continues its turn
+    # what the task waits for by itself, and a device that does not answer (ADR-4759)
+    "pending/queued": "starting",
+    "pending/starting": "starting",
+    "pending/operation": "waits",
+    "pending/test_vm": "waits",
+    "pending/work_vm": "waits",
+    "pending/github_wait": "waits",
+    "pending/checks": "waits",
+    "pending/mail": "waits",
+    "pending/host": "waits",
+    "pending/subagent": "waits",
+    "pending/model_retry": "paused",
+    "pending/quota_wait": "paused",
+    "pending/urgency_hold": "paused",
+    "pending/device": "waits",
+    "unknown/device_silent": "unknown",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
@@ -164,6 +176,9 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
         ("blocked", "device_failed", None),
         ("working", "working", None),
+        ("pending", "queued", None),
+        ("unknown", "device_silent", None),
+        ("needs_decision", "model_refused", None),
         ("done", "idle", None),
         ("done", "pull_review_missing", None),
     ],

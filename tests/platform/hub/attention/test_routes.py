@@ -124,6 +124,8 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
         "working": 0,
         "done_since": 0,
         "open_working": 0,
+        "open_pending": 0,
+        "open_unknown": 0,
         "open_waiting": 0,
         "open_no_agent": 1,
         "closed_since": 0,
@@ -292,7 +294,7 @@ def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> Non
     now = situation.hub.clock()
     _records(situation, wg, scene.writer.id, ("done", "idle"), [now - timedelta(hours=1), now - timedelta(hours=30)])
     _records(situation, wg, scene.writer.id, ("done", "closed"), [now - timedelta(hours=23)])
-    _records(situation, wg, scene.writer.id, ("working", "queued"), [now - timedelta(days=9)])
+    _records(situation, wg, scene.writer.id, ("working", "working"), [now - timedelta(days=9)])
     summary = _get(scene.writer, situation.desk.org, "/summary").json()
     assert (summary["done_since"], summary["working"]) == (2, 1)
     week = _get(scene.writer, situation.desk.org, "/summary", since="2026-11-01T00:00:00.000Z").json()
@@ -301,14 +303,17 @@ def test_the_summary_counts_recently_finished_tasks(situation: Situation) -> Non
 
 
 def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situation) -> None:
-    """The start page's three numbers: every record of an open task in exactly one, `done/closed` in none; the list of
+    """The start page's numbers: every record of an open task in exactly one, `done/closed` in none; the list of
     an overview holds exactly the counted tasks, in the order of its categories and paged by the cursor."""
     scene, wg = situation.scene, situation.desk.wg
     now = situation.hub.clock()
     minutes = [now - timedelta(minutes=value) for value in (4, 1, 6)]
     running = _records(situation, wg, scene.writer.id, ("working", "working"), minutes[:1])
-    running += _records(situation, wg, scene.writer.id, ("working", "queued"), minutes[1:2])
-    running += _records(situation, wg, scene.writer.id, ("working", "starting"), minutes[2:])
+    running += _records(situation, wg, scene.writer.id, ("working", "operation"), minutes[1:2])
+    running += _records(situation, wg, scene.writer.id, ("working", "subagents"), minutes[2:])
+    pending = _records(situation, wg, scene.writer.id, ("pending", "queued"), minutes[:1])
+    pending += _records(situation, wg, scene.writer.id, ("pending", "test_vm"), minutes[1:2])
+    unknown = _records(situation, wg, scene.writer.id, ("unknown", "device_silent"), minutes[:1])
     waiting = _records(situation, wg, scene.writer.id, ("needs_decision", "question"), minutes[:1])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "approval"), minutes[2:])
     waiting += _records(situation, wg, scene.writer.id, ("needs_decision", "device_missing"), minutes[1:2])
@@ -317,16 +322,19 @@ def test_the_overview_counts_every_open_task_once_and_lists_it(situation: Situat
     _records(situation, wg, scene.writer.id, ("done", "closed"), minutes)
     summary = _get(scene.reader, situation.desk.org, "/summary").json()
     assert (summary["open_working"], summary["open_waiting"], summary["open_no_agent"]) == (3, 3, 2)
+    assert (summary["open_pending"], summary["open_unknown"]) == (2, 1)
     assert summary["open_working"] == summary["working"]
     assert summary["open_waiting"] == summary["needs_decision"]
     assert summary["open_no_agent"] == summary["blocked"] + 1
-    assert summary["open_total"] == 8  # every open task once: the sum of the situations (HOME-TOTALS)
+    assert summary["open_total"] == 11  # every open task once: the sum of the situations (HOME-TOTALS)
     assert _all(situation, scene.reader, overview="working", limit="1") == [running[1], running[0], running[2]]
     assert _all(situation, scene.reader, overview="waiting", limit="2") == [waiting[1], waiting[0], waiting[2]]
     assert _all(situation, scene.reader, overview="no_agent", limit="1") == failed + idle
     assert _all(situation, scene.reader, overview="no_agent", mine="1") == []
-    listed = [_all(situation, scene.reader, overview=name) for name in ("working", "waiting", "no_agent")]
-    assert sorted(task for tasks in listed for task in tasks) == sorted(running + waiting + idle + failed)
+    listed = [_all(situation, scene.reader, overview=name) for name in OVERVIEW]
+    assert sorted(task for tasks in listed for task in tasks) == sorted(
+        running + pending + unknown + waiting + idle + failed
+    )
 
 
 @pytest.mark.parametrize(

@@ -49,13 +49,13 @@ def _state_at(situation: Situation, task: str) -> Any:
     return situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task)[0][0]
 
 
-def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
+def test_a_new_task_waits_for_its_start_and_works_with_a_new_occasion(
     situation: Situation, published: MemoryPublisher
 ) -> None:
     task, session = situation.started()
     created = situation.record(task)
     assert created is not None
-    assert (created.kind, created.seq, created.since) == (("working", "starting"), 1, _state_at(situation, task))
+    assert (created.kind, created.seq, created.since) == (("pending", "starting"), 1, _state_at(situation, task))
     assert (created.ref_kind, created.ref_id, created.subagents_total, created.subagents_active) == (None, None, 0, 0)
     sent = attention_frames(published)
     assert sent[-1][0] == situation.desk.wg
@@ -65,11 +65,11 @@ def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
     situation.step(session, "working")
     working = situation.record(task)
     assert working is not None
-    assert (working.kind, working.seq, working.since) == (("working", "working"), 1, created.since)
+    assert (working.kind, working.seq, working.since) == (("working", "working"), 2, situation.hub.clock())
     situation.step(session, "idle")
     done = situation.record(task)
     assert done is not None
-    assert (done.kind, done.seq, done.since) == (("done", "idle"), 2, situation.hub.clock())
+    assert (done.kind, done.seq, done.since) == (("done", "idle"), 3, situation.hub.clock())
 
 
 def test_a_question_needs_a_decision_until_the_next_prompt(
@@ -85,7 +85,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
         ("needs_decision", "question"),
         "operation",
         operation,
-        2,
+        3,
     )
     assert asked.since == situation.hub.clock()
     assert occasions == [
@@ -96,7 +96,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
             "owner_id": situation.scene.writer.id,
             "category": "needs_decision",
             "reason": "question",
-            "seq": "2",
+            "seq": "3",
             "task_state": "idle",
         }
     ]
@@ -104,7 +104,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
     situation.prompt(task)  # the answer, in the transaction that stores the prompt
     answered = situation.record(task)
     assert answered is not None
-    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 3, None)
+    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 4, None)
     assert len(occasions) == 1
 
 
@@ -141,7 +141,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     situation.step(session, "idle")
     asked = situation.record(task)
     assert asked is not None
-    assert (asked.kind, asked.ref_id, asked.seq) == (("needs_decision", "question"), question, 2)
+    assert (asked.kind, asked.ref_id, asked.seq) == (("needs_decision", "question"), question, 3)
     situation.step(session, "working", prompts.PLATFORM_TURN)  # a subagent's finish wakes it
     working = situation.record(task)
     assert working == asked
@@ -154,7 +154,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     assert (again.kind, again.ref_id, again.seq, again.since) == (
         ("needs_decision", "approval"),
         approval,
-        3,
+        4,
         asked.since,
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
@@ -321,13 +321,13 @@ def test_running_operations_and_their_steps_refresh_the_record(situation: Situat
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")  # no machine is busy with it yet: the turn is the work
     situation.ops.step(operation, "executing")
     assert situation.kind(task) == ("working", "operation")
     situation.ops.finish(operation)
     assert situation.kind(task) == ("working", "working")
     waiting, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")
     situation.hub.clock.advance(31 * 60)
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
@@ -382,7 +382,7 @@ def test_scheduling_without_a_reachable_or_assigned_device(situation: Situation)
     task = situation.desk.create(situation.scene.writer).json()["task"]["task_id"]
     record = situation.record(task)
     assert record is not None
-    # the answer left the task queued (`working`); the scheduler placed after it and found no device (ADR-2431)
+    # the answer left the task queued (`pending`); the scheduler placed after it and found no device (ADR-2431)
     assert (record.kind, record.seq) == (("blocked", "device_unreachable"), 2)
     situation.desk.execute(
         "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE wg_id = %s", situation.desk.wg
@@ -405,19 +405,19 @@ def test_closing_and_reopening(situation: Situation, published: MemoryPublisher)
     assert response.status_code == 200, response.text
     closed = situation.record(task)
     assert closed is not None
-    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 2, 1)
+    assert (closed.kind, closed.seq, closed.subagents_active) == (("done", "closed"), 3, 1)
     published.clear()
     situation.step(session, "stopped")
     assert attention_frames(published) == []  # nothing of the record changed
     situation.step(child, "stopped")
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.seq, record.subagents_active) == (("done", "closed"), 2, 0)
+    assert (record.kind, record.seq, record.subagents_active) == (("done", "closed"), 3, 0)
     assert [data["subagents_active"] for _wg, data in attention_frames(published)] == [0]
     situation.prompt(task)
     reopened = situation.record(task)
     assert reopened is not None
-    assert (reopened.category, reopened.seq) == ("working", 3)
+    assert (reopened.category, reopened.seq) == ("pending", 4)
     assert situation.ops.state(operation) == "accepted"
 
 

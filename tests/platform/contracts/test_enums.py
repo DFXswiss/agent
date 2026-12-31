@@ -424,7 +424,8 @@ ADR904_S2B_AUDIT = "vault.telegram vault.send vault.decision"
 confirmation per message switched on or off, and the owner's decision on a held send."""
 # ADR-904 stage S4a: the laptop bridge (its use, the owner's switch and the release to a workgroup)
 ADR904_S4A_AUDIT = "host.use host.switch host.release"
-SPEC_TASK_STATES = "scheduling starting working idle failed closed"
+# pending and unknown: ADR-4759 (contracts/changes/TASK-WAITS.md)
+SPEC_TASK_STATES = "scheduling starting working pending unknown idle failed closed"
 # 03-api.md section 4.6.2, ADR-075 section 7: reasons of a waiting task beyond the session failure reasons
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
@@ -437,7 +438,8 @@ SPEC_ATTENTION = {
     "needs_decision": (
         "since_asc",
         # ADR-351 (assigned), HOT-53 (merge)
-        "question approval connection_missing credit_empty device_missing quota_choice assigned merge",
+        "question approval connection_missing credit_empty device_missing quota_choice assigned merge"
+        " model_refused",  # ADR-4581, moved here by ADR-4759 (contracts/changes/TASK-WAITS.md)
     ),
     "blocked": (
         "since_desc",
@@ -449,10 +451,16 @@ SPEC_ATTENTION = {
         " skills_unavailable"  # ADR-433 section 5
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
-        " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
-    "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
+    "working": ("since_desc", "working operation subagents"),
+    # ADR-4759 (contracts/changes/TASK-WAITS.md): what goes on by itself, and a device that does not answer
+    "pending": (
+        "since_desc",
+        "queued starting operation test_vm work_vm github_wait checks mail host subagent model_retry quota_wait"
+        " urgency_hold device",
+    ),
+    "unknown": ("since_desc", "device_silent"),
     "done": (
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted

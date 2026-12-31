@@ -342,7 +342,7 @@ def test_people_is_a_parameter_of_work_management() -> None:
     assert routes.ORG_COUNT_PARAMETERS == {**routes.COUNT_PARAMETERS, "members": "work_management"}
     assert routes.PEOPLE == {None: False, "1": True}
     assert people.OPEN_STATUSES == ("todo", "inProgress")
-    assert people.ACTIVE_STATES == ("starting", "working")
+    assert people.ACTIVE_STATES == ("working",)
 
 
 @switched_off

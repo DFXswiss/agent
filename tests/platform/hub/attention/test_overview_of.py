@@ -1,4 +1,4 @@
-"""U-HUB-attention (the overview of the open tasks, ADR-108): every attention record falls into exactly one of the three
+"""U-HUB-attention (the overview of the open tasks, ADR-108): every attention record falls into exactly one of the
 groups of the start page and the task dashboard, except a closed task."""
 
 from __future__ import annotations
@@ -29,14 +29,15 @@ from agent_hub.attention.derive import (
         ("working", "working", "working"),
         ("blocked", "quota_wait", "no_agent"),
         ("blocked", "urgency_hold", "no_agent"),  # ADR-1148 section 7
-        ("working", "queued", "working"),
+        ("pending", "queued", "pending"),
         ("needs_decision", "question", "waiting"),
         ("needs_decision", "device_missing", "waiting"),
         ("blocked", "session_failed", "no_agent"),
         # a captured task that was never started, and a task that lies idle
         ("done", "idle", "no_agent"),
         ("done", "closed", None),
-        ("unknown", "x", None),
+        ("unknown", "device_silent", "unknown"),
+        ("later", "x", None),
     ],
 )
 def test_one_overview_per_record(category: str, reason: str, expected: str | None) -> None:
@@ -67,8 +68,9 @@ def test_every_category_is_in_one_overview() -> None:
         ("done", "unstarted", "todo"),
         ("done", "later_reason", "result"),
         ("done", "closed", None),
-        ("working", "queued", "working"),
-        ("unknown", "x", None),
+        ("pending", "queued", "pending"),
+        ("unknown", "device_silent", "unknown"),
+        ("later", "x", None),
     ],
 )
 def test_one_situation_per_record(category: str, reason: str, expected: str | None) -> None:

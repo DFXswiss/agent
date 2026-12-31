@@ -1,5 +1,6 @@
-"""U-HUB-tasks (ADR-4581): a task is `idle` only when nothing of it works - a subagent on its way to work and a running
-operation of a live session keep it `working` after its main session ended its turn - and a turn the model provider
+"""U-HUB-tasks (ADR-4581, ADR-4759): a task is `idle` only when nothing of it works or waits - after its main session
+ended its turn a subagent on its way or an operation to be carried out keep it `pending`, a machine busy with an
+operation keeps it `working`, a device that does not answer makes it `unknown` - and a turn the model provider
 refused is the reason of the session and of its idle task, with the time of the stop, until that session works again.
 The task row, its attention record and the state word the clients show are read after every writer's own transaction:
 session transitions, the registration of an operation, its reported steps and the expiry job."""
@@ -12,18 +13,25 @@ from datetime import timedelta
 import pytest
 
 from agent_hub import signals
-from agent_hub.attention import jobs as attention_jobs
-from agent_hub.attention.derive import STOP_REPORT_WAIT, agent_state
+from agent_hub.attention.derive import agent_state
+from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
+from agent_hub.sessions.work import STOP_REPORT_WAIT
 from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
 
 
 def _state(situation: Situation, task: str) -> tuple[str, str | None]:
     return tuple(situation.desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task)[0])
+
+
+def _waits(situation: Situation, task: str) -> list[tuple[str, str]]:
+    """The cause and the beginning of each stored wait of the task."""
+    ((found,),) = situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+    return [(wait["cause"], wait["since"]) for wait in found]
 
 
 def _word(situation: Situation, task: str) -> str:
@@ -39,12 +47,21 @@ def test_a_task_with_a_working_subagent_and_an_ended_main_session_is_not_idle(si
     child = answer["child_session_id"]
     situation.scene.sessions[child] = (task, situation.desk.wg)
     situation.ops.finish(operation)
-    # the main session ends its turn while its subagent has not begun to work: the task works on
-    situation.step(session, "idle")
+    # while the main session works, the start of its subagent stands beside its work
+    begun = format_time(situation.desk.rows("SELECT created_at FROM hub.session WHERE id = %s", child)[0][0])
     assert _state(situation, task) == ("working", None)
-    assert situation.kind(task) == ("working", "subagents")
+    assert _waits(situation, task) == [("starting", begun)]
+    # the main session ends its turn while its subagent has not begun to work: the task waits for that start, since
+    # the subagent was requested
+    situation.step(session, "idle")
+    assert _state(situation, task) == ("pending", "starting")
+    assert (situation.kind(task), _word(situation, task)) == (("pending", "starting"), "starting")
+    record = situation.record(task)
+    assert record is not None
+    assert format_time(record.since) == begun
     situation.step(child, "working")
     assert _state(situation, task) == ("working", None)
+    assert _waits(situation, task) == []
     assert (situation.kind(task), _word(situation, task)) == (("working", "subagents"), "working")
     # the subagent's turn ended and nothing of the task runs any more: only now it is idle
     situation.step(child, "idle")
@@ -52,7 +69,7 @@ def test_a_task_with_a_working_subagent_and_an_ended_main_session_is_not_idle(si
     assert (situation.kind(task), _word(situation, task)) == (("done", "idle"), "result")
 
 
-def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situation: Situation) -> None:
+def test_an_operation_of_a_resting_session_works_only_while_it_is_carried_out(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "github.comment")
@@ -63,10 +80,10 @@ def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situati
     situation.ops.finish(operation)  # the reported step settles the task in its own transaction
     assert _state(situation, task) == ("idle", None)
     assert situation.kind(task) == ("done", "idle")
-    # an operation registered while the session rests makes the task work again, and its expiry ends that
+    # an operation registered while the session rests is no work before it is carried out, and its expiry ends the wait
     waiting, _answer = situation.ops.decide(session, "github.comment")
-    assert _state(situation, task) == ("working", None)
-    assert situation.kind(task) == ("working", "operation")
+    assert _state(situation, task) == ("pending", "operation")
+    assert (situation.kind(task), _word(situation, task)) == (("pending", "operation"), "waits")
     situation.hub.clock.advance(31 * 60)
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
@@ -154,8 +171,8 @@ def test_the_task_follows_its_device_by_the_signal_of_the_change(situation: Situ
     presence.announce_presence(device, False)
     notification_signals.wait()
     assert situation.ops.state(operation) == "executing"
-    assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert _state(situation, task) == ("unknown", "device_silent")
+    assert situation.kind(task) == ("unknown", "device_silent")
     assert operation_jobs.settle_lagging(context) == 0  # the comparison finds nothing the event path lost
     # back online, the task works again without a step of the operation
     situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
@@ -167,7 +184,7 @@ def test_the_task_follows_its_device_by_the_signal_of_the_change(situation: Situ
     situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", situation.hub.clock(), device)
     signals.emit("device.retired", device_id=device)
     notification_signals.wait()
-    assert _state(situation, task) == ("idle", None)
+    assert _state(situation, task) == ("unknown", "device_silent")
     assert operation_jobs.settle_lagging(context) == 0
 
 
@@ -184,8 +201,8 @@ def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
     assert operation_jobs.LAGGING_METRIC in caplog.text
     assert str(task) in caplog.text
     assert situation.ops.state(operation) == "executing"
-    assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert _state(situation, task) == ("unknown", "device_silent")
+    assert situation.kind(task) == ("unknown", "device_silent")
     assert operation_jobs.settle_lagging(context) == 0
     # back online, the job makes the task work again without a step of the operation
     situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
@@ -217,25 +234,25 @@ def test_the_stop_that_still_holds_gives_the_task_its_time(situation: Situation)
     assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(older,)]
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), older)
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), older)
 
 
-def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:
+def test_the_comparison_names_a_stop_whose_continuation_was_never_reported(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(60)
     situation.step(session, "idle", "model_overloaded")
     stopped = situation.hub.clock()
     context = situation.hub.app.state.hub
-    assert situation.kind(task) == ("working", "model_retry")
-    assert attention_jobs.recheck(context) == 0  # the report of the continuation is still expected
+    assert situation.kind(task) == ("pending", "model_retry")
+    assert operation_jobs.settle_lagging(context) == 0  # the report of the continuation is still expected
     # the time passes without a report and without another write of the task: the job alone names the stop
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
-    assert attention_jobs.recheck(context) == 1
+    assert operation_jobs.settle_lagging(context) == 1
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
     assert _word(situation, task) == "failed"
-    assert attention_jobs.recheck(context) == 0
+    assert operation_jobs.settle_lagging(context) == 0
 
 
 def test_a_continuation_reported_after_the_stop_replaces_the_expected_time(situation: Situation) -> None:
@@ -247,18 +264,18 @@ def test_a_continuation_reported_after_the_stop_replaces_the_expected_time(situa
     # (`agent_hub.models.outbox`, the item `session_wait`): the record names that time, not the expected one
     due = stopped + timedelta(minutes=3)
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
-    assert situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    _derive(situation, task)
+    assert situation.kind(task) == ("pending", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(due,)]
     # past the expected time the turn still counts as continued, until the reported time passes too
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
-    situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    _derive(situation, task)
+    assert situation.kind(task) == ("pending", "model_retry")
     situation.hub.clock.advance(180)
-    assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.since) == (("blocked", "model_refused"), stopped)
+    assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
 
 
 def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation: Situation) -> None:
@@ -266,14 +283,14 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     situation.hub.clock.advance(60)
     situation.step(session, "idle", "model_rate_limit")
     stopped = situation.hub.clock()
-    assert _state(situation, task) == ("idle", "model_rate_limit")
+    assert _state(situation, task) == ("pending", "model_retry")
     assert situation.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [
         ("idle", "model_rate_limit")
     ]
-    # the runner reports its continuation in a later item: until that report is due the turn counts as continued
+    # the runner reports its continuation in a later item: until that report is due the task waits for the provider
     waiting = situation.record(task)
     assert waiting is not None
-    assert (waiting.kind, _word(situation, task)) == (("working", "model_retry"), "paused")
+    assert (waiting.kind, _word(situation, task)) == (("pending", "model_retry"), "paused")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (stopped + STOP_REPORT_WAIT,)
     ]
@@ -285,14 +302,14 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     assert _state(situation, task) == ("idle", "model_rate_limit")
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.ref_kind, record.ref_id) == (("blocked", "model_refused"), "session", session)
+    assert (record.kind, record.ref_kind, record.ref_id) == (("needs_decision", "model_refused"), "session", session)
     assert record.since == stopped  # the record names the time of the stop, not the time the wait for a report ended
     assert _word(situation, task) == "failed"
     situation.step(session, "resuming", "platform_wake")
     assert _state(situation, task) == ("starting", None)
     situation.step(session, "idle")
     assert _state(situation, task) == ("idle", "model_rate_limit")
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     assert situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task) == [(stopped,)]
     # the next turn ends it, and a turn that ends normally leaves a plain idle task
     situation.step(session, "working")
@@ -314,6 +331,6 @@ def test_a_stop_of_a_subagent_is_the_reason_of_its_idle_task(situation: Situatio
     # a billing refusal is never continued: the record names the stop at once
     situation.step(child, "idle", "model_billing_error")
     assert _state(situation, task) == ("idle", "model_billing_error")
-    assert situation.kind(task) == ("blocked", "model_refused")
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     situation.step(child, "stopped")  # an ended session holds no stop
     assert _state(situation, task) == ("idle", None)
