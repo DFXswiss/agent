@@ -52,11 +52,15 @@ export function linkList(state: PullsState, key: string): LinkList {
   return state.lists[key] ?? EMPTY;
 }
 
-export function listLoading(store: Store, key: string): void {
-  store.update('pulls', (state) => ({
-    ...state,
-    lists: { ...state.lists, [key]: { ...linkList(state, key), status: 'loading', code: null } },
-  }));
+/** A read of the list begins. With `keep` the code of the read that failed before stays until this one answers. */
+export function listLoading(store: Store, key: string, keep = false): void {
+  store.update('pulls', (state) => {
+    const list = linkList(state, key);
+    return {
+      ...state,
+      lists: { ...state.lists, [key]: { ...list, status: 'loading', code: keep ? list.code : null } },
+    };
+  });
 }
 
 export function listFailed(store: Store, key: string, code: string): void {

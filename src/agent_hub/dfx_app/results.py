@@ -9,6 +9,10 @@ Every ID a body names is one GitHub gave this same client (`Seen`): a tree start
 commit has a tree it made and follows only the heads it read, the branch moves only to a commit it made and GitHub
 verified, and the one pull request whose text it changes is an open one from `BRANCH` into `BASE` it read. So no caller
 can bring other files to the branch or write into another pull request.
+
+A client that finishes what an earlier one began reads nothing (E-93): the hub names the commit and the pull request it
+kept of that one (`Seen.kept`). It may move the branch to this commit, and change the text of this pull request once
+GitHub answered that the branch is there. Neither ID serves for anything else.
 """
 
 from __future__ import annotations
@@ -63,12 +67,20 @@ class Seen:
         self._trees: set[str] = set()
         self._commits: set[str] = set()
         self._pulls: set[int] = set()
+        self._kept: tuple[str, int] | None = None
+
+    def kept(self, commit: str, number: int) -> None:
+        """Name the commit and the pull request the hub kept of an earlier client (module docstring)."""
+        self._kept = (commit, number)
 
     def took(self, method: str, rest: str, status: int, data: Any) -> None:
         """Keep the IDs of an answer (module docstring)."""
         sha, verified = _at(data, "sha"), _at(data, "verification", "verified") is True
         if (method, status) == ("GET", 200):
             self._read(rest, data)
+        elif (method, status, rest) == ("PATCH", 200, f"git/{_REF}") and self._kept is not None:
+            if _at(data, "object", "sha") == self._kept[0]:
+                self._pulls.add(self._kept[1])
         elif (method, status, rest) == ("POST", 201, "git/trees") and _sha(sha):
             self._trees.add(sha)
         elif (method, status, rest) == ("POST", 201, "git/commits") and _sha(sha) and verified:
@@ -100,6 +112,10 @@ class Seen:
     def _made(self, sha: Any) -> bool:
         return _sha(sha) and sha in self._commits
 
+    def _moved(self, body: dict[str, Any]) -> bool:
+        own = _sha(body["sha"]) and self._kept is not None and body["sha"] == self._kept[0]
+        return (own or self._made(body["sha"])) and body["force"] is False
+
     def allowed(self, method: str, rest: str, body: Any) -> bool:
         """Whether the operation may send `body` to `rest`, a path of `WRITES` below the repository: exactly these
         fields, so a commit never names an author, for which GitHub would not sign it."""
@@ -107,10 +123,7 @@ class Seen:
             ("POST", "git/trees"): ({"base_tree", "tree"}, self._tree),
             ("POST", "git/commits"): ({"message", "tree", "parents"}, self._commit),
             ("POST", "git/refs"): ({"ref", "sha"}, lambda sent: sent["ref"] == _REF and self._made(sent["sha"])),
-            ("PATCH", f"git/{_REF}"): (
-                {"sha", "force"},
-                lambda sent: self._made(sent["sha"]) and sent["force"] is False,
-            ),
+            ("PATCH", f"git/{_REF}"): ({"sha", "force"}, self._moved),
             ("POST", "pulls"): ({"title", "body", "head", "base", "draft"}, _opened),
         }
         known = any(rest == f"pulls/{number}" for number in self._pulls)
