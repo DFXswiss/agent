@@ -136,6 +136,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - The records `blocked/quota_wait` and `blocked/urgency_hold` of a main session stay in their category with their own word (`paused`), situation and counter.
   They were never shown as work, people are notified of them, and the stored state of such a task is `pending` and no longer `idle`.
   While another part of the task works or is unknown, the record names that part, and the wait stands in `waits`.
+- The records `blocked/wake_pending`, `blocked/wake_unknown` and `blocked/wake_undelivered` of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) agree with E-106 in their category: each is a state of its own with its reason and its time, and none is shown as working or finished.
 
 ### 6. The event path
 
@@ -188,6 +189,7 @@ The first passes after the release bring the stored tasks to the new states, and
 | `orchestration/events.py` | a wait and an unknown state are no event; the pass that looks for watched tasks still going on counts both |
 | `supervision/facts.py`, `supervision/rules.py` | an open operation still means wait; `needs_decision/model_refused` is supervised as `blocked/model_refused` was |
 | `notifications/rules.py`, `notifications/signals.py` | `task.idle` needs `idle` and is not sent while something is pending |
+| `notifications/steps.py` (ADR-4685) | wakes by the ended step and the main session's state: a `pending` task is woken as a working one |
 | `contexts/watch.py` | derives the records of `idle` tasks; a waiting task is derived when its wait ends |
 | `scheduler/waiting.py` | reads `scheduling` only: unchanged |
 | `sessions/model_retry.py`, `autofix/store.py`, `subscriptions/orders.py`, `pulls/tasks.py` | read the sessions, or only whether the task is closed: unchanged |

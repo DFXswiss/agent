@@ -186,6 +186,10 @@ Of section 2:
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
 
+Of the bounds: an operation that stays `executing` keeps its task open until it ends, but `working` only while a machine is busy with it.
+
+`agent_hub.sessions.work` holds the derivation now; the expression `works_sql` of section 1 no longer exists.
+
 What stays:
 
 - Nobody is led to believe that a task has ended when the platform is going to resume it.

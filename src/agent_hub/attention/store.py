@@ -232,7 +232,7 @@ _INPUTS = (
     " AND g.next_at < 'infinity' AND g.created_at > COALESCE((SELECT w.received_at FROM hub.session_transition w"
     " WHERE w.session_id = m.id AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1), '-infinity'::timestamptz)"
     " ORDER BY g.created_at LIMIT 1),"
-    # the same wake while the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it)
+    # the same wake while the session's device is away: offline or retired
     " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
     " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL))"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
