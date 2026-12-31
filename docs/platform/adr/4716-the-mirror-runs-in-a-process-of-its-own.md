@@ -73,7 +73,7 @@ Each part that lived in the memory of one process, and its form between two:
 - **No read twice.**
   A queued pull request the other reader read after the reason arose is not read again, one the reconciliation found waits 2 seconds for the read of its event, only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
-- **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`hubdecide.again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
+- **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
 - **Frames for browsers** go over the live bus the hub processes have already (`agent_hub.stream.bus`).
 - **The counters of GitHub requests** (`github_calls`) and the meter of the budgets are counted in the process that sends.

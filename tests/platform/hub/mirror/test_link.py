@@ -18,7 +18,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide
+from agent_hub.automerge import heads, hubdecide
 from agent_hub.config import HubConfig
 from agent_hub.dfx_app import shared
 from agent_hub.jobs import Job, JobRunner
@@ -46,7 +46,7 @@ def clean() -> Iterator[None]:
     told.TOLD.clear()
     yield
     told.relay(None)
-    hubdecide.relay(None)
+    heads.relay(None)
     told.TOLD.clear()
     shared.configure(None)
     reconciler.reset()
@@ -103,11 +103,11 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     writer.execute(f"LISTEN {duty.CHANNEL}")
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
     mirror.attach()
-    hubdecide.again(repo=REPO)
-    hubdecide.again(wg=ORG, every=True)
-    mirror.detach()
     asked: list[dict[str, Any]] = []
     monkeypatch.setattr(hubdecide, "again", lambda **said: asked.append(said))
+    heads.decide_again(REPO)
+    heads.decide_again(ORG)
+    mirror.detach()
     texts = heard(writer, 2)
     other = Link(context, MIRROR)
     for text in texts:
@@ -115,7 +115,7 @@ def test_the_hub_decides_again_what_the_mirror_process_found_changed(
     assert asked == []
     for text in texts:
         hub.take(text)
-    assert asked == [{"wg": None, "repo": REPO, "every": False}, {"wg": str(ORG), "repo": None, "every": True}]
+    assert asked == [{"repo": REPO}, {"repo": ORG}]
 
 
 def test_a_change_the_mirror_process_found_starts_the_build_in_the_hub_at_once(

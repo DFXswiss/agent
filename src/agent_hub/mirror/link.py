@@ -5,7 +5,7 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
   which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
-- `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.hubdecide.again`).
+- `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
 - `guard`: the GitHub quota the sender knows (`agent_hub.mirror.quota`), sent when it changed, at most once per look of
   the duty.
 - `hello`: a process connected; the others say their quota again.
@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import hubdecide
+from agent_hub.automerge import heads, hubdecide
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mirror import duty, quota
 from agent_hub.pulls import told
@@ -67,9 +67,9 @@ class Link:
         for start in range(0, max(len(found), 1), KEYS_PER_MESSAGE):
             self.send("told", p=found[start : start + KEYS_PER_MESSAGE])
 
-    def again(self, *, wg: UUID | str | None, repo: UUID | None, every: bool) -> None:
-        """The place of `hubdecide.again` in the mirror process: the hub decides."""
-        self.send("again", wg=None if wg is None else str(wg), repo=None if repo is None else str(repo), every=every)
+    def again(self, repo: UUID) -> None:
+        """The place of `heads.decide_again` in the mirror process: the hub decides."""
+        self.send("again", repo=str(repo))
 
     def publish(self, item: Published) -> None:
         """A frame published in the mirror process, for the hub's streams and sockets (`stream.publish.Publisher`)."""
@@ -115,8 +115,7 @@ class Link:
 
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
-            repo = None if body["repo"] is None else UUID(body["repo"])
-            hubdecide.again(wg=body["wg"], repo=repo, every=bool(body["every"]))
+            heads.decide_again(UUID(body["repo"]))
 
     def _take_guard(self, body: dict[str, Any]) -> None:
         quota.take(self._context.config, body["w"], self._context.clock().timestamp())
@@ -129,10 +128,10 @@ class Link:
     def attach(self) -> None:
         """In the mirror process: what its jobs announce, decide again and publish goes to the hub."""
         told.relay(self.announce)
-        hubdecide.relay(self.again)
+        heads.relay(self.again)
         LIVE.attach(self)
 
     def detach(self) -> None:
         LIVE.detach(self)
-        hubdecide.relay(None)
+        heads.relay(None)
         told.relay(None)

@@ -736,15 +736,6 @@ def _enter(found: dict[Pull, datetime], now: datetime, mark: int = 0) -> None:
         _bounded(now)
 
 
-_RELAY: list[Callable[..., object] | None] = [None]
-
-
-def relay(to: Callable[..., object] | None) -> None:
-    """In a process that decides nothing - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `again` tells the
-    hub instead, with the same arguments; None: this process's own list."""
-    _RELAY[0] = to
-
-
 def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool = False) -> None:
     """After the commit of a write that may let a waiting link pass without a new build of its facts (module docstring,
     "Decided again at once"): the waiting pull requests it concerns - of the repository `repo`, with a link of the
@@ -754,10 +745,6 @@ def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool
     One with a live attempt stays asked in turn: the write does not end the attempt. A pull request no pass decided yet
     (a member's that a new merge order covers) is found by the windows within a round (`_FINISHED_AFTER`). Memory only,
     no statement: called by a route after its transaction, it costs the route nothing (ADR-1191)."""
-    to = _RELAY[0]
-    if to is not None:
-        to(wg=wg, repo=repo, every=every)
-        return
     wanted = None if wg is None else str(wg)
     with _WAITING_LOCK:
         _GENERATION[0] += 1  # a pass that read its candidates before this write lets none of them wait
