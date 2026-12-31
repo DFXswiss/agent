@@ -1834,6 +1834,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
     `follows_sha` NULL and `text_base` NULL (since `20261230155500_measuring_refresh`) belong to a commit the hub wrote anew for an open pull request: the head of the branch it follows, which is the hub's own as well, and the head of develop it was written on, only until the text of the pull request says what it holds.
+    `text_sha` NULL and `open_text` NULL (both or none, since `20261230232000_measuring_pull_text`) are that text and the commit it belongs to, for the same time: a pass that broke off is finished with them and without a read of GitHub ([E-93](../KONZEPT.md#e-93)).
+    A text of another commit than `commit_sha` is never written: an earlier version of the hub wrote a newer commit and kept no text.
     Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
@@ -2917,7 +2919,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
-    The hub writes the first row when it books a merge itself; the device's report of it adds a second row, without words while nothing was read (`confirmed`), so every row after the first is a device's.
+    The hub writes the first row when it books a merge itself, a device's first report when that books it.
+    A device's report of a merge booked before adds a second row, without words while nothing was read and whatever its time (`confirmed`), so every row after the first is a device's.
 - Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
   - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL, `turn_at` NULL and `turn_seq` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched -
     the session's `idle` or `suspended` transition the hub held when the report came, its device time and its `seq`, by which the hub orders turns),
