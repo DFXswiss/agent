@@ -124,8 +124,9 @@ def test_another_question_while_waiting_is_a_new_occasion_in_the_same_group(
         ("needs_decision", "approval"),
         approval,
         first.seq + 1,
-        first.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
+    assert second.since > first.since
     assert [item["reason"] for item in occasions] == ["question", "approval"]
     assert situation.refresh(task) is False  # the same derivation again changes nothing
     assert len(occasions) == 2
@@ -156,7 +157,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
         ("needs_decision", "approval"),
         approval,
         3,
-        asked.since,
+        situation.hub.clock(),
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.step(session, "idle")

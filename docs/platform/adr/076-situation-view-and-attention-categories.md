@@ -15,6 +15,7 @@ Amended 2026-12-31 by [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-ta
 Right after it come `blocked/wake_pending` and `blocked/wake_unknown` (ref: the main session, `since`: the end of the step, state word and situation `paused`) while the hub is still waking that agent, the second one while its device is away; neither notifies anybody.
 Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` of sections 1 and 2 loses every reason that names a wait, among them `model_retry`, `github_wait`, `starting` and `queued`; until the code pull request lands, the hub still sorts them as described here.
 Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): `model_retry` and `github_wait` already leave `working` for `blocked` (state word `paused`) while nothing of the task works, and the record stores what the hub does next and since when nothing of the task has worked.
+`since` begins again when the reason inside `needs_decision` or `blocked` changes, so the lists order such a task by its present reason.
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
 - Deviates from DESIGN.md: no
@@ -45,8 +46,8 @@ Amended 2026-12-31 by [ADR-4783](4783-a-task-says-why-it-stands-still.md): `mode
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
   inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle; since
-  [ADR-4783](4783-a-task-says-why-it-stands-still.md) a wait that ends by itself begins its own `since`, also after
-  another such wait, and so does what follows it), `subagents_total`,
+  [ADR-4783](4783-a-task-says-why-it-stands-still.md) `since` is the beginning of the present reason: another reason
+  inside `needs_decision` / `blocked` begins its own, and so do a wait and the work after it), `subagents_total`,
   `subagents_active` and `updated_at`.
   It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.

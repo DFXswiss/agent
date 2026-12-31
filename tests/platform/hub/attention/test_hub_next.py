@@ -185,6 +185,9 @@ def test_a_standstill_after_work_begins_now_whatever_older_time_the_record_names
     captured = AT - timedelta(days=3)
     opened = _store(closed, Attention("needs_decision", "assigned"), captured_at=captured)
     assert (opened.since, opened.stands_since, opened.cause_since) == (captured, AT, AT)
+    # an open step keeps its age also where its record follows another reason of the same category
+    asks = replace(STORED, category="needs_decision", reason="question", hub_next="person", stands_since=STARTED)
+    assert _store(asks, Attention("needs_decision", "assigned"), captured_at=captured).since == captured
 
 
 def test_a_record_of_an_older_release_takes_its_own_beginning() -> None:
@@ -209,13 +212,15 @@ def test_only_a_silence_no_pass_has_seen_yet_began_before(minutes: int, began: d
         (("working", "queued", "continues"), Attention("working", "starting"), True),
         (("blocked", "quota_wait", "continues"), Attention("blocked", "session_failed"), True),
         (("blocked", "session_failed", "person"), Attention("blocked", "quota_wait"), True),
-        # the same wait, and two reasons a person has to act on: the task has needed somebody since then
+        # so does each of two reasons a person has to act on
+        (("blocked", "session_failed", "person"), Attention("blocked", "guest_error"), True),
+        (("needs_decision", "question", "person"), Attention("needs_decision", "approval"), True),
+        # the same reason goes on, also for another object
         (("blocked", "quota_wait", "continues"), Attention("blocked", "quota_wait"), False),
-        (("blocked", "session_failed", "person"), Attention("blocked", "guest_error"), False),
-        (("needs_decision", "question", "person"), Attention("needs_decision", "approval"), False),
+        (("needs_decision", "question", "person"), Attention("needs_decision", "question", "operation", MAIN), False),
     ],
 )
-def test_a_wait_begins_with_its_own_reason(before: tuple[str, str, str], after: Attention, begins: bool) -> None:
+def test_a_reason_begins_with_itself(before: tuple[str, str, str], after: Attention, begins: bool) -> None:
     """KONZEPT E-106; the standstill itself goes on."""
     category, reason, step = before
     current = replace(

@@ -58,7 +58,8 @@ Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention 
 - A task whose agent the hub is waking says `continues`, while the agent's device is silent `unknown`, and `person` once the hub gave up; all three keep the end of the step as their `since`, and `diagnose` names them with their own findings.
 - `since` of a wait that ends by itself is the beginning of its own reason, also after another such wait (`queued` to `starting`, `quota_wait` to `urgency_hold`), and what follows it begins with its end.
   Inside `working` `since` begins again when the next step changes, so work is not counted from before a wait; `seq` stays there.
-- Between two reasons a person has to act on `since` stays, as ADR-076 decided so that the lists keep their order: it says since when the task has needed somebody.
+- Between two reasons a person has to act on `since` begins again as well (`question` to `approval`), so it is always the beginning of the reason the record names; another object of the same reason keeps it.
+  This changes ADR-076, which kept it there for the order of the lists: such a task takes its place by its present reason, and `stands_since` keeps the beginning of the whole standstill.
 
 ### 3. The beginning of the whole standstill
 

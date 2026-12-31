@@ -20,12 +20,11 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    only while the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
-   when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
-   entered its category (a phase change inside `working` changes neither). A wait that ends by itself (`_waits`) names
-   the beginning of its own reason (ADR-4783): `since` begins again when such a wait begins, when its reason becomes
-   another one (`queued` to `starting`, `quota_wait` to `urgency_hold`) and when it ends, a silent device names the time
-   it went silent, and the work after a wait is not counted from before it. Between two reasons a person has to act on
-   `since` stays: it says since when the task has needed somebody. Inside `done` it is the time the task entered
+   when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the
+   record's present reason began (ADR-4783): it begins again when the reason becomes another one (`question` to
+   `approval`, `queued` to `starting`, `quota_wait` to `urgency_hold`) and stays while only the ref changes. Inside
+   `working` a phase of the work changes neither, but a wait begins with itself and so does the work after it (`_waits`),
+   and a silent device names the time it went silent. Inside `done` it is the time the task entered
    its reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581), and of `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
@@ -758,11 +757,11 @@ def _began(
         (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
         or derived.need not in (None, current.need)
     ):
-        # between two reasons a person has to act on the time stays (ADR-076: the lists keep their order), and so does
-        # that of a wake the hub gave up: the end of the step (ADR-4685)
+        # another reason begins with itself, another object of the same reason keeps its time (ADR-4783), and so does a
+        # wake the hub gave up: the end of the step (ADR-4685)
         given_up = record == WAKE_UNDELIVERED and before in WAKES
-        own = not given_up and (record in QUIET_WAITS or before in QUIET_WAITS or _waits(current, derived, next_step))
-        seq, since = current.seq + 1, now if own else current.since
+        begins = derived.reason != current.reason and not given_up
+        seq, since = current.seq + 1, (captured if step else now) if begins else current.since
     else:
         seq, since = current.seq, current.since
     return seq, since
