@@ -319,9 +319,12 @@ def test_a_late_failure_of_a_resume_does_not_outlive_a_newer_start(world: World)
     world.run(body)
 
 
-def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("kept", [False, True])
+def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(
+    world: World, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
     """Review 1 of #4712: the end of a stop that the hub does not confirm is no failed start. The next call asks again,
-    so nothing of it is kept, which would refuse a call once the VM could start."""
+    so nothing of it is kept, which would refuse a call once the VM could start - nor of a start that failed before."""
 
     async def body(vms: WorkVms) -> None:
         wire(world, vms, Keeping())
@@ -330,6 +333,8 @@ def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(world: World, m
         async def unsettled(_vm: object) -> None:
             raise OperationFailed("workvm_unavailable", message=NOT_THERE)
 
+        if kept:
+            vms.resumes.unheard[ID] = manager_module.Unheard("old", time.monotonic(), time.monotonic())
         with monkeypatch.context() as patched:
             patched.setattr(vms, "_settled", unsettled)
             said = await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found"))

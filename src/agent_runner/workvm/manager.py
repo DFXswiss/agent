@@ -7391,6 +7391,8 @@ class WorkVms:
                     left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
                     vm = await self._resume_within(vm, session, max(left - VOLUME_LEAST, left / 2))
         except OperationFailed as failed:
+            if vm is not None:  # an older failure of its start says no more than this one, and may be over by then
+                self.resumes.unheard.pop(vm.id, None)
             raise CallFailed("unavailable", f"{RESUME_FAILED}{failed.message}") from None
         start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
