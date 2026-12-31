@@ -174,7 +174,10 @@ GITHUB_WAIT = "github_wait"
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
 MODEL_REFUSED = "model_refused"
-"""The attention reason of a task whose refused turn nothing continues by itself (`diagnose`)."""
+"""The attention reason of a task of whose refused turn no continuation is known (`diagnose`)."""
+ACCESS_MISSING = "model_access_missing"
+"""The attention reason of an `idle` task of which a subagent waits for a model access that does not exist
+(`provider_stop`, `diagnose`)."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
 reach the hub after the session's state (`turn_ended`)."""
@@ -550,6 +553,8 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
             continues = retry is not None
         elif waits == GITHUB_WAIT:
             continues = True
+        elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before
+            retry, continues = None, False
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 
 

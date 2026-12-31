@@ -104,12 +104,21 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A due continuation that is held behind the answer of another session or behind a limit names a new time: the runner reports the end of its hold, and the hub writes the known end of the limit or its next look, for at most 15 minutes past the due time.
 - For 60 seconds after its time a continuation counts as starting, and the hand-over and the end of an access wait keep that time, so the record does not turn into a wait for a person between the time and the turn.
 - After these bounds nothing says that the turn goes on, for example because the device is silent, and nothing prolongs the time.
-  The record is then `needs_decision/model_refused`, because no record for an unknown state exists yet.
+  The record is then `needs_decision/model_refused`, because no record for an unknown state exists yet; its text says that no continuation is known, not that there is none.
 - A task in which another session or a machine works shows that work: one part in real work is enough.
 - Once nothing continues the turn, the record is `needs_decision/model_refused`: state word `question`, situation `decision`, a wait for a person.
 - `stop.continues` of the CLI follows the reason of the record, not its category.
 - `diagnose --task` names such a task `task_continues` or `task_needs_person` with the cause and the next step, never `task_running`.
 - `get_subagent_result` answers `idle` with the cause and the beginning of the wait for a subagent on the parent's device whose refused turn is still continued.
+- A subagent that waits for an access that does not exist is shown with that cause, not with its old refusal and a next try: the end of its order is only the time of the hub's next look.
+  The hub writes the beginning of the wait into the order (`cause.since`), and the renewals of the order do not move it.
+  While nothing of the task works and the subagent has something left to do, the record is `blocked/model_access_missing` with that beginning, and `get_subagent_result` names both.
+  The runner reports no time for such a turn; it reports one again once an access serves.
+- The owner of the task gets one notification `task.attention` per such wait, also while the main session works on (`agent_hub.notifications.rules.access_rule`).
+- An operation `subagent.instruct` that waits behind a subagent standing still is no work (`agent_hub.sessions.derive.instruction_waits_sql`): it stays `executing`, but the task does not count as working for it.
+  Its record is then what holds the subagent: `needs_decision/model_refused`, `blocked/model_access_missing`, or `blocked/quota_wait` until the used-up quota is free.
+  Once the subagent takes the instruction, it counts as every running operation.
+  Until then the hub does not book the task as completed (`agent_hub.tasks.completion`), and its supervision wakes nobody for it.
 
 ## Alternatives not taken
 
@@ -130,10 +139,12 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A suspended subagent goes on after a renewed login when its next try is due, up to 30 minutes later, because it holds no gateway that shows the renewal.
 - A subagent that works at the moment its credential is deleted still ends at once, and its parent is told.
   A subagent that has not started and a main session get no order that waits; a main session is continued by the hub once a credential is stored.
-- A deleted credential gives no notification: its owner deleted it, and no record is left that could name a person.
+- The row of an instruction does not name its subagent, because its parameters are sealed.
+  While one subagent of a session stands still, an instruction to another resting one counts as work only from the moment that one starts to work, seconds later.
+- A suspended subagent without an access that nobody has instructed waits for nothing, so its task shows no missing access and nobody is told.
 - While the order of a subagent waits for a login or a credential, no try is made and none is counted, so this wait ends with the access, with the subagent's stop or with its task.
 - A restarted runner no longer knows which credential was refused, so it tries the one it finds once.
-- `get_subagent_result` still answers `working` for a refused subagent on another device, whose retry the parent's device does not know.
+- `get_subagent_result` still answers `working` for a refused or waiting subagent on another device, whose retry and order the parent's device does not know; the record of the task shows the wait.
 - The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
   The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
 - The record for a device nobody hears from (unknown instead of waiting for a person) belongs to the same code pull request.

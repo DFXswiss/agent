@@ -251,6 +251,10 @@ REFUSED: dict[str, str] = {
         "The model provider refused the request for want of credit. Add credit at the provider or connect another model"
         " access, then write to the task to continue it."
     ),
+    "model_access_unavailable": (
+        "No model access serves a subagent of the task. Whoever owns the task signs in to a subscription or stores a key"
+        " (`agent-platform claude connect` or `agent-platform program login`); the subagent then continues by itself."
+    ),
 }
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
@@ -541,6 +545,9 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     stop = tasks.provider_stop(answer)
     record = answer.get("attention")
     named = tasks.record_field(row, record, "reason")
+    if named == tasks.ACCESS_MISSING:  # what holds a subagent now, not the refusal before it (ADR-4686)
+        missing = tasks.MODEL_ACCESS_STOP
+        return {**finding("task", "task_needs_person"), "next": REFUSED[missing], "cause": missing}
     if stop is None and named not in (tasks.MODEL_RETRY, tasks.MODEL_REFUSED):
         return None
     if stop is not None:

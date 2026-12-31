@@ -1003,6 +1003,15 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "model_overloaded",
             "continues it by itself",
         ),
+        # its credential was deleted afterwards: the missing access holds it, not the refusal before
+        (
+            "model_rate_limit",
+            "model_rate_limit",
+            {"category": "blocked", "reason": "model_access_missing"},
+            "task_needs_person",
+            "model_access_unavailable",
+            "No model access serves",
+        ),
         # an idle task that no refusal ended, and a record of another task, change nothing
         (None, None, {"category": "done", "reason": "idle"}, "task_running", None, "nothing to do"),
         (None, None, {"task_id": "other", "reason": "model_refused"}, "task_running", None, "nothing to do"),

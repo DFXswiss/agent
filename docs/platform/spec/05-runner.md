@@ -6757,6 +6757,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   A child that waits so is suspended once its unit has run 7 of its 8 hours, unless the next try is due within 2 minutes or a person's terminal is on its pane, and it is resumed in a new unit when the try is due (`Turns.rest_waiting`, `model.retry`, ADR-4686).
   It is resumed only while its access order names an access and does not wait.
   An instruction to a suspended child whose order waits and names no access waits as well, because the resume would end the child.
+  The result of such a child answers `idle` with the missing or used-up access as its cause and the beginning of the wait (`cause.since` of the order); while no access exists the runner reports no time of a next try (`model.retry.align`).
   An idle child is suspended after the hub's decision `idle.session_s` (ADR-820)
   like a main session (never while an instruction waits, never while a person's terminal is on its pane, its idle time
   counting from when the last one left) and resumed with its conversation by the next instruction or by a person's
