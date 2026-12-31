@@ -8,11 +8,13 @@
 //
 // A refusal is turned into nothing by a handler that holds nothing but an empty value (`null`, `false`, `undefined`, `0`,
 // `''`, `[]`, `{}`) or no statement at all: `.catch(() => null)`, `.then(done, () => false)`, `catch { return null; }`.
-// A handler that reads the error, sets a state or calls anything is taken for one that handles it.
+// The handler may also be a function given by its name (`.catch(noop)`), found as a call of it would be. A handler that
+// reads the error, sets a state or calls anything is taken for one that handles it.
 //
 // What the scan cannot see, so the tests of a write have to:
 //
 // - a call through a value: a function handed in as a parameter or a prop, a method of another object (`app.loadMe()`);
+// - a handler that is a value (`.catch(props.onError)`) or comes from a package;
 // - a request whose method is no literal where it is asked for;
 // - a handler that does something, but not for the person (a line on the console);
 // - a caller that drops the `false` a function answers for a failure of its own.
@@ -134,8 +136,8 @@ class File {
     return null;
   }
 
-  /** The function a call names, null where the scan cannot tell. */
-  called({ expression }: ts.CallExpression): string | null {
+  /** The function that `save`, `this.save` or `all.save` names, null where the scan cannot tell. */
+  named(expression: ts.Expression): string | null {
     if (ts.isIdentifier(expression)) return this.names.get(expression.text) ?? `${this.path}#${expression.text}`;
     if (!ts.isPropertyAccessExpression(expression)) return null;
     const name = expression.name.getText();
@@ -191,19 +193,20 @@ const isIdle = (node: ts.Block): boolean =>
   );
 
 /** Whether a handler turns what it is given into nothing (module comment). */
-function drops(handler: ts.Expression): boolean {
-  if (!ts.isArrowFunction(handler) && !ts.isFunctionExpression(handler)) return false;
+function drops(handler: ts.Node): boolean {
+  if (!isFn(handler) || handler.body === undefined) return false;
   return ts.isBlock(handler.body) ? isIdle(handler.body) : isNothing(handler.body);
 }
 
-/** Whether a refusal of `node` ends before it leaves `root`, or `node` is no part of what `root` runs itself. */
-function ends(node: ts.Node, root: ts.Node): boolean {
+/** Whether a refusal of `node` ends before it leaves `root`, or `node` is no part of what `root` runs itself. `body`
+ *  finds the function of a handler given by its name. */
+function ends(node: ts.Node, root: ts.Node, body: (handler: ts.Expression) => ts.Node): boolean {
   for (let at = node; at !== root; at = at.parent) {
     if (nameOf(at) !== null) return true;
     const up = at.parent;
     if (ts.isTryStatement(up) && at === up.tryBlock && up.catchClause && !throws(up.catchClause.block)) return true;
     const handler = handlerOf(at);
-    if (handler !== null && !throws(handler)) return true;
+    if (handler !== null && !throws(body(handler))) return true;
     if (ts.isCallExpression(up) && at !== up.expression && NAMING.includes(up.expression.getText())) return true;
   }
   return false;
@@ -231,14 +234,23 @@ export function swallowed(sources: readonly Source[]): string[] {
     const next = [file.again.get(key), ...file.all.map((from) => `${from}#${name}`)].filter((one) => one !== undefined);
     return next.map((one) => resolve(one, new Set([...seen, key]))).find((one) => functions.has(one)) ?? key;
   };
+  /** The function a handler names (one that drops, where several have the name), else the handler itself. */
+  const bodyIn =
+    (file: File) =>
+    (handler: ts.Expression): ts.Node => {
+      const key = file.named(handler);
+      const nodes = key === null ? [] : (functions.get(resolve(key))?.nodes ?? []);
+      return nodes.find(drops) ?? nodes[0] ?? handler;
+    };
   const writers = new Set<string>();
   /** The writes whose refusal leaves `root`. */
   const open = (root: ts.Node, file: File): ts.CallExpression[] => {
     const found: ts.CallExpression[] = [];
     walk(root, (node) => {
       if (!ts.isCallExpression(node)) return;
-      const key = isWrite(node) ? null : file.called(node);
-      if ((isWrite(node) || (key !== null && writers.has(resolve(key)))) && !ends(node, root)) found.push(node);
+      const key = isWrite(node) ? null : file.named(node.expression);
+      const writes = isWrite(node) || (key !== null && writers.has(resolve(key)));
+      if (writes && !ends(node, root, bodyIn(file))) found.push(node);
     });
     return found;
   };
@@ -259,7 +271,7 @@ export function swallowed(sources: readonly Source[]): string[] {
     walk(file.root, (node) => {
       if (ts.isTryStatement(node) && node.catchClause && isIdle(node.catchClause.block)) add(node.tryBlock);
       const handler = handlerOf(node);
-      if (handler !== null && drops(handler)) add(node);
+      if (handler !== null && drops(bodyIn(file)(handler))) add(node);
     });
   }
   return places.sort();

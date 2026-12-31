@@ -135,8 +135,38 @@ describe('swallowed', () => {
       `const once = (c) => c.request('POST', '/x').catch((e) => { throw e; }); const run = (c) => once(c).catch(() => null);`,
       'once',
     ],
+    [
+      'a handler given by its name',
+      `const noop = () => {}; const run = (c) => c.request('PUT', '/x').catch(noop);`,
+      'request',
+    ],
+    [
+      'a declared handler given by its name',
+      `function nothing() { return null; } const run = (c) => c.request('PUT', '/x').then(done, nothing);`,
+      'request',
+    ],
+    [
+      'an imported handler',
+      `import { noop as ignore } from './noop'; const run = (c) => c.request('PUT', '/x').catch(ignore);`,
+      'request',
+    ],
+    [
+      'a handler of a whole file',
+      `import * as tools from './noop'; const run = (c) => c.request('PUT', '/x').catch(tools.noop);`,
+      'request',
+    ],
+    [
+      'a named handler that hands the refusal on before',
+      `const on = (e) => { throw e; }; const once = (c) => c.request('POST', '/x').catch(on);
+       const run = (c) => once(c).catch(() => null);`,
+      'once',
+    ],
   ])('finds %s', (_, text, written) => {
-    const more = { 'more.ts': `export { save } from './save';`, 'all.ts': `export * from './save';` };
+    const more = {
+      'more.ts': `export { save } from './save';`,
+      'all.ts': `export * from './save';`,
+      'noop.ts': `export const noop = () => undefined;`,
+    };
     expect(of(text, more)).toEqual([`a.ts run: ${written}`]);
   });
 
@@ -145,12 +175,25 @@ describe('swallowed', () => {
     expect(of(text)).toEqual(['a.ts this.run: #save']);
   });
 
+  it('finds a method of the same class as the handler', () => {
+    const text = `class Box { #ignore() {} run() { void this.c.request('POST', '/x').catch(this.#ignore); } }`;
+    expect(of(text)).toEqual(['a.ts this.run: request']);
+  });
+
   it.each([
     ['a read', `const run = (c) => c.request('GET', '/x').catch(() => null);`],
     ['a refusal that is thrown on', `import { save } from './save'; const run = (c) => save(c);`],
     [
       'a handler that takes the error',
       `import { save } from './save'; const run = (c) => save(c).then(() => null, codeOf);`,
+    ],
+    [
+      'a handler given by its name that shows it',
+      `const show = (e) => setCode(codeOf(e)); const run = (c) => c.request('PUT', '/x').catch(show);`,
+    ],
+    [
+      'a handler the scan cannot find',
+      `import { noop } from 'package'; const run = (c, on) => c.request('PUT', '/x').catch(noop).catch(on.error);`,
     ],
     [
       'a handler that shows it',
