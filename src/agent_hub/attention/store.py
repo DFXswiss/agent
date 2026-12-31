@@ -527,8 +527,7 @@ def _read(
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         # the query keeps only a time that has not passed
-        retry_until=retry_until
-        or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[32])),
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[32])),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
