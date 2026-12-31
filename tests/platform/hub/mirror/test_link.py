@@ -355,23 +355,21 @@ def test_two_processes_that_connect_at_once_answer_each_other(
         until(lambda: apart[HUB] and apart[MIRROR])
 
 
+@pytest.mark.usefixtures("apart")
 def test_a_process_that_hangs_holds_up_no_other_for_long(
     hub_config: HubConfig,
     clock: FixedClock,
     writer: psycopg.Connection[Any],
     woken: list[str],
-    apart: dict[str, list[quota.Word]],
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    monkeypatch.setattr(link, "ANSWER_SECONDS", 0.3)
     writer.execute(duty.TRY_SHARED, (duty.LOCK_CLASS, link.LISTENS))  # connected, and never answers
     try:
         hub, _hubs = linked(hub_config, clock, HUB)
         with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
             began = time.monotonic()
             hub.connected(own)
-            assert 0.3 <= time.monotonic() - began < 2
+            assert link.ANSWER_SECONDS <= time.monotonic() - began < link.ANSWER_SECONDS + 2
     finally:
         writer.execute(duty.UNLOCK_SHARED, (duty.LOCK_CLASS, link.LISTENS))
     assert "1 of 1 processes named no quota" in caplog.text

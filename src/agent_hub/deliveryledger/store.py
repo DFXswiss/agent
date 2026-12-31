@@ -10,7 +10,8 @@ counted on the hook's row as they open and close (`open_failed`, `open_signature
 them.
 
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
-  pass holds it, and when one ended too recently (`rested`). `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
+  pass holds it, and when one ended too recently (`rested`). `hold`, at the start of every later transaction of the
+  pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
 - `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index).
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a

@@ -792,7 +792,8 @@ def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: froze
 def run_job(context: Any) -> None:
     """The job `deliveryledger.compare`: one pass of every hook while the switch is on, one after another, with the
     redelivery while `github_delivery_redelivery` is on; a pass that fails is logged and the next hook's pass runs, and
-    a hook another process compared less than `REST_SECONDS` ago waits for the next run (module docstring). The asks of every pass of one run share one count per identity (`redelivery.Spent`)."""
+    a hook another process compared less than `REST_SECONDS` ago waits for the next run (module docstring). The asks of
+    every pass of one run share one count per identity (`redelivery.Spent`)."""
     config = context.config
     if not config.features.enabled(GITHUB_DELIVERY_LEDGER):
         return
