@@ -315,12 +315,15 @@ def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
     """A few sessions without an access among hundreds that keep theirs: only they are decided under the locks."""
     _settings(keys, "subscription")
     without = sorted(_placed(keys)[0] for _ in range(3))
-    record = _further(keys, keys.bill.scene.writer.id, 20)
-    session, order = _placed(keys)
-    assert order.key == record
-    _crowd(keys, session)
+    writer = keys.bill.scene.writer.id
+    record: str | None = None
     if own:
-        _record(keys, keys.bill.scene.writer.id, SUBSCRIPTION)
+        _record(keys, writer, SUBSCRIPTION)
+    else:
+        record = _further(keys, writer, 20)
+    session, order = _placed(keys)
+    assert order == access.Order("subscription", "own" if own else access.SHARED, record)
+    _crowd(keys, session)
     under_locks: list[str] = []
     real = access.decide_again
 
@@ -329,7 +332,7 @@ def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
         return real(connection, asked, now, **options)
 
     monkeypatch.setattr(access, "decide_again", decide_again)
-    _stored_again(keys, None if own else UUID(record))
+    _stored_again(keys, None if record is None else UUID(record))
     pending.drain(keys.hub)
     assert open_count(keys) == 0
     assert sorted(under_locks) == _released(keys) == without
