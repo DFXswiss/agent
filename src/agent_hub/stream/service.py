@@ -137,6 +137,16 @@ class EndAsked(NamedTuple):
     renewing: bool
 
 
+def work_failed(socket: DeviceSocket, error: BaseException) -> None:
+    """End a socket whose backlog failed: a frame that breaks the form as in `receive_loop`, all else as a failure of
+    the hub, named in the log."""
+    if isinstance(error, (ValueError, TypeError)):
+        socket.close(POLICY)
+        return
+    LOG.error("device socket %s failed", socket.device_id, exc_info=error)
+    socket.close(INTERNAL)
+
+
 def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
     """Those of the keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver
     (in a worker thread)."""
@@ -896,16 +906,6 @@ class StreamService:
         )
         self._rows.add(prepare(entry))
 
-    @staticmethod
-    def _work_failed(socket: DeviceSocket, error: BaseException) -> None:
-        """End a socket whose backlog failed: a frame that breaks the form as in `receive_loop`, all else as a failure
-        of the hub, named in the log."""
-        if isinstance(error, (ValueError, TypeError)):
-            socket.close(POLICY)
-            return
-        LOG.error("device socket %s failed", socket.device_id, exc_info=error)
-        socket.close(INTERNAL)
-
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
         async def on_heartbeat(capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime) -> bool:
             # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
@@ -953,7 +953,7 @@ class StreamService:
             # after the frame, whose rows are handed over by now: a socket that ends here loses none of them
             await self._rows.room()
 
-        backlog = Backlog(partial(self._work_failed, socket))
+        backlog = Backlog(partial(work_failed, socket))
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame, backlog))
         try:

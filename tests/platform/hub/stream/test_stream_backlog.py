@@ -209,7 +209,7 @@ def test_a_heartbeat_that_waits_keeps_its_time_and_what_its_own_frame_named(
         return real(*args, **named)
 
     monkeypatch.setattr(presence, "heartbeat", seen)
-    session = str(uuid.uuid4())
+    session = "0193000c-0000-7000-8000-0000000000a1"
     sent: list[datetime] = []
     with _device_threads_taken(live):
         for sessions in ([{"session_id": session, "state": "working"}], [], None):
@@ -256,6 +256,7 @@ def test_what_a_device_reports_of_a_stream_waits_for_the_admission_of_its_end(
 ) -> None:
     placement = _running(scene)
     source = _device(live, scene, scene.short)
+    _device(live, scene, scene.room)  # the relay is chosen only while the other device knows it
     waiting: list[Any] = []
     real = Backlog.add
 
@@ -297,6 +298,7 @@ def test_the_end_of_a_stream_is_recorded_when_its_socket_ends_while_too_many_row
     monkeypatch.setattr(backlog, "ROWS_WAITING", 1)
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
+    _device(live, scene, scene.room)  # the relay is chosen only while the other device knows it
     _send(source, "run.open", placement, "source", phase=PHASE)
     assert _next(source, "run.")["type"] == "run.relay"
     with _audit_lock_held(hub):
