@@ -1518,7 +1518,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_published",
                         "no_task",
                         "no_device",
-                        "checks_first",
                         "not_started",
                         "not_placed",
                         "vm_silent",

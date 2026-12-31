@@ -672,7 +672,7 @@ def _checks(scene: Moves) -> None:
 
 
 def _checks_beyond_the_share(scene: Moves) -> None:
-    """The guaranteed share is one VM here, and it is placed."""
+    """The guaranteed share is one VM here: it is placed, and its device never started it."""
     bound(scene, total_vms=2)
     assert placed(scene) == 1
     _checks(scene)
@@ -693,7 +693,7 @@ def _given_back(scene: Moves) -> None:
         (_offline, "no_device", True),
         (_not_hosting, "no_device", True),
         (_checks, "not_placed", True),  # they hold back no VM of the guaranteed share
-        (_checks_beyond_the_share, "checks_first", True),
+        (_checks_beyond_the_share, "not_started", True),  # nor are they the reason where they hold back the others
         (_given_back, "not_started", True),
     ],
 )

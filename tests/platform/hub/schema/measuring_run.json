@@ -32,7 +32,7 @@
   ],
   "closed": [
     ["state", ["listing", "measuring", "entering", "publishing", "done", "failed", "stopped"]],
-    ["stands_why", ["not_planned", "not_published", "no_task", "no_device", "checks_first", "not_started", "not_placed", "vm_silent", "unknown"]]
+    ["stands_why", ["not_planned", "not_published", "no_task", "no_device", "not_started", "not_placed", "vm_silent", "unknown"]]
   ],
   "plaintext_allowed": [
     "repo_id"

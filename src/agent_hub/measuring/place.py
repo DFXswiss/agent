@@ -134,11 +134,6 @@ def _own(org_id: UUID, hosted: Mapping[str, Hosted]) -> list[int]:
     ]
 
 
-def share_used(connection: store.Connection, org_id: UUID, bounds: settings.Bounds, now: datetime) -> bool:
-    """Whether the organization has its guaranteed share, so that its next VM waits for the CI checks and test runs."""
-    return len(_own(org_id, _hosted(connection, now))) >= bounds.guaranteed
-
-
 def _reached(job: store.Job, bounds: settings.Bounds, hosted: Mapping[str, Hosted]) -> bool:
     """Whether the organization of the job uses in all what its bounds allow, so that the job has to wait."""
     own = _own(job.org_id, hosted)

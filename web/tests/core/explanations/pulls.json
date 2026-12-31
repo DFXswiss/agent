@@ -45,7 +45,6 @@
     "measuring.setting.hint": "warning",
     "measuring.setting.no-task": "error",
     "measuring.setting.none": "action",
-    "measuring.stands.reason.checks_first": "error",
     "measuring.stands.reason.no_device": "error",
     "measuring.stands.reason.no_task": "error",
     "measuring.stands.reason.not_placed": "error",

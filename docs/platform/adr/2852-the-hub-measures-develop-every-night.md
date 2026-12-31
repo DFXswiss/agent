@@ -171,7 +171,7 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
     A loss counts from its own time, whichever run of the organization the VM belongs to.
     The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
     The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
-    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, waiting checks go first on every device while the organization has its guaranteed share (point 12), devices got VMs and did not start them, or the hub placed none.
+    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, devices got VMs and did not start them, or the hub placed none.
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
@@ -277,7 +277,7 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).
-- Waiting CI checks alone stop no run any more, because the guaranteed share is placed all the same (point 12): they are named as the reason only while that share is placed and none of its VMs is there.
+- Waiting CI checks stop no run, because the guaranteed share is placed all the same (point 12), so they are no reason of a standstill: where they hold back the VMs beyond that share, the placed VMs that are not there are the reason.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
   A repeated VM waits again, so this holds for it as well.
 

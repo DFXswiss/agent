@@ -46,7 +46,7 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditHeld, AuditRow, try_append_audits
 from agent_hub.centralbuilds.store import owners
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import place, precedence, rules, settings, store
+from agent_hub.measuring import place, rules, settings, store
 from agent_hub.notifications.rules import Notification, publish_rows, standstill_rule
 from agent_hub.scheduler import load
 from agent_hub.stream.publish import Audience, publish
@@ -57,7 +57,7 @@ MISSED_METRIC = "agent_measuring_standstill_missed_total"
 SETTLES = timedelta(seconds=15)
 """How long the job leaves a movement to the event path, whose work follows the commit on the notification worker: well
 above a pass of `measuring.place`, which may move a run on only then, and `place.RETRY_SECONDS` together."""
-NO_TASK, NO_DEVICE, CHECKS_FIRST = "no_task", "no_device", "checks_first"
+NO_TASK, NO_DEVICE = "no_task", "no_device"
 NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", "not_placed", "vm_silent"
 UNKNOWN = "unknown"
 WITHOUT_VMS = {rules.LISTING: "not_planned", rules.PUBLISHING: "not_published"}
@@ -127,14 +127,10 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     if setting is None or owner is None:
         return NO_TASK
     found = load.candidates(connection, owner["wg_id"], now, online, reserved_now=False)
-    hosting = place.serving(connection, found, (place.FEATURE,))
-    if not hosting:
+    if not place.serving(connection, found, (place.FEATURE,)):
         return NO_DEVICE
-    # a VM of the guaranteed share is placed whatever waits, so waiting checks hold back only the ones beyond it
-    waits = hosting <= precedence.held(connection, place.FEATURE, now)
-    if waits and place.share_used(connection, run.org_id, setting.bounds, now):
-        return CHECKS_FIRST
-    # placed or claimed, and the device has no VM; else a device gave one back
+    # placed or claimed, and the device has no VM; else a device gave one back. Waiting checks are never the reason:
+    # they hold back only VMs beyond the guaranteed share, and in a standstill only VMs that are not there fill it
     not_started = (
         there is not None
         or connection.execute(
