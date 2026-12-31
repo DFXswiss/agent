@@ -8,8 +8,8 @@ ended the provider's wait. So sessions waited for hours, or were placed on the u
 were free.
 
 Now the refused session leaves the subscription right after the push whatever the `429` means for everybody
-(`limits.rate_limited`), a first placement's `429` counts at once, an ambiguous long wait holds for everybody once a
-session of another task confirms it, and only a settled reading without a full window ends a provider's wait. No test
+(`limits.rate_limited`), a first placement's `429` counts at once, an ambiguous long wait marks nothing for anybody
+however many sessions report it, and only a settled reading without a full window ends a provider's wait. No test
 here runs the periodic review unless it says so: every move is the worker's right after the push."""
 
 from __future__ import annotations
@@ -150,9 +150,10 @@ def test_an_ambiguous_long_wait_keeps_only_the_refused_session_away(keys: Keys) 
 
 
 @pytest.mark.parametrize("same_task", [False, True])
-def test_a_second_task_confirms_an_ambiguous_long_wait(keys: Keys, same_task: bool) -> None:
-    """Two tasks told the same long wait on one subscription: it holds for everybody. A second session of the same task
-    confirms nothing, so one task alone takes no subscription away."""
+def test_two_sessions_with_ambiguous_long_waits_take_no_subscription_away(keys: Keys, same_task: bool) -> None:
+    """Two sessions report the same long wait on one subscription within their grace, of two tasks or of one: neither
+    wait is an act, so nothing bounds how many subscriptions sessions that agree could mark with forged waits. The
+    subscription stays a choice for everybody else, and only the two refused sessions leave it."""
     (one, two), _former, now_on, spare = _moved(keys, 2)
     if same_task:
         keys.execute(
@@ -167,20 +168,20 @@ def test_a_second_task_confirms_an_ambiguous_long_wait(keys: Keys, same_task: bo
     assert _held(keys, now_on) == []
     assert _on(keys, two) == [now_on]
     assert _observe(keys, two, "429", seq=2, retry_after=HOURS) == ("ok", None)
-    until = _now(keys) + timedelta(seconds=HOURS)
     assert _effects(keys, two) == ["grace"]
-    assert _held(keys, now_on) == ([] if same_task else [("exhausted", until, None)])
+    assert _held(keys, now_on) == []
     assert _on(keys, one, two) == [spare, spare]
-    assert _placed(keys)[1].key == (now_on if same_task else spare)
+    assert _placed(keys)[1].key == now_on
 
 
-def test_a_confirmation_must_come_soon(keys: Keys) -> None:
-    """More than `CONFIRMS` after the first long wait the second one stands alone again."""
+def test_an_ignored_long_wait_after_an_ambiguous_one_marks_nothing(keys: Keys) -> None:
+    """The long wait of a session that acted on another subscription before (`limited`) marks nothing either, also when
+    a session of another task reported an ambiguous long wait on the same subscription."""
     (one, two), _former, now_on, _spare = _moved(keys, 2)
     _wait(keys, 5)
     _observe(keys, one, "429", seq=2, retry_after=HOURS)
-    # the second session acted on another subscription before, so its long wait is ignored for everybody (`limited`)
-    _wait(keys, limits.CONFIRMS.total_seconds())
+    # past its grace the second session acted on another subscription, so its long wait is ignored (`limited`)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
     other = _further(keys, keys.bill.scene.writer.id, 95)
     keys.execute(
         "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"

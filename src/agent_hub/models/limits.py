@@ -75,9 +75,9 @@ of it as `effect`):
   (8 days, the longest limit of a subscription: the runner's `model.retry.LIMIT_WAIT_S`) - unless it is marked
   already; the mark carries the reason `retry_after`. The continuations of the runner follow that wait, so no streak
   would come together within the window, and the session would leave the access only after the next quota reading.
-  A shorter wait counts towards the streak as before. The long wait of a graced or ignored `429` marks a subscription
-  of the organization only when a session of another task was told a long wait on it within `CONFIRMS` (`_confirmed`):
-  one session cannot take many subscriptions away, and a wave is not refused session by session. The wait is the
+  A shorter wait counts towards the streak as before. The long wait of a graced or ignored `429` marks nothing for
+  anybody, whoever else was told the same: neither is an act, so `ONE_ACT` would not bound what sessions that agree
+  could mark, and only the refused session leaves the subscription. The wait is the
   untrusted guest's word: besides the cap, a reading that shows the access free ends such a mark (`read`), so a forged
   wait does not keep a subscription away beyond that reading. It must be taken `SETTLED` after the refusal, since the
   figures lag, and show no full window but the week of one model that resets when the wait ends (`frees`). A success is
@@ -251,10 +251,6 @@ wait costs."""
 SAME_RESET = timedelta(seconds=120)
 """Two ends this close are one reset: a wait in whole seconds from the time of a request and the reset time of a
 reading differ by the request's way and by two clocks."""
-CONFIRMS = timedelta(seconds=600)
-"""How long after a long wait of a session that marked nothing (`grace`, `limited`) the long wait of a session of
-another task on the same access confirms it (`_confirmed`): the time in which such a session acts on no second access
-(`ONE_ACT`), so one of its forged waits stands alone."""
 GRACE = timedelta(seconds=60)
 REFUSALS = frozenset({"401", "403"})
 """The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
@@ -993,30 +989,6 @@ def _late(connection: Connection, seen: Observed) -> bool:
     return connection.execute(_FORMER_ENDS, values).fetchone() is not None
 
 
-_CONFIRMED = (
-    "SELECT 1 FROM hub.access_observation o JOIN hub.session s ON s.id = o.session_id"
-    " WHERE o.access_key = %(key)s AND o.at > %(since)s AND o.status = '429' AND o.effect IN ('grace', 'limited')"
-    " AND o.retry_after > %(long)s"
-    " AND s.task_id <> (SELECT t.task_id FROM hub.session t WHERE t.id = %(session)s) LIMIT 1"
-)
-"""A long wait of a session of another task on the same access that marked nothing (index `access_observation_key`)."""
-
-
-def _confirmed(connection: Connection, seen: Observed) -> bool:
-    """The long wait of an ambiguous (`grace`) or ignored (`limited`) `429` of a subscription of the organization is
-    confirmed by a session of another task (`_CONFIRMED`): two tasks were told the same, so it holds for everybody. One
-    session alone - and one task alone - takes no second subscription away."""
-    if seen.key is None or not RECORD_RE.fullmatch(seen.key) or not _long(seen):
-        return False
-    values = {
-        "key": seen.key,
-        "since": seen.at - CONFIRMS,
-        "long": int(STREAK_WINDOW.total_seconds()),
-        "session": seen.session,
-    }
-    return connection.execute(_CONFIRMED, values).fetchone() is not None
-
-
 def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
     """Keep one observation and the limits it makes (module docstring); the kinds of those limits."""
     effect, until = _judge(seen, connection)
@@ -1039,14 +1011,13 @@ def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
     made = [effect] if effect in (EXHAUSTED, BLOCKED, DEFERRED, REFUSED_MODEL) else []
     for kind in made:
         _limit(connection, seen, kind, until, now)
-    judged = effect in (DEFERRED, COUNTED)
-    if not judged and not (effect in (GRACED, IGNORED) and _confirmed(connection, seen)):
+    if effect not in (DEFERRED, COUNTED):
         return made
     ends = _long_wait(connection, seen)
     if ends is not None:
         _limit(connection, seen, EXHAUSTED, ends, now, reason=RETRY_AFTER)
         made.append(EXHAUSTED)
-    elif judged and _streak(connection, seen):
+    elif _streak(connection, seen):
         _limit(connection, seen, EXHAUSTED, seen.at + PROBE, now)
         made.append(EXHAUSTED)
     return made

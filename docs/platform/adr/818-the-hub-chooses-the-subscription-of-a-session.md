@@ -530,9 +530,10 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The hub decides again for it right after the push, through its row in `hub.access_pending`, also after a short `429`.
   With no other free subscription it waits for this one: its first order bound it to the provider family (section 11), so a refusal never moves it to paid access.
   **An ambiguous long wait.**
-  A long wait within the grace of a session that moved, or of a session that acted elsewhere within 600 s, marks nothing by itself, so one session cannot take many subscriptions away.
-  A long wait of a session of another task on the same subscription within 600 s confirms it, and it holds for everybody (`limits.CONFIRMS`).
-  When the wait of a `429` within the grace ends with the used-up mark of an access the session ran on before, it answers a request to that access: it is `late`, marks and confirms nothing, and keeps only this session away from the new subscription, for 300 s.
+  A long wait within the grace of a session that moved, or of a session that acted elsewhere within 600 s, marks nothing for anybody, so one session cannot take many subscriptions away.
+  Other sessions that were told the same do not change that: such a wait is no act of its session, so the limit of one act would not bound what sessions that agree could mark.
+  Only the refused session leaves the subscription; whether an agreement of several sessions may mark it for everybody, and within which bound per session and per task, is left to a later change.
+  When the wait of a `429` within the grace ends with the used-up mark of an access the session ran on before, it answers a request to that access: it is `late`, marks nothing, and keeps only this session away from the new subscription, for 300 s.
   **The end of a provider's wait.**
   A reading ends such a mark only when it was taken at least 300 s after the refusal (`limits.SETTLED`: the figures lag behind the refusals) and shows no full window.
   For the refused session itself a reading dated after the hub's own time ends nothing yet: the clock of its device runs ahead, so the reading may be older than the refusal (`limits.Turned.holds`).

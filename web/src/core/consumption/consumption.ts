@@ -273,8 +273,8 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
 
 /** One subscription a decision of the model access looked at (ADR-818 section 8): named by its record ID or the label
  * of its token file where the hub shows it to the reader (both null otherwise), with the figure the decision was made
- * with (`freePercent`, the hub's number - never computed here: for an eligible one the product of its 5-hour and week
- * share, for an excluded one the figure "net free"), the sessions already on it, its rank and, when
+ * with (`freePercent`, the hub's number - never computed here: for an eligible one the free quota of KONZEPT E-73,
+ * for an excluded one the figure "net free"), the sessions the decision counted for it, its rank and, when
  * it was excluded, the reason and the release (Unix ms). Source `own` is the owner's own subscription, listed without
  * a name - excluded as refused or needing a login, or eligible when it competed with the organization's
  * subscriptions and lost (ADR-818 amendments 2026-12-16). */
