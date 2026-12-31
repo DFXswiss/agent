@@ -4,15 +4,16 @@
 one part of that decision for every pull request it concerns: all of them in one savepoint, and only where one of them
 raises each again in a savepoint of its own. So one that raises - an unreadable kept state, a statement that timed out -
 keeps its old state while the others go on. A pass without a failure costs two statements for each of these parts that
-has something to do, however many pull requests the task has: the decisions, the hand-backs, the kept pull requests
-that are no longer open (one part for those whose delivered job may still run, one for their end), the turns of the
-delivered jobs and the closing records. The start of a session is tried for one job after the other, so it costs two
-statements for each job that waits for its delivery.
+has something to do, however many pull requests the task has: the decisions, what the hand-backs of the task share, the
+reads of each hand-back, the kept pull requests that are no longer open (one part for those whose delivered job may
+still run, one for their end), the turns of the delivered jobs and the closing records. The start of a session is tried
+for one job after the other, so it costs two statements for each job that waits for its delivery.
 
 What failed is counted in the driver state under `FAILED`, by the pull request's key (`store.key_of`, `store.hand_key`),
 with the class of its error, never its text, which may hold data. A pass writes only the failures it met, so the first
 success clears an entry by itself. From `LIMIT` failures in a row on an entry is shown as the pull request's next step
-(`nextstep`) and is audited once. The count stops there, so a failure that stays writes nothing more.
+(`nextstep`) and is audited once. The count stops there, so a failure that stays writes nothing more, but for the turn
+of the starts (`TRIED`) while several jobs of the task wait for a session.
 
 A kept state the machine cannot read does not recover by itself. It stays as it is stored for `UNREAD_WAIT` after the
 first pass that could not read it (`UNREAD_SINCE`; failures of another kind before it use up nothing of that wait), so
@@ -53,6 +54,9 @@ it may hold can still be about to begin (`store._running`)."""
 UNREAD_SINCE = "unreadable_since"
 """The key of an entry that keeps since when the kept state cannot be read, pass after pass; none in an entry of another
 failure and in one of a hub before this key, whose wait begins with the next pass that cannot read the state."""
+TRIED = "tried_at"
+"""The key of an entry that keeps when the start of a session for its job was tried last and failed, only while another
+job of the task waits for one too (`store._one_wake`)."""
 STEP_FAILED = "step_failed"
 """The reason in the audit and the next step of a pull request whose decision fails."""
 NAME_MAX = 64
@@ -130,6 +134,16 @@ class Failures:
     def times(self, key: str) -> int:
         """How often in a row `key` failed before this pass, at most `LIMIT`."""
         return _count(self.kept.get(key, {}))
+
+    def turn(self, key: str) -> tuple[int, str]:
+        """The place of `key` among the jobs a session is to be started for: the one that failed least often first, of
+        those that failed equally often the one tried longest ago. The count alone names no order any more once it
+        reached `LIMIT` for several."""
+        return self.times(key), str(self.kept.get(key, {}).get(TRIED) or "")
+
+    def tried(self, key: str) -> None:
+        """The start for `key` failed in this pass: another job of the task comes before it in the next one (`turn`)."""
+        self.found[key] = {**self.found[key], TRIED: format_time(self.now)}
 
     def over(self, key: str) -> bool:
         """The kept state of `key` cannot be read for longer than `UNREAD_WAIT`: it is given up."""

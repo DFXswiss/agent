@@ -1450,7 +1450,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. Without facts it is the start."""
+    fact tells. A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited
+    for. Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1472,10 +1473,22 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
+    if facts.unchanged:
+        return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
-    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
-    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
+    # or was awaited then, though one runs again now
+    given = facts.reviewing_since is not None or (same and _second_given(value))
+    second = first is not None and first.result == NO_DEFECT
+    second = second and (given or not _light_open(facts, state, {1: first, 2: None}))
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _second_given(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says anywhere that Review 2 of its head was ordered (`rebuilt`)."""
+    order = value.get("order")
+    kind = order.get("kind") if isinstance(order, Mapping) else None
+    return REVIEW_2 in (value.get("step"), kind) or value.get("running") == 2
 
 
 def runs_of(value: object) -> Runs:

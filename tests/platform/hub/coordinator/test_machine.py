@@ -215,6 +215,51 @@ def test_a_state_nobody_can_read_goes_on_as_the_wait_for_a_review_that_may_run()
     assert step(facts(open=False), found).step == "closed"
 
 
+@pytest.mark.parametrize(
+    ("named", "running"),
+    [
+        ({"step": "review_2"}, False),
+        ({"order": {"kind": "review_2"}}, False),
+        ({"step": "rerun", "running": 2}, False),
+        ({}, True),
+    ],
+    ids=["its step", "its job", "a run that goes on", "a review that runs"],
+)
+def test_a_review_2_that_may_run_is_not_ordered_again_while_a_light_check_runs_again(
+    named: dict[str, object], running: bool
+) -> None:
+    """Red before: the state became the wait for Review 1, whose result was there, so Review 2 was ordered a second time
+    once the light check was green again."""
+    broken = {"repo": REPO, "number": 7, "head": HEAD, **named}
+    known = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending")
+    if running:
+        known = replace(known, reviewing_since=NOW - timedelta(minutes=9), helper_busy_since=NOW - timedelta(minutes=9))
+    found = machine.rebuilt(broken, known, NOW)
+    assert (found.step, found.order) == ("review_2", None)
+    waiting = step(known, found)
+    green = step(replace(known, ci="success"), waiting, timedelta(minutes=5))
+    assert (green.step, green.order) == ("review_2", None)
+    # without a sign of a Review 2 it waits for the light checks, as for every head
+    plain = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending")
+    unsigned = step(plain, machine.rebuilt({**broken, "step": "checks", "order": None, "running": None}, plain, NOW))
+    assert (unsigned.step, unsigned.order) == ("checks", None)
+    # nor does what the state says of another head count
+    other = replace(plain, head=OTHER)
+    assert machine.rebuilt({**broken, "step": "review_2"}, other, NOW).step == "review_1"
+
+
+def test_a_head_without_a_change_is_observed_again_when_its_state_cannot_be_read() -> None:
+    """Red before: it became the wait for a Review 1 nobody ordered, which was then ordered for an empty head."""
+    empty = facts(unchanged=True)
+    found = machine.rebuilt({"step": "observe", "head": HEAD}, empty, NOW)
+    assert (found.step, found.order, found.tries, found.since) == ("observe", None, 0, NOW)
+    later = step(empty, found, machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert (later.step, later.order) == ("observe", None)
+    pushed = step(facts(head=OTHER), later, machine.REVIEW_WAIT * 2).order
+    assert pushed is not None
+    assert (pushed.kind, pushed.head) == ("review_1", OTHER)
+
+
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
     `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is
