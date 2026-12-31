@@ -129,6 +129,29 @@ describe('the page of the alert rules', () => {
     expect(screen.getByTestId('platform-alerts.since')).toHaveTextContent(/^geändert vor 1 Std\.$/);
   });
 
+  it("hands a VM's ID out only by its copy control, and finds the row by it", async () => {
+    const vm = 'vm-0a1b2c3d';
+    const t = await world();
+    const memory = row('agent-runner-vm-memory', 'firing', {
+      labels: { device: DEVICE, kind: 'agent', vm },
+      device_name: 'device-a',
+    });
+    t.client.on(GET, () => ({ alerts: [memory, ...ROWS] }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    const [first] = rows();
+    expect(within(first!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a · Kind: agent$/);
+    expect(within(first!).getByTestId('platform-alerts.vm.text')).toHaveTextContent(/^VM$/);
+    expect(document.body.textContent).not.toContain(vm);
+    expect(screen.getAllByTestId('platform-alerts.vm')).toHaveLength(1);
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    fireEvent.click(within(first!).getByRole('button', { name: 'Copy the ID of VM' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(vm));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search alerts' }), { target: { value: vm } });
+    await waitFor(() => expect(rules()).toEqual(['agent-runner-vm-memory']));
+  });
+
   it('finds a rule by its words, filters by state and orders by the newest change and by name', async () => {
     const t = await world();
     t.client.on(GET, () => ({ alerts: ROWS }));

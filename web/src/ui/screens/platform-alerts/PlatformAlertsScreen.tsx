@@ -12,6 +12,7 @@ import { type Alert, ALERT_STATES, alertKey } from '../../../core/platform/alert
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
+import { NameWithId } from '../../calm/NameWithId';
 import { asGiven, byText } from '../../calm/orders';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
@@ -40,11 +41,11 @@ const NAMED = [
   'repository',
   'resource',
   'route',
-  'vm',
 ] as const;
-/** Labels that say nothing to a reader: the ID of the device (its name stands there), that of a statement (its text
- *  stands there), and that a rule is about the platform as a whole. */
-const SILENT: readonly string[] = ['device', 'statement', 'scope'];
+/** Labels that say nothing to a reader: the ID of the device (its name stands there), that of a VM (behind its copy
+ *  control, 06-web.md section 12.3c C9), that of a statement (its text stands there), and that a rule is about the
+ *  platform as a whole. */
+const SILENT: readonly string[] = ['device', 'vm', 'statement', 'scope'];
 
 interface Item {
   readonly alert: Alert;
@@ -100,6 +101,11 @@ function AlertRow({ item }: RowProps<Item>) {
         {about !== '' && (
           <span className="min-w-0 text-gray-600 [overflow-wrap:anywhere]" data-testid="platform-alerts.about">
             {about}
+          </span>
+        )}
+        {alert.labels.vm !== undefined && (
+          <span className="min-w-0 text-gray-600">
+            <NameWithId name={t('platform-alerts.label.vm')} id={alert.labels.vm} testId="platform-alerts.vm" />
           </span>
         )}
         {alert.reason !== null && (
@@ -158,7 +164,9 @@ export function PlatformAlertsScreen() {
   const { alerts, evaluated, stale, error, reload } = useAlerts(admin === true);
   const items = useMemo(() => (alerts ?? []).map((alert): Item => ({ alert, stale })), [alerts, stale]);
   const text = useCallback(
-    (item: Item) => [ruleName(t, item.alert), subject(t, item.alert), stateWord(t, item)].join(' '),
+    // the ID of a VM is not shown, but a copied one finds its row
+    (item: Item) =>
+      [ruleName(t, item.alert), subject(t, item.alert), stateWord(t, item), item.alert.labels.vm ?? ''].join(' '),
     [t],
   );
   const filters = useMemo<readonly FilterDef[]>(
