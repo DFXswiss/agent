@@ -30,7 +30,7 @@ _KEPT: set[asyncio.Task[Any]] = set()
 """The running calls of `kept`: an event loop holds its tasks only weakly."""
 
 
-async def kept(call: Coroutine[Any, Any, T]) -> T:
+async def kept[T](call: Coroutine[Any, Any, T]) -> T:
     """The answer of `call`, which runs as a task of its own to its end, also when the request that waits for it is
     cancelled."""
     task = asyncio.get_running_loop().create_task(call)

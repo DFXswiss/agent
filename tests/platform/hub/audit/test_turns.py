@@ -144,7 +144,7 @@ def test_what_follows_the_work_of_a_cancelled_call_runs_all_the_same() -> None:
 
     asyncio.run(scene())
     assert sent == ["running", "queued"]
-    assert turns._KEPT == set()
+    assert not turns._KEPT
 
 
 def test_the_turns_of_an_ended_loop_are_dropped() -> None:
