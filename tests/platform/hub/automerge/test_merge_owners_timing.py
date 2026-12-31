@@ -815,7 +815,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
     quiet(migrated_db, "hub.core_repo", "hub.core_default_answer")
     case = "of pushes" if number == "NULL" else "of open pull requests"
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4589)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)), now=now)
+        first = time.perf_counter() - started
         assert len(ask.bases) == heads.BASES_PER_READ
         opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
         with connection.transaction(force_rollback=True):
@@ -828,9 +831,10 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
         print("turns", case, "_OPEN ms", plan[0]["Execution Time"])
         report(
             {
-                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": every_call(
-                    lambda: heads.wanted(connection, UUID(str(repo)), now=now)
-                )
+                f"heads.wanted, {heads.ANSWERS_MAX} answers {case}, the turns step over all but 17": [
+                    first,
+                    *every_call(lambda: heads.wanted(connection, UUID(str(repo)), now=now)),
+                ]
             }
         )
 
