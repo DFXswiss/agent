@@ -16,8 +16,9 @@ person wrote. The hub continues such a session itself, by the same schedule.
   waits as the third of the runner, which had its tries before; a login that was renewed is tried at once, but
   `LOGIN_GRACE` after the stop at the earliest, the time the runner tries the renewed login itself. Never before the
   known end of a limit of the session's access.
-- **How often**: until the chain lasted `refusals.BOUNDS` of its class. Then the stop is `exhausted`: the task keeps its
-  reason, its attention record is `needs_decision/model_refused`, and the audit names the end.
+- **How often**: until the newest refusals of the stop's class lasted `refusals.BOUNDS` of it, or all of the chain
+  `refusals.LONGEST` (`Chain.ends`). Then the stop is `exhausted`: the task keeps its reason, its attention record is
+  `needs_decision/model_refused`, and the audit names the end.
 - **How**: a row `planned` of `hub.model_wake` once per stop (its unique index), listed to the session's device as a
   notice from `due_at` on (`agent_hub.notices.model_wake`), so a restart of the hub or the runner loses nothing. The
   session's `retry_wait_until` names the time, so the task shows that it goes on by itself. While a limit of the access
@@ -198,21 +199,38 @@ def ready(connection: Connection, stop: Stop, now: datetime) -> bool:
     return stop.reason != LOGIN or refused_login.renewed(connection, stop.session, stop.at, now)
 
 
-def chain(connection: Connection, stop: Stop) -> tuple[datetime, int]:
-    """When the refusals the stop ends began, and how many came before it: the stops back to the last turn that ended
-    without one, that a person started, or that ran at least `refusals.WORKED` before it was refused. An `idle` without
-    a stop is the end of a turn only when the session worked right before it: a session that is resumed after a pause
-    reports the same `idle` once its agent is ready, and that ends nothing."""
+@dataclass(frozen=True)
+class Chain:
+    """The refusals a stop ends (`chain`): when they began, how many came before it, and when the newest ones of its
+    own class began, which no other class interrupts."""
+
+    first: datetime
+    before: int
+    same: datetime
+
+    def ends(self, stop: Stop) -> bool:
+        """The bound is reached: that of the class for its own refusals, or the longest one for all of them, so classes
+        that take turns do not go on without end."""
+        return stop.at - self.same >= BOUNDS[stop.reason] or stop.at - self.first >= refusals.LONGEST
+
+
+def chain(connection: Connection, stop: Stop) -> Chain:
+    """The stops back to the last turn that ended without one, that a person started, or that ran at least
+    `refusals.WORKED` before it was refused. An `idle` without a stop is the end of a turn only when the session worked
+    right before it: a session that is resumed after a pause reports the same `idle` once its agent is ready, and that
+    ends nothing."""
     first, before, ended, answered = stop.at, 0, stop.at, False
+    same, other = stop.at, False
     for state, reason, at in connection.execute(_HISTORY, (stop.session, stop.seq, HISTORY_LIMIT)):
         if state == "working":
             # `ended`: when the next transition ended this turn
             if answered or reason in (None, prompts.TYPED_TURN) or ended - at >= refusals.WORKED:
                 break
         elif state == "idle" and reason in MODEL_STOP_REASONS:
-            first, before = at, before + 1
+            first, before, other = at, before + 1, other or reason != stop.reason
+            same = same if other else at
         ended, answered = at, state == "idle" and reason not in MODEL_STOP_REASONS
-    return first, before
+    return Chain(first, before, same)
 
 
 def accesses(connection: Connection, sessions: Sequence[UUID]) -> dict[UUID, str]:
@@ -320,12 +338,13 @@ def plan(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     if task is None or not found or not ready(connection, found[0], now):
         return None
     stop = found[0]
-    first, before = chain(connection, stop)
-    if stop.at - first >= BOUNDS[stop.reason]:
-        wake = Wake(stop, EXHAUSTED, attempt=before + 1, first_at=first)
+    found_chain = chain(connection, stop)
+    first, attempt = found_chain.first, found_chain.before + 1
+    if found_chain.ends(stop):
+        wake = Wake(stop, EXHAUSTED, attempt=attempt, first_at=first)
     else:
-        start = due(stop, before, now, _limited_until(connection, stop.session, now))
-        wake = Wake(stop, PLANNED, attempt=before + 1, first_at=first, due_at=start)
+        start = due(stop, found_chain.before, now, _limited_until(connection, stop.session, now))
+        wake = Wake(stop, PLANNED, attempt=attempt, first_at=first, due_at=start)
     if not write(connection, task, wake, now):
         return None
     if wake.due_at is not None:

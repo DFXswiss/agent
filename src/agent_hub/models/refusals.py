@@ -32,7 +32,10 @@ BOUNDS = {
 """How long the platform goes on per error class: the longest limit of a subscription; a day of an overload or a server
 error, after which a person has to look at it; as long as for a limit for a refused sign-in, so a subagent and its
 waiting instructions outlast the days until the person who was told signs in again. The runner starts such a turn once
-its gateway holds another credential and asks blindly only at the longest wait (`agent_runner.model.retry`)."""
+its gateway holds another credential and asks blindly only at the longest wait (`agent_runner.model.retry`). Each class
+is judged by the refusals of its own that no other class interrupts."""
+LONGEST = max(BOUNDS.values())
+"""How long the platform goes on after refusals of different classes together, so classes that take turns end too."""
 WORKED = timedelta(seconds=900)
 """A continued turn that ran this long had the provider's answers again: the next refusal is a new one."""
 

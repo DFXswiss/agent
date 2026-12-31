@@ -176,6 +176,31 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     assert _notices(situation) == []
 
 
+def test_each_class_ends_at_its_own_bound(situation: Situation) -> None:
+    """An overload after days of a rate limit is the first of its class; only a day of overloads ends it."""
+    _task, session = _refused(situation)
+    situation.hub.clock.advance(timedelta(days=3).total_seconds())
+    for reason, step in ((RATE, "planned"), (OVERLOAD, "planned"), (OVERLOAD, "planned"), (OVERLOAD, "exhausted")):
+        situation.step(session, "working", "platform_prompt")
+        situation.step(session, "idle", reason)
+        situation.hub.clock.advance(30)
+        assert _run(situation) == {step: 1}
+        situation.hub.clock.advance(timedelta(hours=13).total_seconds())
+    assert [row[2] for row in _wakes(situation, session)] == [2, 3, 4, 5]
+
+
+def test_classes_that_take_turns_end_at_the_longest_bound(situation: Situation) -> None:
+    _task, session = _refused(situation)
+    found = []
+    for turn in range(17):
+        situation.hub.clock.advance(timedelta(hours=12).total_seconds())
+        situation.step(session, "working", "platform_prompt")
+        situation.step(session, "idle", RATE if turn % 2 else OVERLOAD)
+        situation.hub.clock.advance(30)
+        found.append(_run(situation))
+    assert found == [{"planned": 1}] * 15 + [{"exhausted": 1}] * 2
+
+
 @pytest.mark.parametrize("end", ["person", "typed", "answered", "worked"])
 def test_a_new_chain_begins_after_an_answered_or_a_persons_turn(situation: Situation, end: str) -> None:
     _task, session = _refused(situation)

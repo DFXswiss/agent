@@ -37,6 +37,9 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - A session's place in the spread follows from its ID and the time of the refusal, so it is the same after a restart.
 - The spread is added after the latest of the wait, the provider's `Retry-After` and the end the access order names.
 - The platform goes on for 8 days after a rate limit, the longest limit of a subscription, and for 1 day after an overload or a server error.
+- Each class is judged by its own refusals that no other class interrupts, so one overload after days of a rate limit is the first of its class.
+  All refusals of a chain together end after 8 days, so classes that take turns do not go on without end.
+  The wait before the next try follows the whole chain and does not start at the shortest one again when the class changes.
 - A continued turn that ran 15 minutes had answers again: the next refusal starts the count anew.
 - After a rate limit the sessions of a device on one access share one answer instead of asking one by one.
   One continuation is waited for 60 seconds, a refusal holds the others for 5 minutes, the time a rate limit defers an access for new placements, and one that goes on frees them, spread over a minute.
@@ -57,6 +60,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - It never starts a continuation before the known end of a limit of the session's access, also when that limit is seen only once the continuation is due.
 - Of several sessions on one access the device gets one continuation per listing.
 - The refusals since the last answered turn or the last turn a person started are one chain, and its length is the attempt of the schedule.
+  The `idle` a session reports after a pause, once its agent is ready again, ends no chain.
 - The first continuation of the hub waits as the third of the runner, which had its tries before.
 - Each stop is decided once: a row `planned` or `exhausted` in the append-only table `hub.model_wake`, unique per stop.
 - `exhausted` ends the chain at its bound: the task keeps the class of the refusal as its reason and the attention record `needs_decision/model_refused`.

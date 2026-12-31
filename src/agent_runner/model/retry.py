@@ -42,7 +42,8 @@ idle until a person wrote again, although the instruction was not done.
 - The hub decides the schedule (ADR-4686): `model_fallback.retry` of the desired state (`policy.continuations`) names
   the wait of each attempt, the seconds the sessions are spread over (`_fraction`, a fixed place per session and
   failure, so a restart and `align` find the same time), how many continuations each error class gets, and the time a
-  continued turn must have run to start the count anew. The spread is added after the latest of the wait, the
+  continued turn must have run to start the count anew. Each class is judged by its own continuations since another one
+  refused the turn (`attempts_before`), and all of them together by the largest number of the schedule. The spread is added after the latest of the wait, the
   provider's `not_before` and the end the order names, so sessions that wait for the same moment start apart. Towards
   a hub that sends none, `BACKOFF_S`, `MAX_ATTEMPTS` and `LIMIT_ATTEMPTS` hold as described above, without a spread.
   One answer tells it for every session on an access (`held`): while one continuation after a rate limit waits for its
@@ -174,14 +175,18 @@ def _fraction(session_id: str, failed_at: datetime) -> float:
     return int.from_bytes(digest[:4]) / 2**32
 
 
-def _wait(env: Any, session_id: str, error: str, attempts: int, failed_at: datetime) -> tuple[float, float] | None:
+def _wait(
+    env: Any, session_id: str, error: str, attempts: int, failed_at: datetime, before: int = 0
+) -> tuple[float, float] | None:
     """The wait after the failure and the session's own part of the spread, both in seconds, by the hub's schedule
-    (`policy.continuations`), else `backoff` without a spread; None when the platform gives up."""
+    (`policy.continuations`), else `backoff` without a spread; None when the platform gives up: the number of the class
+    is reached by its own continuations - `attempts` without the ones `before` its newest refusals -, or the largest
+    number by all of them."""
     given = policy.continuations(env.desired)
     if given is None:
         delay = backoff(error, attempts)
         return None if delay is None else (delay, 0.0)
-    if attempts >= given.attempts.get(error, 0):
+    if attempts - before >= given.attempts.get(error, 0) or attempts >= max(given.attempts.values()):
         return None
     # no wait helps a refused sign-in, so it is asked blindly only as seldom as the schedule allows (`_login_due`)
     after, spread = given.waits[-1 if error == LOGIN else min(attempts, len(given.waits) - 1)]
@@ -192,13 +197,14 @@ def _line(env: Any, text: str) -> None:
     env.log(f"runner.model {text}")
 
 
-async def _row(conn: AsyncConnection[Any], session_id: str) -> tuple[int, datetime, datetime | None, str] | None:
+async def _row(conn: AsyncConnection[Any], session_id: str) -> tuple[int, datetime, datetime | None, str, int] | None:
     cursor = await conn.execute(
-        "SELECT attempts, failed_at, continued_at, stop_error FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
+        "SELECT attempts, failed_at, continued_at, stop_error, attempts_before FROM runner.turn_retry"
+        " WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
-    return None if found is None else (int(found[0]), found[1], found[2], str(found[3]))
+    return None if found is None else (int(found[0]), found[1], found[2], str(found[3]), int(found[4]))
 
 
 waiting = queue.continuation_due
@@ -344,14 +350,15 @@ async def align(
     without a wait (the hub moved the session to another access, also in place) releases it (`_released`). A time
     that moves is reported to the hub (`_report`)."""
     cursor = await conn.execute(
-        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq FROM runner.turn_retry"
+        "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq, attempts_before"
+        " FROM runner.turn_retry"
         " WHERE session_id = %s AND continued_at IS NULL FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
     if found is None:
         return
-    wait = _wait(env, session_id, found[0], int(found[1]), found[2])
+    wait = _wait(env, session_id, found[0], int(found[1]), found[2], int(found[6]))
     if wait is None:
         return  # the schedule changed since the row was recorded: its continuation stays due at the recorded time
     if found[0] == LOGIN:
@@ -448,8 +455,11 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         return
     found = await _row(conn, session.id)
     now = datetime.fromtimestamp(env.wall(), UTC)
-    attempts = 0 if found is None or _worked(env, found[2], now) else found[0]
-    wait = _wait(env, session.id, error, attempts, now)
+    attempts = before = 0
+    if found is not None and not _worked(env, found[2], now):
+        attempts = found[0]
+        before = found[4] if found[3] == error else attempts  # another class begins its own count
+    wait = _wait(env, session.id, error, attempts, now, before)
     if wait is None:
         await _drop(env, conn, session.id)
         if session.depth > 0:
@@ -466,11 +476,11 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     due = _due(now, wait[0], not_before) + timedelta(seconds=wait[1])
     await conn.execute(
         "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, attempts, due_at, not_before,"
-        " not_before_seq) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE SET"
-        " stop_error = EXCLUDED.stop_error, failed_at = EXCLUDED.failed_at, attempts = EXCLUDED.attempts,"
-        " due_at = EXCLUDED.due_at,"
+        " not_before_seq, attempts_before) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id) DO UPDATE"
+        " SET stop_error = EXCLUDED.stop_error, failed_at = EXCLUDED.failed_at, attempts = EXCLUDED.attempts,"
+        " due_at = EXCLUDED.due_at, attempts_before = EXCLUDED.attempts_before,"
         " not_before = EXCLUDED.not_before, not_before_seq = EXCLUDED.not_before_seq, continued_at = NULL",
-        (session.id, error, now, attempts, due, not_before, observed_seq),
+        (session.id, error, now, attempts, due, not_before, observed_seq, before),
     )
     if error != LOGIN:
         await _report(env, conn, session.id, due)

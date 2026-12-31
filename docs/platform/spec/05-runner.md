@@ -4744,6 +4744,7 @@ what the runner does: it carries the order out and reports facts.
   (`runner.turn_retry`).
   Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
   Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
+  A class counts its own continuations since another class refused the turn (`runner.turn_retry.attempts_before`), and the largest of the numbers bounds all of them together.
   A continued turn that ran `worked_s` starts the count anew.
   After a rate limit the sessions of the device on one access share one answer (`pace`): while one continuation is younger than `answer_s` the others stay due, a refusal holds them for `refused_s`, and one that goes on frees them, each at its own place in the first spread.
   A session is held for a refusal at most the longest `after_s` past its own time, and never when a person's prompt waits.

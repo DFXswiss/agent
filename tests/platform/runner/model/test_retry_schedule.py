@@ -88,6 +88,42 @@ def test_each_error_ends_after_the_hubs_count(store_dsn: str, error: str, child:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("child", [False, True])
+def test_each_class_is_judged_by_its_own_count(store_dsn: str, child: bool) -> None:
+    """One overload after a long rate limit is the first of its class; the wait stays where the schedule had come."""
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        sid = await child_of(found) if child else await started(found)
+        await failed(found, sid)
+        await exhausted(found, sid, 200)
+        await failed(found, sid, "overloaded")
+        assert await row(found, sid) == ("overloaded", 200, due(sid, T0, 3), None)
+        async with found.env.pool.connection() as conn:  # a look at the access order keeps it
+            await retry.align(found.kit.session_env, conn, sid, None)
+        assert await row(found, sid) == ("overloaded", 200, due(sid, T0, 3), None)
+        await exhausted(found, sid, 200 + RETRY["attempts"]["overloaded"])
+        await failed(found, sid, "overloaded")
+        assert await row(found, sid) is None
+        assert f"retry_exhausted session_id={sid} stop_error=overloaded" in found.log()
+
+    run(store_dsn, body)
+
+
+def test_classes_that_take_turns_end_at_the_largest_count(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        sid = await started(found)
+        for attempts in range(RETRY["attempts"]["rate_limit"]):
+            await failed(found, sid, ("rate_limit", "overloaded")[attempts % 2])
+            assert (await row(found, sid) or ())[1] == attempts
+            await exhausted(found, sid, attempts + 1)
+        await failed(found, sid, "server_error")
+        assert await row(found, sid) is None
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize(("worked", "attempt"), [(899, 1), (900, 0)])
 def test_a_continued_turn_that_worked_long_starts_the_count_anew(store_dsn: str, worked: int, attempt: int) -> None:
     async def body(found: FKit) -> None:

@@ -4426,7 +4426,8 @@ the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `tu
 limit ended and their continuation (`not_before`, migration `20261210235037_retry_not_before`: the provider's
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
 `not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it;
-migration `20261231135546_turn_retry_login`: `stop_error` also `authentication_failed`, a subagent's refused sign-in, ADR-4686), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+migration `20261231135546_turn_retry_login`: `stop_error` also `authentication_failed`, a subagent's refused sign-in, ADR-4686;
+migration `20261231162100_turn_retry_class`: `attempts_before` integer DEFAULT 0, how many of `attempts` came before the newest refusals of the class `stop_error`, ADR-4686), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
 usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
