@@ -1,7 +1,8 @@
 """The facts of a `github.rerun` the runner reads for the hub, and the sentence of the hub's refusal (ADR-3800; rule
 E-76, ADR-820).
 
-Which run a session may re-run beside the runs of its own task's pull requests is the **hub's** decision
+Which run a session may re-run - beside the runs of its own task's pull requests, and none of a workflow that did heavy
+work in the CI, its own task's included - is the **hub's** decision
 (`agent_hub.operations.rerun`, check H4d of the registration). The hub never sees the parameters and does not read
 GitHub, so the pre-check (`actions.rerun_check`) names the facts of the run it reads anyway in the registration
 (`rerun_target`): the repository, `run_id`, `own`, `fork`, `event`, `branch` and `workflow`. Whether the branch is one
@@ -40,6 +41,8 @@ NOT_OWN = (
     " and head branch (or head commit) of a pull request this task opened or found with github.create_pull_request."
 )
 WAY = " An admin of the organization re-runs it with `agent-platform workflow-run rerun`, or on GitHub."
+HEAVY = "heavy_workflow"
+"""The hub names this reason only to a runner that announced `rerun.heavy` (`agent_runner.sync.ws.FEATURES`)."""
 SENTENCES = {
     "fork": "The run belongs to a fork, and a session re-runs only runs of the repository itself." + WAY,
     "release_event": "The run was started by a release or a deployment, which the platform leaves to a person." + WAY,
@@ -63,6 +66,12 @@ SENTENCES = {
         " or by another event a tag can start. Of a run a push started the hub may not know it yet, because it first"
         " compares its deliveries with GitHub's list, or it missed a push around the run, which may have been a tag's."
         " Ask again two minutes after the run was made; after that, asking again usually does not help." + WAY
+    ),
+    HEAVY: (
+        "The run's workflow did heavy work in the CI, and heavy work never runs there, on no branch and on no order, so"
+        " no session runs it again, neither its failed jobs nor all of them. Instead run the test runs your change"
+        " touches with `test.run`, after Review 1 and green light checks, and enter their rows with the repository's"
+        " script; new visual baselines come from the script the repository names, also with `test.run`."
     ),
 }
 """The hub's reasons of a refusal of H4d (`rerun_target: {refused}` of a rejected answer) and their sentences."""
