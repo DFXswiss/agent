@@ -15,7 +15,7 @@ from agent_hub.pulls.core_repos import CoreRepo, CoreReposInvalid
 CI = ".github/workflows/ci.yaml"
 LIGHT: dict[str, Any] = {"lifecycle": {"required_workflows": [CI], "required_checks": {CI: ["Lint", "Tests"]}}}
 """The light checks as a repository of a second organization names them in its trusted `.github/pr-guard.json`."""
-GOOD: dict[str, Any] = {"repo": "DFXswiss/Agent", "branches": ["develop", "main"], "heavy_suites": ["test"]}
+GOOD: dict[str, Any] = {"repo": "DFXswiss/Agent", "branches": ["develop", "main"]}
 
 
 def test_the_shipped_file_loads_with_both_aliases() -> None:
@@ -23,6 +23,16 @@ def test_the_shipped_file_loads_with_both_aliases() -> None:
     assert {entry.alias for entry in entries if entry.alias is not None} == {"api", "internal"}
     assert all(entry.branches for entry in entries)
     assert core_repos.PATH.name == "core_repos.json"
+
+
+@pytest.mark.parametrize("suites", [[], ["Full-stack E2E"]], ids=["an empty list", "a suite"])
+def test_a_heavy_suite_cannot_come_back_into_the_list(suites: list[str]) -> None:
+    """ADR-4554: no heavy suite runs in the CI of any repository, so the hub knows none it could show or wait for."""
+    shipped = json.loads(core_repos.PATH.read_text(encoding="utf-8"))["repositories"]
+    assert {key for entry in shipped for key in entry} == {"repo", "alias", "branches", "when"}
+    for entry in shipped:
+        with pytest.raises(CoreReposInvalid, match="unknown keys \\['heavy_suites'\\]"):
+            core_repos.parse({"repositories": [{**entry, "heavy_suites": suites}]})
 
 
 @pytest.mark.parametrize(
@@ -45,14 +55,14 @@ def test_a_head_without_its_light_checks_is_missing_them_and_never_green(
 
 
 def test_an_entry_is_keyed_by_its_lower_case_name_or_its_alias() -> None:
-    assert CoreRepo("DFXswiss/Agent", None, ("main",), ()).key == "dfxswiss/agent"
-    assert CoreRepo(None, "api", ("main",), ()).key == "alias:api"
+    assert CoreRepo("DFXswiss/Agent", None, ("main",)).key == "dfxswiss/agent"
+    assert CoreRepo(None, "api", ("main",)).key == "alias:api"
 
 
 def test_parse_keeps_the_order_and_the_values() -> None:
-    assert core_repos.parse({"repositories": [GOOD, {"alias": "api", "branches": ["main"], "heavy_suites": []}]}) == (
-        CoreRepo("DFXswiss/Agent", None, ("develop", "main"), ("test",)),
-        CoreRepo(None, "api", ("main",), ()),
+    assert core_repos.parse({"repositories": [GOOD, {"alias": "api", "branches": ["main"]}]}) == (
+        CoreRepo("DFXswiss/Agent", None, ("develop", "main")),
+        CoreRepo(None, "api", ("main",)),
     )
 
 
@@ -77,25 +87,24 @@ def test_the_repositories_outside_the_organization_of_the_platform_wait_for_the_
         ({"repositories": ["x"]}, "must be an object"),
         ({"repositories": [{**GOOD, "url": "x"}]}, "unknown keys"),
         ({"repositories": [{**GOOD, "alias": "api"}]}, "exactly one"),
-        ({"repositories": [{"branches": ["main"], "heavy_suites": []}]}, "exactly one"),
+        ({"repositories": [{"branches": ["main"]}]}, "exactly one"),
         ({"repositories": [{**GOOD, "repo": "no-slash"}]}, "owner/name"),
         ({"repositories": [{**GOOD, "repo": 7}]}, "owner/name"),
-        ({"repositories": [{"alias": "Api", "branches": ["main"], "heavy_suites": []}]}, "alias must"),
-        ({"repositories": [{"alias": 1, "branches": ["main"], "heavy_suites": []}]}, "alias must"),
-        ({"repositories": [{"repo": "a/b", "heavy_suites": []}]}, "needs branches"),
-        ({"repositories": [{"repo": "a/b", "branches": ["main"]}]}, "needs branches"),
+        ({"repositories": [{"alias": "Api", "branches": ["main"]}]}, "alias must"),
+        ({"repositories": [{"alias": 1, "branches": ["main"]}]}, "alias must"),
+        ({"repositories": [{"repo": "a/b"}]}, "needs branches"),
         ({"repositories": [{**GOOD, "branches": "main"}]}, "must be a list"),
         ({"repositories": [{**GOOD, "branches": []}]}, "no branch"),
         ({"repositories": [{**GOOD, "branches": [1]}]}, "non-empty string"),
         ({"repositories": [{**GOOD, "branches": [""]}]}, "non-empty string"),
-        ({"repositories": [{**GOOD, "heavy_suites": [" test"]}]}, "non-empty string"),
+        ({"repositories": [{**GOOD, "branches": [" main"]}]}, "non-empty string"),
         ({"repositories": [{**GOOD, "branches": ["a b"]}]}, "no valid entry"),
         ({"repositories": [{**GOOD, "branches": ["main", "main"]}]}, "named twice"),
-        ({"repositories": [{**GOOD, "heavy_suites": ["x" * 201]}]}, "longer than"),
+        ({"repositories": [{**GOOD, "branches": ["x" * 201]}]}, "longer than"),
         ({"repositories": [GOOD, {**GOOD, "repo": "dfxswiss/agent"}]}, "listed twice"),
         ({"repositories": [{**GOOD, "when": "always"}]}, "when is only"),
         ({"repositories": [{**GOOD, "when": None}]}, "when is only"),
-        ({"repositories": [{"alias": "api", "branches": ["main"], "heavy_suites": [], "when": "reached"}]}, "when is"),
+        ({"repositories": [{"alias": "api", "branches": ["main"], "when": "reached"}]}, "when is"),
     ],
 )
 def test_parse_refuses_every_form_error(document: object, message: str) -> None:

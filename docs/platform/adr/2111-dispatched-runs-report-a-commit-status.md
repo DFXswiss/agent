@@ -11,6 +11,7 @@ A newer head of `develop` cancels the runs of older heads (the later addendum th
 Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a step posts `pending` for a run only over an earlier result of the same head, the gate posts nothing before a dispatch, and the hub shows each dispatched run as a check run of the App while it runs.
 Points 1 to 4 and the consequences below hold without their `pending`; the result a run posts at its end stays.
 Only where an earlier result of the same context stands on the commit the first step replaces it by `pending` (point 6 there), so a repeated run is not red while it goes.
+Changed by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): no heavy suite runs in the CI, so none posts a commit status.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

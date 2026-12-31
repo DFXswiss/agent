@@ -66,8 +66,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    checks only while the pull request is no draft or carries the label `ci` (a draft without it pauses or stops
    them, `Head.paused`, `_pause`; a command on such a draft starts only what it names); a newer head ends
    them (`superseded`) and queues them anew; a restarted controller restores such a run that had ended as ended and
-   starts it again only on a person's new command (`_new_run`); one a restart of the runner cut runs once more by
-   itself, by the hub's schedule for heavy checks (`heavy` of `ci_retry`, contracts/changes/CI-RETRY.md); the log line
+   starts it again only on a person's new command (`_new_run`); one a restart of the runner cut runs again by
+   itself only for an older hub that still sends `heavy` of `ci_retry` (contracts/changes/CI-RETRY.md); the log line
    `ci.release_heavy number=<n> sha=<head> checks=<k>` names each such head once, when its heavy checks are first
    queued (`_log_release`). A head whose checks are all heavy and that no command named stays followed without a
    run and without a status. A light check
@@ -248,9 +248,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
   names the attempts. A run whose end the schedule does not count (`uncounted`: a restart of the runner cut it) uses up
-  none of them, so no number of restarts leaves a check in `error`. A heavy check runs again by itself only by its own
-  part of the schedule (`heavy`): after a restart of the runner cut it, also one the release rule `staging` -> `main`
-  started (ADR-1929); after every other end only by a new command (step 2a, ADR-902).
+  none of them, so no number of restarts leaves a check in `error`. A heavy check runs again only by a new command
+  (step 2a, ADR-902): its own part of the schedule (`heavy`) is sent by an older hub alone (ADR-1929, last amendment).
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -4930,8 +4929,8 @@ class Controller:
         that happens, under the number it had. That run also fulfils an order of the check that waited for
         the runner's answer (`_fulfilled`). A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
-        they ended. A heavy check has a schedule of its own (`_runs_for`): the hub lists only the restart of the
-        runner; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
+        they ended. A heavy check has a schedule of its own (`_runs_for`), which only an older hub sends;
+        else it runs again only by a person's new command (ADR-902, `_order_again`).
         The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820
         section 4)."""
         schedule = self._runs_for(run.check)

@@ -1,6 +1,5 @@
-"""At most one heavy run at a time per branch (`agent_hub.workflowruns`; CONTRIBUTING.md, "Tests and measurements of a
-pull request"): a branch without a pull request has one slot and a pull request has the slot of its head branch, whoever
-started the run.
+"""At most one run that is no light check at a time per branch (`agent_hub.workflowruns`): a branch without a pull
+request has one slot and a pull request has the slot of its head branch, whoever started the run.
 
 `take` decides it under a transaction lock of the repository's branch (`LOCK`), so of two concurrent requests the second
 sees the first. The slot is held by
@@ -9,8 +8,8 @@ sees the first. The slot is held by
   been, whose run the hub does not see yet, for `UNSEEN` after its claim. The run of a start is the one GitHub's answer
   named (`MADE`); without such an answer it is the only dispatched run of the workflow on the branch in that time
   (`STARTED`), and with more than one the request stays without a run and holds its slot;
-- a kept run of a heavy workflow of the list, or of one that only a person starts (`catalog.BY_HAND`), on that branch
-  that has not ended at its newest attempt (`RUNS`), whoever started it. A fork's run holds none (`head_repository_id`).
+- a kept run of a workflow of the list that is no light check (`catalog.Workflow.heavy`), on that branch, that has not
+  ended at its newest attempt (`RUNS`), whoever started it. A fork's run holds none (`head_repository_id`).
   A kept run whose branch or its repository the hub does not know (NULL, as in a row written before it kept them) holds
   every slot it may take. One whose workflow file the hub does not know leaves the slot unknown (`runs_unknown`) until
   the hub knows the file or the run ended. A run GitHub last named more than `ENDED_AFTER` ago holds none: its end was
@@ -22,8 +21,7 @@ run or request is in the way in the same way.
 The kept runs count only while the mirror is whole and current (`known`) and no delivery of a run that may be the
 branch's is unsettled (`UNSETTLED`): otherwise the request is refused
 (`runs_unknown`), never decided on runs the hub may not have seen (KONZEPT E-93). The mirror is up to
-`agent_hub.ghmirror.ci.LAG_SECONDS` behind GitHub, so a run a person started on GitHub within these seconds is not seen;
-the workflows' own concurrency group `heavy-runner-<branch>` then still lets one job run at a time.
+`agent_hub.ghmirror.ci.LAG_SECONDS` behind GitHub, so a run a person started on GitHub within these seconds is not seen.
 """
 
 from __future__ import annotations
@@ -224,7 +222,6 @@ def take(
     files = [workflow.file]
     if workflow.heavy:
         files = [entry.file for entry in catalog.of_repo(found.name) if entry.heavy]
-        files += catalog.BY_HAND.get(found.name, ())
     running = connection.execute(
         RUNS,
         {

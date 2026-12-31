@@ -11,7 +11,8 @@ An order whose link the hub has not fetched yet waits. A device without work VMs
 existed, gives the check back (`refused`) and the hub takes another device.
 
 A restart of the runner hands a check whose job began over to the next one, as for the other checks (ADR-1929,
-`ci.keep`): the first pass takes it up (`Area.take_up`) and reports its end. A `running` order this runner knows nothing
+`ci.keep`): the stopping runner reports nothing of it, and the next one's first pass takes it up (`Area.take_up`) and
+reports its end. A `running` order this runner knows nothing
 of ends `runner_restarted`: it may have run, and only the hub orders it again."""
 
 from __future__ import annotations
@@ -137,6 +138,10 @@ async def _attend(hub: placed.Hub, ident: str, order: Mapping[str, Any] | None, 
         await asyncio.gather(found.task, return_exceptions=True)
     if order is None or ident in kept.dropped:  # stopped in the area: nothing to report (`step`)
         await area.forget(found)
+    elif found.state not in FINAL:  # this runner stops and leaves the check to the next one, which reports its end
+        area.log(f"runner.ci hub_check_left placement={ident}")
+        kept.left.add(ident)
+        return
     else:
         kept.done[ident] = found
         if refused_before_start(found):
@@ -185,7 +190,7 @@ async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubSt
             await kept.area.cancel({"check_id": found.check_id, "reason": reason})
         if ident in kept.outcomes:
             await placed._report(hub, kept.outcomes[ident], None if kept.area is None else kept.area.log)
-        elif ident in kept.tasks:
+        elif ident in kept.tasks or ident in kept.left:
             continue
         elif order["state"] == "placed":
             if order["url"] is not None:

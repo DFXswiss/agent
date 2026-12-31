@@ -119,6 +119,9 @@ def test_controller_for_builds_one_controller_over_the_session_service(rig: Rig,
         assert built.env is service.env
         assert built.tools["get_subagent_result"] is query_tools.get_subagent_result
         assert built.notify is subagent_finished.notify
+        assert built.idle_seconds == 120
+        env.context.config.session_idle_seconds = 60  # the hub names a shorter time while others wait for room
+        assert built.idle_seconds == 60
         assert controller_for(SimpleNamespace(identity=None)) is None
 
     run(rig, body)

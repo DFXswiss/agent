@@ -105,6 +105,22 @@ def test_moves_children_test_runs_and_work_vms_take_a_delayed_device_last() -> N
     assert [item.device_id for item, _fit in room.eligible(both, NOW)] == [B, A]
 
 
+def test_test_runs_and_work_vms_take_a_failing_device_last_and_never_leave_it_out() -> None:
+    """ADR-4588: with the failing devices left out before the room was tested, a run waited for the full devices while
+    a failing one had room. A failing device comes after a delayed one too (point 8 before point 9), and a device that
+    is out of the question for another reason stays out."""
+    many = health.FAILING_THRESHOLD
+    found = [dev(A, load=10, start_failures=many), dev(B, load=60, start_failures=many - 1), late(C, load=5)]
+    assert [item.device_id for item in starts._run_ranked(found, NOW)] == [B, C, A]
+    assert [item.device_id for item in workplace.ranked(found, NOW)] == [B, C, A]
+    every = [dev(A, load=60, start_failures=many), dev(B, load=10, start_failures=many + 5)]
+    assert [item.device_id for item in starts._run_ranked(every, NOW)] == [B, A]
+    assert [item.device_id for item in workplace.ranked(every, NOW)] == [B, A]
+    away = [replace(found[0], online=False), found[1]]
+    assert [item.device_id for item in starts._run_ranked(away, NOW)] == [B]
+    assert [item.device_id for item in workplace.ranked(away, NOW)] == [B]
+
+
 def test_a_child_takes_a_delayed_device_after_a_strained_one() -> None:
     """Review 2 of #3095: the order of a child sorts by the strain again, which put a delayed device without strain
     before every strained one."""

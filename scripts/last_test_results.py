@@ -36,8 +36,7 @@ the markers was merged by git and stays as it is, also with a time in the future
 
 While the file has a folder of its name beside it (`test-results/`), nobody changes the file: every call that enters
 something adds one entry to that folder, and the list is the file with its entries (`scripts/list_entries.py`,
-ADR-3245). Only a file without a row is still written as a whole, with this call's runs alone, as the workflow
-`heavy-results` does.
+ADR-3245). Only a file without a row is still written as a whole, with this call's runs alone.
 
     python3 scripts/last_test_results.py --show
     python3 scripts/last_test_results.py --fold <before>
@@ -53,9 +52,6 @@ A `<report>` is what a runner wrote about its tests; the format is read from the
 - pytest: `--junitxml=<file>`
 - Vitest: `--reporter=json --outputFile.json=<file>` (its JUnit report names no start, only when it was written)
 - Playwright: `--reporter=json` with `PLAYWRIGHT_JSON_OUTPUT_FILE=<file>`
-- GitHub Actions: the jobs of a run with every page in one `jobs`:
-  `gh api --paginate --slurp 'repos/<owner>/<name>/actions/runs/<id>/jobs?per_page=30' > <pages>`, then
-  `jq '{total_count: .[0].total_count, jobs: [.[].jobs[]]}' <pages> > <file>`
 
 A `<list>` names the cases of the tests: `pytest --collect-only -q`, `vitest list --json=<file>` or
 `playwright test --list --reporter=json`, each written to a file.
@@ -80,15 +76,8 @@ refusing the call, also one with a run of the future, and a test whose list is m
 reads the source, so it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a
 template of the same file fits is a case of that test. No value is guessed.
 
-Some runs are a job of a workflow (`job` of their kind). GitHub names the job of a called workflow `<caller> / <job>`,
-and the calling job has the name of the suite it calls. What binds such a result to its run: the jobs come from one run
-(`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one commit (`head_sha`),
-on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by
-itself gives no result; with `--commit <sha>` the run stood on that commit; no job of the definition is missing and
-`total_count`, where given, is the number of jobs, so no page is; and of a job in several attempts within one list the
-last one counts (`run_attempt`). A list that breaks one of these is refused. A job names neither the event, the file of
-its workflow nor the repository of its branch, so nothing here checks them: only `--commit` tells a run of develop from
-one of a branch `develop` of a fork whose workflow took the name `heavy-results`.
+A run of a kind with a `job` has no report: `due_tests.py run` beside this file enters whether its commands passed. The
+jobs of a run on GitHub are no report either: no workflow runs a heavy suite (ADR-4554).
 """
 
 from __future__ import annotations
@@ -127,11 +116,6 @@ IGNORE_DAYS = 3
 """How far ahead a time with a repair task may lie for a row of this list (ADR-3374). The hub has the same number
 (`agent_hub.automerge.ignores.AHEAD`); an overrun and the list of response times have the one of
 `scripts/response_times.py`."""
-CALLER = "heavy-results"
-"""The workflow that calls the heavy suites, so the `workflow_name` of their jobs."""
-BRANCH = "develop"
-REPOSITORY = "DFXswiss/agent"
-JOBS = re.compile(r'\{\s*("total_count"\s*:\s*\d+\s*,\s*)?"jobs"\s*:')
 PLACEHOLDER = re.compile(r"%[a-zA-Z#$]|\$\{[^}]*\}|\$[A-Za-z_][\w.]*")
 """What stands for a value in the title of a Vitest test: of `it.each`, or of a template literal in the source."""
 
@@ -323,75 +307,9 @@ def vitest(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
 
 def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
     """The titles come as the source spells them, with the backslashes of its strings."""
-    if any("jobs" in test for test in tests):
-        raise ReportError("the pages of a run are not merged into one `jobs` (see the head of this script)")
     web = root / "web"
     names = ((Path(test["file"]).relative_to(web).as_posix(), test["name"]) for test in tests)
     return some(numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names))
-
-
-def one_run(report: Mapping[str, Any], commit: str, repository: str) -> list[Mapping[str, Any]]:
-    """The jobs of the report, when they are all jobs of one run of `heavy-results` on develop (module docstring)."""
-    jobs: list[Mapping[str, Any]] = report["jobs"]
-    total = report.get("total_count", len(jobs))
-    if total != len(jobs):
-        raise ReportError(f"{len(jobs)} of the {total} jobs of the run: every page belongs into one `jobs`")
-    for key in ("run_id", "head_sha", "head_branch", "workflow_name"):
-        values = {job.get(key) for job in jobs}
-        if len(values) > 1 or None in values:
-            raise ReportError(f"the jobs do not name one {key}, so they are not the jobs of one run")
-    if not all(type(job.get("run_attempt")) is int for job in jobs):
-        raise ReportError("a job does not name its run_attempt, so an earlier attempt could count")
-    if jobs and jobs[0]["head_branch"] != BRANCH:
-        raise ReportError(f"the run is one of the branch {jobs[0]['head_branch']}, not of {BRANCH}")
-    if jobs and commit and jobs[0]["head_sha"] != commit:
-        raise ReportError(f"the run is one of the commit {jobs[0]['head_sha']}, not of {commit}")
-    if jobs and jobs[0]["workflow_name"] != CALLER:
-        raise ReportError(f"the run is one of the workflow {jobs[0]['workflow_name']}, not of {CALLER}")
-    for job in jobs:
-        run = f"{repository}/actions/runs/{job['run_id']}"
-        api, page = f"https://api.github.com/repos/{run}", f"https://github.com/{run}/job/"
-        if job.get("run_url") != api or not str(job.get("html_url")).startswith(page):
-            raise ReportError(f"{job['name']}: its run_url or html_url is not one of {run}")
-    return jobs
-
-
-def last_attempts(jobs: Iterable[Mapping[str, Any]], required: Sequence[str]) -> list[tuple[str, Mapping[str, Any]]]:
-    """The jobs the definition names with their rows, of several attempts of a job the last one."""
-    found: list[tuple[str, Mapping[str, Any]]] = []
-    for job in jobs:
-        *callers, name = job["name"].split(" / ")
-        row = f"{heavy_tests.JOB}{callers[-1]}/{name}" if callers else ""
-        if row in required:
-            found.append((row, job))
-    last: dict[str, int] = {}
-    for row, job in found:
-        last[row] = max(last.get(row, 0), job["run_attempt"])
-    return [(row, job) for row, job in found if job["run_attempt"] == last[row]]
-
-
-def workflow_jobs(report: Mapping[str, Any], cores: str, root: Path, commit: str, repository: str) -> Cases:
-    """A cancelled or skipped job has no result, also one that a job before it held back. One without an end or a start
-    has the time of the run all the same, so that an older pass does not stay."""
-    required = list(heavy_tests.load(root).job_rows())
-    named = last_attempts(one_run(report, commit, repository), required)
-    if not named:
-        raise ReportError("no job of the heavy suites among the jobs of the run")
-    if missing := sorted(set(required) - {row for row, _job in named}):
-        raise ReportError(f"{missing[0]} is not among the jobs of the run, so the list is cut")
-    found: list[tuple[str, str, Run]] = []
-    for row, job in named:
-        if not job["started_at"] or not job["completed_at"]:
-            began = job["started_at"] or job.get("created_at")
-            if not began:
-                raise ReportError(f"{job['name']}: names no time, so an older pass could stay")
-            found.append((row, "", ran(began, 0.0, cores, "")))
-            continue
-        start, end = (datetime.fromisoformat(job[key]) for key in ("started_at", "completed_at"))
-        result = {"success": "pass", "failure": "fail", "timed_out": "fail"}.get(job["conclusion"], "")
-        seconds = max(0.0, (end - start).total_seconds())  # a skipped job has times as well, in any order
-        found.append((row, "", ran(job["started_at"], seconds, cores, result)))
-    return numbered(found)
 
 
 def table(text: str) -> Rows:
@@ -449,24 +367,22 @@ def parsed(text: str) -> Any:
         raise ReportError(f"no JSON of one report, such as several pages one behind the other ({error})") from error
 
 
-def read(text: str, cores: str = "", root: Path = ROOT, commit: str = "", repository: str = REPOSITORY) -> Cases:
+def read(text: str, cores: str = "", root: Path = ROOT) -> Cases:
     """The cases of one report or list; one that is cut off or lacks a part is refused with a message."""
     try:
-        return cases_of(text, cores, root, commit, repository)
+        return cases_of(text, cores, root)
     except (ReportError, heavy_tests.DefinitionError):
         raise
     except (ET.ParseError, LookupError, TypeError, ValueError, AttributeError, RecursionError) as error:
         raise ReportError(f"cut off or not a whole report ({type(error).__name__}: {error})") from error
 
 
-def cases_of(text: str, cores: str, root: Path, commit: str, repository: str) -> Cases:
+def cases_of(text: str, cores: str, root: Path) -> Cases:
     """The content tells the format."""
     if text.lstrip().startswith("<"):
         return junit(text, cores, root)
     if text.lstrip().startswith("["):
         return vitest_list(parsed(text), root)
-    if JOBS.match(text):
-        return workflow_jobs(parsed(text), cores, root, commit, repository)
     if text.startswith("{"):
         report = parsed(text)
         if not report.keys() & {"testResults", "config"}:
@@ -683,7 +599,7 @@ def readable(files: Iterable[Path], args: argparse.Namespace, root: Path, now: d
     for path in files:
         try:
             text = path.read_text(encoding="utf-8")
-            found.append(in_time(read(text, args.cores, root, args.commit, args.repository), now))
+            found.append(in_time(read(text, args.cores, root), now))
         except (OSError, ValueError) as error:
             if not args.leave_out:
                 raise ReportError(f"{path}: {error}") from error
@@ -802,8 +718,6 @@ def as_file(args: argparse.Namespace) -> None:
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Enter test reports in the file with the last result of every run.")
     parser.add_argument("--cores", default="", help="the CPU cores of the machine the reports come from")
-    parser.add_argument("--commit", default="", help="refuse the jobs of a run that did not stand on this full SHA")
-    parser.add_argument("--repository", default=REPOSITORY, help="refuse the jobs of a run of another repository")
     parser.add_argument("--leave-out", action="store_true", help="name a refused report and go on without it")
     parser.add_argument("--file", type=Path, default=RESULTS, help="the file to update")
     parts = parser.add_mutually_exclusive_group()

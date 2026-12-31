@@ -17,7 +17,6 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-import yaml
 
 from tests.platform import timing_guard
 
@@ -41,7 +40,6 @@ NEVER, EMPTY = results.NEVER, results.EMPTY
 AT = "2026-12-24T09:00:00Z"
 LATER = "2026-12-24T10:00:00Z"
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
-COMMIT = "a" * 40
 DEFINITION = "tests/platform/heavy-suites.json"
 
 PYTEST = """<?xml version="1.0" encoding="utf-8"?>
@@ -92,7 +90,7 @@ def definition() -> dict[str, Any]:
     return {
         "schema": "heavy-suites/v2",
         "max_age_hours": 72,
-        "suites": [{"name": name, "workflow": f"{name}.yml", "called_by": None, "check": None} for name in suites],
+        "suites": [{"name": name, "workflow": None, "called_by": None, "check": None} for name in suites],
         "kinds": [
             {"name": name, "suite": suite, "discovery": found, "job": job, "directory": "", "commands": ["run {paths}"]}
             for name, (suite, found, job) in KINDS.items()
@@ -303,129 +301,6 @@ def test_a_playwright_report_belongs_to_the_suite_of_its_configuration() -> None
         results.read(text.replace("/web/e2e", "/elsewhere"), "4")
 
 
-def job(
-    name: str, conclusion: str | None, end: str | None = "2026-12-24T09:00:07Z", /, **more: object
-) -> dict[str, object]:
-    """A job as GitHub names it in a run of `heavy-results.yml` on develop; `more` changes what binds it to the run."""
-    run = {"run_id": 7, "run_attempt": 1, "head_sha": COMMIT, "head_branch": "develop"}
-    times = {"started_at": AT, "completed_at": end, "workflow_name": "heavy-results"}
-    place = "DFXswiss/agent/actions/runs/7"
-    urls = {"run_url": f"https://api.github.com/repos/{place}", "html_url": f"https://github.com/{place}/job/70"}
-    return {"name": name, "conclusion": conclusion, **times, **run, **urls, **more}
-
-
-CALLED = (
-    "platform-web / web",
-    "platform-web / vitest",
-    "platform-web / e2e static",
-)
-"""Every job that is a run, as a run of `heavy-results.yml` names it."""
-
-
-@pytest.mark.parametrize("head", ['{"jobs": ', '{\n  "total_count": 7,\n  "jobs": '])
-def test_the_jobs_the_definition_names_have_a_row(head: str) -> None:
-    jobs = [
-        job("platform-web / web", "success"),
-        job("platform-web / e2e static", None, None),
-        job("another job", "failure"),
-        job("test / pytest", "failure"),
-        job("platform-web / vitest", "skipped", "2026-12-24T08:59:59Z"),
-        job("platform-web / web", "timed_out"),
-        job("platform-runner / guest-linux / guest-linux", "success"),
-    ]
-    report = results.read(head + json.dumps(jobs) + "}", "4")
-    assert report == {
-        ("job::platform-web/web", ""): Run(AT, "7.000", "4", "pass"),
-        ("job::platform-web/web", "#2"): Run(AT, "7.000", "4", "fail"),
-        ("job::platform-web/e2e static", ""): Run(AT, "0.000", "4", ""),
-        ("job::platform-web/vitest", ""): Run(AT, "0.000", "4", ""),
-    }
-    assert results.rows_of([report])["job::platform-web/web"] == Run(AT, "14.000", "4", "fail")
-
-
-def test_a_run_without_a_job_of_the_definition_is_refused() -> None:
-    with pytest.raises(results.ReportError, match="no job of the heavy suites"):
-        results.read(json.dumps({"jobs": [job("another job", "success")]}), "4")
-
-
-EVIL = "evil/agent/actions/runs/7"
-EVIL_RUN, EVIL_PAGE = f"https://api.github.com/repos/{EVIL}", f"https://github.com/{EVIL}/job/70"
-
-
-def test_the_jobs_of_another_repository_count_only_when_it_is_named() -> None:
-    text = json.dumps({"jobs": [job(name, "success", run_url=EVIL_RUN, html_url=EVIL_PAGE) for name in CALLED]})
-    assert len(results.read(text, "4", repository="evil/agent")) == 3
-    with pytest.raises(results.ReportError, match="is not one of DFXswiss/agent/actions/runs/7"):
-        results.read(text, "4")
-
-
-@pytest.mark.parametrize(
-    ("total", "names", "every", "first", "message"),
-    [
-        (45, CALLED[:1], {}, {}, "1 of the 45 jobs of the run"),
-        (45, CALLED, {}, {}, "3 of the 45 jobs of the run"),
-        (None, CALLED[:-1], {}, {}, "job::platform-web/e2e static is not among the jobs of the run"),
-        (3, CALLED, {"head_branch": "feature"}, {}, "one of the branch feature, not of develop"),
-        (3, CALLED, {"head_sha": "b" * 40}, {}, f"one of the commit {'b' * 40}, not of {COMMIT}"),
-        (3, CALLED, {}, {"head_sha": "b" * 40}, "do not name one head_sha"),
-        (3, CALLED, {}, {"run_id": 8}, "do not name one run_id"),
-        (3, CALLED, {"head_sha": None}, {}, "do not name one head_sha"),
-        (3, CALLED, {}, {"run_attempt": None}, "a job does not name its run_attempt"),
-        (3, CALLED, {"workflow_name": "mine"}, {}, "one of the workflow mine, not of heavy-results"),
-        # a run of one suite, for example of a pull request from the branch develop of a fork
-        (3, ("web", "vitest", "e2e static"), {"workflow_name": "platform-web"}, {}, "one of the workflow platform-web"),
-        (3, CALLED, {"run_url": EVIL_RUN, "html_url": EVIL_PAGE}, {}, "is not one of DFXswiss/agent/actions/runs/7"),
-        (3, CALLED, {}, {"run_url": EVIL_RUN}, "platform-web / web: its run_url or html_url is not one of"),
-        (3, CALLED, {}, {"html_url": EVIL_PAGE}, "platform-web / web: its run_url or html_url is not one of"),
-        (3, CALLED, {}, {"run_url": None}, "platform-web / web: its run_url or html_url is not one of"),
-        (3, CALLED, {}, {"html_url": None}, "platform-web / web: its run_url or html_url is not one of"),
-    ],
-)
-def test_jobs_that_are_not_all_of_one_run_on_develop_give_no_pass(
-    root: Path,
-    capsys: pytest.CaptureFixture[str],
-    *,
-    total: int | None,
-    names: tuple[str, ...],
-    every: dict[str, object],
-    first: dict[str, object],
-    message: str,
-) -> None:
-    jobs = [job(name, "success", **every, **(first if name == names[0] else {})) for name in names]
-    report, table = root / "jobs.json", root / "results.csv"
-    report.write_text(json.dumps({**({"total_count": total} if total else {}), "jobs": jobs}), encoding="utf-8")
-    arguments = ["--cores", "4", "--commit", COMMIT, "--file", str(table), str(report)]
-    assert results.main(arguments, root, NOW) == 1
-    assert message in capsys.readouterr().err
-    assert not table.exists()
-
-
-@pytest.mark.parametrize("times", [{"completed_at": None}, {"started_at": None, "created_at": AT}])
-def test_a_job_without_an_end_is_no_result(
-    root: Path, capsys: pytest.CaptureFixture[str], times: dict[str, object]
-) -> None:
-    before = held(root, {BUILD: Run("2026-12-24T08:00:00Z", "2.000", "4", "pass")})
-    jobs = [job(CALLED[0], None, **times), *(job(name, "success") for name in CALLED[1:])]
-    assert enter(root, json.dumps({"jobs": jobs})) == 0
-    passed = Run(AT, "7.000", "4", "pass")
-    assert held(root) == {**before, "web coverage": passed, "web static": passed}
-    assert f"{BUILD}: no result, job::platform-web/web is missing or skipped\n" in capsys.readouterr().out
-
-
-def test_a_job_without_any_time_is_refused() -> None:
-    jobs = [job(CALLED[0], None, started_at=None), *(job(name, "success") for name in CALLED[1:])]
-    with pytest.raises(results.ReportError, match="web: names no time"):
-        results.read(json.dumps({"jobs": jobs}), "4")
-
-
-def test_of_several_attempts_of_a_job_the_last_one_counts() -> None:
-    again = [job(CALLED[0], "failure"), *(job(name, "success", run_attempt=2) for name in CALLED)]
-    for jobs in (again, again[::-1]):
-        report = results.read(json.dumps({"total_count": 4, "jobs": jobs}), "4")
-        assert report["job::platform-web/web", ""].result == "pass"
-        assert len(report) == 3
-
-
 def test_the_list_of_pytest(root: Path) -> None:
     text = (
         "hub/test_a.py::test_c[a b]\n"
@@ -451,7 +326,8 @@ def test_the_list_of_pytest(root: Path) -> None:
         ('{"suites": []}{"suites": []}', "several pages one behind the other"),
         ("[][]", "several pages one behind the other"),
         ('{"message": "Not Found"}', "no report or list"),
-        ('[{"total_count": 1, "jobs": []}]', "the pages of a run are not merged"),
+        # the jobs of a workflow run on GitHub are no result: no heavy suite runs there (ADR-4554)
+        ('{"total_count": 1, "jobs": [{"name": "platform-web / web", "conclusion": "success"}]}', "no report or list"),
         (PYTEST[:-30], "cut off or not a whole report"),
         ('[{"name": "a"}]', "cut off or not a whole report"),
     ],
@@ -702,36 +578,45 @@ def test_bound(server, n):
 ORDINARY = "\n\ndef test_c():\n    pass\n"
 
 
-def listed_by_the_workflow(root: Path) -> list[Path]:
-    """The lists and the reports the step "The lists of the tests" of heavy-results.yml writes for the repository
-    `root`, without those of the web client."""
-    workflow = yaml.safe_load((ROOT / ".github/workflows/heavy-results.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["enter"]["steps"]
-    [script] = [step["run"] for step in steps if step.get("name") == "The lists of the tests"]
-    programs, out = root / "programs", root / "out"
-    programs.mkdir(exist_ok=True)
-    for name, text in (("python", f'exec "{sys.executable}" "$@"'), ("npx", "exit 0")):
-        (programs / name).write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
-        (programs / name).chmod(0o755)
+def listed_with_the_skips(root: Path) -> list[Path]:
+    """The lists of the tests of the repository `root` without its web client, and the reports of its tests marked
+    `timing`, which every test run skips."""
+    out = root / "out"
+    out.mkdir(exist_ok=True)
+    platform = ["-c", "tests/platform/pytest.ini", "--confcutdir=tests/platform", "--import-mode=importlib"]
     env = {
-        "PATH": f"{programs}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": str(root),
         "TZ": "UTC",
         "PYTHONDONTWRITEBYTECODE": "1",
-        "LISTS": str(out / "lists"),
-        "REPORTS": str(out / "reports"),
     }
-    done = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stdout + done.stderr
-    return sorted(path for path in out.rglob("*") if path.suffix in (".txt", ".xml"))
+
+    def started(*arguments: str) -> str:
+        call = [sys.executable, "-m", "pytest", "-q", *arguments]
+        done = subprocess.run(call, cwd=root, env=env, capture_output=True, text=True, check=False)
+        # exit code 5: no test is marked
+        assert done.returncode in ((0, 5) if "timing" in arguments else (0,)), done.stdout + done.stderr
+        return done.stdout
+
+    lists = {
+        "legacy.txt": started("--collect-only"),
+        "platform.txt": started(*platform, "--collect-only", "tests/platform"),
+        "volume.txt": started(*platform, "--collect-only", "-m", "volume", "tests/platform/hub/volume"),
+    }
+    for name, text in lists.items():
+        (out / name).write_text(text, encoding="utf-8")
+    reports = [out / "legacy.xml", out / "platform.xml"]
+    started("-m", "timing", f"--junitxml={reports[0]}")
+    started(*platform, "-m", "timing", f"--junitxml={reports[1]}", "tests/platform")
+    return [*(out / name for name in lists), *reports]
 
 
-def test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests(
+def test_a_run_with_skipped_marked_tests_is_judged_by_its_other_tests(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No job of the suites starts the tests marked `timing` (ADR-3753), so heavy-results.yml reports their skips
-    itself, beside the lists: a run with other tests passes by those, a missing other test still leaves it without a
-    result, and a run of marked tests alone never passes. A report of a suite that holds such a skip changes nothing."""
+    """Every test run skips the tests marked `timing` (ADR-3753): a run with other tests passes by those, a missing
+    other test still leaves it without a result, and a run of marked tests alone never passes. The same skip in a
+    second report changes nothing."""
     volume = "hub/volume"
     data = definition()
     data["runs"].append({"name": volume, "kind": "legacy", "paths": ["tests/platform/hub/volume/"]})
@@ -752,13 +637,13 @@ def test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests(
     table = root / "results.csv"
 
     def entered(*texts: str) -> tuple[str, dict[str, str]]:
-        """What the script says of these reports of the suites with the files of the step, and the results it holds."""
+        """What the script says of these reports with the lists and the skips, and the results it holds."""
         table.unlink(missing_ok=True)
         given = [root / f"given-{number}" for number in range(len(texts))]
         for file, text in zip(given, texts, strict=True):
             file.write_text(text, encoding="utf-8")
         capsys.readouterr()
-        call = ["--cores", "4", "--leave-out", "--file", str(table), *map(str, [*given, *listed_by_the_workflow(root)])]
+        call = ["--cores", "4", "--leave-out", "--file", str(table), *map(str, [*given, *listed_with_the_skips(root)])]
         assert results.main(call, root, datetime.now(UTC)) == 0
         rows = results.table(table.read_text(encoding="utf-8"))
         return capsys.readouterr().out, {name: run.result for name, run in rows.items() if run != EMPTY}
@@ -772,10 +657,10 @@ def test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests(
     said, held_now = entered(scene)
     assert held_now == {volume: "pass"}
     assert f"{HUB}: no result, tests/platform/hub/test_a.py::test_c is missing or skipped\n" in said
-    # a report of a suite holds a skip as well
+    # another report holds a skip as well
     skip = f'<skipped type="pytest.skip" message="{results.TIME_BOUND_SKIP}"/>'
     assert entered(ordinary, scene, case("test_bound[1]", skip, file="hub.test_a"))[1] == {HUB: "pass", volume: "pass"}
-    # no marked test is left: the step ends well, and the run passes as every other
+    # no marked test is left: the run passes as every other
     for name in ("tests/test_old.py", "tests/platform/hub/test_a.py"):
         (root / name).write_text(ORDINARY.lstrip(), encoding="utf-8")
     assert entered(case(), ordinary, scene)[1] == {OLD: "pass", HUB: "pass", volume: "pass"}
@@ -1104,13 +989,11 @@ def test_a_report_of_every_kind_is_entered(root: Path) -> None:
         HUB: [case(file="hub.test_a")],
         # with its list, which names the projects: the cases of the test
         PAGES: [playwright(desktop=never), playwright(desktop=passed)],
-        BUILD: [json.dumps({"jobs": [job(name, "success") for name in CALLED]})],
     }
     for name, texts in given.items():
         (root / "results.csv").unlink(missing_ok=True)
         assert enter(root, *texts) == 0, name
-        names = {BUILD, "web coverage", "web static"} if name == BUILD else {name}
-        assert {found: run.result for found, run in held(root).items()} == dict.fromkeys(names, "pass")
+        assert {found: run.result for found, run in held(root).items()} == {name: "pass"}
     # a test no heavy suite runs, and a light one, are no part of a run
     (root / "results.csv").unlink()
     outside = [playwright("e2e/platform", desktop=run) for run in (never, passed)]
